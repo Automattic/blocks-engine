@@ -952,9 +952,26 @@ final class GeneratedBlockStyleProjector
         // auto-height block wrapper. Flex rows keep the height:100% path.
         $stretchRule = $stretchesHeight
             ? $wrapper . '{display:flex!important;align-items:stretch!important}'
-                . $button . '{display:flex!important;align-items:stretch!important;width:100%;flex:1}'
+                . $button . '{display:flex!important;flex-direction:row;align-items:stretch!important;width:100%;flex:1}'
                 . $link . '{height:auto!important}'
             : '';
+        // A flex or grid item is block-level, so the source control sat on no
+        // line. A block carrier would put the inline-block link on one, whose
+        // strut adds the parent's line height below the link's baseline.
+        // Where the parent lays out as a block, the link does sit on a line.
+        $carrier = static fn (string $display): string => 1 === preg_match('/^(?:inline-)?(?:flex|grid)$/', $display)
+            ? 'display:flex!important;flex-direction:column'
+            : 'display:block!important';
+        $displays = array();
+        foreach ( $parent instanceof DOMElement ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display' )) : array() as $conditions => $declarations ) {
+            $displays[$conditions] = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['display'] ?? '', $parent));
+        }
+        $conditionalDisplays = array_diff(array_diff_key($displays, array( '' => true )), array( '', 'none' ));
+        $carrierDisplay = $carrier(array() === $conditionalDisplays ? 'flex' : ($displays[''] ?? ''));
+        $conditionalCarriers = '';
+        foreach ( $stretchesHeight ? array() : $conditionalDisplays as $conditions => $display ) {
+            $conditionalCarriers .= $conditions . '{' . $button . '{' . $carrier($display) . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
+        }
         // The wrapper stands in for the source control as its parent's flex or
         // grid item. When the source kept CSS's automatic minimum size, the
         // wrapper must keep it too: zeroing it lets the row shrink below its
@@ -973,12 +990,13 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->registerDirectFlexButton(
             $marker,
             $wrapper . '{display:block!important;gap:0!important' . $wrapperFloor . '}'
-                . $button . '{display:block!important;margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
+                . $button . '{' . $carrierDisplay . ';margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $link . '{box-sizing:border-box' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $button . '>.wp-block-button__link{word-break:normal;overflow-wrap:inherit}'
                 . ($hasWidth || ! $isFlex ? '' : $wrapper . '{width:auto!important}')
                 . ($isGrid ? $button . '{width:100%}' : '')
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
+                . $conditionalCarriers
                 . $stretchRule
         );
     }
@@ -1161,8 +1179,9 @@ final class GeneratedBlockStyleProjector
      * participates in the source layout and carries the width itself. Restating
      * `display:block` on those wrappers would reinstate boxes the source never
      * had and stop the link from stretching across its grid or flex line.
+     * A layout item's carrier display is {@see self::registerDirectFlexButton()}'s.
      */
-    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false): void
+    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false, bool $layoutItem = false): void
     {
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
         $button = ':where(.' . $marker . '.wp-block-buttons)>:where(.' . $marker . '.wp-block-button)';
@@ -1172,7 +1191,7 @@ final class GeneratedBlockStyleProjector
             : ( 100 !== $width
             ? $button . '{width:' . (string) $width . '%!important}' . $link . '{box-sizing:border-box;width:100%!important}'
             : $wrapper . '{display:block!important;gap:0!important;width:100%!important}'
-                . $button . '{display:block!important;margin:0!important;width:100%!important}'
+                . $button . '{' . ($layoutItem ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
                 . $link . '{box-sizing:border-box;width:100%!important}' );
         $generatedStyles->registerButtonWidth($marker, $rule);
     }

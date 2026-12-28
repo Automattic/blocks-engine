@@ -1522,7 +1522,7 @@ final class SourceBlockAttributeProjector
                         $this->generatedStyleProjector->registerDirectFlexButton($controlMarker, $logicalControl, $context->generatedStyles);
                     }
                     if ( ! $childOwnedOffsets ) {
-                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper());
+                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper(), $participation instanceof LayoutParticipation && $participation->needsDirectFlexRepair());
                     }
                 }
             }
@@ -1680,7 +1680,7 @@ final class SourceBlockAttributeProjector
      *
      * @param array<string, mixed> $attrs
      */
-    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, bool $wrappersNeutralized): void
+    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, bool $wrappersNeutralized, bool $layoutItem = false): void
     {
         $buttonWidth = (int) ($attrs['width'] ?? 0);
         if ( ! in_array($buttonWidth, array( 25, 50, 75, 100 ), true) ) {
@@ -1693,7 +1693,7 @@ final class SourceBlockAttributeProjector
                 }
             }
         }
-        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $wrappersNeutralized);
+        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $wrappersNeutralized, $layoutItem);
     }
 
     /** @param array<int, array<string, mixed>> $innerBlocks */
