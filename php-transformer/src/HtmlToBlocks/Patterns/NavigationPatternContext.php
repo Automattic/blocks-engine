@@ -1600,7 +1600,8 @@ final class NavigationPatternContext
      * {@see self::navigationLinkBoxMarker()} applies to a carried side. A
      * router that marks the current link with a weight utility
      * (`font-semibold`) adds its font weight the same way; weight is not a
-     * box side, so it resets nothing on the item.
+     * box side, so it resets nothing on the item. Borders follow
+     * {@see self::currentItemBorder()}.
      *
      * @param ?DOMElement $sourceItem The source element core's item stands in for.
      * @return array{content: string, item_reset: string}
@@ -1628,7 +1629,44 @@ final class NavigationPatternContext
             $reset[] = $property . ':' . ( $this->safeNavigationBoxValue($property, $itemValue) ? $itemValue : '0' );
         }
 
-        return array( 'content' => implode(';', $content), 'item_reset' => implode(';', $reset) );
+        $border = $this->currentItemBorder($anchor, $sourceItem);
+
+        return array( 'content' => implode(';', array_merge($content, $border['content'])), 'item_reset' => implode(';', array_merge($reset, $border['item'])) );
+    }
+
+    /**
+     * The border sides a current item's state changes. A resting border sits
+     * on core's anchor when an element selector states it, and on core's item
+     * when the link's own class does. A recoloured side is therefore named on
+     * both, since only the box that draws it shows the colour, and keeps the
+     * width its breakpoints give it. A side whose line changes is drawn on the
+     * anchor, and the item stops drawing the resting one.
+     *
+     * @return array{content: list<string>, item: list<string>}
+     */
+    private function currentItemBorder(DOMElement $anchor, ?DOMElement $sourceItem): array
+    {
+        // An undrawn side is one value, whatever width or colour it states.
+        $sides = static fn (string $style): array => array_map(
+            static fn (array $side): array => in_array($side['style'], array( 'none', 'hidden' ), true) ? array( 'style' => 'none' ) : $side,
+            CssValueInspector::borderSides(SourceDeclarations::parse($style))
+        );
+        $resting = $sides($this->restingStyle($anchor));
+        $own = null === $sourceItem ? array() : $sides($this->restingStyle($sourceItem));
+        $border = array( 'content' => array(), 'item' => array() );
+        foreach ( $sides($this->resolvedStyle($anchor)) as $index => $side ) {
+            $safe = array_filter($side, fn (string $value, string $part): bool => $this->safeNavigationBoxValue('border-' . $part, $value), ARRAY_FILTER_USE_BOTH);
+            if ( $side === $resting[$index] || $safe !== $side ) continue;
+            $name = 'border-' . array( 'top', 'right', 'bottom', 'left' )[$index];
+            $recoloured = isset($side['color']) && array_diff_key($side, array( 'color' => true )) === array_diff_key($resting[$index], array( 'color' => true ));
+            $changed = $recoloured ? array( 'color' => $side['color'] ) : $side;
+            foreach ( $changed as $part => $value ) $border['content'][] = $name . '-' . $part . ':' . $value;
+            // A border the source item draws for itself is not the link's.
+            if ( 'none' === $resting[$index]['style'] || 'none' !== ( $own[$index]['style'] ?? 'none' ) ) continue;
+            $border['item'][] = $recoloured ? $name . '-color:' . $side['color'] : $name . '-style:none';
+        }
+
+        return $border;
     }
 
     /**
