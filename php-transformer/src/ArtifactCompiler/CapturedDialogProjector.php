@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeviceDocumentCopies;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
@@ -919,6 +920,13 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
         if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
+        // A panel only its triggers can open shows on the devices that show
+        // them. Say so, or a sheet the capture loaded on those devices alone
+        // is taken not to style the panel (its own position and paint).
+        $devices = '' === $modalId ? $this->devicesShowingAny($triggers) : array();
+        $hidden = array() === $devices ? array() : array_diff(EngineMarker::CORE_VIEWPORTS, $devices);
+        if (1 === count($devices)) $dialogElement->setAttribute(CaptureEvidence::DEVICE_ONLY, $devices[0]);
+        elseif (array() !== $hidden) $dialogElement->setAttribute(CaptureEvidence::DEVICE_HIDE, implode(' ', $hidden));
         // The dialog copies a source panel whose id another element of the
         // document still holds (the capture's own hidden copy), so it cannot
         // take that id. Author rules that name the panel by id (its width,
@@ -978,6 +986,17 @@ final class CapturedDialogProjector
         }
         $mount->appendChild($dialogElement);
         return $dialogElement;
+    }
+
+    /**
+     * @param array<int, DOMElement> $triggers
+     * @return list<string>
+     */
+    private function devicesShowingAny(array $triggers): array
+    {
+        $showing = array_merge(...array_map(static fn(DOMElement $trigger): array => DeviceDocumentCopies::devicesShowing($trigger, EngineMarker::CORE_VIEWPORTS), array_values($triggers)));
+
+        return array_values(array_intersect(EngineMarker::CORE_VIEWPORTS, $showing));
     }
 
     /**

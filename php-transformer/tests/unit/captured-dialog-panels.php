@@ -473,6 +473,14 @@ $panelCases = array(
         $positioned = $openingTag($result);
         $assert(str_contains($positioned, 'data-blocks-engine-placement="source"') && ! str_contains($positioned, 'style='), 'an id-positioned panel with no rest state places itself and gets no open values', $positioned);
     }),
+    // A phone-only control opens the panel, and only the phone's sheet styles it.
+    array('panel of a phone-only trigger', array_map(static fn(array $file): array => array('content' => str_replace('<style>', '<style data-blocks-engine-capture-device-style="mobile" data-blocks-engine-capture-source-media="all">', $file['content'])) + $file, $openPanelFiles(
+        '.panel{position:fixed;top:0;left:0;width:320px}',
+        ' data-blocks-engine-capture-device-only="mobile"'
+    )), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $phone = $openingTag($result);
+        $assert(str_contains($phone, 'data-blocks-engine-placement="source"'), 'a panel positioned by the sheet of the device that opens it places itself', $phone);
+    }),
     array('script-moved drawer parked by its insets', $openPanelFiles($parkedDrawerCss), $stagedOptions, static function (array $result) use ($assert, $openingTag, $parkedDrawerCss, &$browserDropdown): void {
         $drawer = $openingTag($result);
         $assert(str_contains($drawer, 'style="left:auto;right:0"'), 'a drawer parked past the right edge opens flush with that edge', $drawer);
