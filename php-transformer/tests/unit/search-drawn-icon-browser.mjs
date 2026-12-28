@@ -19,7 +19,7 @@ try {
       }
       return x1 < 0 ? null : [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
     }, [png, rgb]);
-    const box = await page.locator('input').boundingBox();
+    const box = await page.locator('input:not([type=submit])').boundingBox();
     return { icon, x: box.x, width: box.width };
   };
   const both = async () => {
@@ -28,7 +28,7 @@ try {
     await page.mouse.move(60, 32);
     return { rest, hover: await measure([13, 97, 119]) };
   };
-  for (const side of ['', 'left']) {
+  for (const side of ['', 'left', 'label']) {
     const out = JSON.parse(execFileSync('php', [new URL('./search-drawn-icon.php', import.meta.url).pathname, side, '--json'], { encoding: 'utf8' }));
     const attrs = JSON.parse(out.html.match(/<!-- wp:search (.*?) \/-->/s)[1]);
     const pre = out.html.slice(0, out.html.indexOf('<!-- wp:search')).replace(/<!--[^>]*-->/g, '');
@@ -37,12 +37,12 @@ try {
     const rendered = `${pre}<form class="wp-block-search__button-outside wp-block-search__icon-button ${attrs.className} wp-block-search" role="search" action="/" method="get"><label class="wp-block-search__label screen-reader-text">${attrs.label}</label><div class="wp-block-search__inside-wrapper"><input class="wp-block-search__input" placeholder="${attrs.placeholder}" type="search" name="s" required>${button}</div></form>${post}`;
     await page.setContent(out.src); const want = await both();
     await page.setContent(`<!doctype html><style>${coreCss}</style><style>${out.css}</style>${rendered}`); const got = await both();
-    const flat = m => [m.rest, m.hover].flatMap(v => [...(v.icon ?? [NaN]), v.x, v.width]);
+    const flat = m => (side === 'label' ? [m.rest] : [m.rest, m.hover]).flatMap(v => [...(v.icon ?? [NaN]), v.x, v.width]);
     if (!flat(want).every((v, i) => Math.abs(v - flat(got)[i]) <= 1)) {
       throw new Error(`${side || 'right'}: ${JSON.stringify(got)} source ${JSON.stringify(want)}`);
     }
     // The icon is now a control, so keyboard focus must show on it.
-    await page.locator('input').focus();
+    await page.locator('input:not([type=submit])').focus();
     await page.keyboard.press('Tab');
     const focus = await page.evaluate(() => [document.activeElement.className, getComputedStyle(document.activeElement).outlineStyle]);
     if (!focus[0].includes('wp-block-search__button') || focus[1] !== 'solid') throw new Error(`${side || 'right'}: focus ${focus}`);

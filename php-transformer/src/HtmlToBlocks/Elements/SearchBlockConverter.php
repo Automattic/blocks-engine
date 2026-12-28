@@ -67,6 +67,13 @@ final class SearchBlockConverter implements ElementConverter
         // A source may draw its magnifier beside the input and never display
         // its submit. The drawn icon is then the affordance visitors see.
         $drawnIcon = $submitControl instanceof DOMElement ? $this->drawnIconForHiddenSubmit($form, $textInput, $submitControl) : null;
+        if ( null === $drawnIcon && null === $paintedSibling ) {
+            $label = $this->iconLabelOfHiddenSubmit($form, $textInput);
+            if ( null !== $label ) {
+                $drawnIcon = $label['icon'];
+                $submitControl = $label['submit'];
+            }
+        }
 
         $label = $this->formControlMetadataBuilder->label($textInput);
         $showLabel = $this->hasVisibleLabel($textInput);
@@ -206,20 +213,53 @@ final class SearchBlockConverter implements ElementConverter
                 || $this->isNeverDisplayed($icon, $row) ) {
                 continue;
             }
-            $names = '';
-            foreach ( SourceDom::subtreeElements($icon) as $part ) {
-                $names .= ' ' . SourceDom::attr($part, 'class');
-                if ( FormControlClassifier::isControlElement($part) || 'a' === strtolower($part->tagName) || $part->hasAttribute('tabindex')
-                    || $part->hasAttribute('role') || array() !== SourceDom::eventMetadata($part) ) {
-                    continue 2;
-                }
-            }
-            if ( 1 === preg_match('/search|magnif/i', $names) && 1 !== preg_match('/close|clear/i', $names) ) {
+            if ( $this->isPassiveSearchGlyph($icon) ) {
                 return $icon;
             }
         }
 
         return null;
+    }
+
+    /**
+     * The label that draws a submit it wraps as an icon, when the submit
+     * itself is never displayed: clicking the label's icon submits the form.
+     *
+     * @return array{icon: DOMElement, submit: DOMElement}|null
+     */
+    private function iconLabelOfHiddenSubmit(DOMElement $form, DOMElement $input): ?array
+    {
+        $found = null;
+        foreach ( $form->getElementsByTagName('label') as $label ) {
+            $controls = array_values(array_filter(SourceDom::subtreeElements($label), FormControlClassifier::isControlElement(...)));
+            if ( 1 !== count($controls) || 'submit' !== FormControlClassifier::controlType($controls[0]) ) {
+                continue;
+            }
+            if ( null !== $found || ! $label->parentNode instanceof DOMElement || ! $label->parentNode->contains($input)
+                || '' !== trim($label->textContent) || 1 !== $label->getElementsByTagName('svg')->length
+                || ! ( FormControlClassifier::isNonAuthoredControl($controls[0]) || $this->isNeverDisplayed($controls[0], $label) )
+                || $this->isNeverDisplayed($label, $form) || ! $this->isPassiveSearchGlyph($label, $controls[0]) ) {
+                return null;
+            }
+            $found = array( 'icon' => $label, 'submit' => $controls[0] );
+        }
+
+        return $found;
+    }
+
+    /** Whether an element only draws a magnifier: nothing in it but $control reacts to a visitor. */
+    private function isPassiveSearchGlyph(DOMElement $icon, ?DOMElement $control = null): bool
+    {
+        $names = '';
+        foreach ( SourceDom::subtreeElements($icon) as $part ) {
+            $names .= ' ' . SourceDom::attr($part, 'class');
+            if ( ( FormControlClassifier::isControlElement($part) && $part !== $control ) || 'a' === strtolower($part->tagName) || $part->hasAttribute('tabindex')
+                || $part->hasAttribute('role') || array() !== SourceDom::eventMetadata($part) ) {
+                return false;
+            }
+        }
+
+        return 1 === preg_match('/search|magnif/i', $names) && 1 !== preg_match('/close|clear/i', $names);
     }
 
     private function isNeverDisplayed(DOMElement $element, DOMElement $boundary): bool
@@ -260,7 +300,12 @@ final class SearchBlockConverter implements ElementConverter
             $size .= null === $pixels ? '' : $property . ':' . $this->cssNumber($pixels) . 'px;';
         }
         $markup = SvgMaterializer::ensureSvgImageNamespace($this->svgMaterializer->restoreSvgCasing(SourceDom::outerHtml($svg)));
-        $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/contain no-repeat';
+        if ( ! str_contains(strtolower($markup), 'currentcolor') ) {
+            // An image sees neither the page's sprite nor its paint rules.
+            $standalone = $this->svgMaterializer->standaloneSvgMarkup($svg);
+            $markup = '' === $standalone ? $markup : SvgMaterializer::ensureSvgImageNamespace($standalone);
+        }
+        $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/contain no-repeat content-box';
         // A glyph in the text colour is a mask, so hover and focus colours reach it.
         $paint = str_contains(strtolower($markup), 'currentcolor')
             ? 'background:currentColor!important;-webkit-mask:' . $image . ';mask:' . $image
@@ -288,19 +333,25 @@ final class SearchBlockConverter implements ElementConverter
                 $css .= $target . ' .wp-block-search__inside-wrapper::before{content:"";order:-2}';
             }
         }
-        $css .= $this->rowSlotMargins($inputBranch, $input, $target . ' .wp-block-search__input');
+        $css .= $this->rowSlotPlacement($inputBranch, $input, $target . ' .wp-block-search__input');
         $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger($marker . '-drawn-icon', $css);
     }
 
-    /** The input takes its wrapper's place in the row, so it keeps the wrapper's margins there. */
-    private function rowSlotMargins(DOMElement $wrapper, DOMElement $input, string $selector): string
+    /**
+     * The input takes its wrapper's place in the row, so it keeps the wrapper's
+     * order and margins there. A form child's margins stay on the inside wrapper.
+     */
+    private function rowSlotPlacement(DOMElement $wrapper, DOMElement $input, string $selector): string
     {
         if ( $wrapper->isSameNode($input) ) {
             return '';
         }
-        $properties = array( 'margin' );
-        foreach ( array( 'left', 'right', 'top', 'bottom', 'inline', 'inline-start', 'inline-end', 'block', 'block-start', 'block-end' ) as $side ) {
-            $properties[] = 'margin-' . $side;
+        $properties = array( 'order' );
+        if ( ! $wrapper->parentNode instanceof DOMElement || 'form' !== strtolower($wrapper->parentNode->tagName) ) {
+            $properties[] = 'margin';
+            foreach ( array( 'left', 'right', 'top', 'bottom', 'inline', 'inline-start', 'inline-end', 'block', 'block-start', 'block-end' ) as $side ) {
+                $properties[] = 'margin-' . $side;
+            }
         }
         $css = '';
         foreach ( $this->presentationResolver->conditionalStyle()->authoredControlPresentation($wrapper, $properties) as $condition => $declarations ) {
