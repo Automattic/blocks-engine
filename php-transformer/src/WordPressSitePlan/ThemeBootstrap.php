@@ -986,6 +986,11 @@ PHP, array(
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { \$queries = array(); if ( method_exists( 'WP_Theme_JSON', 'get_viewport_media_queries' ) ) { foreach ( WP_Theme_JSON::get_viewport_media_queries( wp_get_global_settings( array( 'viewport' ) ), array( 'include_desktop' => true ) ) as \$state => \$query ) { \$queries[ ltrim( \$state, '@' ) ] = preg_replace( '/^@media\\s+/', '', \$query ); } } wp_register_script( 'blocks-engine-viewport-entrances', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-viewport-entrances' ); wp_add_inline_script( 'blocks-engine-viewport-entrances', str_replace( '__BLOCKS_ENGINE_VIEWPORT_QUERIES__', (string) wp_json_encode( (object) \$queries ), " . var_export($entranceScript, true) . " ) ); } );";
         }
         self::serve($lines, $served, $units, 'viewport_entrances');
+        if (self::markupContains($documents, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER)) {
+            $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
+        }
+        self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, 'blocksEngineScrollState')) {
             $lines[] = ScrollStateRuntime::bootstrap();
         }

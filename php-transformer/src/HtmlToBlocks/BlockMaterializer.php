@@ -23,7 +23,7 @@ final class BlockMaterializer
     public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
 
     /** Capture presentation hooks every native block root restores on render. */
-    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE);
+    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE);
 
     public function __construct(
         private readonly BlockFactory $blockFactory,
@@ -109,15 +109,16 @@ final class BlockMaterializer
                     $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
                 }
             }
-            $inert = $element->hasAttribute('inert');
+            $operated = $element->hasAttribute('inert') || $element->hasAttribute(CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER);
             // Inert slides and closed dialogs keep their role, ARIA state and the
-            // tabindex a script focuses them by once they open. Hidden Groups and
+            // tabindex a script focuses them by once they open, and what turns a
+            // card stays a named control. Hidden Groups and
             // paragraphs keep ARIA so their names and live regions still work
             // when revealed, but do not take over a hidden dialog's role.
-            if ($inert || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
+            if ($operated || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
                 foreach ($element->attributes ?? array() as $attribute) {
                     $attributeName = strtolower($attribute->nodeName);
-                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && in_array($attributeName, array('role', 'tabindex'), true))) {
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($operated && in_array($attributeName, array('role', 'tabindex'), true))) {
                         $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
                     }
                 }
