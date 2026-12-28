@@ -1486,8 +1486,8 @@
             "removed ul": 3,
             "removed-wrapper div": 7,
             "retagged address>p [blocks-engine-lowered-paragraph]": 1,
-            "retagged span>div [blocks-engine-semantic]": 13,
-            "retagged span>mark": 1,
+            "retagged span>div [blocks-engine-semantic]": 12,
+            "retagged span>mark": 2,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 17
         }
     }
