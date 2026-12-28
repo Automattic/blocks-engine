@@ -142,6 +142,7 @@ final class AuthoredCarouselBlockGenerator
             'swipe' => array('type' => 'boolean', 'default' => false),
             'capturedViews' => array('type' => 'array', 'default' => array()),
             'viewportHeight' => array('type' => 'number', 'default' => 0),
+            'stageFillsRoot' => array('type' => 'boolean', 'default' => false),
             'stageMinHeight' => array('type' => 'string', 'default' => ''),
             'sourceControlArtwork' => array('type' => 'boolean', 'default' => false),
             'stageWrappers' => array('type' => 'array', 'default' => array()),
@@ -748,7 +749,8 @@ JS;
             }
         }
         if ( 0 < $viewportHeight ) {
-            $styleDeclarations[] = '--blocks-engine-carousel-height:' . $viewportHeight . 'px';
+            // A stage that fills its root takes the height the author sheets give it.
+            if (true !== ($attributes['stageFillsRoot'] ?? false)) $styleDeclarations[] = '--blocks-engine-carousel-height:' . $viewportHeight . 'px';
             $styleDeclarations[] = '--blocks-engine-carousel-transition:' . $transitionDuration . 'ms';
         } elseif ( '' !== $stageAspect ) {
             $stageMaxWidth = max(0, (int) ($attributes['stageMaxWidth'] ?? 0));
@@ -1151,6 +1153,13 @@ JS;
         $geometryDeclarations = $styleResolver->structuralPresentationDeclarations($geometryList);
         [$positionedStage, $viewportHeight, $stageMinHeight, $fullBleed] = $this->stageGeometry($element, $geometryDeclarations, $styleResolver);
         $positionedStage = $positionedStage || ( 0 === $viewportHeight && $this->stageFillsRoot($element, $geometryList, $geometryDeclarations, $items, $styleResolver) );
+        // The desktop pixel height would crop the slides of a width or device
+        // whose own rule makes the root taller.
+        $rootSizesStage = 0 < $viewportHeight
+            && 1 !== preg_match('/^[0-9.]+px$/', CssValueInspector::declared($geometryDeclarations, 'height'))
+            && $this->geometryVaries($element, 'height', array('height'), $styleResolver)
+            && ($positionedStage || $this->stageFillsRoot($element, $geometryList, $geometryDeclarations, $items, $styleResolver));
+        $positionedStage = $positionedStage || $rootSizesStage;
 
         $thumbnails = $this->thumbnails($pagerItems, count($slides));
         $thumbnailPosition = array() === $thumbnails
@@ -1265,6 +1274,7 @@ JS;
             'playControlInset' => $playbackPlacement['inset'],
         );
         if ( array() !== $capturedViews ) $attributes['capturedViews'] = $capturedViews;
+        if ( $rootSizesStage && 'slideshow' === $presentation ) $attributes['stageFillsRoot'] = true;
         if ($status instanceof DOMElement && preg_match('~^\s*[0-9]+(\s*/\s*)[0-9]+\s*$~', $status->textContent ?? '', $statusMatch)) {
             $attributes['statusFormat'] = '{index}' . $statusMatch[1] . '{count}';
         }
@@ -3255,10 +3265,28 @@ JS;
         $geometry = array_intersect_key($styleResolver->sourceGeometryPresentationDeclarations($element), array_flip(self::ROOT_GEOMETRY_PROPERTIES));
         $position = strtolower(trim(CssValueInspector::withoutImportant((string) ($geometry['position'] ?? ''))));
         unset($geometry['position']);
+        // One inline margin would beat the margin another width or device has
+        // in the author sheets, which already carry both.
+        if ($this->geometryVaries($element, 'margin', array_values(array_diff(self::ROOT_GEOMETRY_PROPERTIES, array('position'))), $styleResolver)) {
+            $inline = SourceDeclarations::parse(SourceDom::attr($element, 'style'));
+            $geometry = array_filter($geometry, static fn (string $property): bool => $styleResolver->inlineStyle()->inlineOwnsResponsiveProperty($property, 'margin', $inline), ARRAY_FILTER_USE_KEY);
+        }
         if (in_array($position, array('absolute', 'fixed', 'sticky'), true)) {
             $geometry['position'] = $position;
         }
         return $geometry;
+    }
+
+    /**
+     * Whether a condition or a captured device gives the element another value
+     * for a property family.
+     *
+     * @param list<string> $properties
+     */
+    private function geometryVaries(DOMElement $element, string $family, array $properties, StyleResolver $styleResolver): bool
+    {
+        return $styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
+            || array() !== $styleResolver->authorViewport->propertiesDifferingByCaptureDevice($element, $properties);
     }
 
     private function safeCssGeometryValue(string $value): string
