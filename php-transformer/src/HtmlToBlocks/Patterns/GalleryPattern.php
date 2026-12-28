@@ -107,7 +107,7 @@ final class GalleryPattern implements PatternRecognizerInterface
                 continue;
             }
 
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $context);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $images = array_values(array_filter($images));
@@ -117,7 +117,7 @@ final class GalleryPattern implements PatternRecognizerInterface
             return null;
         }
         if ( count($images) < 2 ) {
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $context);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $attrs = $presentationAttributes($element);
@@ -132,9 +132,10 @@ final class GalleryPattern implements PatternRecognizerInterface
     /**
      * @param callable(DOMElement, DOMElement|null, DOMElement|null, DOMElement|null): (array<string, mixed>|null) $convertImageElement
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @return array<string, mixed>|null
      */
-    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, ?PatternContext $context): ?array
+    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, callable $presentationAttributes, ?PatternContext $context): ?array
     {
         $classifier = new SourceElementClassifier();
         $stageImages = $classifier->imageSlideshowStageImages($element, $context?->scrollTest());
@@ -173,13 +174,13 @@ final class GalleryPattern implements PatternRecognizerInterface
             $images[] = $createBlock('core/image', array_merge($attrs, $strip['images'][$index] ?? array()), array(), null);
         }
 
-        if ( null !== $strip ) {
-            return $createBlock('core/gallery', $strip['gallery'], $images, null);
-        }
-        $layout = $classifier->imageSlideshowGalleryLayout($element);
-        $layout['className'] = 'blocks-engine-slideshow-gallery';
+        $layout = $strip['gallery'] ?? array_merge($classifier->imageSlideshowGalleryLayout($element), array( 'className' => 'blocks-engine-slideshow-gallery' ));
+        // The gallery takes the slideshow's place, so it keeps the identity
+        // the page's own layout rules place that box by.
+        $host = $presentationAttributes($element);
+        $layout['className'] = trim((string) ( $host['className'] ?? '' ) . ' ' . $layout['className']);
 
-        return $createBlock('core/gallery', $layout, $images, null);
+        return $createBlock('core/gallery', array_merge($host, $layout), $images, $element);
     }
 
 }
