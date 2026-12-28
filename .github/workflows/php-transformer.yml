@@ -206,9 +206,17 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-image-flex-row-browser.mjs
 
+      - name: Verify variable-font text keeps the source's advance at every requested weight
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/font-face-weight-range-browser.mjs
+
       - name: Verify a scrolling menu opens on the current page's item
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/navigation-scroll-controls-browser.mjs
+
+      - name: Verify captured dots scroll their native row
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-choice-group-scroller-browser.mjs
 
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer
@@ -302,6 +310,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/search-decorative-icon-browser.mjs
 
+      - name: Verify a drawn search icon keeps its place, size and hover colour
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/search-drawn-icon-browser.mjs
+
       - name: Verify background paint button signals
         working-directory: php-transformer
         run: php tests/unit/background-paint-button-signal.php
@@ -309,6 +321,10 @@ jobs:
       - name: Verify flattened form marker conditional gaps
         working-directory: php-transformer
         run: php tests/unit/form-marker-conditional-gap.php
+
+      - name: Verify a bare span in a list item keeps the item's line box
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/list-item-inline-span-line-box-browser.mjs
 
       - name: Verify standalone break run geometry
         working-directory: php-transformer
@@ -365,6 +381,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/editor-resting-state-browser.mjs
 
+      - name: Verify disabled buttons paint and behave as the source's
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/native-button-disabled-state-browser.mjs
+
       - name: Verify native button default background neutralization
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/native-button-default-background-browser.mjs
@@ -386,6 +406,18 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-link-overflow-wrap-browser.mjs
+
+      - name: Verify flex and grid item buttons add no line box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-flex-item-line-box-browser.mjs
+
+      - name: Verify button text follows a conditional source alignment
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-conditional-text-align-browser.mjs
 
       - name: Verify native grid buttons fill their track
         working-directory: php-transformer

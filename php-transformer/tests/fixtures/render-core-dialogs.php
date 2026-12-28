@@ -58,6 +58,12 @@ function render_core_dialogs(string $markup): string
                 foreach ($box as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 $content = preg_replace_callback('/^<div\b[^>]*>(.*)<\/div>$/s', static fn (array $match): string => $opening . '>' . $match[1] . '</' . $tag . '>', $content) ?? $content;
             }
+            // The runtime attributes filter publishes a Core Button's
+            // dialog target on its outer wrapper, independently of its id.
+            $target = $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['aria-controls'] ?? null;
+            if ('core/button' === ($block['blockName'] ?? '') && is_string($target)) {
+                $content = preg_replace_callback('/^<div\b/', static fn(array $match): string => $match[0] . ' aria-controls="' . htmlspecialchars($target, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"', $content) ?? $content;
+            }
             $html .= $content;
         }
         return $html;

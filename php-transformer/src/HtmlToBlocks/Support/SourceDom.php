@@ -165,9 +165,9 @@ final class SourceDom
         return trim($html);
     }
 
-    public static function innerHtmlPreservingWhitespace(DOMElement $element): string
+    public static function innerHtmlPreservingWhitespace(DOMElement $element, ?callable $inlineStyleFor = null): string
     {
-        $element = self::canonicalizedSerializationClone($element);
+        $element = self::canonicalizedSerializationClone($element, $inlineStyleFor);
         $html = '';
         foreach ( $element->childNodes as $child ) {
             $html .= $element->ownerDocument->saveHTML($child);
@@ -767,6 +767,25 @@ final class SourceDom
     public static function isDeviceVisibilityCarrier(DOMElement $element): bool
     {
         return $element->hasAttribute(CaptureEvidence::DEVICE_ONLY) || $element->hasAttribute(CaptureEvidence::DEVICE_HIDE);
+    }
+
+    /**
+     * Drop a capture's device-only class from elements inside one that already
+     * has it. A capture may tag every element of a device copy, not only its
+     * root, but the root alone decides where the copy shows. A pass that shows
+     * the copy at more widths then leaves nothing inside it hidden.
+     */
+    public static function dropNestedDeviceIslandClasses(DOMElement $root): void
+    {
+        $xpath = new \DOMXPath($root->ownerDocument);
+        foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
+            $tagged = '[contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")]';
+            foreach (iterator_to_array($xpath->query('.//*' . $tagged . '//*' . $tagged, $root) ?: array()) as $element) {
+                $names = array_diff(self::classNames($element), array($class));
+                if (array() === $names) $element->removeAttribute('class');
+                else $element->setAttribute('class', implode(' ', $names));
+            }
+        }
     }
 
     /**
@@ -1509,6 +1528,10 @@ final class SourceDom
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */
     private static function materializeFallbackProjectionMarkers(DOMElement $original, DOMElement $clone, array $tagMarkers, ?Closure $pathMarkers): void
     {
+        if ( null === $pathMarkers ) {
+            self::materializeFallbackSourceTagMarkers($clone, $tagMarkers);
+            return;
+        }
         self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
         if ( null !== $pathMarkers ) {
             $markers = array_values(array_filter($pathMarkers($original), static fn (string $marker): bool => '' !== $marker));
@@ -1532,6 +1555,18 @@ final class SourceDom
             if ( isset($cloneChildren[$index]) ) {
                 self::materializeFallbackProjectionMarkers($child, $cloneChildren[$index], $tagMarkers, $pathMarkers);
             }
+        }
+    }
+
+    /** @param array<string, string> $tagMarkers */
+    private static function materializeFallbackSourceTagMarkers(DOMElement $clone, array $tagMarkers): void
+    {
+        if ( array() === $tagMarkers ) {
+            return;
+        }
+        self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
+        foreach ( $clone->getElementsByTagName('*') as $element ) {
+            self::materializeFallbackSourceTagMarker($element, $tagMarkers);
         }
     }
 

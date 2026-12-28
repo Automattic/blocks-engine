@@ -130,7 +130,8 @@ final class ShellCandidateDiscovery
      *
      * Siblings on one side with the same content are copies of one element. A
      * post can hold several of them (a hidden and a visible one), so as many
-     * are placed as every post has, those most posts agree on first.
+     * are placed as every post has, those most posts agree on first. A dialog
+     * is placed when only some posts have it: their buttons still open it.
      *
      * @param array<string,array{copies:array<string,array<string,true>>,position:string,sides:array<string,true>,sources:array<string,true>}> $siblings
      * @return array{0:list<array{markup:string,position:string}>,1:list<array{markup:string,sources:array<string,true>}>}
@@ -151,6 +152,9 @@ final class ShellCandidateDiscovery
         foreach ($groups as $members) {
             $held = array_count_values(array_merge(...array_map('array_keys', array_values($members))));
             $shared = count($held) === $postCount ? min($held) : 0;
+            // A closed dialog shows nothing until its own button opens it, so
+            // posts captured without it are no reason to take it from the rest.
+            if (0 === $shared && array() !== self::dialogTriggerIds($siblings[array_key_first($members)]['markup'])) $shared = min($held);
             $slots = array_slice(array_keys($members), 0, $shared);
             uasort($members, $mostPosts);
             $chosen = array_slice(array_keys($members), 0, $shared);
@@ -371,7 +375,7 @@ final class ShellCandidateDiscovery
         return self::$landmarkScans;
     }
 
-    /** One block index per distinct markup for the life of this extraction (one site-plan run). */
+    /** One block index per distinct markup until releaseReadings(). */
     public function markupIndex(string $markup): \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex
     {
         return $this->markupIndexes[$markup] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
@@ -386,6 +390,17 @@ final class ShellCandidateDiscovery
     public function documentLandmarks(string $markup, string $area): array
     {
         return $this->documentLandmarks[$area][$markup] ??= $this->nestedLandmarkCandidates($this->markupIndex($markup), '', $area);
+    }
+
+    /**
+     * Drops the block indexes and landmark rows of every markup read so far.
+     * Extraction shares them between its passes; the plan's later stages read
+     * rewritten markup and would only carry them to the end of the run.
+     */
+    public function releaseReadings(): void
+    {
+        $this->markupIndexes = array();
+        $this->documentLandmarks = array();
     }
 
     /** @param array<string,mixed> $document @return array<int,array<string,mixed>> */
@@ -634,8 +649,18 @@ final class ShellCandidateDiscovery
         // of the masthead (a desktop bar and a mobile bar, each shown by its
         // own media query), so the header runs through it as well.
         $menuAt = $navAt;
-        $menu = self::menuItems(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']));
-        while (array() !== $menu && $navAt + 2 < count($ranges) && $menu === self::menuItems(substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']))) ++$navAt;
+        $firstMenuBox = substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']);
+        $menu = self::menuItems($firstMenuBox);
+        while ($navAt + 2 < count($ranges)) {
+            $next = substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']);
+            if (array() !== $menu && $menu === self::menuItems($next)) { ++$navAt; continue; }
+            // A drawer and an inline menu need not lower to the same menu
+            // items. Complementary capture gates on the same authored header
+            // prove that these adjacent boxes are one masthead all the same.
+            $end = $ranges[$navAt]['offset'] + $ranges[$navAt]['length'];
+            if ($navAt === $menuAt && '' === trim(substr($markup, $end, $ranges[$navAt + 1]['offset'] - $end)) && self::isDeviceHeaderPair($firstMenuBox, $next)) ++$navAt;
+            break;
+        }
         if (2 <= count($ranges) - $navAt) {
             $head = $ranges[$navAt];
             $start = $ranges[$lead]['offset'];
@@ -936,6 +961,23 @@ final class ShellCandidateDiscovery
         if (1 !== preg_match('#^<!--\s*wp:group\s+(\{.*?\})\s*-->#s', ltrim($markup), $match)) return false;
         $shell = json_decode($match[1], true)['metadata']['blocksEngineDialog'] ?? null;
         return is_array($shell) && 'dropdown' !== ($shell['attributes']['data-blocks-engine-presentation'] ?? null);
+    }
+
+    /** @return list<array{offset:int,length:int}> The ranges of the captured modal dialogs in a page. */
+    private static function capturedModalDialogRanges(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): array
+    {
+        $openings = array();
+        foreach ($index->tokens() as $token) {
+            if ((str_contains($token['attributes'], 'blocksEngineDialog') || str_ends_with($token['name'], '/captured-dialog')) && self::isCapturedModalDialogBlock($token['token'])) $openings[$token['offset']] = true;
+        }
+        return array() === $openings ? array() : array_values(array_filter($index->ranges(), static fn(array $range): bool => isset($openings[$range['offset']])));
+    }
+
+    /** @param list<array{offset:int,length:int}> $ranges */
+    private static function isWithinRanges(int $offset, array $ranges): bool
+    {
+        foreach ($ranges as $range) if ($offset > $range['offset'] && $offset < $range['offset'] + $range['length']) return true;
+        return false;
     }
 
     /** @return list<string> The ids of the controls that open a captured dialog block. */
@@ -1336,9 +1378,10 @@ final class ShellCandidateDiscovery
         ++self::$landmarkScans;
         $markup = $index->markup;
         $tokens = $index->tokens();
+        $dialogs = self::capturedModalDialogRanges($index);
         $landmarks = array();
         foreach ($tokens as $token) {
-            if ($token['closing']) continue;
+            if ($token['closing'] || self::isWithinRanges($token['offset'], $dialogs)) continue;
             $attrs = json_decode($token['attributes'], true);
             if (is_array($attrs) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''), (string) ($attrs['role'] ?? ''))) $landmarks[] = $token['offset'];
         }
@@ -1384,7 +1427,8 @@ final class ShellCandidateDiscovery
                     }
                 }
             }
-            $disallowedAncestor = false; $mainAncestors = array(); $documentScope = -1;
+            // A header or footer inside a captured dialog titles the dialog.
+            $disallowedAncestor = self::isWithinRanges($offset, $dialogs); $mainAncestors = array(); $documentScope = -1;
             foreach ($stack as $ancestor) if ($ancestor['capture_document']) $documentScope = $ancestor['offset'];
             foreach ($stack as $ancestor) {
                 if ('main' === ($ancestor['tag_name'] ?? null)) $mainAncestors[] = $ancestor['offset'];
@@ -1625,8 +1669,9 @@ final class ShellCandidateDiscovery
                     if ('' !== $id) break;
                 }
                 if ('' === $id) {
-                    $classes = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
-                    if (!empty($classes[0])) $id = '.' . $classes[0];
+                    // A generated class marks every element of a kind, not this one.
+                    $classes = preg_grep('/^(?:blocks-engine-|$)/', preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array(), PREG_GREP_INVERT) ?: array();
+                    if (array() !== $classes) $id = '.' . reset($classes);
                 }
                 if ('' !== $id) $ids[] = $id;
             }
@@ -1859,6 +1904,30 @@ final class ShellCandidateDiscovery
     {
         if (!preg_match('/^(<!--\s*wp:group(?:\s+[^>]*?)?-->)(<div\b[^>]*>)/s', $markup, $match)) return null;
         return $match[1] . $match[2];
+    }
+
+    private static function isDeviceHeaderPair(string $first, string $second): bool
+    {
+        $header = static function (string $markup): array {
+            $end = strpos($markup, '-->');
+            if (false === $end || !preg_match('~^<!--\s*wp:[^\s/]+/layout-shell\s+(\{.*\})\s*$~sD', substr($markup, 0, $end), $match)) return array();
+            $attrs = json_decode($match[1], true);
+            $wrapper = $attrs['wrappers'][0] ?? null;
+            return is_array($wrapper) && 'header' === ($wrapper['tagName'] ?? null) ? ArrayField::array($wrapper, 'attributes') : array();
+        };
+        $left = $header($first);
+        $right = $header($second);
+        // Compare both source orders; the non-primary capture id carries
+        // the profile suffix, but both boxes retain their own id in the part.
+        foreach (array(array($left, $right), array($right, $left)) as [$only, $other]) {
+            $profile = $only[CaptureEvidence::DEVICE_ONLY] ?? null;
+            $id = $other['id'] ?? '';
+            if (is_string($profile) && '' !== $profile && is_string($id) && '' !== $id
+                && $profile === ($other[CaptureEvidence::DEVICE_HIDE] ?? null)
+                && !isset($only[CaptureEvidence::DEVICE_HIDE]) && !isset($other[CaptureEvidence::DEVICE_ONLY])
+                && $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $profile === ($only['id'] ?? null)) return true;
+        }
+        return false;
     }
 
     private static function isShellLandmarkBlock(string $name): bool

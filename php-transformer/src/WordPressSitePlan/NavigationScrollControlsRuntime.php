@@ -87,7 +87,8 @@ PHP
             var offset = start + box.width <= scroller.clientWidth + 1 ? 0 : Math.max( 0, Math.floor( start ) - controlWidth() );
             // Only the menu moves, never the page, and without animation.
             scroller.scrollTo( { left: rtl ? -offset : offset, behavior: 'instant' } );
-            placed = offset;
+            // The browser may stop short of the offset while the row is still narrow.
+            placed = Math.abs( scroller.scrollLeft );
             update();
         }
         controls.forEach( function( control ) {

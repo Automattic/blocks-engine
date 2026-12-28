@@ -78,7 +78,7 @@ if (! function_exists('add_filter')) {
     function get_page_uri($id): string { return trim($GLOBALS['__served'], '/'); }
 }
 eval($runtime);
-$render = static function (string $route, array $presentation) use ($entityItems): array {
+$render = static function (string $route, array $presentation) use (&$entityItems): array {
     $GLOBALS['__served'] = $route;
     $blocks = array_map(static function (array $attrs): object {
         $block = new stdClass();
@@ -87,9 +87,15 @@ $render = static function (string $route, array $presentation) use ($entityItems
         $block->parsed_block = array('attrs' => $attrs);
         return $block;
     }, $entityItems);
+    // Core nests a submenu's items in it.
+    $top = array();
+    foreach ($blocks as $block) {
+        $depth = $block->parsed_block['attrs']['metadata']['blocksEngineNavigationItem']['depth'] ?? 0;
+        if (0 === $depth) $top[] = $block; else end($top)->inner_blocks[] = $block;
+    }
     $data = $GLOBALS['__filters']['render_block_data'][0];
     $data(array('blockName' => 'core/navigation', 'attrs' => array('metadata' => array('blocksEngineNavigationItems' => $presentation))));
-    $blocks = ($GLOBALS['__filters']['block_core_navigation_render_inner_blocks'][0])($blocks);
+    ($GLOBALS['__filters']['block_core_navigation_render_inner_blocks'][0])($top);
     ($GLOBALS['__filters']['render_block_core/navigation'][0])('');
     return array_map(static fn (object $block): string => (string) ($block->parsed_block['attrs']['className'] ?? '') . '|' . (string) ($block->parsed_block['attrs']['metadata']['blocksEngineNavigationAnchor']['className'] ?? ''), $blocks);
 };
@@ -108,5 +114,43 @@ foreach (array('/about/' => 1, '/contact/' => 2, '/blog/' => 3) as $route => $po
 // On the hero's own route its captured current item keeps its presentation.
 $anchors = $render('/', $recorded['home']);
 $assert(array_map(static fn (array $item): string => (string) ($item['className'] ?? '') . '|' . (string) ($item['blocksEngineNavigationAnchor']['className'] ?? ''), $recorded['home']) === $anchors, 'The hero renders every item it captured on its own route.');
+
+// A page inside a submenu marks the submenu's parent current as well as its
+// own link. The parent's URL is not the served one, yet the page's own menu
+// renders it as captured instead of taking the shared header's design.
+$menu = static function (string $route, bool $own): string {
+    $mark = static fn (string ...$routes): string => in_array($route, $routes, true) ? ' aria-current="page"' : '';
+    $size = static fn (int $width): string => $own ? ' style="width:' . $width . 'px;height:40px"' : '';
+    $open = $own ? '' : '<div class="box">';
+    $close = $own ? '' : '</div>';
+    return '<nav class="site"><ul class="menu"><li class="item"' . $size(80) . '>' . $open . '<a class="link" href="/about/"' . $mark('/about/') . '>About</a>' . $close . '</li>'
+        . '<li class="item"' . $size(134) . '>' . $open . '<a class="link" href="/services/"' . $mark('/services/', '/team/') . '>Services</a>' . $close
+        . '<ul class="sub"><li><a href="/team/"' . $mark('/team/') . '>Team</a></li><li><a href="/work/">Work</a></li></ul></li>'
+        . '<li class="item"' . $size(90) . '>' . $open . '<a class="link" href="/contact/"' . $mark('/contact/') . '>Contact</a>' . $close . '</li></ul></nav>';
+};
+$page = static fn (string $title, string $route): string => '<!DOCTYPE html><html><head><title>' . $title . '</title><style>.menu{display:flex;margin:0;padding:0;list-style:none}.sub{display:none}.item{position:relative}.item:hover .sub{display:block}.box{padding:3px}.hero{min-height:300px;background:#eee}</style></head><body>'
+    . ('/team/' === $route ? '<header class="hero"><p>Big news</p>' . $menu($route, true) . '<h1>Team</h1></header>' : '<header>' . $menu($route, false) . '</header>')
+    . '<main><p>' . $title . ' body text.</p></main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $page('Home', '/'),
+    'about/index.html' => $page('About', '/about/'),
+    'services/index.html' => $page('Services', '/services/'),
+    'team/index.html' => $page('Team', '/team/'),
+    'contact/index.html' => $page('Contact', '/contact/'),
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$entities = array_values(array_filter($plan['menus'], static fn (array $menu): bool => is_string($menu['token'] ?? null)));
+$assert(1 === count($entities), 'The page inside the submenu references the shared navigation entity.');
+preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*\/?-->/s', $entities[0]['block_markup'], $matches);
+$entityItems = array_map(static fn (string $json): array => json_decode($json, true), $matches[1]);
+$team = array_column($plan['pages'], null, 'slug')['team']['canonical_block_markup'];
+$assert(1 === preg_match('/<!--\s*wp:navigation\s+(\{.*?\})\s*\/-->/s', $team, $reference), 'The page keeps its own header as a core navigation block.');
+$own = json_decode($reference[1], true)['metadata']['blocksEngineNavigationItems'] ?? array();
+$assert('Services' === $entityItems[1]['label'] && '/services' === rtrim($entityItems[1]['url'], '/'), 'The submenu parent keeps its label and link.');
+$assert(array(false, true, true, false, false) === array_map(static fn (array $item): bool => ! empty($item['current']), $own), 'The page records its link and the submenu parent as current.');
+$design = static fn (array $item): string => (string) ($item['className'] ?? '') . '|' . (string) ($item['blocksEngineNavigationAnchor']['className'] ?? '');
+$anchors = $render('/team', $own);
+$assert($design($own[1]) !== $design(array('className' => $entityItems[1]['className'] ?? '') + ($entityItems[1]['metadata'] ?? array())), 'The page presents the submenu parent differently from the shared header.');
+$assert($design($own[1]) === $anchors[1], 'The submenu parent keeps the presentation its page was captured with: ' . json_encode(array($own[1], $anchors[1])));
+$assert(array_map($design, $own) === $anchors, 'Every item of the page menu renders as captured.');
 
 echo "Navigation reference captured current state contract passed.\n";

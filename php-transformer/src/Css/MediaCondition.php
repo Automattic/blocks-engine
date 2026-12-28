@@ -29,6 +29,21 @@ final class MediaCondition
     }
 
     /**
+     * Whether every `@media` prelude among nested at-rule preludes can match a screen.
+     *
+     * @param array<int, string> $conditions
+     */
+    public static function allTargetScreen(array $conditions): bool
+    {
+        foreach ($conditions as $condition) {
+            if (preg_match('/^@media\s*(.*)$/is', trim((string) $condition), $media) && ! self::targetsScreen($media[1])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Null means the intersection needs nested @media rules. In particular,
      * appending to `not screen and (...)` would negate the NEW condition too.
      * Media types cannot be parenthesized as MQ4 conditions, so nesting is the

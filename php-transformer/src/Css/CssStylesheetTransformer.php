@@ -316,6 +316,96 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The stylesheet without the declarations later rules always override:
+     * for every arm of the rule, a later rule in conditional groups that hold
+     * wherever its own do has that arm and sets the same property to a value
+     * no browser drops ({@see ShadowedDeclarationPruner::alwaysAccepted()}),
+     * at no lower importance. Any element the arm matches takes the later
+     * value first, at the same specificity, so the earlier one never decides
+     * a computed value, whatever other rules say. A later rule a browser
+     * could reject as a whole for a pseudo the earlier rule does not use
+     * overrides nothing. A rule left without declarations goes too.
+     * Malformed input is returned unchanged.
+     */
+    public function withoutOverriddenDeclarations(string $css): string
+    {
+        if ( ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        // arm, property, conditional groups => the later rules' groups, uncommon
+        // pseudos, and the values they set by importance ('' for always accepted).
+        $later = array();
+        $changed = false;
+        for ( $index = count($units) - 1; $index >= 0; --$index ) {
+            $unit = $units[ $index ];
+            $parts = $this->repeatableDeclarationRuleParts($unit, true);
+            if ( null === $parts ) {
+                continue;
+            }
+            [$lead, $prelude, $body] = $parts;
+            $arms = array_map(self::normalizedCss(...), self::splitSelectorList($prelude) ?? array());
+            $pseudos = self::uncommonPseudoNames($prelude);
+            $kept = array();
+            $stated = array();
+            $declarations = CssValueSplitter::splitTopLevel($body, array( ';' ));
+            foreach ( $declarations as $declaration ) {
+                $parsed = ShadowedDeclarationPruner::parsed($declaration);
+                if ( null !== $parsed ) {
+                    foreach ( $arms as $arm ) {
+                        if ( ! self::overriddenBy($later[ $arm ][ $parsed['property'] ] ?? array(), $parsed, $unit['context'], $pseudos) ) {
+                            $stated[] = $parsed;
+                            $kept[] = $declaration;
+                            continue 2;
+                        }
+                    }
+                    continue;
+                }
+                $kept[] = $declaration;
+            }
+            if ( count($kept) !== count($declarations) ) {
+                $changed = true;
+                $units[ $index ]['text'] = array() === $kept ? $lead : $lead . $prelude . '{' . implode(';', $kept) . '}';
+            }
+            $group = implode("\0", $unit['context']) . "\0\0" . implode(',', $pseudos);
+            foreach ( $stated as $parsed ) {
+                $value = ShadowedDeclarationPruner::alwaysAccepted($parsed) ? '' : $parsed['value'];
+                foreach ( $arms as $arm ) {
+                    $entry = &$later[ $arm ][ $parsed['property'] ][ $group ];
+                    $entry ??= array( 'context' => $unit['context'], 'pseudos' => $pseudos, 'values' => array() );
+                    $entry['values'][ $value ] = ( $entry['values'][ $value ] ?? false ) || $parsed['important'];
+                    unset($entry);
+                }
+            }
+        }
+        return $changed ? $this->serializeRuleUnits(array_values(array_filter($units, static fn (array $unit): bool => '' !== $unit['text']))) : $css;
+    }
+
+    /**
+     * @param array<string, array{context: list<string>, pseudos: list<string>, values: array<string, bool>}> $later
+     * @param array{property: string, value: string, important: bool} $declaration
+     * @param list<string> $context
+     * @param list<string> $pseudos
+     */
+    private static function overriddenBy(array $later, array $declaration, array $context, array $pseudos): bool
+    {
+        foreach ( $later as $entry ) {
+            $important = $entry['values'][''] ?? null;
+            if ( null === $important || ( $declaration['important'] && ! $important ) ) {
+                $important = $entry['values'][ $declaration['value'] ] ?? null;
+            }
+            if ( null === $important || ( $declaration['important'] && ! $important ) || array() !== array_diff($entry['pseudos'], $pseudos) ) {
+                continue;
+            }
+            if ( $entry['context'] === $context || ( self::onlyConditional($context) && self::onlyConditional($entry['context']) && self::contextImplies($context, $entry['context']) ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The declaration sets a stylesheet states for each selector arm, by
      * conditional groups and canonical arm. Empty for a stylesheet with
      * layers, whose rules do not win by coming later, or malformed input.
@@ -715,10 +805,12 @@ final class CssStylesheetTransformer
                 continue;
             }
             [$lead, $prelude, $body] = $parts;
-            // Support rules also own structural roots and native descendants.
-            // Only independent class carriers may share a declaration body;
-            // keep those structural rules standalone for later consumers.
-            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)) {
+            // Support rules also own structural roots. Only independent class
+            // carriers, and the saved parts of a carrier's native block, may
+            // share a declaration body; keep structural rules standalone for
+            // later consumers.
+            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)
+                && 1 !== preg_match('/^(?!:root)(?=[.:])[^\s#]*\.wp-block-[^\s#]*$/D', $prelude)) {
                 continue;
             }
             $key = implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($body) . "\0" . implode(',', self::uncommonPseudoNames($prelude));
@@ -733,7 +825,8 @@ final class CssStylesheetTransformer
                     }
                     $families[ $between ] ??= $units[ $between ]['dedupable'] || str_contains($units[ $between ]['text'], '{') ? self::cascadePropertyFamilies(self::splitLeadingComments($units[ $between ]['text'])[1]) : array( '*' => true );
                     $blocked = self::cascadeFamiliesOverlap($own, $families[ $between ])
-                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects) );
+                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects)
+                            && ! ( $classCarriersOnly && self::selectDistinctButtonParts($prelude, $this->styleRulePrelude($units[ $between ])) ) );
                 }
                 if ( ! $blocked ) {
                     // The anchor and each appended list already passed the
@@ -1090,6 +1183,33 @@ final class CssStylesheetTransformer
             }
         }
         return true;
+    }
+
+    /**
+     * Whether every arm of each list selects a part of core's saved button
+     * markup, and no part is in both. Core saves the group, the button and
+     * its link as three elements, so a rule for one never styles another.
+     * Only true of markup the engine emitted, not of author stylesheets.
+     */
+    private static function selectDistinctButtonParts(string $first, ?string $second): bool
+    {
+        $parts = array();
+        foreach ( array( $first, $second ?? '' ) as $list ) {
+            $found = array();
+            foreach ( self::splitSelectorList($list) ?? array( '' ) as $arm ) {
+                $tokens = CssSelectorTokenizer::tokenize(trim($arm));
+                $subject = (string) preg_replace('/:(?:not|has)\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\]/', '', $tokens['supported'] ? $tokens['rightmost_compound'] : '');
+                // Every alternative of an `:is()` list has to name its part.
+                foreach ( explode(',', $subject) as $alternative ) {
+                    if ( ! preg_match_all('/\.(wp-block-button(?:s|__link)?)(?![\w-])/', $alternative, $matches) ) {
+                        return false;
+                    }
+                    $found += array_flip($matches[1]);
+                }
+            }
+            $parts[] = $found;
+        }
+        return array() === array_intersect_key($parts[0], $parts[1]);
     }
 
     /**

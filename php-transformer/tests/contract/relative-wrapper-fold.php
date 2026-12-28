@@ -40,7 +40,9 @@ $compile = static function (string $css = '', array $overrides = array(), string
         box_tree_fixture_sidecar('index.html', $html, array_replace_recursive($nodes, $overrides)),
     )))->toArray()['serialized_blocks'];
 };
-$folded = static fn (string $markup): bool => 1 === substr_count($markup, '<div class="wp-block-group');
+// Folded means the wrapper's box became the child's: one block takes both names.
+$folded = static fn (string $markup): bool => 1 === substr_count($markup, '<div class="wp-block-group')
+    && 1 === preg_match('/<div class="[^"]*\bouter\b[^"]*\b(?:inner|same)\b/', $markup);
 
 $markup = $compile();
 rlw_assert($folded($markup) && 1 === preg_match('/class="[^"]*\bouter\b[^"]*\binner\b/', $markup), 'a relative wrapper around a centred child should fold: ' . $markup);

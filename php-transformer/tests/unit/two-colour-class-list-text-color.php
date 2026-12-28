@@ -7,9 +7,9 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 /*
  * A class painted in two colours (`.label` beside `.hero .label`) has no one
- * colour for the site plan to bind. Each paragraph and heading must still name
- * the preset of the colour it renders itself, unless a state or media rule
- * changes that colour, which a preset class would mask.
+ * colour for the site plan to bind. Each paragraph, heading and list item must
+ * still name the preset of the colour it renders itself, unless a state or
+ * media rule changes that colour, which a preset class would mask.
  */
 $failures = array();
 $pages = static function (string $css, array $bodies): array {
@@ -35,6 +35,8 @@ $hero = '<section class="hero"><p class="label">Gold</p></section>';
 $plain = '<section><p class="label">One</p><h2 class="label">Two</h2></section>';
 $list = '<ul class="list"><li class="on">Current</li><li>Other</li></ul>';
 $listAt = static fn (string $width, string $current): string => '@media(' . $width . '){.list li{color:#755421}.list li.on{color:' . $current . '}}';
+$nested = '<section class="card"><ul><li>One</li><li>Two <a href="/more">more</a><ul><li>Deep</li></ul></li></ul></section>';
+$inherited = 'body{color:#1b2c3d}.card li{color:#1b2c3d}';
 $cases = array(
     'one document' => array($css, array('index.html' => $hero . $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
     'two documents' => array($css, array('index.html' => $hero, 'about.html' => $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
@@ -48,6 +50,9 @@ $cases = array(
     'two colours from media rules that cover every width' => array('@media(max-width:576px){.hero .label{color:#0000ff}}@media(min-width:577px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '')),
     'list items coloured by media rules that cover every width' => array($listAt('max-width:576px', '#d2ad6d') . $listAt('min-width:577px', '#d2ad6d'), array('index.html' => $list), array('Current' => '#d2ad6d', 'Other' => '#755421')),
     'a list item whose colour changes with the width' => array($listAt('max-width:576px', '#0000ff') . $listAt('min-width:577px', '#d2ad6d'), array('index.html' => $list), array('Current' => '', 'Other' => '#755421')),
+    'list items a context rule gives the colour they inherit' => array($inherited, array('index.html' => $nested), array('One' => '#1b2c3d', 'Deep' => '#1b2c3d')),
+    'list items a context rule gives the colour they inherit, with a hover colour' => array($inherited . '.card li:hover{color:#0000ff}', array('index.html' => $nested), array('One' => '', 'Deep' => '')),
+    'a list item its class gives the colour it inherits' => array('body{color:#1b2c3d}.on{color:#1b2c3d}', array('index.html' => $list), array('Current' => '#1b2c3d')),
     'a responsive context colour' => array('.label{color:#755421}@media(max-width:600px){.hero .label{color:#0000ff}}', array('index.html' => $hero . $plain), array('Gold' => '', 'One' => '#755421')),
 );
 foreach ($cases as $name => [$styles, $bodies, $expected]) {

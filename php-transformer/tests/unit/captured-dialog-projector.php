@@ -305,6 +305,9 @@ $cases = array(
         $assert(array() === $codes($projection), 'no unmatched-trigger diagnostics are raised for wired triggers', implode(',', $codes($projection)));
         $assert(array() === array_values(array_filter($projection['files'], static fn (array $file): bool => 'website/index.inline-5.js' === ($file['path'] ?? ''))), 'the extracted wiring script is omitted');
     }),
+    array('wired panel carrying another device\'s layout', array_map(static fn(array $row): array => array_replace($row, array('content' => str_replace('Record details', 'Record details' . str_repeat(' more', 14000), $row['content']))), $wiredRows), array(), static function (array $projection, array $files) use ($assert): void {
+        $assert(2 === substr_count((string) ($projection['files'][0]['content'] ?? ''), '<dialog'), 'a panel over 64 KB still becomes a native dialog');
+    }),
     array('altered runtime with wired panels', $captureFiles(array('https://example.test/' => $alteredWiredHtml), array('https://example.test/' => $wiredStates)), array(), static function (array $projection, array $files) use ($assert): void {
         $assert(0 === ($projection['projected_count'] ?? -1) && $files[0]['content'] === ($projection['files'][0]['content'] ?? null) && array() === ($projection['native_runtime_replacements'] ?? array()), 'wired panels driven by an unrecognized disclosure body stay with that runtime');
     }),

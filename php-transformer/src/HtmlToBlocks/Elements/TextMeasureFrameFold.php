@@ -6,7 +6,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -64,8 +63,7 @@ final class TextMeasureFrameFold
     /** @var array<string, true> Carriers this fold allocated, replaced when a wider chain folds. */
     private array $carriers = array();
 
-    /** @var list<array{selector: string, parsed: array<string, mixed>, exact: bool, pseudo: string, declarations: array<string, string>, conditions: list<string>, relational: bool}>|null */
-    private ?array $rules = null;
+    private readonly ScreenAuthorRules $authorRules;
 
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -75,6 +73,7 @@ final class TextMeasureFrameFold
         private readonly SourceBlockCreator $blocks,
         private readonly WrapperCoalescer $signals
     ) {
+        $this->authorRules = new ScreenAuthorRules($session);
     }
 
     /**
@@ -185,14 +184,7 @@ final class TextMeasureFrameFold
      */
     private function restatedBox(array $chain, DOMElement $text): ?array
     {
-        $breakpoints = $this->styleResolver->authorViewport->widthBreakpoints();
-        // Each breakpoint is a width of its own: `max-width` still applies on
-        // it and `min-width` already does.
-        $samples = array( array( '', max(1.0, ($breakpoints[0] ?? 1280.0) / 2) ) );
-        foreach ( $breakpoints as $index => $breakpoint ) {
-            $samples[] = array( '(min-width:' . self::number($breakpoint) . 'px)', $breakpoint );
-            $samples[] = array( '(min-width:' . self::number($breakpoint + 0.02) . 'px)', ($breakpoint + ($breakpoints[ $index + 1 ] ?? $breakpoint + 1000.0)) / 2 );
-        }
+        $samples = $this->authorRules->widthSamples($this->styleResolver->authorViewport->widthBreakpoints());
         $css = array();
         $previous = null;
         $setsMeasure = false;
@@ -371,7 +363,7 @@ final class TextMeasureFrameFold
         $matches = static fn (array $rule, DOMElement $element, CssSelectorMatchCache $cache): bool => $cache->matches($element, $rule['selector'], $rule['parsed'], true)['matches'];
 
         $wrapperClasses = array_merge(...array_map(SourceDom::classNames(...), $chain));
-        foreach ( $this->authorRules() as $rule ) {
+        foreach ( $this->authorRules->all() as $rule ) {
             if ( ! $rule['parsed']['supported'] ) {
                 // Unreadable even without its states: fold only if it cannot be about the wrappers.
                 foreach ( $wrapperClasses as $class ) if ( str_contains($rule['selector'], $class) ) return false;
@@ -386,7 +378,7 @@ final class TextMeasureFrameFold
                     if ( $element !== $text && ! $this->isEmptyGeneratedBox($rule['declarations']) ) return false;
                     if ( $element === $text ) continue;
                 }
-                if ( $statesBox && ! self::dependsOnlyOnWidth($rule['conditions']) ) return false;
+                if ( $statesBox && ! ScreenAuthorRules::dependOnlyOnWidth($rule['conditions']) ) return false;
             }
         }
 
@@ -398,7 +390,7 @@ final class TextMeasureFrameFold
         }
         if ( count($textElements) + count($around) > self::MAX_CHECKED_ELEMENTS ) return false;
         $reached = array();
-        foreach ( $this->authorRules() as $index => $rule ) {
+        foreach ( $this->authorRules->all() as $index => $rule ) {
             if ( ! $rule['parsed']['supported'] ) continue;
             foreach ( $rule['relational'] ? array_merge($textElements, $around) : $textElements as $position => $element ) $reached[ $index ][ $position ] = $matches($rule, $element, $before);
         }
@@ -408,7 +400,7 @@ final class TextMeasureFrameFold
         $parent->removeChild($wrapper);
         try {
             $after = new CssSelectorMatchCache();
-            foreach ( $this->authorRules() as $index => $rule ) {
+            foreach ( $this->authorRules->all() as $index => $rule ) {
                 foreach ( $reached[ $index ] ?? array() as $position => $matched ) {
                     $element = $textElements[ $position ] ?? $around[ $position - count($textElements) ];
                     if ( $matched === $matches($rule, $element, $after) ) continue;
@@ -425,47 +417,6 @@ final class TextMeasureFrameFold
         return true;
     }
 
-    /**
-     * Every author selector that can apply on a screen. One this matcher
-     * cannot evaluate (`.card:hover .title`) is read without its states, and
-     * a resting `::before` or `::after` one through its host.
-     *
-     * @return list<array{selector: string, parsed: array<string, mixed>, exact: bool, pseudo: string, declarations: array<string, string>, conditions: list<string>, relational: bool}>
-     */
-    private function authorRules(): array
-    {
-        if ( null !== $this->rules ) return $this->rules;
-        $rules = array();
-        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
-            $conditions = array_map(static fn (string $condition): string => trim((string) preg_replace('#/\*.*?\*/#s', '', $condition)), ArrayField::array($rule, 'conditions'));
-            foreach ( $conditions as $condition ) {
-                if ( preg_match('/^@media\s+(.+)$/is', $condition, $media) && ! MediaCondition::targetsScreen($media[1]) ) continue 2;
-            }
-            foreach ( ArrayField::array($rule, 'selectors') as $entry ) {
-                $selector = trim((string) ($entry['selector'] ?? ''));
-                $host = CssSelectorMatcher::pseudoElementHost($selector);
-                $exact = true;
-                if ( null !== $host ) {
-                    $selector = $host['selector'];
-                } elseif ( ! (CssSelectorMatcher::parse($selector)['supported'] ?? false) || StyleResolver::selectorCarriesPseudoState($selector) ) {
-                    $exact = false;
-                    $selector = WrapperCoalescer::widenedSelector($selector);
-                }
-                $rules[] = array(
-                    'selector' => $selector,
-                    'parsed' => CssSelectorMatcher::parse($selector),
-                    'exact' => $exact,
-                    'pseudo' => null === $host ? '' : $host['suffix'],
-                    'declarations' => ArrayField::array($rule, 'declarations'),
-                    'conditions' => array_values(array_filter($conditions)),
-                    'relational' => 1 === preg_match('/[+~]|:(?!where\b|is\b|not\b|root\b)[a-z]/i', $selector),
-                );
-            }
-        }
-
-        return $this->rules = $rules;
-    }
-
     /** @param array<string, string> $declarations */
     private function isEmptyGeneratedBox(array $declarations): bool
     {
@@ -477,23 +428,12 @@ final class TextMeasureFrameFold
         return true;
     }
 
-    /** @param list<string> $conditions */
-    private static function dependsOnlyOnWidth(array $conditions): bool
-    {
-        $feature = '\(\s*(?:min|max)-width\s*:\s*[\d.]+(?:px|r?em)\s*\)';
-        foreach ( $conditions as $condition ) {
-            if ( ! preg_match('/^@media\s*(?:(?:only\s+)?(?:screen|all)(?:\s+and\s*' . $feature . ')*|' . $feature . '(?:\s+and\s*' . $feature . ')*)$/i', trim($condition)) ) return false;
-        }
-
-        return true;
-    }
-
     /** The most ids any author rule stating the text's box carries. */
     private function boxRuleIds(DOMElement $text): int
     {
         $ids = 0;
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
-        foreach ( $this->authorRules() as $rule ) {
+        foreach ( $this->authorRules->all() as $rule ) {
             if ( '' !== $rule['pseudo'] || ! $rule['parsed']['supported'] || array() === array_intersect(array_keys($rule['declarations']), self::BOX_PROPERTIES) ) continue;
             if ( $cache->matches($text, $rule['selector'], $rule['parsed'], true)['matches'] ) $ids = max($ids, CssSelectorMatcher::specificityCounts($rule['parsed'])['ids']);
         }

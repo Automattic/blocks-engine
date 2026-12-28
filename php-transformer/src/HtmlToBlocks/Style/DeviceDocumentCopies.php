@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -40,6 +41,29 @@ final class DeviceDocumentCopies
         }
 
         return array_values($devices);
+    }
+
+    /**
+     * The devices the element's static cascade is read on: the device whose
+     * document holds it, the desktop for markup the devices share, or the
+     * devices that show it when neither does. A sheet limited to none of them
+     * does not style the element there. The answer walks every ancestor and
+     * is the same for every rule, so ask once per element.
+     *
+     * @return list<string>
+     */
+    public static function devicesReading(DOMElement $element): array
+    {
+        $showing = self::devicesShowing($element, EngineMarker::CORE_VIEWPORTS);
+        $reading = 'desktop';
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) {
+                $reading = $node->getAttribute(CaptureEvidence::DEVICE_DOCUMENT);
+                break;
+            }
+        }
+
+        return in_array($reading, $showing, true) || array() === $showing ? array( $reading ) : $showing;
     }
 
     /**

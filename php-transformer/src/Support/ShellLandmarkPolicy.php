@@ -54,7 +54,7 @@ final class ShellLandmarkPolicy
     private const INLINE_TOKEN_CONTAINER_TAGS = array( 'div', 'footer', 'header', 'main', 'nav', 'section' );
 
     /** @var array<int, string> */
-    private const INLINE_CONTENT_WRAPPER_TAGS = array( 'article', 'div', 'footer', 'header', 'main', 'section' );
+    private const INLINE_CONTENT_WRAPPER_TAGS = array( 'article', 'center', 'div', 'footer', 'header', 'main', 'section' );
 
     public static function isGlobalShellLandmarkTag(string $tagName): bool
     {
@@ -138,6 +138,36 @@ final class ShellLandmarkPolicy
             if (self::hasDocumentEdgeContent($child)) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether an element comes after everything a page shows: the nearest
+     * content before it is the page's own footer, and no content follows it.
+     */
+    public static function followsPageFooter(\DOMElement $element): bool
+    {
+        for ($node = $element; $node->parentNode instanceof \DOMElement; $node = $node->parentNode) {
+            if (self::hasSiblingContent($node, 'nextSibling')) return false;
+            if (self::hasSiblingContent($node, 'previousSibling')) return self::endsWithPageFooter($node->parentNode, $node);
+        }
+        return false;
+    }
+
+    /** Whether the last content of a box, or of the box before one of its children, is the page's footer. */
+    private static function endsWithPageFooter(\DOMElement $box, ?\DOMElement $before = null): bool
+    {
+        for ($node = null === $before ? $box->lastChild : $before->previousSibling; null !== $node; $node = $node->previousSibling) {
+            if (self::isDocumentResource($node) || !self::hasDocumentEdgeContent($node)) continue;
+            if (!$node instanceof \DOMElement) return false;
+            return 'footer' === self::elementLandmarkKind($node) ? !self::isInsideContentRegion($node) : self::endsWithPageFooter($node);
+        }
+        return false;
+    }
+
+    /** Whether a node loads or holds something for the document and has no box of its own. */
+    public static function isDocumentResource(\DOMNode $node): bool
+    {
+        return $node instanceof \DOMElement && in_array(strtolower($node->tagName), array('script', 'style', 'template', 'link', 'meta', 'noscript'), true);
     }
 
     public static function isSemanticGroupTag(string $tagName): bool
@@ -289,7 +319,7 @@ final class ShellLandmarkPolicy
     private static function hasSiblingContent(\DOMNode $node, string $direction): bool
     {
         for ($sibling = $node->$direction; null !== $sibling; $sibling = $sibling->$direction) {
-            if ($sibling instanceof \DOMElement && in_array(strtolower($sibling->tagName), array('script', 'style', 'template', 'link', 'meta', 'noscript'), true)) continue;
+            if (self::isDocumentResource($sibling)) continue;
             if (self::hasDocumentEdgeContent($sibling)) return true;
         }
         return false;

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationLinkDeviceCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -27,8 +28,10 @@ use DOMXPath;
  * at the same width are repeated content and stay separate. So do copies with
  * other content between them: one block cannot hold both places in the reading
  * order. When only one copy breaks its text with `<br>`, the kept copy holds
- * the breaks and hides them where the other copy showed. Capture-tagged device
- * variants are owned elsewhere.
+ * the breaks and hides them where the other copy showed. A rule that hides a
+ * box the carrier cannot show again keeps both copies. The kept copy gives up a
+ * capture's device-only class; variants a capture tags with device attributes
+ * are owned elsewhere.
  *
  * Inside a `<nav>`, copies of one link become one too, even when their wrappers
  * differ ({@see NavigationLinkDeviceCopies}). There the copy hidden at rest
@@ -37,6 +40,16 @@ use DOMXPath;
  */
 final class AuthorDeviceCopyLowering
 {
+    /**
+     * Elements whose block renders them as its own box, which holds the carrier
+     * class. A rule for any other element (an image, a caption, a button, a
+     * table cell, a lone span) is projected onto a box the block generates.
+     */
+    private const CARRIER_TAGS = array(
+        'address', 'article', 'aside', 'blockquote', 'div', 'figure', 'footer', 'header', 'main', 'section',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ol', 'p', 'ul',
+    );
+
     private readonly NavigationLinkDeviceCopies $navigationLinks;
 
     /** @var list<array{0: DOMElement, 1: string}> Every element with its node path from before the first fold. */
@@ -212,6 +225,11 @@ final class AuthorDeviceCopyLowering
             if (!$sameBreaks && ($keptBreaks ? $copyVisible : $keptVisible)) $unbroken[$index] = array('display' => 'none');
             if (!$copyVisible) continue;
             foreach ($pairs as $path => [$keptElement, $copyElement, $display]) {
+                if (!$isLink
+                    && !in_array(strtolower($keptElement->tagName), self::CARRIER_TAGS, true)
+                    && !$conditional->displaysAtWidth($keptElement, $width)
+                    && $conditional->displaysAtWidth($copyElement, $width)
+                ) return false;
                 // A declaration only the kept copy makes is reverted to what
                 // the dropped copy had without it.
                 $keptDeclarations = $conditional->resolvedDeclarationsAtWidth($keptElement, $width);
@@ -235,6 +253,9 @@ final class AuthorDeviceCopyLowering
             // A hidden break must still separate the words around it.
             foreach (iterator_to_array($kept->getElementsByTagName('br')) as $break) $break->parentNode?->insertBefore($break->ownerDocument->createTextNode(' '), $break);
         }
+
+        // The kept copy now stands for both devices.
+        $kept->setAttribute('class', implode(' ', array_filter(SourceDom::classNames($kept), static fn (string $class): bool => !CaptureEvidence::isDeviceIslandClass($class))));
 
         $breakRules = $this->css($widths, $unbroken, static fn (array $declarations): string => ".\0 br{" . self::important($declarations) . '}');
         foreach ($restated + array(0 => array()) as $path => $byWidth) {

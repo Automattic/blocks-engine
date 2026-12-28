@@ -40,12 +40,13 @@ final class CapturedInteractionReport
     {
         $report = self::decoded($files);
         if (!self::valid($report)) return $report;
-        $key = CapturedComponentStates::inputKey($report, $files);
+        $capturedPages = CapturedStateUrls::capturedPages($files);
+        $key = CapturedComponentStates::inputKey($report, $files) . hash('sha256', serialize($capturedPages));
         if (array_key_exists($key, self::$resolvedCache)) return self::$resolvedCache[$key];
         $report = CapturedComponentStates::shareEvidence($report, $files);
         if (self::valid($report)) {
-            self::keepStampedMarkup($report);
-            self::cleanMarkup($report);
+            self::keepStampedMarkup($report, $capturedPages);
+            self::cleanMarkup($report, $capturedPages);
         }
         if (4 <= count(self::$resolvedCache)) array_shift(self::$resolvedCache);
         return self::$resolvedCache[$key] = $report;
@@ -117,8 +118,10 @@ final class CapturedInteractionReport
     /**
      * Keep a dialog's markup with its node ids where {@see self::verifyStateBoxTrees()}
      * left the state its reference, before cleaning removes them.
+     *
+     * @param array<string, true>|null $capturedPages
      */
-    private static function keepStampedMarkup(array &$report): void
+    private static function keepStampedMarkup(array &$report, ?array $capturedPages): void
     {
         foreach ($report['pages'] as &$page) {
             if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
@@ -129,7 +132,7 @@ final class CapturedInteractionReport
                     if (!is_array($state) || !is_array($state['evidence'] ?? null) || !is_array($state['evidence']['dialog'] ?? null)) continue;
                     unset($state['evidence']['dialog'][self::STAMPED_MARKUP]);
                     if (isset($state['boxTree']) && is_string($state['evidence']['dialog']['html'] ?? null)) {
-                        $state['evidence']['dialog'][self::STAMPED_MARKUP] = CapturedStateUrls::html($state['evidence']['dialog']['html'], $sourceUrl);
+                        $state['evidence']['dialog'][self::STAMPED_MARKUP] = CapturedStateUrls::html($state['evidence']['dialog']['html'], $sourceUrl, $capturedPages);
                     }
                 }
                 unset($state);
@@ -216,13 +219,15 @@ final class CapturedInteractionReport
 
     /** Clean all captured HTML shards, including nested semantic evidence and snapshots.
      * The original sidecar stays untouched; only markup consumed by projectors is cleaned.
+     *
+     * @param array<string, true>|null $capturedPages
      */
-    private static function cleanMarkup(array &$evidence, ?string $sourceUrl = null): void
+    private static function cleanMarkup(array &$evidence, ?array $capturedPages, ?string $sourceUrl = null): void
     {
         $sourceUrl = is_string($evidence['sourceUrl'] ?? null) ? $evidence['sourceUrl'] : $sourceUrl;
         foreach ($evidence as $key => &$value) {
             if (is_array($value)) {
-                self::cleanMarkup($value, $sourceUrl);
+                self::cleanMarkup($value, $capturedPages, $sourceUrl);
             } elseif (is_string($key) && is_string($value) && str_ends_with(strtolower($key), 'html')) {
                 $corroborated = ($evidence[$key . 'Bytes'] ?? null) === strlen($value);
                 if (false !== stripos($value, BoxTree::NODE_ATTRIBUTE)) {
@@ -237,7 +242,7 @@ final class CapturedInteractionReport
                     }
                     unset($root, $document);
                 }
-                if (null !== $sourceUrl) $value = CapturedStateUrls::html($value, $sourceUrl);
+                if (null !== $sourceUrl) $value = CapturedStateUrls::html($value, $sourceUrl, $capturedPages);
                 // Do not turn invalid capture sizes into valid evidence during cleanup.
                 if ($corroborated) $evidence[$key . 'Bytes'] = strlen($value);
             }

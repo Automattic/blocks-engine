@@ -37,6 +37,9 @@ final class FormControlMetadataBuilder
     /** Inline formatting is bounded like the copy it decorates; beyond it the plain text stays the contract. */
     private const MAX_CONTEXT_RICH_TEXT_LENGTH = 2000;
 
+    /** Attribute-free text formatting elements a button's rich text keeps as label parts. */
+    private const BUTTON_LABEL_PART_TAGS = array( 'b', 'code', 'em', 'i', 'mark', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
+
     private ?FormPresentationGraphBuilder $formPresentationGraph = null;
 
     private static int $formMetadataBuilds = 0;
@@ -269,12 +272,13 @@ final class FormControlMetadataBuilder
         // A honeypot's label and field-container copy are decoys, not context.
         $claimedLabels = FormControlClassifier::honeypotCopyElements($form);
         $inferredLabels = array();
+        $renderedForms = new \SplObjectStorage();
         $claimedTexts = array();
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement || ! FormControlClassifier::isControlElement($node) ) {
                 continue;
             }
-            if ( FormControlClassifier::isNonAuthoredControl($node) ) {
+            if ( FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                 continue;
             }
             ++$totalControls;
@@ -324,7 +328,7 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( FormControlClassifier::isControlElement($node) ) {
-                if ( ! FormControlClassifier::isNonAuthoredControl($node) ) {
+                if ( ! FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                     ++$seenControls;
                     $precedingControl = $node;
                 }
@@ -597,6 +601,11 @@ final class FormControlMetadataBuilder
         $type = FormControlClassifier::controlType($control);
         $labelElement = $this->labelElement($control);
         $description = $this->describeControl($control, $labelElement);
+        // An option named by aria-label paints that name beside itself: the
+        // copy is its caption, not help text.
+        if ( in_array($type, array( 'checkbox', 'radio' ), true) && $description['description'] === $this->label($control) ) {
+            $description = array( 'description' => '', 'ambiguous' => array() );
+        }
         if ( 'button' === $type && FormControlClassifier::isSubmitLikeControl($control) ) {
             $type = 'submit';
         }
@@ -786,6 +795,12 @@ final class FormControlMetadataBuilder
                 $metadata['required'] = true;
             }
         }
+        // A button that opens a list of choices is a field, not an action, so
+        // the same holds for its accessible name: the page shows any text that
+        // aria-labelledby points to on its own.
+        if ( 'button' === $type && isset($metadata['options'], $metadata['label']) && null === $this->labelElement($control) ) {
+            $metadata['label_visible'] = false;
+        }
 
         return $metadata;
     }
@@ -890,6 +905,12 @@ final class FormControlMetadataBuilder
         $authoredAriaLabel = SourceDom::attr($control, 'aria-label');
         $ariaLabel = trim($authoredAriaLabel);
         $label = $this->labelElement($control);
+        if ( $label instanceof DOMElement && '' !== $ariaLabel ) {
+            $visible = $this->visibleFieldLabel($control, $label);
+            if ( '' !== $visible && trim($visible) !== $this->collapseRepeatedLabel($ariaLabel) ) {
+                return $visible;
+            }
+        }
         if ( '' !== $ariaLabel ) {
             $collapsed = $this->collapseRepeatedLabel($ariaLabel);
             // An authored label can carry the space that separates its own text
@@ -915,6 +936,28 @@ final class FormControlMetadataBuilder
 
         $text = $this->labelledByText($control);
         return '' !== $text ? $text : ($this->precedingLabel($control)['text'] ?? '');
+    }
+
+    /**
+     * The words a native field's label shows, or '' when it shows none (it is
+     * hidden, or only a required marker). They name the field over an
+     * aria-label, which can add wording the page never displays. Choices and
+     * scripted comboboxes keep their own naming rules.
+     */
+    private function visibleFieldLabel(DOMElement $control, DOMElement $label): string
+    {
+        if ( ! in_array(strtolower($control->tagName), array( 'input', 'select', 'textarea' ), true)
+            || in_array(FormControlClassifier::controlType($control), array( 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden' ), true)
+            || '' === trim(str_replace('*', '', $this->renderedText($label))) ) {
+            return '';
+        }
+        for ( $wrapper = $label->parentNode; $wrapper instanceof DOMElement && ! SourceDom::elementContains($wrapper, $control); $wrapper = $wrapper->parentNode ) {
+            if ( $wrapper->hasAttribute('hidden') || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($wrapper) ?? false) ) {
+                return '';
+            }
+        }
+
+        return $this->labelText($label);
     }
 
     /** @var \SplObjectStorage<DOMElement, array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null>|null */
@@ -1764,11 +1807,12 @@ final class FormControlMetadataBuilder
     }
 
     /**
-     * A caption the source composes from sibling text spans (a date chip's
-     * month, weekday and day number) keeps each span, so the rules that
-     * stack and size those spans still reach them.
+     * A caption the source composes from sibling inline text elements (a date
+     * chip's month, weekday and day number, or a choice's `<strong>` title and
+     * `<span>` note) keeps each element, so the rules that stack and style
+     * them still reach them. A part that is not a span names its tag.
      *
-     * @return list<array{classes: string, text: string, marker?: string}>
+     * @return list<array{classes: string, text: string, tag?: string, marker?: string}>
      */
     private function buttonLabelParts(DOMElement $control, string $text): array
     {
@@ -1777,10 +1821,18 @@ final class FormControlMetadataBuilder
             if ( $child instanceof DOMText && '' === trim($child->textContent) ) {
                 continue;
             }
-            if ( ! $child instanceof DOMElement || 'span' !== strtolower($child->tagName) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
+            $tag = $child instanceof DOMElement ? strtolower($child->tagName) : '';
+            if ( ! $child instanceof DOMElement || ! in_array($tag, self::BUTTON_LABEL_PART_TAGS, true) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
                 return array();
             }
             $part = array( 'classes' => $this->classNames($child), 'text' => trim(preg_replace('/\s+/', ' ', $child->textContent ?? '') ?? '') );
+            if ( 'span' !== $tag ) {
+                // An empty `<i>` is an icon-font glyph, not caption text.
+                if ( '' === $part['text'] ) {
+                    return array();
+                }
+                $part['tag'] = $tag;
+            }
             $marker = SourceDom::attr($child, 'data-blocks-engine-richtext-marker');
             if ( '' !== $marker ) {
                 $part['marker'] = $marker;

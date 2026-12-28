@@ -319,6 +319,9 @@ final class CanonicalSaveShapeValidator
         if ('core/columns' === $blockName && 'is-not-stacked-on-mobile' === $class) {
             return false === ($attrs['isStackedOnMobile'] ?? null);
         }
+        if ( 'core/cover' === $blockName && str_starts_with($class, 'is-position-') ) {
+            return 'is-position-' . str_replace(' ', '-', ArrayField::string($attrs, 'contentPosition')) === $class;
+        }
         if ( 'core/media-text' === $blockName ) {
             // State classes are structural only when the attribute core's
             // save() derives them from justifies them — an unjustified state

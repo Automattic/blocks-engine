@@ -105,7 +105,7 @@ final class RevealAnimationSettler
         if ( 1 !== preg_match('/(?:^|[;{\s])animation(?:-[a-z-]+)?\s*:/i', $css) ) {
             return array();
         }
-        $replayedBindings = $this->replayedBindings($html);
+        [ $replayedBindings, $replayedPoses ] = $this->replayedBindings($html);
         $keyframes = array();
         $candidates = array();
         $settled = array();
@@ -145,10 +145,19 @@ final class RevealAnimationSettler
                 if ( '' === $selector ) {
                     continue;
                 }
+                // A rule that stops matching at the replay's final pose cannot
+                // park a replayed element, whichever animation it names. Another
+                // device's sheet can name a different one for the same element.
+                $released = $exclusions;
+                foreach ( $replayedPoses as $guard => $stateSelectors ) {
+                    if ( str_contains($selector, $guard) ) {
+                        $released += $stateSelectors;
+                    }
+                }
                 // A shared author rule can target driven and undriven elements.
                 // Exclude only the replay states that own this animation binding.
-                if ( array() !== $exclusions ) {
-                    $selector .= ':not(:where(' . implode(',', array_keys($exclusions)) . '))';
+                if ( array() !== $released ) {
+                    $selector .= ':not(:where(' . implode(',', array_keys($released)) . '))';
                 }
                 foreach ( $endState as $property => $value ) {
                     $settled[$selector][$property] = $value;
@@ -176,13 +185,14 @@ final class RevealAnimationSettler
      * the exclusion grows with neither the entrance count nor the record size,
      * and undriven matches of the same authored selector are preserved.
      *
-     * @return array<string, list<string>>
+     * @return array{array<string, list<string>>, array<string, array<string, true>>} State selectors by animation name, and by the `:not()` guard their final pose fails.
      */
     private function replayedBindings(string $html): array
     {
         $bindings = array();
+        $poses = array();
         if ( ! str_contains($html, CaptureEvidence::VIEWPORT_ENTRANCE) ) {
-            return $bindings;
+            return array( $bindings, $poses );
         }
         foreach ( HtmlMarkupParser::htmlMarkupNodes($html) as $node ) {
             $value = $node['attributes'][CaptureEvidence::VIEWPORT_ENTRANCE] ?? null;
@@ -201,6 +211,13 @@ final class RevealAnimationSettler
             if ( array() !== $state['attributes'] ) {
                 $records[] = (string) json_encode($state);
             }
+            $guards = array();
+            foreach ( $state['attributes'] as $attribute => $values ) {
+                $after = is_array($values) ? ( $values['after'] ?? null ) : null;
+                if ( is_string($after) && $after !== ( $values['before'] ?? null ) && 1 === preg_match('/^data-[a-z0-9-]+$/', (string) $attribute) && 1 === preg_match('/^[\w-]+$/', $after) ) {
+                    $guards[] = ':not([' . $attribute . '="' . $after . '"])';
+                }
+            }
             foreach ( $state['cssAnimations'] as $binding ) {
                 $name = $binding['name'] ?? null;
                 if ( ! is_string($name) || '' === $name ) {
@@ -210,12 +227,15 @@ final class RevealAnimationSettler
                     $selector = $this->bindingSelector($record, $name);
                     if ( '' !== $selector ) {
                         $bindings[$name][$selector] = true;
+                        foreach ( $guards as $guard ) {
+                            $poses[$guard][$selector] = true;
+                        }
                     }
                 }
             }
         }
 
-        return array_map('array_keys', $bindings);
+        return array( array_map('array_keys', $bindings), $poses );
     }
 
     /**

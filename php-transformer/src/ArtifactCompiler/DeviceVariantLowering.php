@@ -4,6 +4,9 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 /**
@@ -33,14 +36,43 @@ final class DeviceVariantLowering
         // Two blocks keep the wrapper from folding into a sole child.
         $html .= '>' . ($empty ? '' : '<p>a</p><p>b</p>') . '</' . $tagName . '>';
         $gate = $selectsDocument ? '<style ' . CaptureEvidence::DEVICE_VISIBILITY . '="">html[' . CaptureEvidence::SELECTED_DOCUMENT . '] a{}</style>' : '';
+        // The wrapper is the whole document here: an arm that requires a class,
+        // ID, type or attribute it lacks matches nothing in it. Analyzing every
+        // such arm of the site's stylesheets for each wrapper dominated the
+        // compose heap. The placeholder text is no evidence, so it stays out.
+        $document = '<html><head></head><body>' . str_replace(array('<p>a</p>', '<p>b</p>'), '<p></p>', $html) . '</body></html>';
+        $reachableCss = UnreachableSelectorPruner::forDocument($document)->prune($css) . self::typeEvidence($css, $tagName);
         $result = $this->transformer->transform($html, array(
             'source' => 'device-variant:' . $source,
-            'static_css' => $css,
+            'static_css' => $reachableCss,
             'declarative_state_html' => $gate . $html,
             'skip_author_stylesheet_materialization' => true,
             'shared_chrome_paired' => true,
         ))->toArray();
 
         return array('markup' => trim((string) ($result['serialized_blocks'] ?? '')), 'assets' => $result['assets'] ?? array());
+    }
+
+    /**
+     * The compiler marks an element whose type any author arm selects by, even
+     * one that matches nothing. The first such arm, without declarations,
+     * keeps that marker while the arms themselves are pruned.
+     */
+    private static function typeEvidence(string $css, string $tagName): string
+    {
+        $evidence = '';
+        $named = '/(?<![\w-])' . preg_quote($tagName, '/') . '(?![\w-])/i';
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use ($tagName, $named, &$evidence): void {
+            if ('' !== $evidence || 1 !== preg_match($named, $prelude)) return;
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                if (1 !== preg_match($named, $selector)) continue;
+                foreach (CssSelectorMatcher::parse($selector)['type_spans'] ?? array() as $span) {
+                    if ($tagName !== strtolower($span['name'])) continue;
+                    $evidence = "\n" . trim($selector) . '{}';
+                    return;
+                }
+            }
+        });
+        return $evidence;
     }
 }

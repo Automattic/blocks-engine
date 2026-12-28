@@ -154,6 +154,22 @@ final class CssSubjectIndex
                 $candidates = array_merge($candidates, $index['attribute_values'][self::attributeValueKey($name, $value)] ?? array());
             }
         }
+        // One integer per entry sorts without a callback. Entries of one index
+        // either all carry a sequence or none do; a mix keeps the full compare.
+        $unique = array();
+        $sequenced = isset($candidates[0]['sequence']);
+        foreach ($candidates as $candidate) {
+            $sequence = $candidate['sequence'] ?? null;
+            if ($sequenced !== (null !== $sequence)) return self::compared($candidates);
+            $unique[$sequenced ? ($candidate['order'] << 32) + $sequence : $candidate['order']] = $candidate;
+        }
+        ksort($unique, SORT_NUMERIC);
+        return $unique;
+    }
+
+    /** @param list<array<string, mixed>> $candidates */
+    private static function compared(array $candidates): array
+    {
         $unique = array();
         foreach ($candidates as $candidate) $unique[$candidate['order'] . ':' . ($candidate['sequence'] ?? '')] = $candidate;
         $candidates = $unique;

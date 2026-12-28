@@ -151,6 +151,11 @@ final class FormPresentationGraphBuilder
         'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
         'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
     );
+    /** A painted container's own padding: it sets its control off from its border, but paints nothing itself. */
+    private const CONTROL_CONTAINER_PADDING = array(
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline',
+        'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
+    );
     private const PROPERTIES = array(
         'appearance', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
         'border', 'border-color', 'border-style', 'border-width',
@@ -699,7 +704,7 @@ final class FormPresentationGraphBuilder
             }
             $row = array( 'index' => $index );
             $caption = null !== $this->controlCaption && $control->isSameNode($this->controlCaption['control']) ? $this->controlCaption['caption'] : null;
-            $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) );
+            $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) ?? FormControlLabel::unlabelledChoiceCaption($control) );
             // A legend is laid out above its fieldset's content, never as an item of its flex or grid row.
             if ( null !== $caption && 'legend' !== strtolower($caption->tagName) && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
                 $labelRows[] = $labelRow;
@@ -759,7 +764,7 @@ final class FormPresentationGraphBuilder
                     // or `<span>` inside it). Typography that carrier declares wins
                     // over the label's own for that text, property by property, so a
                     // provider label that renders the text directly keeps it.
-                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && null === $labelInset && ! $this->hasPadding($styles));
+                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && null === $labelInset && ! $this->hasPadding($styles), 'label' === $role ? self::choiceOptionWrappers($control, $element, $exclusiveAncestors[$index] ?? array()) : array(), $matched['base']);
                     if ( array() !== $carried ) {
                         [$styles, $provenance] = $this->withCarriedTypography($styles, $provenance, $carried);
                     }
@@ -1035,7 +1040,7 @@ final class FormPresentationGraphBuilder
         $labelRowOwners = array_key_exists('label_rows', $graph) ? self::assertLabelRows($graph['label_rows']) : array();
         $containerIndexes = array();
         foreach ( $v2 ? $graph['control_containers'] : array() as $container ) {
-            if ( ! is_array($container) || array_diff(array_keys($container), array( 'index', 'source_selector', 'styles', 'provenance' )) || ! is_int($container['index'] ?? null) || $container['index'] < 0 || $container['index'] >= self::MAX_CONTROLS || isset($containerIndexes[$container['index']]) || ! is_string($container['source_selector'] ?? null) || '' === trim($container['source_selector']) || strlen($container['source_selector']) > 2048 || ! is_array($container['styles'] ?? null) || array_diff(array_keys($container['styles']), array_map(self::key(...), self::CONTROL_CONTAINER_PROPERTIES)) || ! is_array($container['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation control container is invalid.');
+            if ( ! is_array($container) || array_diff(array_keys($container), array( 'index', 'source_selector', 'styles', 'provenance' )) || ! is_int($container['index'] ?? null) || $container['index'] < 0 || $container['index'] >= self::MAX_CONTROLS || isset($containerIndexes[$container['index']]) || ! is_string($container['source_selector'] ?? null) || '' === trim($container['source_selector']) || strlen($container['source_selector']) > 2048 || ! is_array($container['styles'] ?? null) || array_diff(array_keys($container['styles']), array_map(self::key(...), array(...self::CONTROL_CONTAINER_PROPERTIES, ...self::CONTROL_CONTAINER_PADDING))) || ! is_array($container['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation control container is invalid.');
             self::assertStyles($container['styles']); self::assertProvenance($container['provenance'], $container['styles'], null);
             $containerIndexes[$container['index']] = array() !== $container['styles'];
         }
@@ -1636,7 +1641,34 @@ final class FormPresentationGraphBuilder
         return $result;
     }
 
-    private function carrierTypography(array $roles, DOMElement $label, array $rules, array $customPropertyRules, array $labelConditional = array(), bool $captionBox = false): array
+    /** Declared properties together with the longhands their shorthands reset. */
+    private static function withResetLonghands(array $facts): array
+    {
+        foreach ( array_intersect_key(self::SHORTHAND_LONGHANDS, $facts) as $longhands ) $facts += array_flip($longhands);
+        return $facts;
+    }
+
+    /**
+     * The wrappers that hold one option of a choice group, nearest first. The
+     * option's text inherits their typography, and a provider that renders the
+     * group as one field replaces them. Empty unless the next element up holds
+     * another choice of the same type.
+     *
+     * @param list<DOMElement> $ancestors Wrappers holding only this control.
+     * @return list<DOMElement>
+     */
+    private static function choiceOptionWrappers(DOMElement $control, DOMElement $label, array $ancestors): array
+    {
+        $wrappers = array();
+        for ( $element = $label->parentNode; $element instanceof DOMElement && in_array($element, $ancestors, true); $element = $element->parentNode ) $wrappers[] = $element;
+        if ( array() === $wrappers || ! $element instanceof DOMElement || ! self::isChoiceControl($control) ) return array();
+        foreach ( $element->getElementsByTagName('input') as $input ) {
+            if ( ! $input->isSameNode($control) && self::isChoiceControl($input) && 0 === strcasecmp(trim($input->getAttribute('type')), trim($control->getAttribute('type'))) ) return $wrappers;
+        }
+        return array();
+    }
+
+    private function carrierTypography(array $roles, DOMElement $label, array $rules, array $customPropertyRules, array $labelConditional = array(), bool $captionBox = false, array $wrappers = array(), array $labelBase = array()): array
     {
         $properties = array_flip(self::TYPOGRAPHY_PROPERTIES);
         // A label's carrier can mute the text it paints; a button keeps its own vocabulary.
@@ -1648,10 +1680,16 @@ final class FormPresentationGraphBuilder
         ));
         $carrier = self::soleTextCarrier($label, $excluded);
         $chain = array();
+        $conditionalOwn = array();
         $conditions = array_fill_keys(array_keys($labelConditional), true);
-        for ( $element = $carrier; $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
-            $matched = $this->matched($element, $rules, paint: $paint);
-            $carried = $properties;
+        $elements = array();
+        for ( $element = $carrier; $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) $elements[] = $element;
+        $own = self::withResetLonghands($labelBase);
+        foreach ( array_merge($elements, $wrappers) as $position => $element ) {
+            $inherits = $position >= count($elements);
+            $matched = $this->matched($element, $rules, paint: $inherits ? array() : $paint);
+            // The label's own typography wins over what it inherits from an option wrapper.
+            $carried = $inherits ? array_diff_key(array_flip(self::TYPOGRAPHY_PROPERTIES), $own) : $properties;
             // The caption carrier's own padding sizes an unpadded button only
             // when the carrier is block-level; inline padding leaves the line box.
             if ( $captionBox && $element->isSameNode($carrier) && self::isBlockLevelDisplay((string) ($matched['base']['display']['value'] ?? '')) ) {
@@ -1667,7 +1705,12 @@ final class FormPresentationGraphBuilder
                 if ( array() !== $facts ) $conditions[$encoded] = true;
             }
             unset($facts);
-            $chain[] = array( 'element' => $element, 'base' => $base, 'conditional' => $conditional );
+            if ( $inherits ) {
+                foreach ( $labelConditional as $encoded => $facts ) {
+                    $conditionalOwn[$encoded] ??= self::withResetLonghands($facts);
+                }
+            }
+            $chain[] = array( 'element' => $element, 'base' => $base, 'conditional' => $conditional, 'own' => $inherits ? $conditionalOwn : array() );
         }
         $resolve = function (?array $condition) use ($chain, $customPropertyRules): array {
             $styles = array(); $provenance = array(); $precedence = array(); $device = array();
@@ -1675,7 +1718,8 @@ final class FormPresentationGraphBuilder
             foreach ( $chain as $row ) {
                 $facts = array_diff_key(
                     array_replace($row['base'], $row['conditional'][$encoded] ?? array()),
-                    array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))
+                    $row['own'][$encoded] ?? array(),
+                    self::withResetLonghands(array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles))))
                 );
                 $styles += $this->styles($facts, $row['element'], $condition, $customPropertyRules, null === $condition);
                 if ( null === $condition ) $device += $this->deviceStyles($facts, $row['element'], $customPropertyRules);
@@ -2081,18 +2125,20 @@ final class FormPresentationGraphBuilder
     private function controlContainer(int $index, array $ancestors, array $rules, array $customPropertyRules): ?array
     {
         $painted = array();
-        $properties = array_flip(self::CONTROL_CONTAINER_PROPERTIES);
+        $properties = array_flip(array(...self::CONTROL_CONTAINER_PROPERTIES, ...self::CONTROL_CONTAINER_PADDING));
+        $padding = array_flip(array_map(self::key(...), self::CONTROL_CONTAINER_PADDING));
         foreach ( $ancestors as $ancestor ) {
             $matched = $this->matched($ancestor, $rules);
             $facts = array_intersect_key($matched['base'], $properties);
             $styles = $this->styles($facts, $ancestor, null, $customPropertyRules);
+            $paintsBase = $this->hasContainerPaint($styles);
             $variants = array();
             foreach ( $this->effectiveConditional($matched['conditional'], $matched['base']) as $encoded => $conditionalFacts ) {
                 $condition = json_decode($encoded, true); $conditionalFacts = array_intersect_key($conditionalFacts, $properties);
                 $patch = $this->styles($conditionalFacts, $ancestor, $condition, $customPropertyRules);
-                if ($this->hasContainerPaint($patch)) $variants[] = array( 'index' => $index, 'role' => 'control_container', 'condition' => $condition, 'style_patch' => $patch, 'precedence' => $this->precedence($conditionalFacts), 'provenance' => $this->provenance($conditionalFacts, $condition) );
+                if ($this->hasContainerPaint($patch) || ($paintsBase && array() !== array_intersect_key($patch, $padding))) $variants[] = array( 'index' => $index, 'role' => 'control_container', 'condition' => $condition, 'style_patch' => $patch, 'precedence' => $this->precedence($conditionalFacts), 'provenance' => $this->provenance($conditionalFacts, $condition) );
             }
-            if ($this->hasContainerPaint($styles) || array() !== $variants) $painted[] = array( 'element' => $ancestor, 'facts' => $this->hasContainerPaint($styles) ? $facts : array(), 'matched' => $matched, 'styles' => $this->hasContainerPaint($styles) ? $styles : array(), 'variants' => $variants );
+            if ($paintsBase || array() !== $variants) $painted[] = array( 'element' => $ancestor, 'facts' => $paintsBase ? $facts : array(), 'matched' => $matched, 'styles' => $paintsBase ? $styles : array(), 'variants' => $variants );
         }
         if ( count($painted) > 1 ) { $this->diagnostics[] = 'control_container_multiple_painted_wrappers'; return null; }
         if ( array() === $painted ) return null;
@@ -2308,7 +2354,7 @@ final class FormPresentationGraphBuilder
         foreach ( $this->controls($form) as $control ) {
             if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
             if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; if (($box = self::soleElementChild($proxy)) instanceof DOMElement) $elements[] = $box; }
-            $label = FormControlLabel::element($control);
+            $label = FormControlLabel::element($control) ?? FormControlLabel::unlabelledChoiceCaption($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
             $excluded = array( $control );
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {

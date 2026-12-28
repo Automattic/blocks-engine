@@ -21,6 +21,7 @@ final class FlowContainerElementContext
         private readonly RuntimeDomTargets $runtimeDomTargets,
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly Closure $paragraphBlockFromInlineContentWrapper,
+        private readonly Closure $iconLabelRowParagraph,
         private readonly Closure $inlineAddressableRunGroupBlock,
         private readonly Closure $proofBackedWrapperCoalescing,
         private readonly Closure $isInertEmptyElement,
@@ -58,6 +59,8 @@ final class FlowContainerElementContext
 
     /** @return array<string, mixed>|null */
     public function paragraphBlockFromInlineContentWrapper(DOMElement $element): ?array { return ($this->paragraphBlockFromInlineContentWrapper)($element); }
+    /** @return array<string, mixed>|null */
+    public function iconLabelRowParagraph(DOMElement $element): ?array { return ($this->iconLabelRowParagraph)($element); }
     /** @return array<string, mixed>|null */
     public function inlineAddressableRunGroupBlock(DOMElement $element): ?array { return ($this->inlineAddressableRunGroupBlock)($element); }
     /** @param array<int, array<string, mixed>> $fallbacks @return array<string, mixed>|null */

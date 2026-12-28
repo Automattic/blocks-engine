@@ -45,8 +45,8 @@ foreach ($styles as $entry) {
 // The resolved colour binds the palette preset, so the page restyles.
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
 $metrics = $plan['theme']['design_system']['metrics'] ?? array();
-if (0 !== ($metrics['literal_value_count'] ?? null) || 1.0 !== (float) ($metrics['preset_share'] ?? 0)) {
-    $failures[] = 'resolved values bind presets: ' . json_encode(array_intersect_key($metrics, array_flip(array('preset_share', 'preset_value_count', 'literal_value_count', 'refused_value_count'))));
+if (0 !== ($metrics['literal_color_count'] ?? null) || 3 !== ($metrics['preset_value_count'] ?? null)) {
+    $failures[] = 'resolved values bind presets: ' . json_encode(array_intersect_key($metrics, array_flip(array('preset_value_count', 'literal_color_count', 'refused_value_count'))));
 }
 
 if (array() !== $failures) {

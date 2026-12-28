@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAn
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationDefaultLinkPresentation;
@@ -54,8 +55,22 @@ final class NavigationPatternContext
         // A probe recognizes a menu only to classify its source element; the
         // conversion that emits the menu publishes its subjects.
         private readonly bool $publishesSubjects = true,
-        private readonly ?Closure $isHiddenPresentationScaffolding = null
+        private readonly ?Closure $isHiddenPresentationScaffolding = null,
+        private readonly ?EmptyElementFootprint $emptyElementFootprint = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
+    }
+
+    /**
+     * A menu item is created from its link, so the devices its own list item
+     * is captured for have to be stated on the item.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withItemDeviceVisibility(array $attrs, DOMElement $item): array
+    {
+        return null === $this->withDeviceVisibility ? $attrs : ($this->withDeviceVisibility)($attrs, $item);
     }
 
     /**
@@ -1657,16 +1672,21 @@ final class NavigationPatternContext
     /**
      * An item's own content, through any retained boxes, but not the links in
      * its submenu: those are other items. The exclusion adds no specificity,
-     * and a menu without submenus has nothing to exclude.
+     * and a menu without submenus has nothing to exclude. A top-level item is
+     * in no submenu, so any submenu around its content is its own; naming the
+     * item again would double the length of every rule for it.
      */
     private static function itemContentTarget(string $item, bool $hasSubmenus = true): string
     {
         $content = $item . ' :where(.wp-block-navigation-item__content)';
-        return $hasSubmenus ? $content . ':not(:where(' . $item . ' .wp-block-navigation__submenu-container *))' : $content;
+        if ( ! $hasSubmenus ) return $content;
+        $topLevel = str_contains($item, '.wp-block-navigation__container>') && !str_contains($item, 'submenu-container');
+        $owner = $topLevel ? '' : $item . ' ';
+        return $content . ':not(:where(' . $owner . '.wp-block-navigation__submenu-container *))';
     }
 
     /** The source anchor remains a distinct CSS subject inside Core's item. */
-    public function navigationAnchorSubjectMarker(DOMElement $anchor, ?DOMElement $item = null): string
+    public function navigationAnchorSubjectMarker(DOMElement $anchor, ?DOMElement $item = null, bool $retainsDecorations = false): string
     {
         if ($this->runtimeIslands?->isRuntimeDomTarget($anchor) ?? false) return '';
         $presented = $this->hasNavigationSubjectPresentation($anchor) || ($item instanceof DOMElement && $this->hasNavigationSubjectPresentation($item));
@@ -1679,7 +1699,7 @@ final class NavigationPatternContext
         foreach ($anchor->getElementsByTagName('*') as $label) {
             if ('div' === strtolower($label->tagName) && 0 === $label->childElementCount && '' !== trim($label->getAttribute('class'))) $labelSubjects[] = $label;
         }
-        if (!$presented && array() === $labelSubjects) return '';
+        if (!$retainsDecorations && !$presented && array() === $labelSubjects) return '';
         $marker = $this->navigationSubjectMarker($anchor, 'anchor');
         $target = self::itemContentTarget('.wp-block-navigation .wp-block-navigation-item.' . $marker);
         $this->pendingNavigationSubjects[$anchor->getNodePath() ?? ''] = array('marker' => $marker, 'target' => $target, 'source' => SourceDom::elementSelector($anchor));
@@ -1951,6 +1971,34 @@ final class NavigationPatternContext
     {
         $marker = $this->navigationSubjectMarker($item, 'item');
         $this->pendingNavigationSubjects[$item->getNodePath() ?? ''] = array('marker' => $marker, 'target' => '.wp-block-navigation .wp-block-navigation-item.' . $marker);
+        $this->registerItemInlineStyle($item, $marker);
+        return $marker;
+    }
+
+    /**
+     * Core repeats a submenu block's classes on its dropdown list, so a class
+     * that carries the item's inline position and size would lay out the list
+     * too. State them on the item alone.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSubmenuItemInlineBox(array $attrs, DOMElement $item): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        $own = array_values(preg_grep('/^be-inline-geometry-/', $classes, PREG_GREP_INVERT) ?: array());
+        if ( $own === $classes ) {
+            return $attrs;
+        }
+        $marker = $this->navigationSubjectMarker($item, 'item');
+        $this->registerItemInlineStyle($item, $marker);
+        $attrs['className'] = SourceDom::mergeClassNames(implode(' ', $own), $marker);
+
+        return $attrs;
+    }
+
+    private function registerItemInlineStyle(DOMElement $item, string $marker): void
+    {
         // The item's inline style travels as render-time metadata, which the
         // editor never applies. The marker's identity includes that style, so
         // one marker always names one declaration list.
@@ -1964,7 +2012,6 @@ final class NavigationPatternContext
             }
         }
         $this->session->generatedSupportStylesheetState()->registerNavigationEditorItemStyle($marker, implode(';', $declarations));
-        return $marker;
     }
 
     /**
@@ -2054,6 +2101,61 @@ final class NavigationPatternContext
         return $chain;
     }
 
+    /** @return list<array{tag: string, after: bool, className: string, style: string}> */
+    public function navigationLabelDecorations(DOMElement $anchor): array
+    {
+        if ( null === $this->emptyElementFootprint || '' === trim($anchor->textContent) || ! $this->isInNavigationColumn($anchor) ) {
+            return array();
+        }
+        $result = array();
+        $after = false;
+        foreach ( $anchor->childNodes as $child ) {
+            if ( '' !== trim($child->textContent) ) {
+                $after = true;
+                continue;
+            }
+            if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'span', 'div' ), true)
+                || $child->childElementCount || $child->hasAttribute('role') || $child->hasAttribute('tabindex')
+                || $this->emptyElementFootprint->rendersNothing($child) ) {
+                continue;
+            }
+            for ( $next = $child->nextSibling; $after && null !== $next; $next = $next->nextSibling ) {
+                if ( '' !== trim($next->textContent) ) {
+                    continue 2;
+                }
+            }
+            $marker = $this->navigationSubjectMarker($child, 'artwork');
+            $this->pendingNavigationSubjects[$child->getNodePath() ?? ''] = array(
+                'marker' => $marker,
+                'target' => '.wp-block-navigation .wp-block-navigation-item__content>.' . $marker,
+            );
+            $result[] = array(
+                'tag' => strtolower($child->tagName),
+                'after' => $after,
+                'className' => SourceDom::mergeClassNames($child->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($child)), $marker),
+                'style' => $this->serializedInlineStyle($child),
+            );
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether a menu child shows nothing: it is childless and textless, no
+     * script fills it, and its styles neither draw it nor give it any space.
+     */
+    public function isEmptyMenuChild(DOMElement $element): bool
+    {
+        return null !== $this->emptyElementFootprint
+            && in_array(strtolower($element->tagName), array( 'div', 'span', 'p' ), true)
+            && 0 === $element->childElementCount && '' === trim($element->textContent ?? '')
+            && ! $element->hasAttribute('role') && ! $element->hasAttribute('tabindex')
+            && ! ( $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false )
+            && ! $this->emptyElementFootprint->occupiesInFlowSpace($element)
+            && ! $this->emptyElementFootprint->reservesLayoutSlot($element)
+            && ! $this->emptyElementFootprint->subtreeIsDrawnByStyles($element);
+    }
+
     /** Empty item siblings still own flex gaps and authored divider paint. */
     public function navigationItemEmptySiblings(DOMElement $anchor, DOMElement $item): array
     {
@@ -2074,9 +2176,93 @@ final class NavigationPatternContext
      * Core's item box stands for the source item once the anchor renders
      * inside it with its own carrier: observed on the anchor, the item would
      * restate the anchor's padding, display and cursor on the `<li>` too.
+     * A block link fills the content box of its cell in normal flow. Keep
+     * the cell's authored width, padding and text alignment on the item;
+     * only restore the fill that Core's flex item would otherwise lose.
      */
-    public function observeItemBoxOn(DOMElement $anchor, DOMElement $item): void
+    public function observeItemBoxOn(DOMElement $anchor, DOMElement $item, string $itemMarker, string $anchorMarker): void
     {
+        if (!$this->publishesSubjects || !$this->fillsNavigationCell($anchor, $item)) return;
+        $blockCell = $this->hasBlockNavigationFlow($item);
+        $autoWidth = $this->hasAutoNavigationWidth($item);
+        // An auto-width inline-block already shrink-wraps its link in the
+        // source. Keep its inherited inline packing on the existing path.
+        if (!$blockCell && $autoWidth) return;
+        // Qualify by both subjects: another cell with the same styles can
+        // contain an inline link instead of a block link.
+        $target = ':where(.wp-block-navigation .wp-block-navigation-item.' . $itemMarker . '.' . $anchorMarker . ')';
+        $source = SourceDom::elementSelector($anchor);
+        $this->sourceTargetProjection?->record($source, $target . '>.wp-block-navigation-item__content', 'flex-grow:1');
+        if ($item->parentNode instanceof DOMElement && $item->isSameNode($item->parentNode->firstElementChild)
+            && null === $item->nextElementSibling && $blockCell && $autoWidth && $this->hasBlockNavigationFlow($item->parentNode)) {
+            // A lone auto-width block cell also filled its row. Do not grow
+            // inline cells or override the width of an explicitly sized cell.
+            $this->sourceTargetProjection?->record($source, $target . ':only-child', 'flex-grow:1');
+        }
+    }
+
+    /**
+     * A single block link also filled the source row before Core inserted an item.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSingleBlockAnchorFill(DOMElement $navigation, DOMElement $anchor, array $attrs): array
+    {
+        if (!$this->publishesSubjects || !$this->fillsNavigationCell($anchor, $navigation)) return $attrs;
+        $scope = $this->navigationInstance($navigation, 'block-anchor-fill');
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
+        $target = ':where(.wp-block-navigation.' . $scope . '>.wp-block-navigation__container>.wp-block-navigation-item:only-child)';
+        $source = SourceDom::elementSelector($anchor);
+        $this->sourceTargetProjection?->record($source, $target, 'flex-grow:1');
+        $this->sourceTargetProjection?->record($source, $target . '>.wp-block-navigation-item__content', 'flex-grow:1');
+        return $attrs;
+    }
+
+    /**
+     * Adjacent inline-block cells have no space between them in the source.
+     * Do not let Core's default flex gap push percentage-width cells onto
+     * separate lines. Keep spaced or inline-link rows on their existing path.
+     */
+    public function isTightBlockAnchorCellRow(DOMElement $row): bool
+    {
+        if ($row->childElementCount < 2 || !$this->hasBlockNavigationFlow($row)) return false;
+        foreach ($row->childNodes as $cell) {
+            if (XML_COMMENT_NODE === $cell->nodeType) continue;
+            if (!$cell instanceof DOMElement || 'inline-block' !== $this->cascadeDisplay($cell)
+                || $this->hasAutoNavigationWidth($cell) || $this->isFloated($cell) || $this->isOutOfFlow($cell)
+                || !($cell->firstElementChild instanceof DOMElement) || !$this->fillsNavigationCell($cell->firstElementChild, $cell)) return false;
+        }
+        return true;
+    }
+
+    private function hasBlockNavigationFlow(DOMElement $element): bool
+    {
+        return in_array($this->cascadeDisplay($element, true), array('block', 'flow-root', 'list-item'), true);
+    }
+
+    private function fillsNavigationCell(DOMElement $anchor, DOMElement $cell): bool
+    {
+        if ('a' !== strtolower($anchor->tagName) || !$anchor->isSameNode($cell->firstElementChild) || null !== $anchor->nextElementSibling) return false;
+        $cellDisplays = array('block', 'inline-block', 'flow-root', 'table-cell', 'list-item');
+        if ('block' !== $this->cascadeDisplay($anchor) || $this->isOutOfFlow($anchor) || $this->isFloated($anchor)
+            || !in_array($this->cascadeDisplay($cell, true), $cellDisplays, true)) return false;
+
+        $conditional = $this->styleResolver->conditionalStyle();
+        $displays = static fn (DOMElement $element): array => array_map(CssValueInspector::withoutImportant(...), $conditional->authorDeclaredValuesAtAnyViewport($element, array('display'))['display'] ?? array());
+        return array() === array_diff($displays($anchor), array('block', 'none'))
+            && array() === array_diff($displays($cell), array(...$cellDisplays, 'none'))
+            && $this->hasAutoNavigationWidth($anchor);
+    }
+
+    private function hasAutoNavigationWidth(DOMElement $element): bool
+    {
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array('width', 'inline-size', 'max-width', 'max-inline-size'));
+        foreach ($values as $property => $widths) {
+            $initial = str_starts_with($property, 'max-') ? 'none' : 'auto';
+            if (array() !== array_diff(array_map(CssValueInspector::withoutImportant(...), $widths), array($initial))) return false;
+        }
+        return true;
     }
 
     /** A text-free, link-free sibling of the link that paints only an SVG glyph. */
@@ -2727,14 +2913,60 @@ final class NavigationPatternContext
         }
     }
 
-    /** Core's vertical layout must still follow authored breakpoint changes. */
+    public function isInNavigationColumn(DOMElement $item): bool
+    {
+        for ( $host = $item->parentNode; $host instanceof DOMElement; $host = $host->parentNode ) {
+            $tag = strtolower($host->tagName);
+            if ( in_array($tag, array( 'nav', 'ul', 'ol' ), true) && array() !== $this->navigationColumn($host) ) {
+                return true;
+            }
+            if ( 'nav' === $tag ) {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, string> The visible column's resolved layout, if it has one. */
+    public function navigationColumn(DOMElement $element): array
+    {
+        $properties = array( 'display', 'flex-direction', 'align-items' );
+        $reference = $this->styleResolver->authorViewport->reference($element, $properties);
+        if ( CssValueInspector::isFlexColumn($reference) ) {
+            return $reference;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->propertyViewportWidths($element, $properties) as $width ) {
+            $declarations = $this->styleResolver->authorViewport->atViewport($element, $properties, $width);
+            if ( CssValueInspector::isFlexColumn($declarations) ) {
+                return $declarations;
+            }
+        }
+
+        return array();
+    }
+
+    /** Core's saved orientation is vertical; the author cascade still owns the live axes. */
     public function projectNavigationDirection(DOMElement $element, string $marker): void
     {
-        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'flex-direction');
-        if (!$direction->isConditional()) return;
-        $target = ':root .wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
-        foreach ($direction->conditional() as $queries => $value) {
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($element), $target, 'flex-direction:' . preg_replace('/\s*!important\s*$/i', '', $value) . '!important', explode('{', $queries));
+        $conditional = $this->styleResolver->conditionalStyle();
+        $source = SourceDom::elementSelector($element);
+        $host = ':root .wp-block-navigation.' . $marker;
+        $target = $host . ',' . $host . ' .wp-block-navigation__container';
+        $inline = SourceDeclarations::inline($element);
+        // Neutralize Core's axis defaults where the source is silent. An
+        // unconditional column can still change either axis at a breakpoint.
+        foreach ( array( 'flex-direction' => 'row', 'align-items' => 'normal', 'justify-content' => 'normal' ) as $property => $default ) {
+            $presentation = $conditional->declaredPresentation($element, $property);
+            $base = $presentation->base();
+            $variants = $presentation->conditional();
+            if ( isset($inline[$property]) && (!CssValueInspector::isImportant($base) || CssValueInspector::isImportant($inline[$property])) ) {
+                $base = $inline[$property];
+                $variants = CssValueInspector::isImportant($base) ? array() : array_filter($variants, CssValueInspector::isImportant(...));
+            }
+            foreach ( array( '' => $base ?: $default ) + $variants as $queries => $value ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . CssValueInspector::withoutImportant($value) . '!important', '' === $queries ? array() : explode('{', $queries));
+            }
         }
     }
 
@@ -3103,6 +3335,39 @@ final class NavigationPatternContext
         }
 
         return $owned;
+    }
+
+    /**
+     * Give a link added to the menu the padding its top-level links share.
+     * core/navigation has no attribute for it, so a rule that leaves out the
+     * imported links states it.
+     *
+     * @param list<DOMElement> $anchors The top-level links.
+     * @param list<string> $owned The text properties the menu took over.
+     */
+    public function carrySharedLinkBox(DOMElement $navigation, array $anchors, array $owned): void
+    {
+        $boxes = array_map(fn (DOMElement $anchor): array => array_map(
+            CssValueInspector::withoutImportant(...),
+            array_intersect_key(
+                SourceDeclarations::parse($this->restingStyle($anchor)),
+                array_flip(array( 'display', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline' ))
+            )
+        ), $anchors);
+        $box = $boxes[0] ?? array();
+        if ( array() === $owned || array() === array_diff_key($box, array( 'display' => '' )) || str_contains(implode(' ', $box), 'var(')
+            || array() !== array_filter($boxes, static fn (array $other): bool => $other !== $box) ) {
+            return;
+        }
+        $this->pendingInheritedPresentations[] = array(
+            'path' => $navigation->getNodePath() ?? '',
+            'source' => SourceDom::elementSelector($navigation),
+            'classes' => array(),
+            'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($box),
+            'variants' => array(),
+            'target' => ':where(%s .wp-block-navigation__container)>.wp-block-navigation-link:not(%2$s)>.wp-block-navigation-item__content',
+            'owned' => $owned,
+        );
     }
 
     /** @var list<array{path: string, source: string, classes: array<int, string>, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>, target?: string, owned?: list<string>}> */

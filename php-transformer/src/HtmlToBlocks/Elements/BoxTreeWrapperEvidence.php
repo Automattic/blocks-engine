@@ -306,13 +306,14 @@ final class BoxTreeWrapperEvidence
             if ('relative' === $position) {
                 foreach (array('top', 'right', 'bottom', 'left') as $side) {
                     $offset = self::style($styles, $side);
-                    if ('auto' !== $offset && ! self::zeroLength($offset)) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
+                    // The offset moves with the position, from the same containing block.
+                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
                 }
                 if ($this->containsOutOfFlowFor($wrapper, $viewport) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'containing_block');
             } elseif ('static' !== $position) {
                 return self::answer(self::LOAD_BEARING, 'position:' . $position);
             }
-            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || (! $this->isPassThroughFrame($wrapper, $child) && ! $this->isTransparent($wrapper, $child) && ! $this->isRigidFlexItem($wrapper, $child)))) {
+            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || (! $this->isPassThroughFrame($wrapper, $child) && ! $this->isTransparent($wrapper, $child) && ! $this->isRigidFlexItem($wrapper, $child) && ! $this->isGridItemOfMarginBox($wrapper, $child)))) {
                 $kind = self::geometryKind($styles);
                 if (! $restate || ! $this->insetTransfersTo($wrapper, $child)) {
                     $detail = 'inset' === $kind && $restate ? ':' . $this->insetRefusal($wrapper, $child) : '';
@@ -900,6 +901,91 @@ final class BoxTreeWrapperEvidence
         return ! $shared;
     }
 
+    /**
+     * Whether the wrapper is a grid item that is exactly its child's margin
+     * box, so the child lands in the same place as the grid item itself. The
+     * child may be drawn elsewhere by its own transform, which moves no
+     * layout: the captured border box is the drawn one, so the box the child
+     * is laid out in is its used size at the wrapper's origin, and drawing
+     * that box through the child's transform must give the captured one. At
+     * every captured viewport:
+     *
+     * - the wrapper is an unfloated block without padding, border or
+     *   generated box, in a grid, where no margin inside it leaves it;
+     * - the child is an in-flow block-level box without top or side margins,
+     *   as wide as the wrapper, whose height and bottom margin together are
+     *   the wrapper's height, and which the grid places as it placed the wrapper.
+     *
+     * What the author rules do at other widths is {@see RestatedWrapperFold}'s
+     * to prove.
+     */
+    public function isGridItemOfMarginBox(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement || $child->parentNode !== $wrapper
+            || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->generatedBoxesAreEmpty($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            $container = self::observation($this->node($parent) ?? array(), $viewport);
+            if (null === $outer || null === $inner || null === $container
+                || ! in_array(self::style($container['used_styles'], 'display'), array('grid', 'inline-grid'), true)
+                || 'block' !== self::style($outer['used_styles'], 'display') || 'none' !== self::style($outer['used_styles'], 'float')
+                || ! self::takesGridPlacement($container['used_styles'], $outer['used_styles'], array('margin-bottom' => '0px') + $inner['used_styles'])) return false;
+            $size = self::usedBorderBoxSize($inner['used_styles']);
+            $margin = self::pixels(self::style($inner['used_styles'], 'margin-bottom'));
+            if (null === $size || null === $margin) return false;
+            $box = $outer['border_box'];
+            $laidOut = array('x' => $box['x'], 'y' => $box['y']) + $size;
+            if (! self::sameBox(array('height' => $size['height'] + $margin) + $laidOut, $box)) return false;
+            $drawn = self::drawnBox($laidOut, $inner['used_styles']);
+            if (null === $drawn || ! self::sameBox($drawn, $inner['border_box'])) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The border box a box's used `width` and `height` give it, or null when
+     * they are not lengths.
+     *
+     * @param array<string, mixed> $styles
+     * @return array{width: float, height: float}|null
+     */
+    private static function usedBorderBoxSize(array $styles): ?array
+    {
+        $width = self::pixels(self::style($styles, 'width'));
+        $height = self::pixels(self::style($styles, 'height'));
+        if (null === $width || null === $height || ('border-box' !== self::style($styles, 'box-sizing') && ! self::paddingAndBorderAreZero($styles))) return null;
+        return array('width' => $width, 'height' => $height);
+    }
+
+    /**
+     * The bounding box of a border box drawn through its own flat transform,
+     * or null for a transform that is not one.
+     *
+     * @param array{x: float, y: float, width: float, height: float} $box
+     * @param array<string, mixed> $styles
+     * @return array{x: float, y: float, width: float, height: float}|null
+     */
+    private static function drawnBox(array $box, array $styles): ?array
+    {
+        $transform = self::style($styles, 'transform');
+        if ('none' === $transform) return $box;
+        $number = '(-?[\d.]+(?:e[+-]?\d+)?)';
+        if (1 !== preg_match('/^matrix\(' . implode(',', array_fill(0, 6, $number)) . '\)$/', $transform, $matrix)
+            || 1 !== preg_match('/^' . $number . 'px ' . $number . 'px(?: 0px)?$/', self::style($styles, 'transform-origin'), $origin)) return null;
+        [, $a, $b, $c, $d, $e, $f] = array_map(floatval(...), $matrix);
+        [, $originX, $originY] = array_map(floatval(...), $origin);
+        $xs = $ys = array();
+        foreach (array(-$originX, $box['width'] - $originX) as $x) {
+            foreach (array(-$originY, $box['height'] - $originY) as $y) {
+                $xs[] = $box['x'] + $originX + $a * $x + $c * $y + $e;
+                $ys[] = $box['y'] + $originY + $b * $x + $d * $y + $f;
+            }
+        }
+        return array('x' => min($xs), 'y' => min($ys), 'width' => max($xs) - min($xs), 'height' => max($ys) - min($ys));
+    }
+
     /** Whether an element holds no text and no element but one `img` or `svg`. */
     private static function holdsAtMostAnImage(DOMElement $element): bool
     {
@@ -1038,18 +1124,17 @@ final class BoxTreeWrapperEvidence
         return 'expanded_box_mismatch';
     }
 
-    /** A relative containing block moves only onto an unpositioned equal padding box. */
+    /**
+     * A relative containing block moves only onto an unpositioned equal
+     * padding box. The wrapper's own offsets may move with it: they shifted
+     * both boxes alike, and shift the child as far from the same place.
+     */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
     {
         if (! $this->insetTransfersTo($wrapper, $child) && ! $this->paddingBoxIsShared($wrapper, $child)) return false;
         $positions = $this->usedValues($wrapper, 'position');
         if (null === $positions) return false;
         foreach ($positions as $position) if ('relative' !== $position) return false;
-        foreach (array('top', 'right', 'bottom', 'left') as $side) {
-            $values = $this->usedValues($wrapper, $side);
-            if (null === $values) return false;
-            foreach ($values as $value) if ('auto' !== $value && ! self::zeroLength($value)) return false;
-        }
         // Observe descendants too: missing evidence must not silently establish a
         // new containing block. One enclosed by an observed positioned element
         // below the child has its containing block there, observed or not.
@@ -1337,6 +1422,17 @@ final class BoxTreeWrapperEvidence
     private static function outOfFlow(array $styles): bool
     {
         return 'none' === self::style($styles, 'display') || in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true);
+    }
+
+    /** Whether both elements have the same border box at every captured viewport. */
+    public function sharesBorderBox(DOMElement $wrapper, DOMElement $child): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+        }
+        return array() !== $this->viewports;
     }
 
     /**

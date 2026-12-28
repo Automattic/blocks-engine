@@ -21,7 +21,7 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
 
 $bootstrap = (string) (array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'] ?? '');
 $script = '';
-if (preg_match_all("/add_action\\( 'enqueue_block_editor_assets', static function \\(\\): void \\{ wp_add_inline_script\\( 'wp-block-editor', ('(?:[^'\\\\]|\\\\.)*'), 'after' \\); \\} \\);/s", $bootstrap, $found)) {
+if (preg_match_all("/add_action\\( 'enqueue_block_editor_assets', static function \\(\\): void \\{ wp_add_inline_script\\( 'wp-block-editor', ('(?:[^'\\\\]++|\\\\.)*+'), 'after' \\); \\} \\);/s", $bootstrap, $found)) {
     foreach ($found[1] as $literal) if (str_contains($literal, 'editor.BlockListBlock')) $script = (string) eval('return ' . $literal . ';');
 }
 // The editor sources core/image link attributes from the saved anchor.

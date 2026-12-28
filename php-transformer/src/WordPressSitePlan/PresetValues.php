@@ -230,6 +230,18 @@ final class PresetValues
         return $slug;
     }
 
+    /**
+     * Slug of the derived colour outside the palette
+     * (DesignSystem::derivedColorSlug()) that an observation paints at every
+     * width, or null.
+     */
+    public function derivedBindingSlug(?string $observation): ?string
+    {
+        if (null === $observation || '' === $observation || str_starts_with($observation, '!')) return null;
+        $slugs = array_unique(array_map(fn(string $value): ?string => $this->system->derivedColorSlug($this->resolve($value)), explode(';', $observation)));
+        return 1 === count($slugs) ? $slugs[0] : null;
+    }
+
     /** Why a value that names no token is not bound; null when it paints nothing of its own. */
     private static function unboundReason(string $kind, string $value): ?string
     {

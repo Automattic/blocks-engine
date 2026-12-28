@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelInset;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
@@ -24,6 +25,9 @@ use DOMElement;
 final class ButtonPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
+
+    /** Tags a saved label renders as themselves, unless a RichText marker carries their rules. */
+    private const LABEL_FORMAT_TAGS = array( 'span', 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup', 'u', 's', 'del', 'ins', 'abbr', 'cite', 'code', 'kbd', 'samp', 'time', 'var' );
 
     public function __construct(
         private readonly ?StyleResolver $styleResolver = null,
@@ -144,6 +148,26 @@ final class ButtonPatternContext
     }
 
     /**
+     * Where a native button that is a block of its own sits on its line, or
+     * null for any other control. Its automatic width is fit-content, so its
+     * side margins place it and the inherited `text-align` does not.
+     */
+    public function blockButtonAlignment(DOMElement $element): ?string
+    {
+        if ( ! $this->styleResolver instanceof StyleResolver
+            || ! FormControlClassifier::isNativeButton($element)
+            || ! in_array(CssValueInspector::declared($this->resolvedDeclarations($element), 'display'), array( 'block', 'flex', 'grid', 'table' ), true) ) {
+            return null;
+        }
+        $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+        if ( LayoutParticipation::BLOCK !== $participation->context || $participation->positioned || ! in_array($this->hostFloat($element), array( '', 'none' ), true) ) {
+            return null;
+        }
+
+        return ButtonLabelInset::autoMarginAlignment($this->styleResolver->authorViewport->reference($element, ButtonLabelInset::SPACING_PROPERTIES));
+    }
+
+    /**
      * Whether the element is a statically positioned `display:flex` box at
      * every breakpoint the source declares, so a core/buttons flex root can
      * stand in for it without changing its formatting context anywhere.
@@ -236,17 +260,30 @@ final class ButtonPatternContext
         ));
     }
 
-    /** Inner markup as button RichText {@see StyleResolver::richTextSerializationSource()}. */
-    public function richTextInnerHtml(DOMElement $element): string
+    /**
+     * Inner markup as button RichText {@see StyleResolver::richTextSerializationSource()}.
+     * With `$ownsColors`, coloured label spans state their colour as an editor format.
+     */
+    public function richTextInnerHtml(DOMElement $element, bool $ownsColors = false): string
     {
         $source = $this->styleResolver?->richTextSerializationSource($element) ?? $element;
         $copy = $source->cloneNode(true);
         if ( $copy instanceof DOMElement ) {
-            if ( 'button' === strtolower($element->tagName) ) $this->lowerLabelDivs($element, $copy);
+            if ( in_array(strtolower($element->tagName), array( 'button', 'a' ), true) ) $this->lowerLabelDivs($element, $copy);
             $this->pruneUnpaintedHiddenLabels($element, $copy);
+            if ( $ownsColors ) $this->richTextMaterializer?->carryLabelColors($element, $copy);
             return SourceDom::innerHtml($copy);
         }
         return SourceDom::innerHtml($source);
+    }
+
+    /** Whether another width or an interaction state gives the element a visible display. */
+    private function isShownElsewhere(DOMElement $element): bool
+    {
+        foreach ( $this->session?->sourceStyleResolutionState()->matchingRevealStateRules($element) ?? array() as $rule ) {
+            if ( ! in_array(CssValueInspector::declared($rule['declarations'] ?? array(), 'display'), array( '', 'none' ), true) ) return true;
+        }
+        return $this->styleResolver?->conditionalStyle()->hasConditionalVisibleDisplay($element) ?? false;
     }
 
     /** Keep hidden, text-bearing DIV labels on RichText-safe carriers. */
@@ -265,7 +302,9 @@ final class ButtonPatternContext
             foreach ( $target->attributes as $attribute ) {
                 $span->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
             }
-            if ( 'none' === $display && 'none' !== CssValueInspector::declared(SourceDeclarations::inline($span), 'display') ) {
+            // A label another width or a state shows keeps its class rules; an inline value would hide it there too.
+            if ( ! $this->isShownElsewhere($node)
+                && 'none' !== CssValueInspector::declared(SourceDeclarations::inline($span), 'display') ) {
                 $span->setAttribute('style', ltrim(rtrim($span->getAttribute('style'), '; ') . ';display:none', ';'));
             }
             while ( null !== $target->firstChild ) $span->appendChild($target->firstChild);
@@ -408,6 +447,24 @@ final class ButtonPatternContext
                 continue;
             }
             $projections?->markRetainedSourcePath($path);
+        }
+    }
+
+    /**
+     * A tag the saved label renders bare (`<strong>` in `.card strong`, `<span>`
+     * in `.card>span`) is its source element: it has no marker, so a rule naming
+     * it through the anchor must follow the anchor onto the emitted link.
+     */
+    public function retainLabelFormats(DOMElement $anchor, DOMElement $projectedSurface, string $labelHtml): void
+    {
+        $projections = $this->session?->authorSelectorProjectionState();
+        foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
+            $tag = strtolower($descendant->tagName);
+            $path = $descendant->getNodePath() ?? '';
+            if ( $descendant !== $projectedSurface && in_array($tag, self::LABEL_FORMAT_TAGS, true)
+                && 1 === preg_match('/<' . $tag . '\\b/i', $labelHtml) && '' === ( $projections?->richTextMarker($path) ?? '' ) ) {
+                $projections?->markRetainedSourcePath($path);
+            }
         }
     }
 

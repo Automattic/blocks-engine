@@ -332,7 +332,7 @@ final class EditorCanvasStylesheets
             } while (isset($taken[strtolower($target)]) || isset($taken[strtolower($source)]));
             $taken[strtolower($target)] = $taken[strtolower($source)] = true;
             // The original owns every occurrence, scope and reference.
-            $copy = array_diff_key($asset, array_flip(array('stylesheet_instances', 'stylesheet_parts', 'stylesheet_replays', 'stylesheet_parent', 'stylesheet_activation', 'frame_fallback', 'frame_fallback_handle', 'except_scopes', 'references', 'reference_origin', RouteStylesheetDeliveries::FIELD)));
+            $copy = array_diff_key($asset, array_flip(array('stylesheet_instances', 'stylesheet_parts', 'stylesheet_replays', 'stylesheet_parent', 'stylesheet_activation', 'frame_fallback', 'frame_fallback_handle', 'except_scopes', 'references', 'reference_origin', RouteStylesheetDeliveries::FIELD, RouteStylesheetDeliveries::UNOWNED_VIEW_CLASSES)));
             $copies[$index] = array_replace($copy, array('source_path' => $source, 'target_path' => $target, 'token' => 'asset-' . substr(hash('sha256', $target), 0, 16), 'reconciliation_identity' => WordPressSitePlan::identity('asset', $source, $target), 'stylesheet_target' => 'editor', self::COPY_OF => $asset['target_path']));
             if (isset($copy['path'])) $copies[$index]['path'] = $target;
             $imports[$reference($asset['token'])] = $reference($copies[$index]['token']);

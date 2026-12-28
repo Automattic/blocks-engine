@@ -65,6 +65,8 @@ final class LinkWrapperPropagator
     public const PROPAGATED_LINK_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_CLASS;
 
     public const STRETCHED_LINK_GROUP_CLASS = 'blocks-engine-stretched-link';
+    /** The box of a link whose image an empty painted element is drawn over. */
+    public const OVERLAID_LINK_GROUP_CLASS = 'blocks-engine-overlaid-link';
     public const STRETCHED_LINK_CARRIER_CLASS = 'blocks-engine-stretched-link-carrier';
 
     public function __construct(

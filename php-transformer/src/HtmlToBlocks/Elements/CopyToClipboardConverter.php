@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
@@ -122,6 +123,12 @@ final class CopyToClipboardConverter implements ElementConverter
         }
         if ( 'core/button' !== ($button['blockName'] ?? null) || array() !== ($button['innerBlocks'] ?? array()) ) {
             return null;
+        }
+        // The theme's copy script works from the first click, so the control
+        // does not keep a disabled state a source script would have lifted.
+        unset($button['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['disabled']);
+        if ( array() === ($button['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ) {
+            unset($button['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]);
         }
         // core/button has no accessible-name attribute; the authored name
         // rides with the payload so the theme can publish it on the control.

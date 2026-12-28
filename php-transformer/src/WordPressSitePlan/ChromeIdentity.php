@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -24,7 +25,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  * their identities are equal, so shared template parts and post chrome are
  * matched on identity rather than on raw markup.
  *
- * Stateless: every method is a pure function of its inputs.
+ * Every method is a pure function of its inputs, so {@see self::markup()} is
+ * memoized for the compile step that asks.
  */
 final class ChromeIdentity
 {
@@ -428,7 +430,13 @@ final class ChromeIdentity
         return $edited ? $parts[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ltrim($parts[3]) : $element;
     }
 
+    /** Shell extraction asks for the same chrome again for every route, area and comparison. */
     public static function markup(string $markup): string
+    {
+        return (string) CssRuleTreeCache::memo('chrome-identity', $markup, static fn (): array => array(self::deriveMarkup($markup)))[0];
+    }
+
+    private static function deriveMarkup(string $markup): string
     {
         $markup = self::withoutRouteStateAliases($markup);
         $markup = self::withoutDialogOpeningObservations($markup);

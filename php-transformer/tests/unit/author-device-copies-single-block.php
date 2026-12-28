@@ -111,4 +111,38 @@ $plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'ind
 $assert(1 === preg_match('/\.(blocks-engine-attribute-[a-f0-9]+-\d+)[^{}]*\{\s*height:\s*96px/', $plan, $matches), 'An attribute rule after a folded copy addresses its marker class');
 $assert(1 === preg_match('/class=\\\\?"[^"]*\b' . $matches[1] . '\b[^"]*"><!-- wp:paragraph[^>]*--><p[^>]*>Tower inspections/', $plan), 'The element the attribute rule styles carries the marker');
 $assert(0 === preg_match('/class=\\\\?"[^"]*\b' . $matches[1] . '\b[^"]*"><!-- wp:paragraph[^>]*--><p[^>]*>Roof surveys/', $plan), 'Its sibling does not');
+
+// Some rules land on a box the block generates (an image, a caption, a button),
+// which the carrier on the block cannot show again. A capture's device-only
+// class goes with the fold; an author's hiding rule keeps both copies.
+$slider = static fn (string $root, string $inner): string => '<div class="slider ' . $root . '">'
+    . '<figure class="' . $inner . '"><img class="' . $inner . '" src="/harbour.png" alt="Harbour" width="400" height="500"><figcaption class="' . $inner . '">Boats at dawn</figcaption></figure>'
+    . '<button type="button" class="' . $inner . '">Next boat</button></div>';
+$captureDesktop = 'data-blocks-engine-capture-desktop-only';
+$captureMobile = 'data-blocks-engine-capture-mobile-only';
+foreach (array(
+    'capture class on every element' => array($captureDesktop, $captureMobile, $captureDesktop, $captureMobile, 1),
+    'author class on every element' => array('wide', 'narrow', 'wide', 'narrow', 2),
+) as $case => [$desktopClass, $mobileClass, $desktopInner, $mobileInner, $expected]) {
+    $html = '<!doctype html><html><head><title>Home</title><style>'
+        . '@media (min-width:768px){.' . $mobileClass . '{display:none!important}}@media (max-width:767px){.' . $desktopClass . '{display:none!important}}'
+        . '</style></head><body><main><h1>Harbour</h1><div class="gallery">' . $slider($desktopClass, $desktopInner) . $slider($mobileClass, $mobileInner) . '</div>'
+        . '<p>Boats leave daily.</p></main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+    $markup = '';
+    array_walk_recursive($plan, static function ($value, $key) use (&$markup): void {
+        if ('canonical_block_markup' === $key && is_string($value) && str_contains($value, 'Boats at dawn')) $markup .= $value;
+    });
+    foreach (array('<img ', '>Boats at dawn</figcaption>', '>Next boat<') as $content) {
+        $assert($expected === substr_count($markup, $content), $case . ': expected ' . $expected . ' of ' . $content . ': ' . $markup);
+    }
+    if (1 !== $expected) continue;
+    $assert(!str_contains($markup, $captureDesktop) && !str_contains($markup, $captureMobile), $case . ': the one copy keeps no device-only class: ' . $markup);
+    // No rule may hide a class the surviving copy carries.
+    preg_match_all('/([^{}]+)\{[^{}]*display:\s*none[^{}]*\}/', implode("\n", array_filter(array_map(static fn (array $write): string => str_ends_with($write['target_path'], '.css') ? (string) $write['payload']['data'] : '', $plan['writes']))), $hiding);
+    preg_match_all('/\bblocks-engine-(?:control|semantic|attribute|richtext|tag)-[a-f0-9]+-\d+\b/', $markup, $markers);
+    foreach (array_unique($markers[0]) as $marker) {
+        $assert(!str_contains(implode("\n", $hiding[1]), $marker), $case . ': a rule still hides ' . $marker);
+    }
+}
 echo "Author device copies single block passed\n";

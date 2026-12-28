@@ -84,6 +84,41 @@ final class AuthorSelectorSemanticContext
         return false;
     }
 
+    /**
+     * Whether an element is an in-flow inline box in block flow at every
+     * viewport.
+     *
+     * Its line belongs to the parent, whose font and line height set the
+     * line's minimum height (the strut), and neighbouring inline content
+     * shares it. A block of its own would size the line from its own font.
+     * False beside loose text, whose spaces the text's own paragraph drops,
+     * and for link text and icons, which have their own lowering.
+     */
+    public function staysOnParentLine(DOMElement $element): bool
+    {
+        if ( ( $element->parentNode instanceof DOMElement && SourceDom::hasDirectText($element->parentNode) )
+            || SourceDom::ancestorElement($element, 'a') instanceof DOMElement
+            || 0 < $element->getElementsByTagName('svg')->length ) {
+            return false;
+        }
+        $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+        if ( ! $participation->isInline() || 'inline' !== $participation->sourceDisplay ) {
+            return false;
+        }
+        $inFlow   = array( 'display' => array( '', 'inline' ), 'position' => array( '', 'static', 'relative' ), 'float' => array( '', 'none' ) );
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($inFlow));
+        $resting  = $this->styleResolver->structuralPresentationDeclarations($element);
+        foreach ( $inFlow as $property => $allowed ) {
+            foreach ( array_merge($declared[$property] ?? array(), array( (string) ($resting[$property] ?? '') )) as $value ) {
+                if ( ! in_array(CssValueInspector::comparable($this->styleResolver->customProperties->resolve($value, $element)), $allowed, true) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     /** @param array<string, mixed> $parsed */
     public function tableSelectorNeedsStructuralProjection(array $parsed, DOMElement $element): bool
     {
@@ -115,6 +150,21 @@ final class AuthorSelectorSemanticContext
     {
         return $this->lowersCanvas($element)
             || ('p' === strtolower($element->tagName) && $this->paragraphImages->paragraphImageChild($element) instanceof DOMElement);
+    }
+
+    /**
+     * Whether the element is an empty marker box conversion leaves out, so an
+     * author rule reaching later siblings through it (`.at-start ~ div .item`)
+     * finds nothing in the block tree.
+     */
+    public function dropsEmptySibling(DOMElement $element): bool
+    {
+        return in_array(strtolower($element->tagName), array( 'div', 'span' ), true)
+            && ! $element->firstElementChild instanceof DOMElement
+            && '' === trim($element->textContent ?? '')
+            && '' !== trim($element->getAttribute('class'))
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! ($this->preservesEmptyVisualElement)($element);
     }
 
     /** Whether the element is a canvas saved as a group or not at all; one within a line of text stays in that text's markup. */

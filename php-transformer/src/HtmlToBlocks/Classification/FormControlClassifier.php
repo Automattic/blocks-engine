@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormBuildScope;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -316,10 +317,20 @@ final class FormControlClassifier
      */
     public static function controlElements(DOMElement $form, array $additionalControls = array()): array
     {
+        return FormBuildScope::remember($form, 'control_elements', $additionalControls, static fn (): array => self::scanControlElements($form, $additionalControls));
+    }
+
+    /**
+     * @param list<DOMElement> $additionalControls
+     * @return array<int, DOMElement>
+     */
+    private static function scanControlElements(DOMElement $form, array $additionalControls): array
+    {
         $controls = array();
+        $renderedForms = new \SplObjectStorage();
         foreach ( $form->getElementsByTagName('*') as $control ) {
             ++self::$controlScanVisits;
-            if ( $control instanceof DOMElement && (self::isControlElement($control) || in_array($control, $additionalControls, true)) && ! self::isNonAuthoredControl($control) ) {
+            if ( $control instanceof DOMElement && (self::isControlElement($control) || in_array($control, $additionalControls, true)) && ! self::isNonAuthoredControl($control, $renderedForms) ) {
                 $controls[] = $control;
             }
         }
@@ -391,11 +402,14 @@ final class FormControlClassifier
      * Hidden honeypots, template scaffolding, and accessibility-hidden traps
      * are not authored fields. aria-hidden outside a native form is closed
      * overlay render state, not non-authorship.
+     *
+     * @param \SplObjectStorage<DOMElement, bool>|null $renderedForms Whether each form
+     *   has a rendered field, shared by the checks of one enumeration.
      */
-    public static function isNonAuthoredControl(DOMElement $control): bool
+    public static function isNonAuthoredControl(DOMElement $control, ?\SplObjectStorage $renderedForms = null): bool
     {
         if ( false === ( NativeControlState::payload($control)['rendered'] ?? null )
-            && self::hasRenderedFormPeer($control)
+            && self::hasRenderedFormPeer($control, $renderedForms ?? new \SplObjectStorage())
             && ! self::isConditionallyRevealedField($control) ) {
             return true;
         }
@@ -416,7 +430,7 @@ final class FormControlClassifier
         }
         $insideNativeForm = false;
         for ( $parent = $control->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            if ( self::isTriggerOwnedCapturedPanel($parent) ) {
+            if ( self::isTriggerOwnedCapturedPanel($parent) || self::isCapturedPickerPanel($parent) ) {
                 return true;
             }
             if ( 'form' === strtolower($parent->tagName) ) {
@@ -434,25 +448,39 @@ final class FormControlClassifier
      * Non-rendering distinguishes decoys only beside another rendered field.
      * Submit buttons carry no captured native state and do not establish that
      * a form's fields rendered. Outside a form, keep the original exclusion.
+     * The control is itself unrendered, so every such control of a form has
+     * the same answer.
+     *
+     * @param \SplObjectStorage<DOMElement, bool> $renderedForms
      */
-    private static function hasRenderedFormPeer(DOMElement $control): bool
+    private static function hasRenderedFormPeer(DOMElement $control, \SplObjectStorage $renderedForms): bool
     {
         for ( $form = $control->parentNode; $form instanceof DOMElement; $form = $form->parentNode ) {
             if ( 'form' !== strtolower($form->tagName) ) {
                 continue;
             }
-            foreach ( $form->getElementsByTagName('*') as $peer ) {
-                if ( $peer instanceof DOMElement && $peer !== $control
-                    && in_array(strtolower($peer->tagName), self::DATA_ENTRY_TAGS, true)
-                    && false !== ( NativeControlState::payload($peer)['rendered'] ?? null ) ) {
-                    return true;
-                }
+            if ( ! isset($renderedForms[$form]) ) {
+                $renderedForms[$form] = self::hasRenderedField($form);
             }
 
-            return false;
+            return $renderedForms[$form];
         }
 
         return true;
+    }
+
+    private static function hasRenderedField(DOMElement $form): bool
+    {
+        foreach ( $form->getElementsByTagName('*') as $field ) {
+            ++self::$controlScanVisits;
+            if ( $field instanceof DOMElement
+                && in_array(strtolower($field->tagName), self::DATA_ENTRY_TAGS, true)
+                && false !== ( NativeControlState::payload($field)['rendered'] ?? null ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -488,7 +516,8 @@ final class FormControlClassifier
      * an ancestor inside its form, or invisible and non-interactive on itself
      * or its immediate field container.
      * Choice and select value carriers share those attributes beside their
-     * visible widget, so only free-text entry qualifies.
+     * visible widget, so only free-text entry qualifies. The read-only input
+     * right after a captured picker panel carries that picker's value.
      */
     private static function isUnreachableTextTrap(DOMElement $control): bool
     {
@@ -500,6 +529,10 @@ final class FormControlClassifier
 
         if ( 'textarea' !== $tag && ( 'input' !== $tag
             || ! in_array(self::controlType($control), array( 'text', 'email', 'url', 'tel', 'search', 'number' ), true) ) ) {
+            return false;
+        }
+        $panel = $control->hasAttribute('readonly') ? $control->previousElementSibling : null;
+        if ( $panel instanceof DOMElement && self::isCapturedPickerPanel($panel) ) {
             return false;
         }
         if ( SourceDom::isAriaHidden($control)
@@ -666,7 +699,42 @@ final class FormControlClassifier
         return $trigger instanceof DOMElement && 'button' === strtolower($trigger->tagName)
             && $key === trim($trigger->getAttribute(CaptureEvidence::LISTBOX_TRIGGER))
             && ( 'combobox' === SourceDom::role($trigger)
-                || 'listbox' === strtolower(trim($trigger->getAttribute('aria-haspopup'))) );
+                || 'listbox' === strtolower(trim($trigger->getAttribute('aria-haspopup')))
+                || self::holdsListbox($panel) );
+    }
+
+    /** A trigger may state no popup role; the panel's own listbox states it. */
+    private static function holdsListbox(DOMElement $panel): bool
+    {
+        foreach ( $panel->getElementsByTagName('*') as $element ) {
+            if ( 'listbox' === SourceDom::role($element) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A hidden captured dialog inside a form that neither collects a value nor
+     * submits, such as a date picker's calendar: its buttons operate the popup.
+     * Its trigger is not consulted, because an unverified capture binding is
+     * dropped from the trigger before conversion.
+     */
+    public static function isCapturedPickerPanel(DOMElement $panel): bool
+    {
+        if ( '' === trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL)) || ! $panel->hasAttribute('hidden')
+            || null === self::owningForm($panel) ) {
+            return false;
+        }
+        foreach ( $panel->getElementsByTagName('*') as $control ) {
+            if ( self::isControlElement($control)
+                && ( ! self::isNativeButton($control) || 'submit' === self::controlType($control) || self::hasSubmitSemantics($control) ) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

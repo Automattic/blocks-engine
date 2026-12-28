@@ -227,6 +227,19 @@ foreach ( $glyphCases as $name => [ $fields, $css, $expected ] ) {
     }
 }
 
+// A choice named by aria-label, with no label element, still reports its visible caption's typography.
+$unlabelled = static fn (string $caption, string $around = ''): string => '<div class="option"><input type="radio" name="length" value="half" aria-label="Half day"><span class="ring"></span><span class="caption"><div>' . $caption . '</div></span></div>' . $around;
+$captionCss = '.option input{position:absolute;width:1px;height:1px;clip:rect(1px,1px,1px,1px)}.ring{width:14px;height:14px;border:1px solid #e8a9b8;border-radius:50%}.caption{color:#223344;font-size:16px}';
+$captionStyles = static function (string $fields) use ($graph, $captionCss): array {
+    $row = array_column($graph($fields, $captionCss)['controls'] ?? array(), null, 'index')[0] ?? array();
+    return array_intersect_key($row['label']['styles'] ?? array(), array( 'color' => 1, 'font_size' => 1 ));
+};
+$styles = $captionStyles($unlabelled('Half day'));
+ksort($styles);
+$assert(array( 'color' => '#223344', 'font_size' => '16px' ) === $styles, 'an unlabelled radio reports its caption typography', json_encode($styles));
+$styles = $captionStyles($unlabelled('Half day with lunch'));
+$assert(array() === $styles, 'text that is not the option name is not its caption', json_encode($styles));
+
 // A glyph is passive standalone SVG with a size and a visible state.
 $presentation = $graph($proxyConsent, $proxyCss);
 $tampers = array(

@@ -257,6 +257,13 @@ entity that could fail the whole plan. Link evidence counts only when it is
 root-relative or absolute on the declared source origin, so an unrelated
 external link can never corroborate local term membership.
 
+A menu of terms on a post is not a return link. A slot is a menu when it prints
+the same two or more archives of one taxonomy on every post that has it, and
+at least two of those posts also print terms of that taxonomy in a slot that
+varies from post to post. A repeated lone link to an archive such a menu names
+is part of that menu. Without such a slot the repeated links remain proof. An
+archive that a menu names, but no post is filed under, is an empty term.
+
 WordPress body classes are a second identity proof. A `/category/` or `/tag/`
 document whose body carries `archive`, the taxonomy, and `<taxonomy>-<class>`
 is that term's archive, where `<class>` is the slug through
@@ -335,11 +342,14 @@ same block occurrences. One binding per shared occurrence targets the template's
 actual `source_path`, and the kept entity records the source fallback identities
 it replaces. Archives with incompatible bindings retain their own templates.
 An archive that prints no term label can share too. If no two archives are
-identical but some differ only in per-document engine marker seeds or in what the
-site header and footer around the archive contain, one of the largest such set
-becomes `tag.html` as its only listed member. It is the first with the set's most
-common header and footer, then with the template parts most templates render. The
-others keep their own templates, because their stylesheets name their own markers.
+identical but some share a design, one of the largest such set becomes `tag.html`
+as its only listed member. The comparison first ignores per-document engine
+marker seeds and site header and footer contents. If that finds no match, it
+also ignores sampled device attributes and geometry carriers within the listing
+card, and treats equivalent font preset spellings in the card as equal. The
+representative has the set's most common header and footer, then the template
+parts most templates render. It keeps its own markup and stylesheet context,
+and the other archives keep their own templates.
 
 Folded archives record `archive.shared_template: 'tag'` instead of duplicating
 `presentation_markup`. The template lists its captured members and their page
@@ -453,18 +463,31 @@ markers or skip controls as `frame-chrome`) via an uncategorized
 and a subtree holding a template part, the content slot, a main, header,
 footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
-see each box in its original template context. Each reference stays in the
-original box position, and `unwrap_frontend` tells the generated bootstrap to
+see each box in its original template context. A template can reference the
+same part at multiple positions when it repeats the subtree outside chrome
+already shared as a larger part. An identical copy in a page's own content
+stays in that page and does not prevent templates from sharing their copies.
+Each reference stays in its original box
+position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
 original frontend structure. A `page-shared-*` template keeps its member
 pages' captured frame, so it references the same parts.
 
 Article templates (`single`, `single-post-article-*`, `page-article-*`) that
 still differ after post factoring store the chrome they repeat byte for byte in
-`article-chrome` parts of the same kind. A template that repeats such a
-subtree references the part at each place. These may hold header, footer and
-navigation landmarks and shell part references; the content slot and
+`article-chrome` parts of the same kind. A generated page template can
+use the same part when the subtree is also in its captured frame. A template
+that repeats such a subtree references the part at each place. A subtree earns a separate part
+when the savings across all replaced copies, after paying for one stored
+copy and each reference, are at least the size of one reference. The parts
+may hold header, footer and navigation landmarks and shell part references;
+the content slot and
 runtime-bound blocks stay in the template, whose bindings are re-anchored.
+Captured archive templates (`tag`, `tag-*`, `category-*`, `author*`, dates)
+take part too, after tag archives of one design have folded into `tag`; their
+queries always stay in the template, but the card a query repeats for each post
+can share its subtrees: it needs only the post its post template sets up. A page that holds the same markup in its
+own content keeps that copy; it does not stop the templates from sharing theirs.
 
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host

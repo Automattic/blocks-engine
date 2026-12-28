@@ -27,6 +27,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Closure;
 use DOMElement;
 
@@ -474,10 +475,17 @@ final class ProjectedNavigationConverter implements ElementConverter
             && ! $this->navigationToggleSuppressor->isHashAnchorMenuProjection($toggle)
             && ( $always || ( '' !== $absentAbove && ! $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle) instanceof DOMElement ) )
             && $this->hasNavigationHeader($navigation);
-        // Making the host static also cancels its own relative offsets. Carry
-        // those on the leaf, in the same rule as any source-toggle placement.
+        // The host's own relative offsets are cancelled. They moved a toggle
+        // inside the menu, so the leaf carries them, in the same rule as any
+        // source-toggle placement. A toggle outside the menu never moved with
+        // it: that offset places the list in its panel, and the leaf keeps
+        // the toggle's own instead.
         $openPlacement = $placement;
-        if ( $bindsPanel || array() !== $placement ) {
+        if ( ! SourceDom::elementContains($navigation, $toggle) ) {
+            if ( array() === $placement ) {
+                $openPlacement = $this->relativeTogglePlacement($toggle);
+            }
+        } elseif ( $bindsPanel || array() !== $placement ) {
             $hostPlacement = $this->portableCollapsedPlacement($navigation, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
             if ( 'relative' === strtolower($hostPlacement['position'] ?? '') && $this->hasPlacementOffset($hostPlacement) ) {
                 $openPlacement = array_replace($hostPlacement, $placement);
@@ -520,6 +528,11 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( '' !== $value && ! preg_match('/[{}<>;]|var\(/i', $value) ) {
                 $slotDeclarations[] = $property . ':' . $value . '!important';
             }
+        }
+        if ( array() !== $placement ) {
+            // An absolutely placed toggle has no box in the row. Its margins
+            // move only the open button, which carries them already.
+            $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! preg_match('/^(?:margin|float)/', $declaration)));
         }
         $wrapperSlot = $always ? null : $this->nativeNavigationToggleWrapperSlot($toggle, $navigation);
         if ( null !== $wrapperSlot ) {
@@ -631,7 +644,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
                 // The passive panel is below the retained header row. Keep Core's
                 // close icon in the replacement host, the source burger's slot.
-                $extraRules .= $host . '{position:relative!important}'
+                $extraRules .= ( array() === $placement ? $host . '{position:relative!important}' : '' )
                     . $this->passivePanelFrameCss($host, $openPanel, true)
                     . $openPanel . ' .wp-block-navigation__responsive-container-content{position:fixed!important;inset:0!important;box-sizing:border-box!important;background:' . $paint . '!important;z-index:-1!important}'
                     . $openPanel . ' .wp-block-navigation__responsive-container-close{position:absolute!important;inset:0!important;display:flex!important;align-items:center!important;justify-content:center!important;' . implode(';', $declarations) . '}'
@@ -1422,16 +1435,25 @@ final class ProjectedNavigationConverter implements ElementConverter
         // cascade hid it out of flow; when the chain kept no wrapper above the
         // list, that parent is the panel projected around the navigation.
         $keepsHost = true;
+        $boxes = 0;
         if ( null === $panel ) {
             $candidate = $navigation->parentNode;
             if ( $candidate instanceof DOMElement && $this->collapsePanelKeepsHost($candidate, $navigation) ) {
                 $panel = $candidate;
-            } elseif ( $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
-                && $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
-                // Core's open button renders inside the navigation, so a
-                // box hiding the list where the toggle shows hides it too.
-                $panel = $candidate;
-                $keepsHost = false;
+            } else {
+                // Core's open button renders inside the navigation, so a box
+                // hiding the list where the toggle shows hides it too. That
+                // box may sit further out, around wrappers that hold only the
+                // menu.
+                for ( $inner = $navigation; $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
+                    && ! $this->collapsePanelKeepsHost($candidate, $inner); $inner = $candidate, $candidate = $candidate->parentNode ) {
+                    ++$boxes;
+                    if ( $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
+                        $panel = $candidate;
+                        $keepsHost = false;
+                        break;
+                    }
+                }
             }
         }
         if ( null === $panel || ( $keepsHost && ( $always || ! $this->hiddenAtCollapsedViewport($panel) ) ) ) {
@@ -1444,9 +1466,14 @@ final class ProjectedNavigationConverter implements ElementConverter
         $weight = 0 < $ids ? ':is(.wp-block-group,' . str_repeat('#blocks-engine-panel', $ids + 1) . ')' : '';
         $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
         if ( ! $keepsHost ) {
-            // Only while it still wraps the navigation alone: a box merged
-            // into the navigation leaves no group of its own to unbox.
-            return $wrapper . ':not(:has(> :not(' . $host . '))){display:contents!important}';
+            // Only while each box still wraps the navigation alone: a box
+            // merged into the navigation leaves no group of its own to unbox.
+            $selectors = array( $wrapper . ':not(:has(> :not(' . $host . ')))' );
+            for ( $depth = 1; $depth < $boxes; ++$depth ) {
+                $selectors[] = '.wp-block-group' . $weight . ':has(> ' . str_repeat(':only-child>', $depth) . $host . ':only-child)';
+            }
+
+            return implode(',', $selectors) . '{display:contents!important}';
         }
 
         return $wrapper . '{display:contents!important}'
@@ -1466,7 +1493,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     private function collapsePanelKeepsHost(DOMElement $panel, DOMElement $navigation): bool
     {
         foreach ( $panel->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) && ! ShellLandmarkPolicy::isDocumentResource($child) ) {
                 return true;
             }
         }
@@ -1753,6 +1780,11 @@ final class ProjectedNavigationConverter implements ElementConverter
                 return $portable;
             }
         }
+        // A navigation projected into the toggle's own slot renders there, not
+        // in the panel that held it in the source.
+        if ( true === $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle)?->isSameNode($navigation) ) {
+            return $portable;
+        }
         if ( $toggleContainingBlock !== $navigationContainingBlock
             && ! ( $toggleContainingBlock instanceof DOMElement && $navigationContainingBlock instanceof DOMElement && $toggleContainingBlock->isSameNode($navigationContainingBlock) ) ) {
             return array();
@@ -1828,6 +1860,20 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
         }
         return $portable;
+    }
+
+    /**
+     * A relatively positioned toggle's collapsed offsets. A percentage would
+     * resolve against the host instead of the toggle's parent, so it is not
+     * carried.
+     *
+     * @return array<string, string>
+     */
+    private function relativeTogglePlacement(DOMElement $toggle): array
+    {
+        $placement = $this->portableCollapsedPlacement($toggle, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
+        return 'relative' === strtolower($placement['position'] ?? '') && $this->hasPlacementOffset($placement) && ! str_contains(implode(' ', $placement), '%')
+            ? $placement : array();
     }
 
     /** @param array<string, string> $placement */

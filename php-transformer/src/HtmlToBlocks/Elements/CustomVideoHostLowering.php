@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -24,7 +25,7 @@ final class CustomVideoHostLowering implements ElementConverter
         private readonly RuntimeIslandAnalyzer $runtimeIslands,
         private readonly MediaLowering $mediaLowering,
         private readonly ImageLowering $imageLowering,
-        private readonly LayoutShellLowering $layoutShells,
+        private readonly AuthorLayoutOwnership $authorLayoutOwnership,
         private readonly SourceBlockCreator $createBlock
     ) {
     }
@@ -124,17 +125,32 @@ final class CustomVideoHostLowering implements ElementConverter
         $videoBlock = $this->mediaLowering->fromElement($video);
         $imageBlock = $this->imageLowering->convertImage($image);
         if (null === $videoBlock || null === $imageBlock) return null;
-        $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($element->tagName));
         if ($poster !== $image && $image->parentNode === $poster) {
             // The poster layer is wrapped: keep the wrapper's identity.
             if (!$this->hasOnlyStructuralCustomVideoHostAttributes($poster, true) || 1 !== count(SourceDom::elementElementChildren($poster))) return null;
-            $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($poster->tagName));
-            $posterBlock = $this->layoutShells->blockForElements(array($poster), array($imageBlock), $poster);
+            $posterBlock = $this->hostGroup($poster, array($imageBlock));
         } else {
             $posterBlock = $imageBlock;
         }
         $blocks = $children[0] === $video ? array($videoBlock, $posterBlock) : array($posterBlock, $videoBlock);
-        return $this->layoutShells->blockForElements(array($element), $blocks, $element);
+        return $this->hostGroup($element, $blocks);
+    }
+
+    /**
+     * One host box as its own core container around the native media it holds.
+     * Its class, id and author-selected data reach the Group; the box stays out
+     * of wrapper folding, because the media is laid out against it.
+     *
+     * @param list<array<string, mixed>> $blocks
+     * @return array<string, mixed>
+     */
+    private function hostGroup(DOMElement $host, array $blocks): array
+    {
+        $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($host->tagName));
+        $group = $this->createBlock->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($host), $blocks, $host);
+        $group['_native_custom_wrapper_hook'] = true;
+
+        return $group;
     }
 
     /** The poster image an element owns: a bare decorative `img` itself, or

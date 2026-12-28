@@ -6,10 +6,13 @@ declare(strict_types=1);
  * by media. A label, field or button caption size such a sheet changes through a
  * custom property stays a live reference, so the imported form follows the device
  * that is served.
+ *
+ * An option grid whose device swaps its classes instead follows the device too.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
 
@@ -51,6 +54,29 @@ try {
 } catch (InvalidArgumentException $error) {
     $assert(false, 'the graph is valid', $error->getMessage());
 }
+
+// Both devices' rules name every class; only the gate and the box's own classes for a device pick its columns.
+$rules = static fn (string $gate): string => $gate . ' .set{display:grid;row-gap:12px}' . $gate . ' .single{grid-template-columns:1fr}' . $gate . ' .triple{column-gap:15px;grid-template-columns:repeat(3,1fr)}';
+$group = static fn (string $name, string $phone): string => '<fieldset><legend>' . $name . '</legend><div class="set triple ' . $name . '" data-blocks-engine-capture-device-class=\'{"desktop":"set triple","mobile":"' . $phone . '"}\'>'
+    . implode('', array_map(static fn (string $value): string => '<label><input type="checkbox" name="' . $name . '[]" value="' . $value . '"><span>' . $value . '</span></label>', array( 'a', 'b', 'c' ))) . '</div></fieldset>';
+$html = '<!doctype html><html><head><style>'
+    . $rules(':where(html[data-blocks-engine-capture-selected-document="desktop"],html:not([data-blocks-engine-capture-selected-document]))')
+    . $rules(':where(html[data-blocks-engine-capture-selected-document="mobile"])')
+    . '</style></head><body><form action="/contact" method="post">' . $group('days', 'set single') . $group('times', 'triple set') . '<label>Name<input name="name"></label><button>Send</button></form></body></html>';
+$result = (new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray();
+$grids = array();
+foreach ( $result['fallbacks'][0]['layout_graph']['nodes'] ?? array() as $node ) {
+    foreach ( array_intersect(array( 'days', 'times' ), $node['source']['classes']) as $name ) {
+        $grids[$name] = $node['layout'];
+    }
+}
+$css = implode('', array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === $asset['kind']), 'content'));
+$columns = $grids['days']['columns'] ?? '';
+preg_match('/^var\((--[a-z0-9-]+),repeat\(3,1fr\)\)$/D', $columns, $reference);
+$assert(isset($reference[1]), 'option columns that the phone classes change follow the device, with the desktop columns as fallback', $columns);
+preg_match_all('/([^{}]*)\{' . preg_quote($reference[1] ?? 'none', '/') . ':([^}]*)\}/', $css, $declared, PREG_SET_ORDER);
+$assert(1 === count($declared) && '1fr' === $declared[0][2] && str_contains($declared[0][1], '.single:where(html[data-blocks-engine-capture-selected-document="mobile"] *)'), 'only the phone declares the referenced columns, on the box with its phone classes', $declared);
+$assert('repeat(3,1fr)' === ($grids['times']['columns'] ?? null) && 'grid' === ($grids['days']['display'] ?? null) && '12px' === ($grids['days']['row_gap'] ?? null), 'columns and gaps every device shares stay resolved', $grids);
 
 if ( 0 < $failures ) {
     exit(1);

@@ -180,6 +180,11 @@ final class RichTextStylingHookNormalizer
         $hasStyling = false;
         foreach ( $element->attributes ?? array() as $attribute ) {
             $attributeName = strtolower($attribute->nodeName);
+            // A data attribute (a fitted-text script's bookkeeping) stays on
+            // the format tag and leaves its paint to the nested carrier.
+            if ( str_starts_with($attributeName, 'data-') && 'data-blocks-engine-richtext-marker' !== $attributeName ) {
+                continue;
+            }
             if ( ! in_array($attributeName, array( 'class', 'style', 'data-blocks-engine-richtext-marker' ), true) ) {
                 return false;
             }
@@ -465,6 +470,9 @@ final class RichTextStylingHookNormalizer
 
         $mark = $document->createElement('mark');
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
+            if ( ! $carrierReplacesSource && str_starts_with($name, 'data-') ) {
+                continue;
+            }
             $mark->setAttribute($name, $value);
         }
         $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
@@ -505,6 +513,11 @@ final class RichTextStylingHookNormalizer
             $element->removeAttribute('class');
         }
         $element->removeAttribute('style');
+        if ( '' !== $marker && in_array(strtolower($element->tagName), array( 'em', 'i', 'strong', 'b' ), true) ) {
+            // The marker's rules paint the carrier. Matching the kept tag too
+            // draws a border twice and multiplies an `em` size by itself.
+            $element->removeAttribute('data-blocks-engine-richtext-marker');
+        }
         $element->appendChild($mark);
         return true;
     }
@@ -675,10 +688,17 @@ final class RichTextStylingHookNormalizer
 
         $this->normalize($body);
 
-        // Edge spaces still present here are painted; the serializer trims them.
-        $newContent = $this->styleResolver->innerHtml($body);
-        if ( '' !== $newContent ) {
-            $newContent = substr($content, 0, strspn($content, ' ')) . $newContent . substr($content, strlen(rtrim($content, ' ')));
+        // Edge spaces still present around the content are painted; the
+        // serializer trims them. An unwrapped span's own edge spaces are kept
+        // only when the source cascade paints them.
+        $newContent = $sourceElement instanceof DOMElement
+            ? $this->richTextMaterializer->innerHtml($sourceElement, $body, $this->styleResolver->serializedInlineStyle(...))
+            : $this->styleResolver->innerHtml($body);
+        $trimmed = trim($newContent, ' ');
+        if ( '' !== $trimmed ) {
+            $leading    = max(strspn($content, ' '), strspn($newContent, ' '));
+            $trailing   = max(strspn(strrev($content), ' '), strspn(strrev($newContent), ' '));
+            $newContent = str_repeat(' ', $leading) . $trimmed . str_repeat(' ', $trailing);
         }
         if ( $newContent === $content && '' === $hoistedClasses && array() === $hoistedDeclarations ) {
             return $attrs;

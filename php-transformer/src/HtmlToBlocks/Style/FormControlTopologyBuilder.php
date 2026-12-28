@@ -21,7 +21,7 @@ final class FormControlTopologyBuilder
     private const MAX_LEGEND_BYTES = 200;
 
     /** ARIA roles of a named group of controls; an unroled fieldset is implicitly a `group`. */
-    private const GROUP_ROLES = array( 'radiogroup', 'group' );
+    public const GROUP_ROLES = array( 'radiogroup', 'group' );
 
     /** @var array<int, string> */
     private const WRAPPER_TAGS = array(

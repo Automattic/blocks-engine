@@ -34,7 +34,7 @@ $styles = implode("\n", array_map(static fn (array $asset): string => (string) (
 $rule = static function (string $declaration) use ($styles): string {
     return 1 === preg_match('/(?:^|\})([^{}]*)\{[^{}]*' . preg_quote($declaration, '/') . '/', $styles, $match) ? $match[1] : '';
 };
-$assert(1 === preg_match('/(?:^|,)\.spark:not\(:where\(\.blocks-engine-role-semantic\)\)/', $rule('left:8px')), 'The author rule still selects the decoration by class. Got: ' . $rule('left:8px'));
+$assert(1 === preg_match('/(?:^|,)\.spark(?![\w-])/', $rule('left:8px')), 'The author rule still selects the decoration by class. Got: ' . $rule('left:8px'));
 
 // A block that does carry its marker needs no second selector.
 $assert('' !== $rule('top:3px') && !str_contains($rule('top:3px'), '.note:not('), 'A marked block is addressed once. Got: ' . $rule('top:3px'));

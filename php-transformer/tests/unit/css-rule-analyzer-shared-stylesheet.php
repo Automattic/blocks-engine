@@ -96,12 +96,29 @@ $groupedWalks = CssRuleAnalyzer::stylesheetWalks() - $groupedStart;
 $assert(4000 === count($groupedReads[0]['rules']) && $groupedReads[0] === $groupedReads[2], 'every selector of a grouped rule is reported with its declarations');
 $assert(1 === $groupedWalks, 'three analyses of a sheet of grouped rules walk it once; walked ' . $groupedWalks);
 
+ini_set('memory_limit', '512M');
+// Parsed selectors take many times their text. A sheet that only outgrows the
+// byte bound because of them keeps its rules without them: later analyses parse
+// the selectors they read, but do not walk the whole sheet again.
+$heavy = '';
+for ( $i = 0; $i < 40; ++$i ) {
+    $heavy .= '.heavy-' . $i . ':is(' . implode(',', array_map(static fn(int $arm): string => '.arm-' . $arm, range(1, 800))) . '){color:red}';
+}
+$heavySheet = array( array( 'content' => $heavy, 'source_path' => 'heavy.css', 'source_hash' => 'heavy' ) );
+$readHeavy = static fn(): array => array_map(
+    static fn(array $rule): array => array( $rule['selector'], hash('sha256', serialize($rule)), $rule['parsed_selector'] === CssSelectorMatcher::parse($rule['selector']) ),
+    (new CssRuleAnalyzer())->analyze($heavySheet, '', array( 'color' ), 2097152, 100, 100, 4)['rules']
+);
+$heavyStart = CssRuleAnalyzer::stylesheetWalks();
+$heavyReads = array( $readHeavy(), $readHeavy(), $readHeavy() );
+$heavyWalks = CssRuleAnalyzer::stylesheetWalks() - $heavyStart;
+$assert(40 === count($heavyReads[0]) && array( true ) === array_unique(array_column($heavyReads[0], 2)) && $heavyReads[0] === $heavyReads[1] && $heavyReads[0] === $heavyReads[2], 'a sheet kept without its parsed selectors still reports them on every analysis');
+$assert(1 === $heavyWalks, 'three analyses of a sheet whose parsed selectors outgrow the byte bound walk it once; walked ' . $heavyWalks);
+
 // Streams are bounded by bytes as well as entries. Route copies of a large
 // shared stylesheet hold few, very long selector lists; caching every copy
 // kept each one alive for the whole process. Without the bound this case
-// holds them all, so it needs more than the default memory limit to fail
-// cleanly.
-ini_set('memory_limit', '512M');
+// holds them all, so it needs the memory limit raised above to fail cleanly.
 $probeCss = '.probe{color:red}';
 $probeSheet = array( array( 'content' => $probeCss, 'source_path' => 'probe.css', 'source_hash' => hash('sha256', $probeCss) ) );
 $analyzeProbe = static fn(): array => (new CssRuleAnalyzer())->analyze($probeSheet, '', array( 'color' ), 2097152, 10, 10, 4);

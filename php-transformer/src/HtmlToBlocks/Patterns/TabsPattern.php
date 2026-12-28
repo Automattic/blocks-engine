@@ -67,6 +67,9 @@ final class TabsPattern implements PatternRecognizerInterface
         if ( null === $activeIndex ) {
             return null;
         }
+        foreach ( $controls as $index => $control ) {
+            $labels[$index]['label'] = $this->labelHtml($control['element'], $context);
+        }
 
         $fallbacks = array();
         $panelBlocks = array();
@@ -243,7 +246,7 @@ final class TabsPattern implements PatternRecognizerInterface
         return $controls;
     }
 
-    /** @return list<array{label: string, target: string, active: bool}> */
+    /** @return list<array{label: string, target: string, active: bool, element: DOMElement}> */
     private function radioControls(DOMElement $element): array
     {
         if ( ! SourceDom::hasClass($element, 'tabs') && ! $element->hasAttribute('data-tabs') ) {
@@ -271,6 +274,7 @@ final class TabsPattern implements PatternRecognizerInterface
                 'label' => $this->labelHtml($labelsById[$id]),
                 'target' => '' !== $target ? $target : '.' . $id,
                 'active' => $child->hasAttribute('checked'),
+                'element' => $labelsById[$id],
             );
         }
 
@@ -292,9 +296,11 @@ final class TabsPattern implements PatternRecognizerInterface
         return $panels;
     }
 
-    private function labelHtml(DOMElement $element): string
+    /** With a context, an inline SVG icon is kept as the image object RichText holds; without, only text and markup. */
+    private function labelHtml(DOMElement $element, ?PatternContext $context = null): string
     {
         $html = SourceDom::innerHtml($this->phrasingLabel($element));
+        $html = $context?->buttonContext()?->materializeSvgImages($element, $html) ?? $html;
         $html = preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html;
         $html = preg_replace('/<([a-z][a-z0-9]*)\b[^>]*\baria-hidden\s*=\s*(["\'])?true\2[^>]*>.*?<\/\1>/is', '', $html) ?? $html;
 

@@ -165,6 +165,8 @@ final class PresetBinding
         $visitor = new CssStylesheetTransformer();
         $this->devices = $deviceSheets['devices'] ?? array();
         foreach ($assets as $index => $asset) {
+            // A stylesheet kept by payload reference ships as it is.
+            if ('css' === ($asset['kind'] ?? null) && isset($asset['payload_reference'])) $this->theme->keepCanvasPaint();
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
             $devices = $deviceSheets['sheets'][$index] ?? null;
             $conditional = !in_array(strtolower(trim((string) ($asset['media'] ?? ''))), array('', 'all'), true);
@@ -180,6 +182,7 @@ final class PresetBinding
                 $this->values->indexVariables($prelude, $body, $conditional && null === $devices ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')), $devices);
                 $this->theme->indexFonts($prelude, $body, $ancestors);
                 $this->theme->indexColors($prelude, $body, $ancestors);
+                if (!$printOnly) $this->theme->indexCanvasPaint($prelude, $body, $conditional ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
                 if (null !== $devices) $this->cascade->indexDeviceClassColors($prelude, $body, $ancestors, $devices);
             });
@@ -564,7 +567,7 @@ final class PresetBinding
     }
 
     /**
-     * Binds inline colours in paragraph and heading rich text to core's
+     * Binds inline colours in paragraph, heading and button label rich text to core's
      * text-colour format: a `<mark>` (or a `<span>`, which becomes one)
      * whose colour is a token turns into
      * `<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-{slug}-color …">`,
@@ -592,7 +595,10 @@ final class PresetBinding
      */
     private function bindInlineColors(string $markup): string
     {
-        if (!str_contains($markup, ' style="') || !preg_match('/<!-- wp:(?:' . implode('|', self::RICH_TEXT_BLOCKS) . ')\b/', $markup)) return $markup;
+        if (!str_contains($markup, ' style="')) return $markup;
+        // A button's label is the RichText inside its link; the link's own style belongs to the block's attributes.
+        $markup = (string) preg_replace_callback('/(<(a|button)\b[^>]*\bwp-block-button__link\b[^>]*>)(.*?)(<\/\2>)/s', fn(array $match): string => $match[1] . $this->bindInlineContent($match[3]) . $match[4], $markup);
+        if (!preg_match('/<!-- wp:(?:' . implode('|', self::RICH_TEXT_BLOCKS) . ')\b/', $markup)) return $markup;
         $pattern = '/(<!-- wp:(' . implode('|', self::RICH_TEXT_BLOCKS) . ')(?: \{(?:(?!-->).)*\})? -->)(.*?)(<!-- \/wp:\2 -->)/s';
         return (string) preg_replace_callback($pattern, fn(array $match): string => $match[1] . $this->bindInlineLiterals($this->bindInlineContent($match[3])) . $match[4], $markup);
     }
@@ -661,7 +667,7 @@ final class PresetBinding
                 continue;
             }
             $classes = preg_split('/\s+/', trim((string) ($values['class'] ?? ''))) ?: array();
-            if (in_array('has-inline-color', $classes, true) && !self::isEmptyMark($html, $name, $tag[0][1] + strlen($tag[0][0]))) continue;
+            if (in_array('has-inline-color', $classes, true) && !str_contains($values['style'], '--blocks-engine-richtext-marker:') && !self::isEmptyMark($html, $name, $tag[0][1] + strlen($tag[0][0]))) continue;
             $close = null !== $attributes && 'span' === $name ? self::closingTag($html, 'span', $tag[0][1] + strlen($tag[0][0])) : null;
             $bound = null === $attributes ? null : $this->inlineFormat($name, $values, $html, $tag[0][1] + strlen($tag[0][0]), $reason);
             if (null !== $background) $this->tally->refuse('inline_format_unsupported');

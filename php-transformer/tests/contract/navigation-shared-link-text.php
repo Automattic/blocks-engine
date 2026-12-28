@@ -8,7 +8,8 @@ declare(strict_types=1);
  * What the menu already holds keeps its own values: a property stays on the
  * items when a dropdown link has none of its own or the links differ, and the
  * items keep the text values their line boxes and icons inherited before. A
- * link may leave its colour to the box around its label.
+ * link may leave its colour to the box around its label. Shared padding has no
+ * attribute on the menu, so a rule states it for added links only.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -98,6 +99,22 @@ foreach ( $labels as $name => [ $css, $last, $expected ] ) {
     $attrs = json_decode($match[1] ?? '', true);
     if ( ! is_array($attrs) || $expected !== ($attrs['customTextColor'] ?? null) ) {
         $failures[] = $name . ': the navigation owns ' . json_encode($expected) . ', got ' . json_encode($attrs['customTextColor'] ?? null);
+    }
+}
+
+// name => [ link CSS, class of the last link, box an added link gets ]
+$boxes = array(
+    'links sharing their padding' => array( '.link{display:block;padding:8px 12px}', 'link', 'display:block;padding:8px 12px' ),
+    'links with different padding' => array( '.link{padding:8px}.lead{padding:4px}', 'link lead', '' ),
+    'links without padding' => array( '.link{display:block}', 'link', '' ),
+);
+foreach ( $boxes as $name => [ $css, $last, $expected ] ) {
+    $html = '<!doctype html><html><head><style>body{color:#111}.bar{display:flex;list-style:none;margin:0;padding:0}.link{font-weight:700}' . $css . '</style></head><body><header><nav class="menu"><ul class="bar">'
+        . '<li><a class="link" href="/a">Alpha</a></li><li><a class="link" href="/b">Beta</a></li><li><a class="' . $last . '" href="/e">Epsilon</a></li></ul></nav></header><main><p>Body text.</p></main></body></html>';
+    $css = implode('', array_column((new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray()['assets'] ?? array(), 'content'));
+    preg_match('/>\.wp-block-navigation-link:not\(:is\([^)]*\)\)>\.wp-block-navigation-item__content\{([^}]*)\}/', $css, $match);
+    if ( $expected !== ($match[1] ?? '') ) {
+        $failures[] = $name . ': an added link gets ' . json_encode($expected) . ', got ' . json_encode($match[1] ?? '');
     }
 }
 

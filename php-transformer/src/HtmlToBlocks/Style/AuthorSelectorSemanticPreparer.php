@@ -112,7 +112,7 @@ final class AuthorSelectorSemanticPreparer
                 $stateStyleRules[] = $rule;
             }
         }
-        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null);
+        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules));
         $sourceStyles->retainMatchableRules(static function (array $rule) use ($sourceStyles, $authorStyles): bool {
             $parsed = $sourceStyles->parsedSelector((string) ($rule['selector'] ?? ''));
             return null === $parsed || ! ($parsed['supported'] ?? false) || $authorStyles->selectorCanMatch($parsed)
@@ -264,7 +264,8 @@ final class AuthorSelectorSemanticPreparer
                     $marker = $projections->ensureRichTextMarker($path);
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( $directAuthorLayoutItem
-                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed))
+                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
+                        && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
                     $projections->ensureSemanticMarker($path);
@@ -1099,13 +1100,16 @@ final class AuthorSelectorSemanticPreparer
      * paragraph becomes a figure), the live pseudo-class or combinator would
      * match different elements in the block tree. Give the subject and its
      * siblings of the converted type semantic markers, so every rule reaching
-     * them is resolved against the source at compile time instead of live.
+     * them is resolved against the source at compile time instead of live. The
+     * same goes for a subject whose rule names an empty sibling that conversion
+     * leaves out of the block tree.
      *
      * @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors
      */
     private function discoverConvertedSiblingPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
         $parents = new \SplObjectStorage();
+        $droppedBefore = new \SplObjectStorage();
         $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
             if ( isset($seen[$authorSelector['selector']]) ) continue;
@@ -1117,6 +1121,9 @@ final class AuthorSelectorSemanticPreparer
             foreach ( $this->matchingSourceElements($authorStyles, $authorSelector['selector'], $parsed) as $element ) {
                 $parent = $element->parentNode;
                 if ( null === $parent ) continue;
+                if ( $this->reachedThroughDroppedSibling($element, $parsed, $droppedBefore) ) {
+                    $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                }
                 if ( isset($parents[$parent]) ) {
                     if ( $parents[$parent] ) $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
                     continue;
@@ -1152,12 +1159,56 @@ final class AuthorSelectorSemanticPreparer
                 return true;
             }
         }
+        return self::hasSiblingCombinator($parsed);
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private static function hasSiblingCombinator(array $parsed): bool
+    {
         foreach ( $parsed['combinators'] as $combinator ) {
             if ( in_array(trim((string) $combinator), array( '+', '~' ), true) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a compound before `+` or `~` matches an empty element that
+     * conversion leaves out.
+     *
+     * @param array<string, mixed> $parsed
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
+     */
+    private function reachedThroughDroppedSibling(DOMElement $element, array $parsed, \SplObjectStorage $known): bool
+    {
+        foreach ( $parsed['combinators'] as $index => $combinator ) {
+            if ( ! in_array(trim((string) $combinator), array( '+', '~' ), true) ) continue;
+            $sibling = array_replace($parsed, array( 'compounds' => array( $parsed['compounds'][$index] ), 'combinators' => array() ));
+            foreach ( $this->droppedBefore($element, $known) as $dropped ) {
+                if ( CssSelectorMatcher::matches($dropped, $sibling)['matches'] ) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Empty elements left out by conversion that come before the element or
+     * one of its ancestors as a sibling.
+     *
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
+     * @return list<DOMElement>
+     */
+    private function droppedBefore(DOMElement $element, \SplObjectStorage $known): array
+    {
+        if ( isset($known[$element]) ) return $known[$element];
+        $parent = $element->parentNode;
+        $dropped = $parent instanceof DOMElement ? $this->droppedBefore($parent, $known) : array();
+        for ( $sibling = $element->previousElementSibling; $sibling instanceof DOMElement; $sibling = $sibling->previousElementSibling ) {
+            if ( $this->context->dropsEmptySibling($sibling) ) $dropped[] = $sibling;
+        }
+
+        return $known[$element] = $dropped;
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */

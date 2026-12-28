@@ -179,21 +179,9 @@ final class ClosedStateNormalizer
     private function isMediaPlayerChrome(DOMElement $element): bool
     {
         for ( $region = $element; $region instanceof DOMElement; $region = $region->parentNode ) {
-            // A label alone is not enough: require actual playback controls
-            // and a media element in the same local player container.
-            if ( ! MediaPlayerControls::isControlGroup($region) ) {
-                continue;
-            }
-            // Canva can wrap the controls separately from the media. Search
-            // only the nearest three containers, never the whole document.
-            $player = $region->parentNode;
-            for ( $depth = 0; $depth < 3 && $player instanceof DOMElement; ++$depth, $player = $player->parentNode ) {
-                if ( in_array(strtolower($player->tagName), array( 'html', 'body' ), true) ) {
-                    break;
-                }
-                if ( $player->getElementsByTagName('video')->length > 0 || $player->getElementsByTagName('audio')->length > 0 ) {
-                    return true;
-                }
+            // The media itself is no evidence: a phone page can show a poster in its place.
+            if ( MediaPlayerControls::isControlGroup($region) ) {
+                return true;
             }
         }
 

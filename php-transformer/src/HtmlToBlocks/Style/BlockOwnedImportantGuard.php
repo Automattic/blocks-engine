@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
@@ -78,6 +79,12 @@ final class BlockOwnedImportantGuard
 
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
+
+    /** @var array<string, list<DOMElement>> Property => the blocks a device's captured inline style sets it on. */
+    private array $deviceStyled = array();
+
+    /** @var array<string, bool> */
+    private array $selects = array();
 
     /**
      * @param Closure(DOMElement, string): bool $restatesSource
@@ -267,7 +274,28 @@ final class BlockOwnedImportantGuard
             return false;
         }
         $parsed = CssSelectorMatcher::parse($arm);
-        return ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed);
+        return ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed)
+            || $this->reachesDeviceStyledOwner($arm, $property);
+    }
+
+    /**
+     * Whether the arm can reach a device-styled block on that device. The capture's script also sets the
+     * device's class on the page root (`.phone #title h1`), so a leading compound that selects nothing in the
+     * markup may hold there, and the rest of the arm decides.
+     */
+    private function reachesDeviceStyledOwner(string $arm, string $property): bool
+    {
+        $spans = array() === ( $this->deviceStyled[$property] ?? array() ) ? array() : CssSelectorTokenizer::tokenize($arm)['compound_spans'];
+        if ( count($spans) < 2 ) {
+            return false;
+        }
+        $root = substr($arm, $spans[0]['start'], $spans[0]['end'] - $spans[0]['start']);
+        $this->selects[$root] ??= array() !== CssSelectorMatcher::filterMatching($this->document->getElementsByTagName('*'), CssSelectorMatcher::parse($root));
+        if ( $this->selects[$root] ) {
+            return false;
+        }
+        $rest = CssSelectorMatcher::parse(substr($arm, $spans[1]['start']));
+        return ( $rest['supported'] ?? false ) && array() !== CssSelectorMatcher::filterMatching($this->deviceStyled[$property], $rest);
     }
 
     /** @return list<DOMElement> */
@@ -276,14 +304,38 @@ final class BlockOwnedImportantGuard
         if ( null === $this->owners ) {
             $xpath = new DOMXPath($this->document);
             $this->owners = array();
+            $this->deviceStyled = $this->deviceStyled($xpath);
             foreach ( self::OWNERS as $name => $query ) {
                 $nodes = $xpath->query($query);
-                $this->owners[$name] = array();
+                $this->owners[$name] = $this->deviceStyled[$name] ?? array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
                     if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
             }
         }
         return $this->owners[$property] ?? array();
+    }
+
+    /**
+     * The blocks whose captured inline style for another device sets each guarded property. The
+     * capture's script writes it to `style` on that device, where the guard would take it for an owner's edit.
+     *
+     * @return array<string, list<DOMElement>>
+     */
+    private function deviceStyled(DOMXPath $xpath): array
+    {
+        $styled = array();
+        foreach ( $xpath->query('//comment()[contains(., "' . CaptureEvidence::DEVICE_INLINE . '")]') ?: array() as $comment ) {
+            if ( 1 !== preg_match('/^\s*wp:\S+\s+(\{.*\})\s*\/?$/s', (string) $comment->nodeValue, $match) ) continue;
+            $attributes = json_decode($match[1], true);
+            $inline = is_array($attributes) ? ( $attributes['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE] ?? null ) : null;
+            $element = $comment->nextSibling;
+            while ( null !== $element && ! $element instanceof DOMElement ) $element = $element->nextSibling;
+            if ( ! is_string($inline) || null === $element ) continue;
+            foreach ( array_keys(self::OWNED_BY) as $property ) {
+                if ( str_contains(self::OWNED_BY[$property], '[style*=') && str_contains($inline, $property) ) $styled[$property][] = $element;
+            }
+        }
+        return $styled;
     }
 }

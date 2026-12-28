@@ -135,7 +135,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         // its rules carry no condition of their own. Margins and paddings are
         // read per side, so a side every device agrees on stays native.
         foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
-            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+            if (1 === preg_match('/^(margin|padding)-(?:top|right|bottom|left)$/', $property, $box)) {
+                // Keep only the invariant sides of a shorthand. Otherwise the
+                // block mapper expands it and puts the withheld side back inline.
+                $declarations = self::splitBoxForDeviceSide($declarations, $box[1]);
                 unset($declarations[$property]);
             } else {
                 $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
@@ -156,6 +159,36 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         }
 
         return $declarations;
+    }
+
+    /**
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function splitBoxForDeviceSide(array $declarations, string $box): array
+    {
+        if (!isset($declarations[$box])) {
+            return $declarations;
+        }
+        $value = CssValueInspector::withoutImportant($declarations[$box]);
+        $sides = CssValueInspector::hasPositionalSides($value)
+            ? array_combine(array('top', 'right', 'bottom', 'left'), CssValueInspector::expandBoxShorthand($value))
+            : array();
+        $important = CssValueInspector::isImportant($declarations[$box]) ? ' !important' : '';
+        $split = array();
+        foreach ($declarations as $property => $declaration) {
+            if ($property !== $box) {
+                $split[$property] = $declaration;
+                continue;
+            }
+            foreach ($sides as $side => $length) {
+                $longhand = $box . '-' . $side;
+                if (!isset($declarations[$longhand])) {
+                    $split[$longhand] = $length . $important;
+                }
+            }
+        }
+        return $split;
     }
 
     /**
@@ -1035,13 +1068,6 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             }
 
             $conditions = array_map('trim', $rule['conditions'] ?? array());
-            // A print or speech rule (Bootstrap's `@media print{.navbar{display:none}}`)
-            // never draws a screen box, so it is not a viewport variant.
-            foreach ( $conditions as $condition ) {
-                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media ) && ! MediaCondition::targetsScreen($media[1]) ) {
-                    continue 2;
-                }
-            }
             // `@layer` scopes a declaration without conditioning it on the
             // viewport, so it is carried as the entry's layer rather than as a
             // condition the author could restate.
@@ -1455,6 +1481,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
     {
         return $this->hasPropertyValueAtEveryViewport($element, 'display', 'none');
+    }
+
+    /**
+     * {@see isDisplayNoneAtEveryViewport()}, also reading a `display` stated
+     * through a custom property (`display:var(--submit-display)`). A property
+     * that a condition or an interaction state redefines proves nothing.
+     */
+    public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool
+    {
+        foreach ( $this->propertyViewportWidths($element, array( 'display' )) as $width ) {
+            $display = (string) ( SourceDeclarations::parse(($this->resolvedCascadeStyle)($element, 'static-conditional', $width))['display'] ?? '' );
+            if ( str_contains($display, 'var(') ) {
+                if ( $this->valueReadsDynamicCustomProperty($element, $display) ) {
+                    return false;
+                }
+                $display = $this->customProperties->resolveCascaded($display, $element);
+            }
+            if ( 'none' !== CssValueInspector::comparable($display) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Recognition only: the resolved author value must match across every viewport partition. */

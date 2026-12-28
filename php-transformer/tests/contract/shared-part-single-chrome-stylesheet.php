@@ -67,7 +67,8 @@ $rules = array();
 });
 $assert(count($rules) === count(array_unique($rules)), 'No rule is duplicated in the shared stylesheet, including conditional rules.');
 // Compare the competing authored rules to the single-route source cascade:
-// consolidation must neither sort selectors nor merge declaration bodies.
+// consolidation must neither sort selectors nor merge declaration bodies. The
+// first `.cta` opacity never applies: a later `.cta` rule always overrides it.
 $competing = static function (string $css): array {
     $result = array();
     (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $parents) use (&$result): void {
@@ -75,6 +76,6 @@ $competing = static function (string $css): array {
     });
     return $result;
 };
-$assert($competing($css) === $competing($chrome[0]['content']), 'Shared chrome keeps the single-route rule order, specificity, declarations and media context.');
+$assert($competing(str_replace(';opacity:.8}', '}', $css)) === $competing($chrome[0]['content']), 'Shared chrome keeps the single-route rule order, specificity, declarations and media context.');
 
 echo "shared-part-single-chrome-stylesheet contract passed\n";

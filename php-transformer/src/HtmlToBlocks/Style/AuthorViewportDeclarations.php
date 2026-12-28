@@ -320,8 +320,21 @@ final class AuthorViewportDeclarations
         if ( $styleRules === $this->breakpointSource ) {
             return $this->breakpoints;
         }
+        $this->breakpointSource = $styleRules;
+
+        return $this->breakpoints = self::breakpointsOf($styleRules);
+    }
+
+    /**
+     * {@see widthBreakpoints()} of the given rules only.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return list<float>
+     */
+    private static function breakpointsOf(array $rules): array
+    {
         $widths = array();
-        foreach ( $styleRules as $rule ) {
+        foreach ( $rules as $rule ) {
             foreach ( ArrayField::array($rule, 'conditions') as $condition ) {
                 $condition = (string) $condition;
                 if ( ! preg_match('/^\s*(?:\/\*.*?\*\/\s*)*@media\b/is', $condition) || ! preg_match_all('/(\d*\.?\d+)\s*(px|r?em)\b/i', $condition, $matches, PREG_SET_ORDER) ) {
@@ -334,21 +347,24 @@ final class AuthorViewportDeclarations
             }
         }
         sort($widths);
-        $this->breakpointSource = $styleRules;
 
-        return $this->breakpoints = array_values($widths);
+        return array_values($widths);
     }
 
     /**
      * Widths on both sides of every breakpoint, with the reference widths and
      * the extremes: each range the author's cascade can differ on is sampled.
      *
+     * A caller that knows which rules can decide its answer passes them: no
+     * other rule's breakpoint can change it, so none of those is sampled.
+     *
+     * @param list<array<string, mixed>>|null $deciding Every author rule when null.
      * @return list<float>
      */
-    public function sampleWidths(): array
+    public function sampleWidths(?array $deciding = null): array
     {
         $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0 );
-        foreach ( $this->widthBreakpoints() as $breakpoint ) {
+        foreach ( null === $deciding ? $this->widthBreakpoints() : self::breakpointsOf($deciding) as $breakpoint ) {
             array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
         }
 

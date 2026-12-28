@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowering;
@@ -875,6 +876,12 @@ final class EngineSupportCss
     public function coreDefaultResetCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, TextLeafElementConverter::SEPARATOR_INLINE_BORDER_STYLE_CLASS) ) {
+            // An inline border style can activate a side whose width comes from
+            // the browser's hr default. Core's border reset replaces that
+            // width with medium. Restore thin below projected author borders.
+            $parts[] = 'hr.wp-block-separator:where(.' . TextLeafElementConverter::SEPARATOR_INLINE_BORDER_STYLE_CLASS . '){border-width:thin}';
+        }
         if ( self::emitsSyntheticHeading($serializedBlocks) ) {
             // The source was no heading, so neither the browser's nor the
             // theme's heading look is its own. Two types' weight outranks the
@@ -1037,6 +1044,11 @@ final class EngineSupportCss
     public function generatedMarkupRepairCss(string $serializedBlocks, bool $layeredProviderFormBoxMargin = false): array
     {
         $parts = array();
+        if (str_contains($serializedBlocks, ButtonLabelColorGuard::GROUP_COLOR_CLASS)) {
+            // Beat the theme's default button colour without giving the group
+            // or button wrapper extra weight against authored link rules.
+            $parts[] = ':where(.has-text-color .' . ButtonLabelColorGuard::GROUP_COLOR_CLASS . ')>.wp-block-button__link:not(.has-text-color){color:inherit}';
+        }
         if (str_contains($serializedBlocks, AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS)) {
             // The source gave the button the colour of the text around it, so
             // inheriting shows the same until an owner recolours the block. The
@@ -1091,6 +1103,14 @@ final class EngineSupportCss
                 . "\n" . ':root .wp-block-gallery.' . self::SLIDESHOW_GALLERY_CLASS . '.columns-7>.wp-block-image{width:calc((100% - 6 * ' . $gap . ') / 7) !important}'
                 . "\n" . ':root .wp-block-gallery.' . self::SLIDESHOW_GALLERY_CLASS . '.columns-8>.wp-block-image{width:calc((100% - 7 * ' . $gap . ') / 8) !important}'
                 . "\n" . ':root .wp-block-gallery.' . self::SLIDESHOW_GALLERY_CLASS . '.is-cropped>.wp-block-image img{aspect-ratio:1;height:auto;object-fit:cover;width:100%}';
+        }
+        if ( str_contains($serializedBlocks, ScrollStripPresentation::CLASS_NAME) ) {
+            // One scrolling row of source-sized tiles; Core wraps a gallery
+            // into columns and caps each image at its column.
+            $strip = ':root .wp-block-gallery.' . ScrollStripPresentation::CLASS_NAME . '.has-nested-images';
+            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;min-width:0;overflow-x:auto;overflow-y:hidden}'
+                . "\n" . $strip . '>figure.wp-block-image:not(#individual-image){flex:0 0 auto;width:auto;max-width:none;margin:0}'
+                . "\n" . $strip . '>figure.wp-block-image img{max-width:none!important}';
         }
         if ( str_contains($serializedBlocks, LayoutTableLowering::LAYOUT_TABLE_ROOT_CLASS) ) {
             // A lowered table root stays a block formatting context, as the
@@ -1147,6 +1167,11 @@ final class EngineSupportCss
                 . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
+        }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
+            // The overlay was part of the source link; now it covers it.
+            $group = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) .' . LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS;
+            $parts[] = $group . '{pointer-events:none}' . $group . ' :is(a,img,button){pointer-events:auto}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
             // A propagated card link wraps all of the block's source children.

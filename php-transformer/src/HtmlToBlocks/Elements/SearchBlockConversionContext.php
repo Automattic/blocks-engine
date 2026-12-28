@@ -19,7 +19,8 @@ final class SearchBlockConversionContext
 
     /**
      * The native search contract shared by core/search lowering and form
-     * intent: one text/search input, at most one submit, no other authored
+     * intent: one text/search input, at most one submit (not counting an
+     * unreachable repeat of it), no other authored
      * controls (hidden server tokens are not authored), no scripts or event
      * handlers, and search evidence on the form or input. core/search replaces
      * the source handler, so a non-GET method only needs an explicit submit.
@@ -50,10 +51,11 @@ final class SearchBlockConversionContext
             }
 
             if ( ( 'button' === $tagName || 'input' === $tagName ) && 'submit' === $type ) {
-                if ( null !== $submitControl ) {
+                if ( null === $submitControl || self::isUnreachableRepeat($submitControl, $control) ) {
+                    $submitControl = $control;
+                } elseif ( ! self::isUnreachableRepeat($control, $submitControl) ) {
                     return null;
                 }
-                $submitControl = $control;
                 continue;
             }
 
@@ -88,6 +90,38 @@ final class SearchBlockConversionContext
         }
 
         return array( 'input' => $textInput, 'submit' => $submitControl );
+    }
+
+    /**
+     * Whether a submit only repeats another one for the source script: hidden
+     * from assistive technology, out of the tab order, named alike and sending
+     * nothing of its own. Capture's rendering record cannot tell, because a
+     * form in a closed menu renders none of its controls.
+     */
+    private static function isUnreachableRepeat(DOMElement $submit, DOMElement $other): bool
+    {
+        if ( ! SourceDom::isAriaHidden($submit) || 0 <= (int) SourceDom::attr($submit, 'tabindex') ) {
+            return false;
+        }
+        foreach ( array( 'name', 'form', 'formaction', 'formmethod', 'formtarget', 'formenctype', 'formnovalidate' ) as $attribute ) {
+            if ( $submit->hasAttribute($attribute) ) {
+                return false;
+            }
+        }
+
+        return self::submitName($submit) === self::submitName($other);
+    }
+
+    private static function submitName(DOMElement $submit): string
+    {
+        foreach ( array( SourceDom::attr($submit, 'aria-label'), $submit->textContent, SourceDom::attr($submit, 'value'), SourceDom::attr($submit, 'title') ) as $name ) {
+            $name = strtolower(trim(preg_replace('/\s+/', ' ', $name) ?? ''));
+            if ( '' !== $name ) {
+                return $name;
+            }
+        }
+
+        return '';
     }
 
     public static function hasSearchFormSignal(DOMElement $form, DOMElement $input): bool

@@ -105,7 +105,9 @@ final class ShellExtraction
                 if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
-        foreach ($pages as &$page) {
+        $rested = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
+        $joined = self::joinedSourceGroups($artifacts, $pages, $rested);
+        foreach ($pages as $pageIndex => &$page) {
             // Record identities against the original variant rows: primary-shell
             // removal can change offsets and authored positions before absorption.
             $page['_source_shared_variant_identities'] = array();
@@ -141,7 +143,7 @@ final class ShellExtraction
             }
             if (!is_array($page['shell_candidates'] ?? null)) continue;
             $areaVariants = array();
-            foreach ($page['shell_candidates'] as &$candidate) {
+            foreach ($page['shell_candidates'] as $candidateIndex => &$candidate) {
                 $variant = ($areaVariants[$candidate['area']] ?? 0) + 1;
                 $areaVariants[$candidate['area']] = $variant;
                 // Keep viewport-owned presentation and anchors on the primary
@@ -165,13 +167,21 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
+                $atRest = $rested[$pageIndex]['shell_candidates'][$candidateIndex];
+                $own = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']);
+                $group = null === $own ? $joined['identities'][$candidate['area']][$variant][$atRest['identity_markup'] ?? $atRest['markup']] ?? null : $joined['groups'][(string) $own['source_path']] ?? null;
+                if (null !== $group && self::coversText($group['artifact'], $candidate)) {
+                    $candidate['identity_markup'] = ChromeIdentity::markup((string) $group['artifact']['canonical_block_markup']);
+                    if (!$bound) $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($group['presentation'] ?? $atRest['rest_markup'] ?? $atRest['markup']), $candidate['area']);
+                    continue;
+                }
                 $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
                 // extent: chrome detected around the landmark (an off-canvas
                 // drawer) is absent from a landmark-only artifact.
-                if (array() !== array_diff(RouteShellVariants::textRuns($candidate['markup']), RouteShellVariants::textRuns($markup))) continue;
+                if (!self::coversText($artifact, $candidate)) continue;
                 $candidate['identity_markup'] = ChromeIdentity::markup($markup);
                 if ($bound) continue;
                 // Source equality proves ownership, not presentation: isolated
@@ -267,6 +277,60 @@ final class ShellExtraction
         ));
         // Membership and authored position must identify exactly one group.
         return 1 === count($matches) && ShellCandidateDiscovery::deviceCopies($markup) === ShellCandidateDiscovery::deviceCopies((string) $matches[0]['canonical_block_markup']) ? $matches[0] : null;
+    }
+
+    /**
+     * Whether an isolated artifact holds all of a candidate's text.
+     *
+     * @param array<string,mixed> $artifact @param array<string,mixed> $candidate
+     */
+    private static function coversText(array $artifact, array $candidate): bool
+    {
+        return array() === array_diff(RouteShellVariants::textRuns($candidate['markup']), RouteShellVariants::textRuns((string) $artifact['canonical_block_markup']));
+    }
+
+    /**
+     * The isolated groups that hold one shell. The section of the current item
+     * can split one source shell into several groups. A group holds the shell a
+     * member compiles as captured, or the one all its members compile at rest:
+     * a single route can rest on a look only a different header shows.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $rested
+     * @return array{groups:array<string,array<string,mixed>>,identities:array<string,array<int,array<string,array<string,mixed>>>>}
+     */
+    private static function joinedSourceGroups(array $artifacts, array $pages, array $rested): array
+    {
+        $rows = array(); $members = array();
+        foreach ($rested as $pageIndex => $page) {
+            $variants = array();
+            foreach ($page['shell_candidates'] ?? array() as $candidateIndex => $candidate) {
+                $area = $candidate['area'];
+                $variant = $variants[$area] = ($variants[$area] ?? 0) + 1;
+                if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $candidate['markup']);
+                if (null === $artifact || !self::coversText($artifact, $candidate)) continue;
+                $path = (string) $artifact['source_path'];
+                $rows[$path]['artifact'] = $artifact;
+                if ($page['source_path'] === ($artifact['placement']['evidence_source_path'] ?? null)) $rows[$path]['presentation'] = $candidate['rest_markup'] ?? $candidate['markup'];
+                $identity = $candidate['identity_markup'] ?? $candidate['markup'];
+                $captured = $pages[$pageIndex]['shell_candidates'][$candidateIndex];
+                $members[$area][$variant][$path][$identity] = ($members[$area][$variant][$path][$identity] ?? false) || $identity === ($captured['identity_markup'] ?? $captured['markup']);
+            }
+        }
+        $joined = array('groups' => array(), 'identities' => array());
+        foreach ($members as $area => $variants) foreach ($variants as $variant => $groups) {
+            $root = array_combine(array_keys($groups), array_keys($groups)); $holders = array();
+            foreach ($groups as $path => $identities) foreach ($identities as $identity => $captured) {
+                if (!$captured && count($identities) > 1) continue;
+                $first = $root[$holders[$identity] ??= $path];
+                $from = $root[$path];
+                foreach ($root as $other => $target) if ($target === $from) $root[$other] = $first;
+            }
+            $sizes = array_count_values($root);
+            foreach ($root as $path => $first) if ($sizes[$first] > 1) $joined['groups'][$path] = $rows[$first];
+            foreach ($holders as $identity => $path) if (isset($joined['groups'][$path])) $joined['identities'][$area][$variant][$identity] = $joined['groups'][$path];
+        }
+        return $joined;
     }
 
     /**
@@ -977,6 +1041,8 @@ final class ShellExtraction
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
         $this->reanchoredOrigins = array();
         $pages = RouteShellVariants::withWordmarkRouteState(RouteShellVariants::withRouteCurrentLinksAtRest($pages), $assets, $this->designSystem);
+        // The rule analyses it freed are the largest working set of the extraction.
+        gc_mem_caches();
         // Route-numbered id canonicalization must not merge a shell whose id an
         // applying stylesheet names, so the shared-chrome scoping inventory of
         // stylesheet selectors is computed for the candidate pages up front.
@@ -1110,7 +1176,7 @@ final class ShellExtraction
                     $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_ambiguous', 'severity' => 'warning', 'message' => "{$area} shell candidate cannot be removed unambiguously from {$page['source_path']}.", 'area' => $area, 'source_path' => $page['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'removal_ambiguous', $candidates));
                     continue 2;
                 }
-                if ( '' === trim($withoutShell) ) {
+                if ( '' === trim($withoutShell) && empty($page['empty_source_body']) ) {
                     $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_only_content', 'severity' => 'info', 'message' => "{$area} shell remains page-owned because removing it would leave the page empty.", 'area' => $area, 'source_path' => $page['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'only_content', $candidates));
                     continue 2;
                 }
@@ -1268,9 +1334,34 @@ final class ShellExtraction
             $placed = array_filter(array_intersect_key($pages, $indexes), static fn(array $page): bool => array() !== array_filter($parts, static fn(array $part): bool => $area === $part['area'] && isset($part['provenance']['sources'][$page['source_path']])));
             $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, $placed);
         }
+        if ($partitionTypes && $partitionHeaders) $parts = self::withNewPageShell($pages, $parts);
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * When the front page is the only captured page, page.html renders no
+     * captured route, only the pages authored after the import. An area no
+     * part binds there (the front page has none, or keeps its own) takes the
+     * part the other generic templates render; the front page keeps its
+     * design through front-page.html.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withNewPageShell(array $pages, array $parts): array
+    {
+        foreach ($pages as $page) if (empty($page['synthetic']) && empty($page['entrypoint']) && 'page' === ($page['post_type'] ?? 'page')) return $parts;
+        foreach (array('header', 'footer') as $area) {
+            $bound = array_filter($parts, static fn(array $part): bool => $area === $part['area'] && array() !== ($part['placement']['template_slugs'] ?? array()));
+            if (array() !== array_filter($bound, static fn(array $part): bool => TemplateSlugs::partBindsTemplate($part, 'page'))) continue;
+            foreach ($bound as $key => $part) if (TemplateSlugs::partBindsTemplate($part, 'index')) {
+                $parts[$key]['placement']['template_slugs'][] = 'page';
+                break;
+            }
+        }
+        return $parts;
     }
 
     /**
@@ -1684,6 +1775,12 @@ final class ShellExtraction
                 $candidate = $candidates[$index][0];
                 if (!isset($cluster['candidate']) || (!empty($pages[$index]['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $cluster['candidate'])) $cluster['candidate'] = $candidate;
             }
+            // Source equality can group routes whose own rules paint the shell
+            // apart; the part states only the colours all of them show.
+            $copies = array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), $cluster['indexes']);
+            foreach (array('template_part_markup', 'inline_template_part_markup') as $field) {
+                if (is_string($cluster['candidate'][$field] ?? null)) $cluster['candidate'][$field] = RouteVaryingPaint::without($cluster['candidate'][$field], $copies);
+            }
         }
         unset($cluster);
         uasort($clusters, static fn(array $left, array $right): int => count($right['indexes']) <=> count($left['indexes']) ?: strcmp($left['candidate']['source_path'], $right['candidate']['source_path']));
@@ -1717,6 +1814,12 @@ final class ShellExtraction
             }
             $settled = self::anchoredEntities($runtimeDeclarations);
             $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
+            // The dominant part's report names every route whose source lacks
+            // the area, also those of the other types.
+            if ($dominant) foreach ($resolved['diagnostics'] as &$diagnostic) if (isset($diagnostic['exclusions'])) {
+                foreach (array_diff_key($pages, $subset) as $page) if (empty($page['synthetic']) && !in_array($area, array_column($page['shell_candidates'] ?? array(), 'area'), true)) $diagnostic['exclusions'][] = array('source_path' => $page['source_path'], 'reason' => 'missing');
+            }
+            unset($diagnostic);
             $renames = array();
             $runtimeDeclarations = $resolved['runtime_declarations'];
             foreach ($resolved['parts'] as &$part) {
@@ -1949,13 +2052,13 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @param array<int,string> $archiveSources Source paths of native archives.
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
      */
     public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
-        if (array() === $areas) return array('pages' => $pages, 'frames' => array(), 'generic_source' => null);
+        if (array() === $areas) return $this->hoistPageMainFrames($pages, array(), null, $parts, $runtimeDeclarations, $archiveSources);
         $lift = new NestedFooterLift($assets, array_column($parts, 'canonical_block_markup', 'slug'));
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
@@ -2036,7 +2139,7 @@ final class ShellExtraction
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are
         // one layout; RouteFrameIdentities::stylesheets() follows the rename.
-        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts, $assets);
+        ['frames' => $split, 'aliases' => $routeAliases, 'boxes' => $sharedBoxes] = RouteFrameIdentities::shared($split, $pages, $parts, $assets);
         // The generic page template carries the frame most inner pages share in
         // structure (compared without per-document marker seeds and dialog ids),
         // so a page made later in WordPress gets the site chrome. Its marker
@@ -2171,7 +2274,79 @@ final class ShellExtraction
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
-        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases);
+        return $this->hoistPageMainFrames($pages, $frames, $genericSource, $parts, $runtimeDeclarations, $archiveSources)
+            + array('route_aliases' => $routeAliases, 'shared_boxes' => $sharedBoxes);
+    }
+
+    /**
+     * Wrap the existing frame's content gap in a page-wide main. Choose the
+     * opening independently for each page template, after the shell layout
+     * is settled, so page mains never become the fallback for posts or archives.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,string> $archiveSources
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
+     */
+    private function hoistPageMainFrames(array $pages, array $frames, ?string $genericSource, array $parts, array $declarations, array $archiveSources): array
+    {
+        $plain = array('opening' => '', 'closing' => '', 'shells' => array());
+        $overrides = TemplateSlugs::overrides($parts, array_keys($frames));
+        $groups = array();
+        $wrappers = array();
+        foreach ($pages as $index => $page) {
+            if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || in_array($page['source_path'], $archiveSources, true)) continue;
+            $route = TemplateSlugs::forPage($page);
+            $entry = !empty($page['entrypoint']);
+            $slug = $entry || isset($overrides[$route]) || isset($page['route_template']) ? $route : 'page';
+            $base = $frames[$slug] ?? $plain;
+            if (ShellCandidateDiscovery::containsMainLandmark($base['opening'])) continue;
+            $wrapper = PageMainFrame::split((string) $page['canonical_block_markup']);
+            if (null !== $wrapper) {
+                $found = $this->bindings->runtimeBindingsInRanges($declarations, $page, $wrapper['ranges'], true);
+                if ($found['blocked'] || array() !== $found['refs']) $wrapper = null;
+            }
+            $wrappers[$index] = $wrapper;
+            // Unlike shell frame identities, page main anchors and authored
+            // classes must agree; they identify the content and its styles.
+            $groups[$slug][null === $wrapper ? '' : $wrapper['opening'] . "\0" . $wrapper['closing']][] = $index;
+        }
+        foreach ($groups as $slug => $openings) {
+            $base = $frames[$slug] ?? $plain;
+            $winner = '';
+            foreach ($openings as $key => $indexes) if (count($indexes) > count($openings[$winner] ?? array())) $winner = $key;
+            if ('' === $winner) continue;
+            foreach ($openings as $key => $indexes) foreach ($indexes as $index) {
+                $target = $slug;
+                if ($key !== $winner) {
+                    $target = TemplateSlugs::forPage(array_diff_key($pages[$index], array('route_template' => true)));
+                    $pages[$index]['route_template'] = $target;
+                    $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
+                }
+                $wrapper = $wrappers[$index];
+                $frames[$target] = $base;
+                if (null === $wrapper) continue;
+                $frames[$target]['without_main'] = $base;
+                $frames[$target]['opening'] .= $wrapper['opening'];
+                $frames[$target]['closing'] = $wrapper['closing'] . $base['closing'];
+                $content = $wrapper['content'];
+                $pages[$index]['canonical_block_markup'] = $content;
+                $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($content);
+                if ('page' === $target && $index === $openings[$winner][0]) $genericSource = (string) $pages[$index]['source_path'];
+                // If no captured inner page uses page.html, the entry can
+                // lend its main to pages authored after the import.
+                if ('front-page' === $target && !isset($groups['page']) && !ShellCandidateDiscovery::containsMainLandmark($frames['page']['opening'] ?? '')) {
+                    $frames['page'] ??= $plain;
+                    $frames['page']['without_main'] = $frames['page'];
+                    $frames['page']['opening'] .= $wrapper['opening'];
+                    $frames['page']['closing'] = $wrapper['closing'] . $frames['page']['closing'];
+                    $genericSource = (string) $pages[$index]['source_path'];
+                }
+            }
+        }
+        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource);
     }
 
     /**

@@ -262,6 +262,12 @@ final class NavigationItemExtractor
                 continue;
             }
 
+            // A device's copy of a menu can keep the box of an item whose link
+            // it leaves out (an account link). That box shows nothing.
+            if ( $child instanceof DOMElement && 'nav' === strtolower($element->tagName) && ($navigationContext?->isEmptyMenuChild($child) ?? false) ) {
+                continue;
+            }
+
             if ( $child instanceof DOMElement ) {
                 if ( $hasListBackedMenu ) {
                     // Once a list established the menu, a sibling wrapper is
@@ -1370,14 +1376,18 @@ final class NavigationItemExtractor
         $itemAttrs = $item->isSameNode($anchor) ? array() : $this->responsive->withoutCoreNavigationClasses($presentationAttributes($item));
         $anchorAttrs = $this->responsive->withoutCoreNavigationClasses($presentationAttributes($anchor));
         if ($isCurrentNavigationItem) $navigationContext?->recordCurrentNavigationItem($item, $anchor);
-        // Submenu toggles (buttons, or links declared as buttons) have their
-        // own rendered content subject, just like ordinary links. A linked
+        // Submenu toggles (buttons, plain labels, or links declared as buttons)
+        // have their own rendered content subject, like ordinary links. A linked
         // submenu does too once its link sits inside wrapper boxes, so it keeps
         // the boxes its sibling links keep; a link placed directly in its item
         // stays on the plain linked-submenu path.
-        $subjectMarker = $item->isSameNode($anchor) || (null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item)) ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
+        $decorations = null === $submenuContainer ? ($navigationContext?->navigationLabelDecorations($anchor) ?? array()) : array();
+        $separateAnchor = !$item->isSameNode($anchor)
+            && (null === $submenuContainer || 'a' !== strtolower($anchor->tagName) || $this->isSubmenuToggleControl($anchor) || !$anchor->parentNode?->isSameNode($item));
+        $subjectMarker = $separateAnchor || array() !== $decorations
+            ? ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item, array() !== $decorations) ?? '')
+            : '';
         if ('' !== $subjectMarker) {
-            $navigationContext->observeItemBoxOn($anchor, $item);
             // Boxes that render again undo their folds before the anchor reads its box.
             $boxes = $navigationContext->navigationAnchorBoxes($anchor, $item, null !== $submenuContainer);
             $anchorClassName = SourceDom::mergeClassNames((string) ($anchorAttrs['className'] ?? $anchor->getAttribute('class')));
@@ -1390,6 +1400,9 @@ final class NavigationItemExtractor
             $anchorAttrs = array();
             $anchorStyle = $navigationContext->serializedInlineStyle($anchor, $item);
             $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => $anchorStyle, 'className' => $anchorClassName);
+            if ( array() !== $decorations ) {
+                $itemAttrs['metadata']['blocksEngineNavigationAnchor']['decorations'] = $decorations;
+            }
             // Paint that marked the link current on its own route rests in
             // the shared markup; the served route's current item wears it again.
             $routeState = json_decode($anchor->getAttribute('data-blocks-engine-route-state'), true);
@@ -1401,7 +1414,7 @@ final class NavigationItemExtractor
                 if (array() !== $typography) $itemAttrs['style']['typography'] = $typography;
             }
             if ('' !== trim($anchor->getAttribute('id'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['id'] = $anchor->getAttribute('id');
-            if ('' !== trim($item->getAttribute('style'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['itemStyle'] = SourceDeclarations::attributeText($item->getAttribute('style'));
+            if (!$item->isSameNode($anchor) && '' !== trim($item->getAttribute('style'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['itemStyle'] = SourceDeclarations::attributeText($item->getAttribute('style'));
             // A wrapper box renders on every route too, so it drops route state like the anchor.
             if ($isCurrentNavigationItem) foreach ($boxes as $index => $box) $boxes[$index]['className'] = (string) ($this->withoutAuthoredCurrentNavigationSignals(array('className' => $box['className']))['className'] ?? '');
             if (array() !== $boxes) {
@@ -1409,9 +1422,17 @@ final class NavigationItemExtractor
                 $siblings = $navigationContext->navigationItemEmptySiblings($anchor, $item);
                 if (array() !== $siblings) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['siblings'] = $siblings;
             }
-            $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $navigationContext->navigationItemSubjectMarker($item));
+            if (!$item->isSameNode($anchor)) {
+                $itemMarker = $navigationContext->navigationItemSubjectMarker($item);
+                if (null === $submenuContainer) $navigationContext->observeItemBoxOn($anchor, $item, $itemMarker, $subjectMarker);
+                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $itemMarker);
+            }
+        }
+        if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
+            $itemAttrs = $navigationContext->withItemDeviceVisibility($itemAttrs, $item);
         }
         if ( $submenuContainer instanceof DOMElement ) {
+            $itemAttrs = $navigationContext?->withSubmenuItemInlineBox($itemAttrs, $item) ?? $itemAttrs;
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
@@ -1435,7 +1456,7 @@ final class NavigationItemExtractor
         }
         $submenuAttrs = $submenuContainer instanceof DOMElement ? $this->responsive->withoutCoreNavigationClasses($presentationAttributes($submenuContainer)) : array();
         $sourceAnchor = '' === $subjectMarker ? trim($anchor->getAttribute('id')) : '';
-        if ( '' === $sourceAnchor ) {
+        if ( '' === $sourceAnchor && ('' === $subjectMarker || !$item->isSameNode($anchor)) ) {
             $sourceAnchor = trim($item->getAttribute('id'));
         }
         if ( 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $sourceAnchor) ) {
@@ -1452,7 +1473,7 @@ final class NavigationItemExtractor
         $itemClasses = SourceDom::tokens((string) ($itemAttrs['className'] ?? ''));
         $anchorClasses = SourceDom::tokens((string) ($anchorAttrs['className'] ?? ''));
         // Keep icon links on their existing artwork path.
-        if ( null !== $navigationContext && $item->isSameNode($anchor) && 'a' === strtolower($anchor->tagName)
+        if ( null !== $navigationContext && '' === $subjectMarker && $item->isSameNode($anchor) && 'a' === strtolower($anchor->tagName)
             && 'svg' !== strtolower($anchor->firstElementChild?->tagName ?? '') ) {
             $matches = $navigationContext->directLinkPaddingClasses($anchor, $anchorClasses);
             if ( array() !== $matches ) {
@@ -1517,6 +1538,9 @@ final class NavigationItemExtractor
             unset($itemAttrs['style']['color']['text']);
         }
         $textColor = trim((string) ($itemAttrs['style']['color']['text'] ?? ''));
+        if ( $hasAuthoredCurrentState && array() !== $decorations && '' === $textColor ) {
+            $textColor = $this->navigationTextColorFromStyle($navigationContext->resolvedStyle($anchor));
+        }
         $stateMask = $this->navigationColorStateMask($anchor, $navigationContext);
         $conditionalColors = array();
         if ( '' !== $textColor && null !== $navigationContext ) {
@@ -1531,15 +1555,23 @@ final class NavigationItemExtractor
         $currentConditionalColors = array();
         $currentReset = '';
         $restingBox = null;
-        $atRest = $hasAuthoredCurrentState && null !== $navigationContext && '' === $subjectMarker;
+        $atRest = $hasAuthoredCurrentState && null !== $navigationContext && ( '' === $subjectMarker || array() !== $decorations );
         if ( $atRest ) {
             $sourceItem = $item->isSameNode($anchor) ? null : $item;
             $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($anchor));
             if ( '' === $restingColor && null !== $sourceItem && ! $showsDefaultColor ) $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($sourceItem));
             $restingConditionalColors = array();
             if ( '' !== $restingColor ) list( 'base' => $restingColor, 'conditional' => $restingConditionalColors ) = $this->conditionalLinkColor($item, $anchor, $restingColor, $navigationContext, true);
-            if ( '' !== $textColor && ( $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
-                $currentPresentation[] = 'color:' . $textColor;
+            $currentColor = $textColor;
+            $columnItem = $navigationContext->isInNavigationColumn($item);
+            if ( $columnItem && in_array(strtolower($currentColor), array( '', 'inherit', 'unset', 'currentcolor' ), true) && ! $showsDefaultColor ) {
+                $currentColor = $navigationContext->styleResolver()->typography()->resolvedInheritedTypographyValue($anchor, 'color');
+            }
+            // A snapshot can show the current item inheriting its colour, or
+            // wearing a utility that has no resting capture on a one-page site.
+            // Resting peer normalization must not replace that painted colour.
+            if ( '' !== $currentColor && ( $columnItem || $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
+                $currentPresentation[] = 'color:' . $currentColor;
                 $currentConditionalColors = $conditionalColors;
             }
             $restingBox = $navigationContext->navigationLinkBoxMarker($anchor, $sourceItem, true);

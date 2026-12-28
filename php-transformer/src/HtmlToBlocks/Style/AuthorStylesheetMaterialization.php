@@ -231,7 +231,7 @@ final class AuthorStylesheetMaterialization
         $bodyDeclarations = preg_match('/<(?:html|body)\b/i', $html)
             ? $this->styleResolver->authorStructuralDeclarations($sourceBody)
             : null;
-        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody)));
+        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody), EditorCanvasBodyBackground::marginHints($html)));
         // Engine support CSS may join an author cascade layer, and naming a
         // layer registers it. The editor injects author CSS after the enqueued
         // editor styles, so that registration would otherwise arrive first and
@@ -258,10 +258,9 @@ final class AuthorStylesheetMaterialization
             }
             foreach ( $coreDefaultResetParts as $offset => $part ) {
                 // Beat Core's unlayered default, but roll back to the author
-                // layers when they declare this margin (or position, opacity, or
-                // image max-width). The engine layer is the fallback only when no
-                // author layer owns the property.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|static|none|inherit)(?=[;}])/', 'revert-layer', $part);
+                // layers when they declare the property. The engine layer is
+                // the fallback only when no author layer owns it.
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|static|none|inherit|thin)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));

@@ -291,8 +291,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $label instanceof DOMElement
             ? $this->responsive->nestedLabeledNavigationAttributes($element, $presentationAttributes)
             : $this->responsive->navigationContainerAttributes($navigationSource, $presentationAttributes, $navigationContext);
-        $navigationAttrs = $this->responsive->withResolvedNonFlexNavigationLayout($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withResolvedVerticalNavigationOrientation($navigationAttrs, $navigationSource, $navigationContext);
+        $navigationAttrs = $this->responsive->withResolvedNonFlexNavigationLayout($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $navigationSource, $listSource, $navigationContext);
         $navigationAttrs = $this->responsive->withCollapsedItemBand($navigationAttrs, $navigationSource, $navigationContext);
         if ( $splitLandmarkOwnership && $navigationContext->isOutOfFlow($element)
@@ -402,6 +402,14 @@ final class NavigationPattern implements PatternRecognizerInterface
         $ownsLinkColor = isset($navigationAttrs['customTextColor']);
         // The size of inline links must not resize the line they sit in.
         if ( ! $inlineLinks ) $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
+        if ( null === $listSource && ! $label instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu'] ) {
+            if ( 1 === count($directAnchors) && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource) ) {
+                $navigationAttrs = $navigationContext->withSingleBlockAnchorFill($navigationSource, $directAnchors[0], $navigationAttrs);
+            } elseif ( count($links) === $navigationSource->childElementCount && ! isset($navigationAttrs['style']['spacing']['blockGap'])
+                && $navigationContext->isTightBlockAnchorCellRow($navigationSource) ) {
+                $navigationAttrs['style']['spacing']['blockGap'] = '0px';
+            }
+        }
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.

@@ -252,7 +252,8 @@ rwf_assert($folded($compile($html, $insetCss . '.col{position:relative}', $relat
 rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative}.inner{position:relative}', $relative)['markup']), 'a child position declaration must contest transfer');
 $offset = $relative;
 $offset['w']['styles']['left'] = '4px';
-rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'nonzero relative offsets must refuse');
+rwf_assert($folded($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'a nonzero relative offset should transfer with the position');
+rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}.inner{left:2px}', $offset)['markup']), 'a child offset must contest a nonzero relative offset');
 // A relative wrapper with no padding over a padded child that shares its
 // border box: the child's padding lies inside its padding box, which is the
 // wrapper's, so positioned descendants keep their containing block. A child
@@ -284,12 +285,13 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active', 'active-v
 
 // A page frame named for view transitions, relative with zero offsets, folds:
 // while one runs is a state like any other, the name lands on the box the
-// child shares, and a zero offset moves nothing in the flow. An offset or a
+// child shares, and the offset shifts it as far. An offset or a
 // placement some rule gives the child, or a box of another size, keeps it.
 $frame = $neutral;
 $frame['w']['styles'] = array('position' => 'relative', 'left' => '0px', 'right' => '0px');
 $frameCss = '.col{position:relative;left:0}:root:active-view-transition .col{view-transition-name:page-group}';
 rwf_assert($folded($compile($html, $frameCss, $frame)['markup']), 'a relative page frame named for view transitions should fold');
+rwf_assert($folded($compile($html, str_replace('left:0', 'left:1px', $frameCss), $frame)['markup']), 'an offset the child does not contest moves with the frame');
 $narrowed = $frame;
 $narrowed['c']['box'] = array(8, 120, 712, 200);
 $placed = $frame;
@@ -301,7 +303,6 @@ foreach (array(
     'the child is out of flow' => array($frameCss, $placed),
     'the child has another box' => array($frameCss, $narrowed),
     'the child has a transition name' => array($frameCss . '.inner{view-transition-name:card}', $frame),
-    'the offset is not zero' => array(str_replace('left:0', 'left:1px', $frameCss), $frame),
 ) as $case => [$caseCss, $nodes]) {
     $markup = $compile($html, $caseCss, $nodes)['markup'];
     rwf_assert($wrapperKept($markup), "page frame where {$case} should be kept: " . $markup);
@@ -411,6 +412,39 @@ foreach (array(
     [$caseHtml, $nodes, $expectFold] = $gridItem;
     $markup = $compile($caseHtml, str_replace('width:100%', $gridItem[3] ?? 'width:100%', $gridCss), $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item wrapper ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+// A child drawn smaller by its own transform, which a negative bottom margin
+// makes up for, is still laid out as the grid item's whole content: the item
+// is the child's margin box, although the captured (drawn) boxes differ. Its
+// own percentages (`transform-origin`) read its own box. A margin box or a
+// drawn box that does not add up, or a rule that would size or inset the child
+// differently on its own, at any width, keeps the wrapper.
+$drawnNodes = $neutral + array('g' => array('box' => array(8, 120, 1424, 300), 'styles' => array('display' => 'grid', 'grid-template-columns' => '712px 712px', 'align-items' => 'start')));
+$drawnNodes['w'] = array('box' => array(8, 120, 400, 200), 'styles' => array('position' => 'relative', 'width' => '400px', 'height' => '200px', 'box-sizing' => 'border-box'));
+$drawnNodes['c'] = array('box' => array(48, 120, 320, 200), 'styles' => array(
+    'position' => 'relative', 'width' => '400px', 'height' => '250px', 'margin-bottom' => '-50px', 'box-sizing' => 'border-box',
+    'transform' => 'matrix(0.8, 0, 0, 0.8, 0, 0)', 'transform-origin' => '200px 0px',
+));
+$drawnCss = '.g{display:grid;grid-template-columns:1fr 1fr;align-items:start}.col{position:relative;min-width:0}'
+    . '@media(max-width:899px){.col{width:100%;max-width:420px;margin:0 auto}}'
+    . '.inner{position:relative;height:250px;transform:scale(.8);transform-origin:50% 0;margin-bottom:-50px}';
+$drawnCase = static function (string $id, array $styles) use ($drawnNodes): array {
+    $nodes = $drawnNodes;
+    $nodes[$id]['styles'] = $styles + $nodes[$id]['styles'];
+    return $nodes;
+};
+foreach (array(
+    'child drawn by its transform' => array($drawnCss, $drawnNodes, true),
+    'margin box shorter than the wrapper' => array($drawnCss, $drawnCase('c', array('margin-bottom' => '-80px')), false),
+    'drawn box the transform does not explain' => array($drawnCss, $drawnCase('c', array('transform' => 'matrix(0.9, 0, 0, 0.9, 0, 0)')), false),
+    'transform in depth' => array($drawnCss, $drawnCase('c', array('transform' => 'matrix3d(0.8, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)')), false),
+    'block parent, where margins collapse' => array($drawnCss, $drawnCase('g', array('display' => 'block')), false),
+    'wrapper bottom margin at another width' => array($drawnCss . '@media(max-width:599px){.col{margin:0 auto 20px}}', $drawnNodes, false),
+    'wrapper height at another width' => array($drawnCss . '@media(max-width:599px){.col{min-height:300px}}', $drawnNodes, false),
+    'child side margin at another width' => array($drawnCss . '@media(max-width:599px){.inner{margin-left:20px}}', $drawnNodes, false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($gridHtml(), $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item of its child's margin box ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
 // A child taking `box-sizing: inherit` contests the wrapper's `box-sizing`.
 // After the fold its `inherit` reads the wrapper's parent. When every
@@ -647,12 +681,13 @@ rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not b
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,
 //     whether it would start to match (`+`) or stop (`:only-child`), and the
-//     refusal names it. Rules that read the same before and after do not.
+//     refusal names it. Rules that read the same before and after do not, nor
+//     do rules that match nothing because they put a box before the root.
 foreach (array('.inner + p', 'p + .inner', '.inner:only-child', '.inner:last-child', 'main > .inner ~ p', '.inner:has(+ p)') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($wrapperKept($markup), "a rule reading the child's neighbours ({$selector}) should keep the wrapper: {$markup}");
 }
-foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p') as $selector) {
+foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p', '*:first-child+html .other', '* ~ :root .other') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($folded($markup), "a sibling rule the fold cannot change ({$selector}) should not keep the wrapper: {$markup}");
 }
