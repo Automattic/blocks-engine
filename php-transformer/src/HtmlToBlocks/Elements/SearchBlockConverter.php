@@ -121,6 +121,8 @@ final class SearchBlockConverter implements ElementConverter
         if ( $inputChild instanceof DOMElement ) {
             $projections->installInnerHostChild($inputChild, $target, $inputChild->isSameNode($textInput)
                 ? ':where(.wp-block-search__input)' : ':where(.wp-block-search__inside-wrapper)');
+            $this->registerRemovedWrapperCustomProperties($textInput, $inputChild, $marker);
+            $this->registerOutOfFlowInput($textInput, $inputChild, $marker);
         }
         if ( $submitControl instanceof DOMElement ) {
             $part = ':where(.wp-block-search__button)';
@@ -265,6 +267,81 @@ final class SearchBlockConverter implements ElementConverter
         }
 
         return true;
+    }
+
+    /**
+     * core/search has no element for the wrappers between the form's child and
+     * the input. The custom properties they define are stated on the input,
+     * whose projected rules read them.
+     */
+    private function registerRemovedWrapperCustomProperties(DOMElement $input, DOMElement $formChild, string $marker): void
+    {
+        $wrappers = array();
+        for ( $node = $input; ! $node->isSameNode($formChild) && $node->parentNode instanceof DOMElement; ) {
+            $node = $node->parentNode;
+            if ( ! $node->isSameNode($formChild) ) {
+                // The nearest wrapper wins, so it is stated last.
+                array_unshift($wrappers, $node);
+            }
+        }
+        if ( array() === $wrappers ) {
+            return;
+        }
+
+        $authored = array();
+        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
+            $authored += $rule['declarations'] ?? array();
+        }
+        // No heavier than one class, so the input's own definitions win.
+        $selector = ':where(.wp-block-search.' . $marker . ') .wp-block-search__input';
+        $css = '';
+        foreach ( $wrappers as $wrapper ) {
+            $names = preg_grep('/^--/', array_map('strval', array_keys($authored + SourceDeclarations::inline($wrapper)))) ?: array();
+            foreach ( $this->presentationResolver->conditionalStyle()->authoredControlPresentation($wrapper, array_values($names)) as $condition => $declarations ) {
+                $body = '';
+                foreach ( $declarations as $name => $value ) {
+                    if ( 1 !== preg_match('/[{}<>;]/', $value) ) {
+                        $body .= $name . ':' . $value . ';';
+                    }
+                }
+                if ( '' !== $body ) {
+                    $css .= ('' === $condition ? '' : $condition . '{') . $selector . '{' . $body . '}'
+                        . ('' === $condition ? '' : str_repeat('}', substr_count($condition, '{') + 1));
+                }
+            }
+        }
+        if ( '' !== $css ) {
+            $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger($marker . '-wrapper-properties', $css);
+        }
+    }
+
+    /**
+     * An input whose removed wrapper is laid over a full-height item of the
+     * row adds no height to that row. core/search puts the input in the row
+     * itself, so it is taken out of the row's height there.
+     */
+    private function registerOutOfFlowInput(DOMElement $input, DOMElement $row, string $marker): void
+    {
+        $styles = $this->presentationResolver->conditionalStyle();
+        $everywhere = static fn (DOMElement $element, string $property, array $values): bool => array() !== array_filter(
+            $values,
+            static fn (string $value): bool => $styles->hasPropertyValueAtEveryViewport($element, $property, $value)
+        );
+        $overlaid = false;
+        for ( $node = $input->parentNode; $node instanceof DOMElement && ! $node->isSameNode($row); $node = $node->parentNode ) {
+            $item = $node;
+            $overlaid = $overlaid || ( $everywhere($node, 'position', array( 'absolute' ))
+                && ( $everywhere($node, 'inset', array( '0', '0px' )) || $everywhere($node, 'top', array( '0', '0px' )) ) );
+        }
+        if ( ! $overlaid || ! isset($item) || ! $everywhere($item, 'height', array( '100%' )) || ! $everywhere($row, 'display', array( 'flex', 'inline-flex' )) ) {
+            return;
+        }
+        // A flex line is never shorter than nothing, so the margin removes the
+        // input from the line's height without moving it.
+        $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger(
+            $marker . '-out-of-flow',
+            '.wp-block-search.' . $marker . ' .wp-block-search__inside-wrapper .wp-block-search__input{align-self:flex-start;margin-bottom:-100vh!important}'
+        );
     }
 
     /** Bridge replaced source controls through the existing owned search stylesheet. */
