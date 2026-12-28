@@ -2037,10 +2037,15 @@ JS;
         $growsInRootColumn = $element->isSameNode($geometryList->parentNode)
             && CssValueInspector::isFlexColumn($rootDeclarations)
             && ( 'auto' === $flex || ( is_numeric($grow) && 0 < (float) $grow ) );
-        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
+        // Slides stacked out of flow leave their track without a height. The
+        // box around it is then the one that fills the root.
+        $filling = $geometryList->parentNode instanceof DOMElement && ! $element->isSameNode($geometryList) && $this->slidesShareOnePlace($items, $styleResolver)
+            ? $styleResolver->structuralPresentationDeclarations($geometryList->parentNode)
+            : $geometryDeclarations;
+        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($filling, 'height') ) {
             return false;
         }
-        foreach ( $items as $item ) {
+        foreach ( $filling === $geometryDeclarations ? $items : array() as $item ) {
             $declarations = $styleResolver->structuralPresentationDeclarations($item);
             // An out-of-flow slide adds no height to the track, so the track's
             // percentage height is its only size, as with a filling slide.
