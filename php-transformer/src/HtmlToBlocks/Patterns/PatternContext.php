@@ -190,6 +190,12 @@ final class PatternContext
             : (new ScrollStripPresentation($this->styles, $this->session->layoutGeometryState()))->resolve($root, $images, $converted);
     }
 
+    /** @return (callable(DOMElement, DOMElement): bool)|null */
+    public function scrollTest(): ?callable
+    {
+        return null === $this->styles ? null : ScrollStripPresentation::scrollTest($this->styles);
+    }
+
     public function sourceElementStartsHidden(DOMElement $element): bool
     {
         if ( null !== $this->visibility ) {

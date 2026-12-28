@@ -137,7 +137,7 @@ final class GalleryPattern implements PatternRecognizerInterface
     private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, ?PatternContext $context): ?array
     {
         $classifier = new SourceElementClassifier();
-        $stageImages = $classifier->imageSlideshowStageImages($element);
+        $stageImages = $classifier->imageSlideshowStageImages($element, $context?->scrollTest());
         if ( count($stageImages) < 2 ) {
             return null;
         }
