@@ -10,8 +10,9 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\FontPresetReads;
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
-$desktop = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope=""><main><p>Body text</p></main></div>';
-$mobile = '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope=""><main><p>Mobile body text</p></main></div>';
+// The inline color keeps these documents layout shells; without it they are core groups.
+$desktop = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="" style="color:#123456"><main><p>Body text</p></main></div>';
+$mobile = '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="" style="color:#123456"><main><p>Mobile body text</p></main></div>';
 $css = 'html{font-family:sans-serif}body>div{font-family:Optima,Arial,sans-serif;letter-spacing:1px}';
 foreach (array('reduction' => $desktop, 'paired' => $desktop . $mobile) as $name => $body) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(

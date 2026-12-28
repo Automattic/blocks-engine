@@ -32,10 +32,10 @@ $pages = array_column($plan['pages'], 'canonical_block_markup', 'source_path');
 foreach (array('index.html', 'about/index.html') as $path) {
     $markup = (string) ($pages[$path] ?? '');
     foreach (array('desktop', 'middle', 'mobile') as $device) {
-        if (!str_contains($markup, 'class="data-blocks-engine-capture-' . $device . '-document"')) throw new RuntimeException("{$path} keeps its {$device} document: {$markup}");
+        if (!str_contains($markup, 'class="wp-block-group data-blocks-engine-capture-' . $device . '-document"')) throw new RuntimeException("{$path} keeps its {$device} document: {$markup}");
     }
-    $middle = substr($markup, (int) strpos($markup, 'class="data-blocks-engine-capture-middle-document"'));
-    $middle = substr($middle, 0, (int) strpos($middle, 'class="data-blocks-engine-capture-mobile-document"'));
+    $middle = substr($markup, (int) strpos($markup, 'class="wp-block-group data-blocks-engine-capture-middle-document"'));
+    $middle = substr($middle, 0, (int) strpos($middle, 'class="wp-block-group data-blocks-engine-capture-mobile-document"'));
     $title = 'index.html' === $path ? 'Home' : 'About';
     if (!str_contains($middle, '>' . $title . '</h1>') || !str_contains($middle, '"slug":"header"')) throw new RuntimeException("{$path} keeps the middle document's content and header: {$middle}");
 }
