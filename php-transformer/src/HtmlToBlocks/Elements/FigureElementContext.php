@@ -13,6 +13,7 @@ final class FigureElementContext
     /**
      * @param Closure(DOMElement, array<int, array<string, mixed>>&): ?array<string, mixed> $mediaGalleryBlock
      * @param Closure(DOMElement): ?DOMElement $linkedMediaAnchor
+     * @param Closure(DOMElement): bool $hasPaintedOverlay
      * @param Closure(DOMElement, ?DOMElement, ?DOMElement): ?array<string, mixed> $convertPicture
      * @param Closure(DOMElement, ?DOMElement, ?DOMElement, ?DOMElement): ?array<string, mixed> $convertImage
      * @param Closure(DOMElement, string): ?DOMElement $mediaElement
@@ -23,6 +24,7 @@ final class FigureElementContext
         private readonly Closure $mediaGalleryBlock,
         private readonly PatternTreeConverter $tree,
         private readonly Closure $linkedMediaAnchor,
+        private readonly Closure $hasPaintedOverlay,
         private readonly Closure $convertPicture,
         private readonly Closure $convertImage,
         private readonly Closure $mediaElement,
@@ -50,6 +52,11 @@ final class FigureElementContext
     public function linkedMediaAnchor(DOMElement $figure): ?DOMElement
     {
         return ($this->linkedMediaAnchor)($figure);
+    }
+
+    public function hasPaintedOverlay(DOMElement $anchor): bool
+    {
+        return ($this->hasPaintedOverlay)($anchor);
     }
 
     /** @return array<string, mixed>|null */

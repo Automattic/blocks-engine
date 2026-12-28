@@ -1168,6 +1168,11 @@ final class EngineSupportCss
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
+            // The overlay was part of the source link; now it covers it.
+            $group = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) .' . LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS;
+            $parts[] = $group . '{pointer-events:none}' . $group . ' :is(a,img,button){pointer-events:auto}';
+        }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
             // A propagated card link wraps all of the block's source children.
             // Layout-transparent, so the source element's flex/grid row still

@@ -50,6 +50,7 @@ $context = new FigureElementContext(
         $calls[] = 'linked';
         return str_starts_with($mode, 'linked-') ? $figure->getElementsByTagName('a')->item(0) : null;
     },
+    static fn (DOMElement $anchor): bool => false,
     static fn (DOMElement $picture, ?DOMElement $figure = null, ?DOMElement $link = null): array => array(
         'blockName' => 'core/image',
         'attrs' => array( 'source' => 'picture', 'linked' => $link instanceof DOMElement ),
