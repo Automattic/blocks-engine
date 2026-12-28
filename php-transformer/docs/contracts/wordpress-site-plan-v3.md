@@ -346,10 +346,12 @@ identical but some share a design, one of the largest such set becomes `tag.html
 as its only listed member. The comparison first ignores per-document engine
 marker seeds and site header and footer contents. If that finds no match, it
 also ignores sampled device attributes and geometry carriers within the listing
-card, and treats equivalent font preset spellings in the card as equal. The
-representative has the set's most common header and footer, then the template
-parts most templates render. It keeps its own markup and stylesheet context,
-and the other archives keep their own templates.
+card, treats equivalent font preset spellings in the card as equal, and lets
+plain images with the same complete `srcset` differ in which candidate is saved
+as `src`. The representative has the set's most common header and footer, then
+the template parts most templates render. The comparison does not strip the
+representative's card attributes, including its fallback excerpt length. It
+keeps its own stylesheet context, and the other archives keep their templates.
 
 Folded archives record `archive.shared_template: 'tag'` instead of duplicating
 `presentation_markup`. The template lists its captured members and their page
