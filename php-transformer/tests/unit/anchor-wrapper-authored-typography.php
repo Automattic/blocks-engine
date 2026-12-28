@@ -82,15 +82,15 @@ $assert(
     $markup
 );
 $assert(
-    str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier) > a > .font-heading,:where(p.blocks-engine-inline-layout-carrier) > .font-heading{font-family:var(--font-heading)}')
-        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier) > a > .text-sm,:where(p.blocks-engine-inline-layout-carrier) > .text-sm{font-size:.875rem}')
-        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier) > a > .tracking-wide,:where(p.blocks-engine-inline-layout-carrier) > .tracking-wide{letter-spacing:.025em}'),
+    str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > .font-heading{font-family:var(--font-heading)}')
+        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > .text-sm{font-size:.875rem}')
+        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > .tracking-wide{letter-spacing:.025em}'),
     'heading typography still addresses the leaf through the propagated anchor',
     $projected
 );
 $assert(
-    str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier) > a > .text-\\[7px\\],:where(p.blocks-engine-inline-layout-carrier) > .text-\\[7px\\]{font-size:7px}')
-        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier) > a > .tracking-\\[0\\.25em\\],:where(p.blocks-engine-inline-layout-carrier) > .tracking-\\[0\\.25em\\]{letter-spacing:.25em}'),
+    str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > .text-\\[7px\\]{font-size:7px}')
+        && str_contains($projected, ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > .tracking-\\[0\\.25em\\]{letter-spacing:.25em}'),
     'tagline typography still addresses the leaf through the propagated anchor',
     $projected
 );

@@ -3084,18 +3084,22 @@ final class AuthorSelectorProjector
         $right = substr($selector, (int) $rightmost['start']);
         // The carrier adds no specificity: a reset such as `*{padding:0}` must
         // still lose to the class rules it loses to in the source.
-        $carrierChild = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ') > ';
+        $carrier = 'p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS;
         // A content-wrapping <a> is pushed down onto the carrier as a child
         // wrapping the source leaf. Child combinators that targeted that leaf
         // must also reach it through the propagated anchor, or authored
         // typography on nested lockup spans is dropped.
-        $selectors = array($prefix . $carrierChild . 'a > ' . $right, $prefix . $carrierChild . $right);
+        // One selector names both parents. After a prefix they stay apart: its
+        // combinator applies to the carrier, never to the anchor inside it.
+        $selectors = '' === trim($prefix)
+            ? array($prefix . ':where(' . $carrier . ',' . $carrier . '>a) > ' . $right)
+            : array($prefix . ':where(' . $carrier . ') > a > ' . $right, $prefix . ':where(' . $carrier . ') > ' . $right);
         // A simple addressable inline leaf may now use the carrier paragraph as
         // its native ID/class owner, keeping that selector alive after a text edit.
         // On ordinary carriers this extra selector matches nothing.
         $subject = trim($right);
         if ($addressable && preg_match('/^[#.][A-Za-z][A-Za-z0-9_-]*(?:[.#][A-Za-z][A-Za-z0-9_-]*)*$/', $subject)) {
-            $selectors[] = $prefix . 'p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . $subject;
+            $selectors[] = $prefix . $carrier . $subject;
         }
         return implode(',', $selectors);
     }
