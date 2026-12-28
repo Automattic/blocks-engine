@@ -21,14 +21,15 @@ $html = '<!doctype html><html><head><style>' . $css . '</style></head><body><div
     . '<div class="field"><input class="entry" type="search" name="q" placeholder="Search..." aria-label="Search..."></div>'
     . '<button class="go" type="submit" aria-label="Find it"><div class="glyph search-glyph">' . $svg . '</div></button>'
     . '</div></form></div></body></html>';
-if ('label' === $case) {
+if (in_array($case, ['label', 'narrow'], true)) {
     // The submit's own label draws the icon, before the input by `order` only,
     // and page rules paint it. Capture records that the submit never renders.
     $state = static fn (string $type, array $extra): string => ' data-blocks-engine-capture-native-control-state="'
         . htmlspecialchars(json_encode(['version' => 1, 'kind' => 'input', 'type' => $type, 'value' => ''] + $extra, JSON_THROW_ON_ERROR)) . '"';
     $css = 'body{margin:0;font:14px/21px Arial}.bar{width:250px;margin:20px}form{display:flex}.go{display:flex;align-items:center;flex:0 0 auto;height:48px;order:0}'
         . '.go input[type=submit]{display:none}.glyph{box-sizing:content-box;width:24px;height:24px;padding:12px 8px;fill:rgb(237,31,107)}'
-        . '.field{flex:1 1 auto;order:1}.entry{box-sizing:border-box;width:100%;height:48px;margin:0;padding:0 8px;border:0;background:none;font:inherit}';
+        . '.field{flex:1 1 auto;order:1}.entry{box-sizing:border-box;width:100%;height:48px;margin:0;padding:0 8px;border:0;background:none;font:inherit}'
+        . ('narrow' === $case ? '@media (max-width:600px){.glyph{fill:rgb(13,97,119)}}' : '');
     $html = '<!doctype html><html><head><style>' . $css . '</style></head><body><div class="bar"><form action="/find">'
         . '<div class="field"><input class="entry" name="q" placeholder="Search..." aria-label="Search..."' . $state('text', []) . '></div>'
         . '<label class="go"><input type="submit" aria-label="Find it"' . $state('submit', ['rendered' => false]) . '>'
@@ -56,8 +57,13 @@ if ('shown' === $case) {
     $check(!str_contains($stylesheet, 'mask:url('), 'A displayed submit keeps its own presentation');
 } else {
     $check(true === ($attrs['buttonUseIcon'] ?? null) && 'Find it' === $attrs['buttonText'], 'Expected an icon button named by the submit');
+    if ('narrow' === $case) {
+        $check(1 === preg_match('/@media \(max-width:600px\)\s*\{[^{}]*wp-block-search__button[^{}]*::before\s*\{\s*background:\s*rgb\(13,97,119\)/', $stylesheet), 'A media query recolours the glyph');
+    }
     if ('label' === $case) {
         $check(1 === preg_match('/wp-block-search__button[^{}]*::before\s*\{[^{}]*background:\s*url\([^)]*fill[^)]*237/', $stylesheet), 'The page colour is baked into the glyph');
+    }
+    if (in_array($case, ['label', 'narrow'], true)) {
         echo "Search drawn icon passed.\n";
         return;
     }

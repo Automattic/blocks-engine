@@ -22,21 +22,28 @@ try {
     const box = await page.locator('input:not([type=submit])').boundingBox();
     return { icon, x: box.x, width: box.width };
   };
-  const both = async () => {
+  const both = async side => {
     await page.mouse.move(800, 300);
     const rest = await measure([237, 31, 107]);
+    if (side === 'narrow') {
+      await page.setViewportSize({ width: 390, height: 400 });
+      const phone = await measure([13, 97, 119]);
+      await page.setViewportSize({ width: 1440, height: 400 });
+      return { rest, hover: phone };
+    }
     await page.mouse.move(60, 32);
     return { rest, hover: await measure([13, 97, 119]) };
   };
-  for (const side of ['', 'left', 'label']) {
+  // 'narrow' recolours the glyph below 600px, so its second state is a phone.
+  for (const side of ['', 'left', 'label', 'narrow']) {
     const out = JSON.parse(execFileSync('php', [new URL('./search-drawn-icon.php', import.meta.url).pathname, side, '--json'], { encoding: 'utf8' }));
     const attrs = JSON.parse(out.html.match(/<!-- wp:search (.*?) \/-->/s)[1]);
     const pre = out.html.slice(0, out.html.indexOf('<!-- wp:search')).replace(/<!--[^>]*-->/g, '');
     const post = out.html.slice(out.html.indexOf('/-->') + 4).replace(/<!--[^>]*-->/g, '');
     const button = `<button aria-label="${attrs.buttonText}" class="wp-block-search__button has-icon wp-element-button" type="submit"><svg class="search-icon" viewBox="0 0 24 24" width="24" height="24"><path d="M13 5c-3.3 0-6 2.7-6 6"></path></svg></button>`;
     const rendered = `${pre}<form class="wp-block-search__button-outside wp-block-search__icon-button ${attrs.className} wp-block-search" role="search" action="/" method="get"><label class="wp-block-search__label screen-reader-text">${attrs.label}</label><div class="wp-block-search__inside-wrapper"><input class="wp-block-search__input" placeholder="${attrs.placeholder}" type="search" name="s" required>${button}</div></form>${post}`;
-    await page.setContent(out.src); const want = await both();
-    await page.setContent(`<!doctype html><style>${coreCss}</style><style>${out.css}</style>${rendered}`); const got = await both();
+    await page.setContent(out.src); const want = await both(side);
+    await page.setContent(`<!doctype html><style>${coreCss}</style><style>${out.css}</style>${rendered}`); const got = await both(side);
     const flat = m => (side === 'label' ? [m.rest] : [m.rest, m.hover]).flatMap(v => [...(v.icon ?? [NaN]), v.x, v.width]);
     if (!flat(want).every((v, i) => Math.abs(v - flat(got)[i]) <= 1)) {
       throw new Error(`${side || 'right'}: ${JSON.stringify(got)} source ${JSON.stringify(want)}`);
