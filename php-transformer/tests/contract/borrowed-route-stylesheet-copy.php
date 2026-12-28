@@ -43,14 +43,14 @@ $assert = static function (bool $condition, string $message, mixed $actual = nul
     if (!$condition) throw new RuntimeException($message . (null === $actual ? '' : ' Got: ' . json_encode($actual)));
 };
 
-$css = 'body.theme-dark{letter-spacing:1px}.site-title{font-weight:700}p{margin-top:3px}.wc-block-cart{padding:4px}.details a{padding:5px;background:#222}.has-tint{padding:6px}.is-wide{padding:7px}';
+$css = 'body.theme-dark{letter-spacing:1px}.site-title{font-weight:700}p{margin-top:3px}.wc-block-cart{padding:4px}.details a{padding:5px;background:#222}.has-tint{padding:6px}.is-wide{padding:7px}.order-now{text-indent:8px}';
 $specs = '';
 for ($i = 0; $i < 220; ++$i) {
     $css .= '.spec-' . $i . '{margin-top:' . ($i + 1) . 'px;border-top:2px dotted #' . sprintf('%06x', $i * 7919) . ';padding:' . ($i % 7) . "px}\n";
     $specs .= '<p class="spec-' . $i . '">Detail ' . $i . '</p>';
 }
 $card = static fn(string $name): string => '<article><a href="/shop/' . strtolower($name) . '.html"><img src="https://example.com/' . strtolower($name) . '.jpg" alt="' . $name . '"><h3>' . $name . '</h3></a><p>From $100</p><button type="button">Add to Cart</button></article>';
-$detail = static fn(string $name): string => '<main><div class="columns"><img src="https://example.com/item.jpg" alt=""><div class="details"><h1>' . $name . '</h1><p>From $100</p><button type="button">Add to Cart</button><a class="details-link" role="button" href="/index.html" style="display:inline-block;padding:9px;background:#222">More</a></div></div>' . $specs . '<div class="wc-block-cart has-tint is-wide"><p>Note</p></div></main>';
+$detail = static fn(string $name): string => '<main><div class="columns"><img src="https://example.com/item.jpg" alt=""><div class="details"><h1>' . $name . '</h1><p>From $100</p><button type="button" class="order-now">Add to Cart</button><a class="details-link" role="button" href="/index.html" style="display:inline-block;padding:9px;background:#222">More</a></div></div>' . $specs . '<div class="wc-block-cart has-tint is-wide"><p>Note</p></div></main>';
 $document = static fn(string $main, string $sheet): string => '<html><head><title>Example</title><link rel="stylesheet" href="/' . $sheet . '"></head><body class="theme-dark"><header><p class="site-title">Example Org</p></header>' . $main . '<footer><p>Footer</p></footer></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'product.css' => $css,
@@ -81,6 +81,7 @@ $load = static function (?string $markup, int $queried, string $lent = 'shop/alp
 
 $cart = '<div class="entry-content"><form class="cart-form"><p>Your cart is empty.</p></form></div>';
 $borrowed = $load($cart, CART);
+$assert(!str_contains($borrowed, 'text-indent:8px'), 'A product the home page also lists belongs to those two pages, not to the cart');
 $assert(!str_contains($borrowed, '.spec-'), 'A cart that borrows the product loads no rule for elements only the product page holds');
 foreach (array('letter-spacing:1px' => 'the root', 'font-weight:700' => 'the shared header', 'margin-top:3px' => 'its text', '.wc-block-cart' => 'store blocks', '.has-tint' => 'block supports', '.is-wide' => 'block states') as $rule => $subject) {
     $assert(str_contains($borrowed, $rule), 'A cart keeps the rules for ' . $subject);
@@ -98,6 +99,6 @@ foreach (array(
     'an archive that renders the product\'s document' => $load($cart, CART, 'shop/alpha.html', false),
     'a page borrowing a document without copies' => $load($cart, CART, 'shop/beta.html'),
 ) as $view => $loaded) {
-    $assert(str_contains($loaded, '.spec-7{') && str_contains($loaded, '.spec-219{'), $view . ' loads every rule');
+    $assert(str_contains($loaded, '.spec-7{') && str_contains($loaded, '.spec-219{') && str_contains($loaded, 'text-indent:8px'), $view . ' loads every rule');
 }
 echo "Borrowed route stylesheet copy passed\n";
