@@ -1006,11 +1006,10 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
         }
-        self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector::ATTRIBUTE)) {
             $lines[] = PanelClassToggleRuntime::bootstrap();
         }
-        self::serve($lines, $served, $units, 'panel_class_toggles');
+        self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, 'blocksEngineScrollState')) {
             $lines[] = ScrollStateRuntime::bootstrap();
         }
