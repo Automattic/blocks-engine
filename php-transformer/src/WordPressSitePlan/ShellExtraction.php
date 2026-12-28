@@ -2052,13 +2052,13 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @param array<int,string> $archiveSources Source paths of native archives.
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
      */
     public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
-        if (array() === $areas) return array('pages' => $pages, 'frames' => array(), 'generic_source' => null);
+        if (array() === $areas) return $this->hoistPageMainFrames($pages, array(), null, $parts, $runtimeDeclarations, $archiveSources);
         $lift = new NestedFooterLift($assets, array_column($parts, 'canonical_block_markup', 'slug'));
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
@@ -2274,7 +2274,79 @@ final class ShellExtraction
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
-        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases, 'shared_boxes' => $sharedBoxes);
+        return $this->hoistPageMainFrames($pages, $frames, $genericSource, $parts, $runtimeDeclarations, $archiveSources)
+            + array('route_aliases' => $routeAliases, 'shared_boxes' => $sharedBoxes);
+    }
+
+    /**
+     * Wrap the existing frame's content gap in a page-wide main. Choose the
+     * opening independently for each page template, after the shell layout
+     * is settled, so page mains never become the fallback for posts or archives.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,string> $archiveSources
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
+     */
+    private function hoistPageMainFrames(array $pages, array $frames, ?string $genericSource, array $parts, array $declarations, array $archiveSources): array
+    {
+        $plain = array('opening' => '', 'closing' => '', 'shells' => array());
+        $overrides = TemplateSlugs::overrides($parts, array_keys($frames));
+        $groups = array();
+        $wrappers = array();
+        foreach ($pages as $index => $page) {
+            if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || in_array($page['source_path'], $archiveSources, true)) continue;
+            $route = TemplateSlugs::forPage($page);
+            $entry = !empty($page['entrypoint']);
+            $slug = $entry || isset($overrides[$route]) || isset($page['route_template']) ? $route : 'page';
+            $base = $frames[$slug] ?? $plain;
+            if (ShellCandidateDiscovery::containsMainLandmark($base['opening'])) continue;
+            $wrapper = PageMainFrame::split((string) $page['canonical_block_markup']);
+            if (null !== $wrapper) {
+                $found = $this->bindings->runtimeBindingsInRanges($declarations, $page, $wrapper['ranges'], true);
+                if ($found['blocked'] || array() !== $found['refs']) $wrapper = null;
+            }
+            $wrappers[$index] = $wrapper;
+            // Unlike shell frame identities, page main anchors and authored
+            // classes must agree; they identify the content and its styles.
+            $groups[$slug][null === $wrapper ? '' : $wrapper['opening'] . "\0" . $wrapper['closing']][] = $index;
+        }
+        foreach ($groups as $slug => $openings) {
+            $base = $frames[$slug] ?? $plain;
+            $winner = '';
+            foreach ($openings as $key => $indexes) if (count($indexes) > count($openings[$winner] ?? array())) $winner = $key;
+            if ('' === $winner) continue;
+            foreach ($openings as $key => $indexes) foreach ($indexes as $index) {
+                $target = $slug;
+                if ($key !== $winner) {
+                    $target = TemplateSlugs::forPage(array_diff_key($pages[$index], array('route_template' => true)));
+                    $pages[$index]['route_template'] = $target;
+                    $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
+                }
+                $wrapper = $wrappers[$index];
+                $frames[$target] = $base;
+                if (null === $wrapper) continue;
+                $frames[$target]['without_main'] = $base;
+                $frames[$target]['opening'] .= $wrapper['opening'];
+                $frames[$target]['closing'] = $wrapper['closing'] . $base['closing'];
+                $content = $wrapper['content'];
+                $pages[$index]['canonical_block_markup'] = $content;
+                $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($content);
+                if ('page' === $target && $index === $openings[$winner][0]) $genericSource = (string) $pages[$index]['source_path'];
+                // If no captured inner page uses page.html, the entry can
+                // lend its main to pages authored after the import.
+                if ('front-page' === $target && !isset($groups['page']) && !ShellCandidateDiscovery::containsMainLandmark($frames['page']['opening'] ?? '')) {
+                    $frames['page'] ??= $plain;
+                    $frames['page']['without_main'] = $frames['page'];
+                    $frames['page']['opening'] .= $wrapper['opening'];
+                    $frames['page']['closing'] = $wrapper['closing'] . $frames['page']['closing'];
+                    $genericSource = (string) $pages[$index]['source_path'];
+                }
+            }
+        }
+        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource);
     }
 
     /**

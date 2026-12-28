@@ -23,6 +23,9 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    /** The main captured pages share, around nothing but the content slot. */
+    private const CAPTURED_MAIN = '~<!-- wp:group [^\n]*"tagName":"main"[^\n]* -->\s*<main[^\n]*>\s*<!-- wp:post-content \{"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"\} /-->\s*</main>\s*<!-- /wp:group -->~';
+
     /** The native title of a generated page. */
     private const PAGE_TITLE = '/<!-- wp:post-title \{"level":1[,}].*?\/-->/s';
 
@@ -58,14 +61,15 @@ final class ThemeTemplates
      * template: it shows the post title over the post content, and either no
      * single template is shipped or the captured posts gave it no layout of
      * their own, which leaves it as bare as the page.html they share a shell
-     * with. ThemeBootstrap then selects it for those posts as well as pages.
+     * with, apart from a main captured pages share. ThemeBootstrap then selects it for those posts as well as pages.
      *
      * @param array<int,array<string,mixed>> $templates
      */
     public static function authoredPageServesPosts(array $templates): bool
     {
         $markup = array_column($templates, 'canonical_block_markup', 'slug');
-        return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || (isset($markup['page']) && $markup['single'] === $markup['page']));
+        $page = isset($markup['page']) ? preg_replace(self::CAPTURED_MAIN, '<!-- wp:post-content /-->', $markup['page']) : null;
+        return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || $markup['single'] === $page);
     }
 
     /** @param array<int,array<string,mixed>> $templates */
@@ -462,6 +466,10 @@ final class ThemeTemplates
          }
          $fallbackBindings = array();
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+            // A captured main holds sections that bring their own space. An
+            // entry written later has none, so it keeps the page's own column.
+            $mainMoved = isset($frames[$templateSlug]['without_main']);
+            if ($authored && $mainMoved) $frames[$templateSlug] = $frames[$templateSlug]['without_main'];
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -486,7 +494,8 @@ final class ThemeTemplates
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
                  $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
-             $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+             $pageMain = $mainMoved && !$authored;
+             $framed = $pageMain || !empty($frames[$templateSlug]['shells']);
              // The boxes left open around the content already inset it.
              $around = ($container['opening'] ?? '') . ($framed ? $frames[$templateSlug]['opening'] : '');
              $gutter = PageGutter::shared($phoneTexts, static fn(array $text): ?array => self::frameContentBoxes($around, $text, $text)[$text['viewport']] ?? null);
@@ -546,7 +555,7 @@ final class ThemeTemplates
                 // Columns are measured from the viewport. The frame's innermost
                 // group already insets its content, so the margins count from
                 // that group's content box.
-                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $frame = $framed ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
                 $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
                 $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 // A column resolved at one viewport keeps its left edge and
@@ -574,7 +583,7 @@ final class ThemeTemplates
             if ($generated && $gutter > 0) $content = $links->bound($content);
             // Keep each lifecycle's native content inside the shared app frame.
             if ($framed) {
-                if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
+                if ('<!-- wp:post-content /-->' === $content) $content = ($mainMoved && $authored ? $title : '') . '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group"', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group"', '</div>'), $content);
