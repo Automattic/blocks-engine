@@ -476,7 +476,8 @@ final class ThemeTemplates
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
                  $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
-             $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+             $pageMain = !empty($frames[$templateSlug]['page_main']);
+             $framed = $pageMain || !empty($frames[$templateSlug]['shells']);
              // The boxes left open around the content already inset it.
              $around = ($container['opening'] ?? '') . ($framed ? $frames[$templateSlug]['opening'] : '');
              $gutter = PageGutter::shared($phoneTexts, static fn(array $text): ?array => self::frameContentBoxes($around, $text, $text)[$text['viewport']] ?? null);
@@ -530,7 +531,7 @@ final class ThemeTemplates
                 // Columns are measured from the viewport. The frame's innermost
                 // group already insets its content, so the margins count from
                 // that group's content box.
-                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $frame = $framed ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
                 $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
                 $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 // A column resolved at one viewport keeps its left edge and
@@ -558,7 +559,7 @@ final class ThemeTemplates
             if ($generated && $gutter > 0) $content = $links->bound($content);
             // Keep each lifecycle's native content inside the shared app frame.
             if ($framed) {
-                if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
+                if ('<!-- wp:post-content /-->' === $content) $content = ($pageMain ? $title : '') . '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group"', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group"', '</div>'), $content);
@@ -585,7 +586,7 @@ final class ThemeTemplates
         // after the import: its title over its content, as the new-page
         // template already does. Keep a framed single lifecycle: its shell
         // and content layout need not be the same as the authored page's.
-        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && empty($frames['single']['shells'])) {
+        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && empty($frames['single']['shells']) && empty($frames['page']['page_main'])) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => 'single' !== $template['slug']));
         }
         foreach ( $pages as $page ) if ( ! empty($page['entrypoint']) ) { $templates[] = $make('front-page', 'templates/front-page.html', $markup('front-page')); break; }
