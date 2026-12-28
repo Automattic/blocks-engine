@@ -813,6 +813,20 @@ final class SitePlanRun
         // guarded copies.
         ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates);
         $tokens = array_merge($tokens, $this->tokens($editorCopies));
+        // The route and editor passes have finished reading individual arms.
+        // Factor the actual delivery bytes, including specialized route copies.
+        $cssAssets = array();
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $cssAssets[$asset['target_path']] = true;
+            $css = CssSelectorListCompactor::factorDeliveredStylesheet($asset['content']);
+            if ($css !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $css);
+        }
+        foreach ($assetWrites as $index => $write) {
+            if (!isset($cssAssets[$write['target_path']]) || 'utf8' !== ($write['payload']['encoding'] ?? null)) continue;
+            $css = CssSelectorListCompactor::factorDeliveredStylesheet($write['payload']['data']);
+            if ($css !== $write['payload']['data']) $assetWrites[$index] = PlanWrites::inline('theme_asset', $write['target_path'], $css, $write['source_path'], 'utf8');
+        }
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);

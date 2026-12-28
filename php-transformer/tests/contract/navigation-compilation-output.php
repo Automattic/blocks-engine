@@ -48,7 +48,8 @@ $hash   = hash('sha256', serialize($output));
 // A class its compound already requires leaves the `:where()` beside it (selectors only).
 // New entries take a titled, padded column where no layout was captured (#10089).
 // Rules for the saved parts of native blocks fold in the support stylesheet.
-if ('5f14a44d12cf9072931d4f2cd78c66d14c2ede6ef11fccb6c468dc0ca49c99de' !== $hash) {
+// Delivery factors equal-specificity selector arms; blocks are unchanged.
+if ('94fb29620da9b5efc4e8406f12d38abc9c91831d263b4d59fd50380627305faf' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

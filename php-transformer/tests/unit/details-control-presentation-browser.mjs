@@ -147,6 +147,24 @@ try {
 		}
 		assert.deepEqual(capture.conditionalBoxCandidate, capture.conditionalBoxSource, `summary content carrier keeps the source's media-conditioned toggle box at ${width}px`);
 	}
+	for (const [name, stages] of Object.entries(fixture.indicatorRows)) {
+		for (const width of [390, 1440]) {
+			for (const open of [false, true]) {
+				const paint = {};
+				for (const stage of ['source', 'candidate']) {
+					const page = await browser.newPage({ viewport: { width, height: 100 }, deviceScaleFactor: 1 });
+					await page.setContent(stages[stage]);
+					assert.equal(await page.locator('candidate' === stage ? 'summary>span' : 'summary,button').count(), 1);
+					await page.locator('details').evaluateAll((all, open) => all.forEach((details) => { details.open = open; }), open && 'fitted button' !== name);
+					// Only the row: the answer below it is another block's.
+					const height = await page.locator('summary,button').evaluate((control) => control.getBoundingClientRect().height);
+					paint[stage] = (await page.screenshot({ clip: { x: 0, y: 0, width, height } })).toString('base64');
+					await page.close();
+				}
+				assert.ok(paint.candidate === paint.source, `${name}: the ${open ? 'open' : 'closed'} row paints its label and indicator where the source does at ${width}px`);
+			}
+		}
+	}
 	console.log(JSON.stringify({ name: 'Details control presentation browser regression passed', responsiveProof }));
 } finally {
 	await browser.close();
