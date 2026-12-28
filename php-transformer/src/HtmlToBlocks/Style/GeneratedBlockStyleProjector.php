@@ -314,8 +314,11 @@ final class GeneratedBlockStyleProjector
             // unauthored font longhands to the button's UA values; inline
             // editor typography and authored font resets remain in control.
             if ( FormControlClassifier::isNativeButton($sourceControl) && ! isset($sourceDeclarations['font']) ) {
-                foreach ( array( 'font-family', 'font-size' ) as $property ) {
-                    if ( ! isset($sourceDeclarations[$property]) ) {
+                // The fallback outranks author rules, so a weight stated only
+                // under a media query leaves it out.
+                $statesWeight = array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'font', 'font-weight' ));
+                foreach ( array( 'font-family', 'font-size', 'font-weight' ) as $property ) {
+                    if ( ! isset($sourceDeclarations[$property]) && ! ( 'font-weight' === $property && $statesWeight ) ) {
                         $guardedDeclarations[':not([style*="' . $property . '"]):not([style*="font:"])'][] = $property . ':revert';
                     }
                 }
