@@ -1321,16 +1321,22 @@ final class NavigationPatternContext
         // Equally styled sibling runs share one structural address, which
         // survives menu consolidation even when placement markers differ.
         $targets = $levelCounts = array();
-        $collect = static function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
+        $collect = function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
             $position = 0;
             // Core renders other items, such as a social icons row, as list
             // items too. They take a position but carry no item subject.
             $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
             $levelCounts[$parent] = count($listItems);
+            // A link an owner adds after the last item renders with that item's
+            // classes. The item's rules reach it when the author classes it as
+            // another link of the level, not as a design of its own.
+            $designs = array_map($this->authorNavigationItemClasses(...), $listItems);
+            $last = array_pop($designs);
+            $open = null !== $last && in_array($last, $designs, true) ? 'n+' : '';
             foreach ($listItems as $block) {
                 ++$position;
                 if (!in_array($block['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
-                $item = $parent . '>.wp-block-navigation-item:nth-child(' . $position . ')';
+                $item = $parent . '>.wp-block-navigation-item:nth-child(' . ($position === count($listItems) ? $open : '') . $position . ')';
                 foreach (SourceDom::tokens($block['attrs']['className'] ?? '') as $marker) {
                     if (!str_starts_with($marker, 'blocks-engine-navigation-')) continue;
                     $targets[$marker][$item] = true;
@@ -1363,7 +1369,7 @@ final class NavigationPatternContext
                 // whether a complete level can use an unindexed address.
                 $paths = array_keys($pathSet);
                 foreach (array_reverse($levelCounts, true) as $parent => $count) {
-                    $pattern = '/^' . preg_quote($parent, '/') . '>\\.wp-block-navigation-item:nth-child\\([0-9]+\\)(.*)$/';
+                    $pattern = '/^' . preg_quote($parent, '/') . '>\\.wp-block-navigation-item:nth-child\\((?:n\\+)?[0-9]+\\)(.*)$/';
                     $groups = array();
                     foreach ($paths as $path) {
                         if (preg_match($pattern, $path, $match)) $groups[$match[1]][] = $path;
@@ -1432,6 +1438,33 @@ final class NavigationPatternContext
             }
         }
         unset($block);
+    }
+
+    /**
+     * The classes the author gave an item's anchor and its list item, or null
+     * when the block has no recorded source anchor.
+     *
+     * @param array<string, mixed> $block
+     */
+    private function authorNavigationItemClasses(array $block): ?string
+    {
+        $markers = SourceDom::tokens($block['attrs']['className'] ?? '');
+        foreach ($this->pendingNavigationSubjects as $path => $subject) {
+            if (!in_array($subject['marker'], $markers, true)) continue;
+            $anchor = $this->session->authorStyleAnalysis()->sourceElementAtPath($path);
+            if (!$anchor instanceof DOMElement || 'a' !== strtolower($anchor->tagName)) continue;
+            $classes = array();
+            for ($element = $anchor; $element instanceof DOMElement; $element = $element->parentNode) {
+                $tag = strtolower($element->tagName);
+                if ('a' !== $tag && 'li' !== $tag) continue;
+                $own = array_filter(SourceDom::tokens($element->getAttribute('class')), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-'));
+                sort($own);
+                $classes[] = $tag . ' ' . implode(' ', $own);
+                if ('li' === $tag) break;
+            }
+            return implode('>', $classes);
+        }
+        return null;
     }
 
     /**

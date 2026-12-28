@@ -674,7 +674,7 @@ final class AuthorSelectorProjectionState
         }
         // Every route's served item reaches here with its own position; the
         // runtime current link already names the item, so no position stays.
-        $subject = (string) preg_replace('/(\.wp-block-navigation-item)(?![\w-]):nth-child\(\d+\)/', '$1', $subject);
+        $subject = (string) preg_replace('/(\.wp-block-navigation-item)(?![\w-]):nth-child\((?:n\+)?\d+\)/', '$1', $subject);
         return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:is(.current-menu-item,:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"]))', $subject, 1);
     }
 
