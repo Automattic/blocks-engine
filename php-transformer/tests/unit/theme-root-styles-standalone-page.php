@@ -205,6 +205,24 @@ foreach (array_keys($based) as $source) {
     $sizes = array_filter($bodyDeclarations($sheets[$source] ?? array(), array('font-size')), static fn(array $row): bool => $row['specificity'] >= array(0, 1, 1));
     if (array() === $sizes) throw new RuntimeException("$source must keep the source's base above Global Styles");
 }
+// A paragraph an owner adds to a captured page reads the theme's text, and
+// no captured one does. One the capture holds without a class looks like the
+// owner's, so that page leaves its paragraphs, and only those, on the base.
+$addedText = static function (array $plan, string $source): array {
+    $css = implode('', array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && in_array($source, array_column($asset['scopes'], 'source_path'), true)), 'content'));
+    if (1 !== preg_match('/:where\((\.wp-block-[^()]*)\):where\(:not\(([^()]*)\)\)\{([^}]*)\}/', $css, $rule)) throw new RuntimeException("$source needs the theme's text on added blocks: $css");
+    $markup = array_column($plan['pages'], 'canonical_block_markup', 'source_path')[$source];
+    preg_match_all('/<!-- wp:paragraph (?:\{.*?"className":"([^"]*)".*?\} )?-->/', $markup, $paragraphs);
+    $taken = array_filter($paragraphs[1], static fn(string $classes): bool => array() === array_intersect(explode(' ', $classes), explode(',', str_replace('.', '', $rule[2]))));
+    return array(in_array('.wp-block-paragraph', explode(',', $rule[1]), true), in_array('.wp-block-list', explode(',', $rule[1]), true), count($paragraphs[1]), count($taken), $rule[3]);
+};
+[$paragraph, $list, $count, $taken, $text] = $addedText($plan, 'index.html');
+if (!$paragraph || !$list || 0 === $count || 0 !== $taken || !str_contains($text, 'font-family:var(--wp--preset--font-family--') || !str_contains($text, 'line-height:1.5')) throw new RuntimeException('only added text reads the theme: ' . json_encode(array($paragraph, $list, $count, $taken, $text)));
+[, , $plan2] = $compile(array('style.css' => $css) + array('notes/index.html' => str_replace('</main>', '<p>Bare</p></main>', $based['notes/index.html'])) + $based);
+foreach (array('index.html' => true, 'notes/index.html' => false) as $source => $expected) {
+    [$paragraph, $list, , $taken] = $addedText($plan2, $source);
+    if ($expected !== $paragraph || !$list || ($paragraph && 0 !== $taken)) throw new RuntimeException("$source must tell added text from captured text: " . json_encode(array($paragraph, $list, $taken)));
+}
 // The captured body's own wrapper restates the base inside generated
 // templates; it lets go of it there, and only there.
 $release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));

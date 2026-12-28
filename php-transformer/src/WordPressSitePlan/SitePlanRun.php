@@ -547,7 +547,8 @@ final class SitePlanRun
             $documentsBySource = array_filter(StylesheetScopes::documentsBySource($pages, $rootDocuments), static fn(array $page): bool => empty($page['synthetic']));
             $scopes = array_map(PageStylesheets::documentScope(...), $documentsBySource);
             $styled = array_map('strval', array_keys(array_diff_key($scopes, array_fill_keys($this->unstyledSources, true))));
-            foreach ($prevailingText->stylesheets($styled, ArrayField::array($this->designSystem->root, 'raised')) as $sheet) {
+            $markups = array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $documentsBySource);
+            foreach ($prevailingText->stylesheets($styled, $markups, array_map('strval', array_column(array_merge($parts, $frameParts), 'canonical_block_markup')), ArrayField::array($this->designSystem->root, 'raised')) as $sheet) {
                 $delivery = null === $sheet['sources'] ? array('scopes' => array(array('kind' => 'global')), 'except_scopes' => array_values($scopes)) : array('scopes' => array_values(array_intersect_key($scopes, array_fill_keys($sheet['sources'], true))));
                 foreach (CompiledAssets::rows(array($sheet['asset']), $this->unitFindings->record(...)) as $row) $assets[] = array_replace($row, $delivery);
             }

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
@@ -21,7 +22,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * Captured text may still measure from the source's base (an `em` line, a
  * strut). A stylesheet only captured documents load gives it back to them,
  * and one only the other routes load gives it to the captured chrome they
- * render. Each value yields once the owner changes it in Global Styles.
+ * render. Both leave out the text blocks an owner adds beside captured ones,
+ * which read the theme's text as on a new page. Each value yields once the
+ * owner changes it in Global Styles.
  *
  * @internal
  */
@@ -54,6 +57,9 @@ final class PrevailingTextStyles
      * their wrapper.
      */
     private const FRAME_CHROME = ':where(.wp-site-blocks :has(main))>:where(:not(main,:has(main),.wp-block-template-part))';
+
+    /** The blocks that hold an owner's text, whose class WordPress renders. */
+    private const TEXT_BLOCKS = array('paragraph', 'list', 'buttons', 'quote', 'table', 'details', 'image');
 
     /**
      * @param array<string,mixed> $theme theme.json with the prevailing values stated.
@@ -166,16 +172,22 @@ final class PrevailingTextStyles
      * 0,0,1) and no class rule of the source.
      *
      * @param list<string> $documents Captured documents.
+     * @param array<string,string> $markups Every captured document's block markup.
+     * @param list<string> $shared Block markup any document can render.
      * @param array<string,list<string>> $raised Documents whose own body declarations outrank Global Styles, by usage field.
      * @return list<array{asset:array<string,mixed>,sources:list<string>|null}>
      */
-    public function stylesheets(array $documents, array $raised): array
+    public function stylesheets(array $documents, array $markups, array $shared, array $raised): array
     {
+        $captured = array_map(self::textBlockClasses(...), $markups);
+        $chrome = self::textBlockClasses(implode("\n", $shared));
+        $covering = self::covering(array_merge_recursive($chrome, ...array_values($captured)));
         $sources = array();
         foreach ($documents as $document) {
             $values = array_filter($this->source, static fn(string $field): bool => !in_array($document, $raised[$field] ?? array(), true), ARRAY_FILTER_USE_KEY);
             $css = array() === $values ? '' : 'body:not(.be-c-0){' . self::declarations($values) . "}\n";
             if ($this->link) $css .= "a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+            if ('' !== $css) $css .= $this->addedText($covering, array_merge_recursive($chrome, $captured[$document] ?? array()), $values);
             if ('' !== $css) $sources[$css][] = $document;
         }
         $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
@@ -185,9 +197,70 @@ final class PrevailingTextStyles
         // The group that stands for a captured body restates its base, and
         // the generated templates wrap their content in it too.
         $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
+        // An owner's copy of a captured page renders here.
+        $other .= $this->addedText($covering, array_merge_recursive($chrome, ...array_values($captured)), $this->source);
         $sheets = array(array('asset' => self::asset($other), 'sources' => null));
         foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
         return $sheets;
+    }
+
+    /**
+     * The theme's text for the blocks an owner adds: text blocks with none of
+     * the classes captured ones carry. A block the captured markup also holds
+     * without any class cannot be told apart, so it keeps the source's base.
+     *
+     * Font values yield to every rule and Global Styles; the link colour ranks
+     * with the revert it replaces.
+     *
+     * @param list<string> $covering
+     * @param array<string,list<list<string>>> $captured Class lists by block.
+     * @param array<string,string> $values The source values the sheet states.
+     */
+    private function addedText(array $covering, array $captured, array $values): string
+    {
+        $blocks = array_filter(self::TEXT_BLOCKS, static fn(string $block): bool => !in_array(array(), $captured[$block] ?? array(), true));
+        if (array() === $blocks) return '';
+        $added = ':where(' . implode(',', array_map(static fn(string $block): string => '.wp-block-' . $block, $blocks)) . ')';
+        if (array() !== $covering) $added .= ':where(:not(.' . implode(',.', $covering) . '))';
+        $text = array();
+        foreach (array_keys($values) as $field) {
+            $value = $this->theme['styles']['typography'][self::FIELDS[$field]] ?? null;
+            if (is_string($value) && '' !== $value) $text[$field] = $value;
+        }
+        $css = array() === $text ? '' : $added . '{' . self::declarations($text) . "}\n";
+        $link = $this->link ? $this->theme['styles']['elements']['link']['color']['text'] ?? null : null;
+        return is_string($link) ? $css . $added . ' a:where(:not(.wp-element-button)):not(be-t-0){' . self::declarations(array('color' => $link)) . "}\n" : $css;
+    }
+
+    /** @return array<string,list<list<string>>> The class list of each text block in the markup, by block. */
+    private static function textBlockClasses(string $markup): array
+    {
+        $classes = array();
+        foreach ((new BlockMarkupIndex($markup))->tokens() as $token) {
+            if ($token['closing'] || !in_array($token['name'], self::TEXT_BLOCKS, true)) continue;
+            $attributes = json_decode($token['attributes'], true);
+            preg_match_all('/(?<!\S)-?[A-Za-z_][\w-]*(?!\S)/', is_array($attributes) && is_string($attributes['className'] ?? null) ? $attributes['className'] : '', $names);
+            $classes[$token['name']][] = $names[0];
+        }
+        return $classes;
+    }
+
+    /**
+     * A few classes of which every class list holds at least one.
+     *
+     * @param array<string,list<list<string>>> $blocks Class lists by block.
+     * @return list<string>
+     */
+    private static function covering(array $blocks): array
+    {
+        $covering = array();
+        $lists = array_filter(array_merge(...array_values($blocks)));
+        while (array() !== $lists) {
+            $covering[] = $class = self::first(array_count_values(array_merge(...array_map(array_unique(...), array_values($lists)))));
+            $lists = array_filter($lists, static fn(array $list): bool => !in_array($class, $list, true));
+        }
+        sort($covering, SORT_STRING);
+        return $covering;
     }
 
     /**
