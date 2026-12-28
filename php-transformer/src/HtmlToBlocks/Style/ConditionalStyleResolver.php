@@ -1285,7 +1285,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $definitions = $this->cascade->customProperties($element, true);
         $readers = array();
         CssVariableExpander::expand($value, static function (string $name) use ($definitions, &$readers): ?string {
-            $readers[$name] = true;
+            $readers[$name] = trim((string) ($definitions[$name] ?? ''));
             return $definitions[$name] ?? null;
         });
         return $this->hasCustomPropertyOverride($element, $readers, true);
@@ -1332,14 +1332,14 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return '' === $family || str_contains($family, 'var(') ? null : $family;
     }
 
-    /** @param array<string, true> $readers */
+    /** @param array<string, true|string> $readers Property names; a string is the resting value, which a rule may restate. */
     private function hasCustomPropertyOverride(DOMElement $element, array $readers, bool $includeStates = false): bool
     {
         if ( array() === $readers ) return false;
         for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
             foreach ( $this->session->sourceStyleResolutionState()->matchingRules($current, 'conditional') as $rule ) {
-                foreach ( array_keys(($rule['declarations'] ?? array()) + ($rule['cascadedDeclarations'] ?? array())) as $property ) {
-                    if ( isset($readers[(string) $property]) ) return true;
+                foreach ( ($rule['declarations'] ?? array()) + ($rule['cascadedDeclarations'] ?? array()) as $property => $value ) {
+                    if ( isset($readers[(string) $property]) && $readers[(string) $property] !== trim((string) $value) ) return true;
                 }
             }
             if ( $includeStates ) {
