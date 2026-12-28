@@ -131,4 +131,16 @@ foreach ($plan['pages'] as $routePage) {
     $assert(array('18px', '14px') === $sizes, $routePage['source_path'] . ' rules scoped to one device document reach that document only: the groups carry the gate. Got: ' . json_encode($sizes));
 }
 
+// Some captures mark a whole document only by its scope and class. The phone
+// document can carry icon references as custom properties; one that a rule
+// reads needs its element, so that document stays a shell.
+$scoped = static fn (string $rule): string => (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' =>
+    '<html><head><style>.data-blocks-engine-capture-mobile-document{display:none}' . $rule . '</style></head><body>'
+    . '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope=""><h1>Contact</h1><p>Desktop</p></div>'
+    . '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="" style="--icon:url(&quot;#mail&quot;)"><h1>Contact</h1><p>Phone</p></div></body></html>',
+)))->toWordPressSitePlanView()['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
+$unread = $blocks($scoped(''));
+$assert(2 === count(array_filter($unread, static fn (array $block): bool => 'group' === $block['name'] && array('data-blocks-engine-capture-document-scope' => '') === ($block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null))), 'Documents marked only by their scope are core/groups.');
+$assert(str_contains($scoped('h1{mask:var(--icon)}'), 'layout-shell {"wrappers":[{"tagName":"div","attributes":{"class":"data-blocks-engine-capture-mobile-document'), 'A document whose custom property a rule reads keeps it.');
+
 echo "device-document-core-groups: ok\n";
