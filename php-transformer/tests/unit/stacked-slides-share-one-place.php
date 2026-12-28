@@ -39,6 +39,7 @@ $check(1 === preg_match('/<div [^>]*id="frame"[^>]*>/', $stacked, $frame) && ! s
 
 $filled = $gallery(static fn (int $index): string => 'position:absolute;inset:0px auto auto 0px;width:100%', 'main,section,.stage,.gallery-scroll{height:100%;overflow:hidden}');
 $check(str_contains($filled, 'authored-carousel--positioned-stage'), 'A stage that fills its root keeps the root height although its slides are out of flow.', $filled);
+$check(1 === preg_match('/<figure[^>]*class="[^"]*carousel__slide--placed/', $filled), 'An image placed inside a filling stage is marked, so it is not stretched over it.', $filled);
 $check(! str_contains($stacked, 'authored-carousel--positioned-stage'), 'A stage without a height of its own does not fill the root.', $stacked);
 
 foreach ( array( 'side by side' => 'position:absolute;top:0;left:%dpx;width:380px', 'below each other' => 'position:absolute;left:0;top:%dpx;width:100%%' ) as $name => $style ) {
