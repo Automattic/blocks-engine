@@ -33,6 +33,12 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "source": "./src/core/index.ts",
+      "import": "./dist/core/index.js",
+      "require": "./dist/core/index.cjs"
+    },
     "./theme": {
       "types": "./dist/theme/index.d.ts",
       "source": "./src/theme/index.ts",
@@ -70,6 +76,7 @@
     "entities": "7.0.1",
     "jsdom": "29.0.1",
     "parse5": "8.0.1",
+    "postcss": "^8.5.6",
     "saxes": "6.0.0"
   },
   "devDependencies": {

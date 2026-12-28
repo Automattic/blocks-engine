@@ -27,7 +27,7 @@ describe.each(['CopyToClipboard', 'ThemeToggle'])('%s generated editor icons', (
       const RichText = { Content: 'RichText.Content' };
       dom.window.wp = {
         blocks: { registerBlockType: (_name: string, block: typeof settings) => { settings = block; } },
-        blockEditor: { RichText, InspectorControls: 'InspectorControls' },
+        blockEditor: { RichText, InspectorControls: 'InspectorControls', useBlockProps: (props: object) => props },
         components: {},
         element: { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }), RawHTML: 'RawHTML' },
       };
