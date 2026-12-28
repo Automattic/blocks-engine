@@ -620,6 +620,15 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
             }
             $extraRules .= $presentation->css($open, $source['button'], $toggle, resolved: $mixed);
+            if ($mixed && $always) {
+                // The host takes the opener's place, so a percentage size on the
+                // opener is a share of the source parent, not of the menu list.
+                $fills = array_map(static fn (array $styles): array => array_map(
+                    static fn (): string => '100%',
+                    array_filter(array_intersect_key($styles, array('width' => true, 'height' => true)), static fn (string $size): bool => str_ends_with(trim($size), '%'))
+                ), $source['button']);
+                $extraRules .= $presentation->css($host, array_filter($fills), $toggle, resolved: true);
+            }
             $openerBoxRules = $openRule . $extraRules;
             $iconSource = $mixed ? $toggle : ($presentation->icon($toggle) ?? $toggle);
             $extraRules .= $presentation->css($open . '>svg', $source['icon'], $iconSource, resolved: $mixed);

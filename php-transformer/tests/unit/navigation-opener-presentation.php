@@ -104,4 +104,9 @@ foreach (array(
         }
     }
 }
+// The host stands where the opener stood, so a percentage size needs a host that fills the source parent.
+[, , $css] = $opener($nested, '.opener{width:100%;height:100%}@media(max-width:600px){.opener{height:40px}}', true);
+$host = '~(?:^|[},{])[^{}>,]*wp-block-navigation[^{}>,]*\{(?:width:100%!important|height:100%!important|;)+\}~';
+$assert(1 <= preg_match_all($host, $css, $fills) && str_contains(implode('', $fills[0]), 'width:100%!important;height:100%!important'), 'an always-collapsed host fills the parent its opener was a percentage of');
+
 echo "Navigation source opener contract passed\n";
