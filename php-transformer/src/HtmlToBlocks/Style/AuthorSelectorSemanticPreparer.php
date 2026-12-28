@@ -1100,13 +1100,16 @@ final class AuthorSelectorSemanticPreparer
      * paragraph becomes a figure), the live pseudo-class or combinator would
      * match different elements in the block tree. Give the subject and its
      * siblings of the converted type semantic markers, so every rule reaching
-     * them is resolved against the source at compile time instead of live.
+     * them is resolved against the source at compile time instead of live. The
+     * same goes for a subject reached through an empty sibling that conversion
+     * leaves out of the block tree.
      *
      * @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors
      */
     private function discoverConvertedSiblingPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
         $parents = new \SplObjectStorage();
+        $followsDropped = new \SplObjectStorage();
         $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
             if ( isset($seen[$authorSelector['selector']]) ) continue;
@@ -1118,6 +1121,9 @@ final class AuthorSelectorSemanticPreparer
             foreach ( $this->matchingSourceElements($authorStyles, $authorSelector['selector'], $parsed) as $element ) {
                 $parent = $element->parentNode;
                 if ( null === $parent ) continue;
+                if ( self::hasSiblingCombinator($parsed) && $this->followsDroppedSibling($element, $followsDropped) ) {
+                    $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                }
                 if ( isset($parents[$parent]) ) {
                     if ( $parents[$parent] ) $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
                     continue;
@@ -1153,12 +1159,38 @@ final class AuthorSelectorSemanticPreparer
                 return true;
             }
         }
+        return self::hasSiblingCombinator($parsed);
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private static function hasSiblingCombinator(array $parsed): bool
+    {
         foreach ( $parsed['combinators'] as $combinator ) {
             if ( in_array(trim((string) $combinator), array( '+', '~' ), true) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the element, or an ancestor, comes after an empty sibling that
+     * conversion leaves out.
+     *
+     * @param \SplObjectStorage<DOMElement, bool> $known
+     */
+    private function followsDroppedSibling(DOMElement $element, \SplObjectStorage $known): bool
+    {
+        if ( isset($known[$element]) ) return $known[$element];
+        $follows = false;
+        for ( $sibling = $element->previousElementSibling; $sibling instanceof DOMElement && ! $follows; $sibling = $sibling->previousElementSibling ) {
+            $follows = $this->context->dropsEmptySibling($sibling);
+        }
+        $parent = $element->parentNode;
+        $follows = $follows || ($parent instanceof DOMElement && $this->followsDroppedSibling($parent, $known));
+        $known[$element] = $follows;
+
+        return $follows;
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */

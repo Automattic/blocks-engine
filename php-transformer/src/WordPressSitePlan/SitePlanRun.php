@@ -598,7 +598,8 @@ final class SitePlanRun
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $measuredPostColumn = $this->measuredPostColumn($pages);
-        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages));
+        $authoredPage = $this->authoredPage($pages);
+        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $authoredPage, isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages), isset($themeProjection['theme']['settings']['layout']['contentSize']));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates, null, $shellFrames['frames']);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
@@ -607,6 +608,11 @@ final class SitePlanRun
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.
         $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
+        // The article layout captured pages share is a new page's too, where no
+        // column was measured for one.
+        if (isset($articleTemplates['page']) && !isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns'])) {
+            $templates = array_values(array_filter($templates, static fn(array $template): bool => ThemeTemplates::AUTHORED_PAGE !== $template['slug']));
+        }
         // So do the per-route templates of entries laid out by microformats.
         $articleTemplates += array_intersect_key($blockThemeChrome['microformats'], array_flip(array_column($templates, 'slug')));
         $articlePages = array_filter($pages, static fn(array $page): bool => isset($articleTemplates[TemplateSlugs::forPage($page)]));
