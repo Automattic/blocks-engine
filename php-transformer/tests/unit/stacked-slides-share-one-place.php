@@ -37,7 +37,7 @@ $check(str_contains($stacked, '"initialSlide":1'), 'The slideshow opens on the s
 $check(1 === preg_match('/<figure[^>]*style="[^"]*margin-top:135px/', $stacked), 'A slide keeps the margin that places its image.', $stacked);
 $check(1 === preg_match('/<div [^>]*id="frame"[^>]*>/', $stacked, $frame) && ! str_contains($frame[0], 'margin'), 'A frame the source moves by width is left to the source rules.', $frame[0] ?? $stacked);
 
-$filled = $gallery(static fn (int $index): string => 'position:absolute;inset:0px auto auto 0px;width:100%', '.stage,.gallery-scroll{height:100%;overflow:hidden}');
+$filled = $gallery(static fn (int $index): string => 'position:absolute;inset:0px auto auto 0px;width:100%', 'main,section,.stage,.gallery-scroll{height:100%;overflow:hidden}');
 $check(str_contains($filled, 'authored-carousel--positioned-stage'), 'A stage that fills its root keeps the root height although its slides are out of flow.', $filled);
 $check(! str_contains($stacked, 'authored-carousel--positioned-stage'), 'A stage without a height of its own does not fill the root.', $stacked);
 

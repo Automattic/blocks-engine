@@ -59,4 +59,20 @@ if (!str_contains($archive, '"data-blocks-engine-triggers":"choose"')) throw new
 if (!str_contains($archive, 'id="choose"')) throw new RuntimeException('The button that opens the category dialog keeps the id the dialog binds.');
 if (preg_match('/<!-- wp:post-template\b.*?Choose category.*?<!-- \/wp:post-template -->/s', $archive)) throw new RuntimeException('The query loop repeats the category button for each post.');
 
+// The post's own menu button stands among the links to the post, or in a row
+// with the post's date. It repeats with the post, so the archive still becomes
+// a loop that lists new posts.
+foreach (array(
+    'among the links' => '<h2><a href="/sample-post/">Sample post</a></h2><button id="choose" type="button">More actions</button><p>Sample post summary text.</p><a href="/sample-post/">Read more</a>',
+    'beside the date' => '<div class="title"><h2><a href="/sample-post/">Sample post</a></h2></div><div class="meta"><p>May 29, 2026</p><button id="choose" type="button">More actions</button></div>',
+) as $place => $card) {
+    $own = $files;
+    $own['category/news/index.html'] = $plain('News | Example', '<div class="listing"><div class="post-list"><article class="post-card">' . $card . '</article></div></div>');
+    $own['interaction-states.json'] = str_replace('Choose category', 'More actions', $own['interaction-states.json']);
+    $plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $own))->toArray());
+    $archive = array_column($plan['templates'], 'canonical_block_markup', 'slug')['category-news'] ?? '';
+    if (!str_contains($archive, '"data-blocks-engine-triggers":"choose"')) throw new RuntimeException("The archive keeps the menu of its post ($place).");
+    if (!preg_match('/<!-- wp:post-template\b.*?More actions.*?<!-- \/wp:post-template -->/s', $archive)) throw new RuntimeException("An archive whose post has its own menu button lists new posts ($place).");
+}
+
 echo "single-post-archive-card-stays-in-main: passed\n";

@@ -74,15 +74,42 @@ final class ButtonLabelColorGuard
     /** `$css` with the resting colours of the button labels in `$document` guarded. */
     public static function stylesheet(string $css, DOMDocument $document): string
     {
+        if ( false === stripos($css, 'color') ) {
+            return $css;
+        }
+        $guard = self::forDocument($document);
+        if ( null === $guard ) {
+            return $css;
+        }
+        return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
+    }
+
+    /** The labels are read once per emitted document; every stylesheet of a page shares it. */
+    private static function forDocument(DOMDocument $document): ?self
+    {
+        /** @var \WeakReference<DOMDocument>|null $read */
+        static $read = null;
+        /** @var self|null $guard */
+        static $guard = null;
+        if ( null === $read || $read->get() !== $document ) {
+            $guard = self::read($document);
+            $read = \WeakReference::create($document);
+        }
+
+        return $guard;
+    }
+
+    private static function read(DOMDocument $document): ?self
+    {
         $xpath = new DOMXPath($document);
         $labels = self::elements($xpath, self::LINK . '//*[normalize-space(.) != ""]');
         $lowered = self::elements($xpath, self::LOWERED);
         if ( array() === $labels && array() === $lowered ) {
-            return $css;
+            return null;
         }
         $colored = 'contains(concat(" ", normalize-space(@class), " "), " has-text-color ")';
         $bridge = 'parent::*[contains(concat(" ", normalize-space(@class), " "), " ' . self::GROUP_COLOR_CLASS . ' ")]';
-        $guard = new self(
+        return new self(
             $labels,
             self::elements($xpath, self::LINK . '[' . $colored . ']//*[normalize-space(.) != ""]'),
             $lowered,
@@ -90,7 +117,6 @@ final class ButtonLabelColorGuard
             self::elements($xpath, self::LINK . '[not(' . self::BLOCK_LINK . ' and ' . $bridge . ')]//*[normalize-space(.) != ""]'
                 . ' | ' . self::LINK . '//*[normalize-space(.) != "" and ancestor::*[' . $colored . ']]')
         );
-        return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
 
     /** @return list<DOMElement> */

@@ -1528,6 +1528,10 @@ final class SourceDom
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */
     private static function materializeFallbackProjectionMarkers(DOMElement $original, DOMElement $clone, array $tagMarkers, ?Closure $pathMarkers): void
     {
+        if ( null === $pathMarkers ) {
+            self::materializeFallbackSourceTagMarkers($clone, $tagMarkers);
+            return;
+        }
         self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
         if ( null !== $pathMarkers ) {
             $markers = array_values(array_filter($pathMarkers($original), static fn (string $marker): bool => '' !== $marker));
@@ -1551,6 +1555,18 @@ final class SourceDom
             if ( isset($cloneChildren[$index]) ) {
                 self::materializeFallbackProjectionMarkers($child, $cloneChildren[$index], $tagMarkers, $pathMarkers);
             }
+        }
+    }
+
+    /** @param array<string, string> $tagMarkers */
+    private static function materializeFallbackSourceTagMarkers(DOMElement $clone, array $tagMarkers): void
+    {
+        if ( array() === $tagMarkers ) {
+            return;
+        }
+        self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
+        foreach ( $clone->getElementsByTagName('*') as $element ) {
+            self::materializeFallbackSourceTagMarker($element, $tagMarkers);
         }
     }
 

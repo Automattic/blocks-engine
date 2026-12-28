@@ -215,13 +215,15 @@ class CapturedDialogBlockContract
             var added = tokens( binding.opened[ 'class' ] ).filter( function( token ) { return tokens( binding.closed[ 'class' ] ).indexOf( token ) < 0; } );
             applied.push( { node: node, binding: binding, lifted: added.length ? maskedDeclarations( node, added ) : {} } );
         } );
-        dialog.addEventListener( 'close', function restore() {
+        function restore() {
             dialog.removeEventListener( 'close', restore );
             applied.forEach( function( entry ) {
                 replay( entry.node, entry.binding.opened, entry.binding.closed );
                 Object.keys( entry.lifted ).forEach( function( name ) { entry.node.style.setProperty( name, entry.lifted[ name ][ 0 ], entry.lifted[ name ][ 1 ] ); } );
             } );
-        } );
+        }
+        dialog.addEventListener( 'close', restore );
+        return restore;
     }
     // Read a property's settled value: a replayed class change may still be
     // transitioning, and the panel should take the paint it transitions to.
@@ -331,11 +333,13 @@ class CapturedDialogBlockContract
     }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
-        var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
-        // A post loop repeats one card, so its controls carry no id. Each
-        // still names the panel it was captured opening.
-        var repeated = ! triggers.length && dialog.id;
-        if ( repeated ) triggers = Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"]' ) );
+        var triggers = tokens( dialog.getAttribute( 'data-blocks-engine-triggers' ) ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
+        // A post loop can drop or repeat ids even when another opener still
+        // resolves by id. Core Button carries the target on its wrapper;
+        // other captured controls retain the original binding marker.
+        var extra = dialog.id ? Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"],.wp-block-button[aria-controls="' + CSS.escape( dialog.id ) + '"]' ) ).filter( function( trigger ) { return triggers.indexOf( trigger ) < 0; } ) : [];
+        var repeated = extra.length > 0;
+        triggers = triggers.concat( extra );
         if ( ! triggers.length ) return;
         dialog.dataset.blocksEngineMounted = 'true';
         var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ) ); } );
@@ -386,7 +390,7 @@ class CapturedDialogBlockContract
         // that opens a panel says whether it is open.
         function expanded( value ) { triggers.forEach( function( trigger ) {
             var node = control( trigger );
-            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value ? 'true' : 'false' );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value && ( ! dropdown || trigger === opener ) ? 'true' : 'false' );
         } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
@@ -436,14 +440,21 @@ class CapturedDialogBlockContract
             added.style.left = ( at.left + at.width / 2 - box.width / 2 ) + 'px';
             added.style.top = ( at.top + at.height / 2 - box.height / 2 ) + 'px';
         }
+        var restoreOpener;
         function openDropdown( trigger ) {
+            // Moving an open menu to another control must not queue a close
+            // event that would reset the new opener and panel after the move.
+            var alreadyOpen = dialog.hasAttribute( 'open' );
+            if ( alreadyOpen && restoreOpener ) restoreOpener();
             opener = trigger;
-            applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            restoreOpener = applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
             var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
             if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
-            if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            if ( ! alreadyOpen ) {
+                if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            }
             if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
             offerClose( trigger );
             expanded( true );
@@ -484,8 +495,7 @@ class CapturedDialogBlockContract
             }
             event.preventDefault();
             if ( dropdown ) {
-                if ( repeated && opener !== trigger && dialog.hasAttribute( 'open' ) ) close();
-                if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
+                if ( ! dialog.hasAttribute( 'open' ) || opener !== trigger ) openDropdown( trigger );
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }

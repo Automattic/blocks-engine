@@ -327,5 +327,42 @@ async function visit(markup, viewport = { width: 390, height: 844 }) {
   await page.close();
 }
 
+// Simulate rendered Query Loop cards: the first keeps its ids, the second
+// repeats them, and the third drops them. All still carry aria-controls.
+for (const [device, width] of [['desktop', 1000], ['tablet', 700], ['mobile', 390]]) {
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  await page.setContent(`<!doctype html><style>${fixture.css}
+    main { position: relative; }
+    article { height: 140px; }
+    article:nth-child(2) { padding-left: 40px; }
+    article:nth-child(3) { padding-left: 80px; }
+    article .wp-block-button:not(.${device}) { display: none; }
+    .action-menu { position: absolute; top: 30px; left: 8px; margin: 0; }
+    </style>${fixture.deviceCopies}`);
+  await page.locator('article').evaluate(card => {
+    card.after(card.cloneNode(true));
+    const withoutIds = card.cloneNode(true);
+    withoutIds.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+    card.parentElement.children[1].after(withoutIds);
+  });
+  await page.addScriptTag({ content: fixture.script });
+  const buttons = page.locator(`article .wp-block-button.${device} button`);
+  const opened = page.locator('[data-blocks-engine-triggers][open]');
+  for (const card of [0, 1, 2]) {
+    const button = buttons.nth(card);
+    await button.click();
+    check(await opened.count(), 1, `${device}: only one panel opens`);
+    check((await opened.textContent()).trim(), device === 'tablet' ? 'Tablet action' : 'Shared action', `${device}: opens the intended panel`);
+    check(await buttons.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), [0, 1, 2].map(index => String(index === card)), `${device}: only the clicked card expands`);
+    const triggerBox = await button.boundingBox();
+    const menuBox = await opened.boundingBox();
+    check([Math.round(menuBox.x - triggerBox.x), Math.round(menuBox.y - triggerBox.y)], [0, 30], `${device}: the panel is anchored to the clicked card`);
+  }
+  await page.keyboard.press('Escape');
+  check(await opened.count(), 0, `${device}: Escape closes the panel`);
+  check(await buttons.nth(2).evaluate(node => node === document.activeElement), true, `${device}: Escape restores focus to the clicked button`);
+  await page.close();
+}
+
 await browser.close();
 console.log(`captured-dialog-dropdown-panel browser contract passed: ${checks} checks`);

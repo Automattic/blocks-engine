@@ -64,9 +64,12 @@ final class RuleMatchSelectorCompilation
     /**
      * Elements whose lowered block carries their class on a wrapper: an image
      * or table block on its figure, a button block on its `wp-block-button`
-     * wrapper.
+     * wrapper. A details block has no class on its summary, only on a span
+     * inside it. The capture sees a disclosure closed, so rules for its open
+     * state match nothing and stay on the summary; the resting rules they
+     * override have to stay there too.
      */
-    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button', 'table');
+    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button', 'table', 'summary');
 
     /**
      * Bare type selectors Global Styles states as element defaults
@@ -420,7 +423,8 @@ final class RuleMatchSelectorCompilation
      * a class rule would style that box instead: an image's class goes to
      * its `core/image` figure, a table's to its `core/table` figure (where
      * table-box properties such as padding, which a collapsed-border table
-     * ignores, would apply), a button's to its `core/button` wrapper, and
+     * ignores, would apply), a button's to its `core/button` wrapper, a
+     * summary's to a span inside core/details' own summary, and
      * RichText strips a format tag's class onto a carrier nested inside the
      * kept tag, where relative values such as `bolder` or `0.875em` compound.
      * core/post-terms also replaces the captured footer label wrapper and
