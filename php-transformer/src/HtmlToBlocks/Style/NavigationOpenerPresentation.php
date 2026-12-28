@@ -6,13 +6,22 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Closure;
 use DOMElement;
+use DOMText;
 
 /** Source control -> Core's dynamic open button; no saved-markup divergence. */
 final class NavigationOpenerPresentation
 {
     public const METADATA_KEY = 'blocksEngineNavigationOpener';
+    public const LABEL_CLASS = 'blocks-engine-navigation-opener-label';
+
+    private const BOX = array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'display', 'align-items', 'justify-content', 'transform', 'transform-origin', 'translate', 'rotate', 'scale');
+    private const PAINT = array('fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin');
+    private const LAYOUT = array('display', 'flex-direction', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap');
+    private const LABEL_TYPE = array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color');
 
     public function __construct(private readonly StyleResolver $styles, private readonly ?Closure $svgMarkup = null) {}
 
@@ -51,8 +60,8 @@ final class NavigationOpenerPresentation
         return $icon;
     }
 
-    /** @return array{artwork:string,text?:string,button:array<string,array<string,string>>,icon:array<string,array<string,string>>}|null */
-    public function source(DOMElement $control): ?array
+    /** @return array{artwork:string,text?:string,label?:string,labelBeforeIcon?:bool,button:array<string,array<string,string>>,icon:array<string,array<string,string>>,labelStyle?:array<string,array<string,string>>}|null */
+    public function source(DOMElement $control, bool $always = false): ?array
     {
         // Intrinsic text metrics are proven only for a bare glyph with an
         // authored font size and explicitly removed border. Boxed togglers
@@ -65,11 +74,9 @@ final class NavigationOpenerPresentation
             $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale'));
             return array('artwork' => '', 'text' => $text, 'button' => $button, 'icon' => array());
         }
-        // One visible passive SVG is a proven visual control. Accessible
-        // titles and a hidden alternate state icon do not make it mixed
-        // content; visible labels or document-dependent artwork still do.
         if (null === $this->svgMarkup) return null;
-        $svg = $this->icon($control);
+        $mixed = '' !== $text ? $this->mixedContent($control) : null;
+        $svg = $mixed['svg'] ?? $this->icon($control);
         if (!$svg instanceof DOMElement) return $this->barArtwork($control);
         $resting = self::withoutScriptStartedAnimation($svg);
         if (!SvgMaterializer::isPassiveSvgMarkup($resting) || !SourceDom::svgHasDrawableContent($resting)) return null;
@@ -78,10 +85,16 @@ final class NavigationOpenerPresentation
         }
         $markup = ($this->svgMarkup)($svg);
         if ('' === $markup || !SourceDom::isSafeSvgContent($markup)) return null;
-        $box = array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'display', 'align-items', 'justify-content', 'transform', 'transform-origin', 'translate', 'rotate', 'scale');
-        $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, $box);
-        $paint = array('fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin');
-        $icon = $this->styles->conditionalStyle()->authoredControlPresentation($svg, array_merge($box, $paint));
+        if (null !== $mixed) {
+            $presentation = $this->mixedPresentation($control, $mixed, $always);
+            // A display:none label can already be ignored by the icon-only
+            // path. Keep its original box rules and sizing checks in that case.
+            if ('' !== $presentation['label'] || !$this->icon($control)?->isSameNode($svg)) {
+                return array('artwork' => $markup) + $presentation;
+            }
+        }
+        $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, self::BOX);
+        $icon = $this->styles->conditionalStyle()->authoredControlPresentation($svg, array_merge(self::BOX, self::PAINT));
         $icon[''] ??= array();
         // A wrapped SVG's intrinsic attributes need not describe its painted
         // box: its wrapper can size it through inherited tokens or percentages.
@@ -121,7 +134,7 @@ final class NavigationOpenerPresentation
         }
         // Core's icon stylesheet sets fill:currentColor. That is not the SVG
         // initial fill and must not override authored presentation attributes.
-        foreach ($paint as $property) {
+        foreach (self::PAINT as $property) {
             if (!isset($icon[''][$property]) && $svg->hasAttribute($property)) $icon[''][$property] = $svg->getAttribute($property);
         }
         // A box around the artwork, up to the control, can paint it instead.
@@ -133,6 +146,159 @@ final class NavigationOpenerPresentation
         $icon['']['fill'] ??= 'black';
         $icon['']['stroke'] ??= 'none';
         return array('artwork' => $markup, 'button' => $button, 'icon' => $icon);
+    }
+
+    /** @return array{svg:DOMElement,label:string,labelBox:DOMElement,labelBeforeIcon:bool,layout:DOMElement}|null */
+    private function mixedContent(DOMElement $control): ?array
+    {
+        $svg = $labelBox = null;
+        $label = '';
+        $scan = function (DOMElement $box) use (&$scan, &$svg, &$labelBox, &$label): bool {
+            foreach ($box->childNodes as $child) {
+                if ($child instanceof DOMText && '' !== trim($child->data)) {
+                    if (null !== $labelBox) return false;
+                    $label = $child->data;
+                    $labelBox = $box;
+                } elseif ($child instanceof DOMElement) {
+                    $tag = strtolower($child->tagName);
+                    // A hidden alternate SVG does not count as resting artwork.
+                    if (('svg' === $tag || $child->getElementsByTagName('svg')->length > 0)
+                        && 'none' === ($this->resolvedAt($child, array('display'))['display'] ?? '')) continue;
+                    if ('svg' === $tag) {
+                        if (null !== $svg) return false;
+                        $svg = $child;
+                    } elseif (!in_array($tag, array('div', 'span', 'i', 'b', 'em', 'strong', 'small'), true) || !$scan($child)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        if (!$scan($control) || !$svg instanceof DOMElement || !$labelBox instanceof DOMElement) return null;
+        $layout = $svg->parentNode;
+        while ($layout instanceof DOMElement && !$layout->isSameNode($labelBox) && !SourceDom::elementContains($layout, $labelBox)) $layout = $layout->parentNode;
+        if (!$layout instanceof DOMElement) return null;
+
+        // Compare the two branches at the common box, including bare text nodes.
+        foreach ($layout->childNodes as $child) {
+            if ($child instanceof DOMElement && ($child->isSameNode($svg) || SourceDom::elementContains($child, $svg))) {
+                $before = false;
+                break;
+            }
+            if (($labelBox->isSameNode($layout) && $child instanceof DOMText && '' !== trim($child->data))
+                || ($child instanceof DOMElement && ($child->isSameNode($labelBox) || SourceDom::elementContains($child, $labelBox)))) {
+                $before = true;
+                break;
+            }
+        }
+        return array('svg' => $svg, 'label' => $label, 'labelBox' => $labelBox, 'labelBeforeIcon' => $before ?? false, 'layout' => $layout);
+    }
+
+    /** @param list<string> $properties @return array<string,string> */
+    private function resolvedAt(DOMElement $box, array $properties, float $width = StyleResolver::MOBILE_REFERENCE_WIDTH): array
+    {
+        return array_filter(array_map(
+            fn (string $value): string => $this->styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $box, $width),
+            $this->styles->authorViewport->atViewport($box, $properties, $width)
+        ), static fn (string $value): bool => '' !== $value);
+    }
+
+    /**
+     * Reparent the layout box's children, not its geometry. Each viewport
+     * snapshot resolves the original cascade and tokens before wrappers go away.
+     *
+     * @param array{svg:DOMElement,label:string,labelBox:DOMElement,labelBeforeIcon:bool,layout:DOMElement} $mixed
+     * @return array{label:string,labelBeforeIcon:bool,button:array<string,array<string,string>>,icon:array<string,array<string,string>>,labelStyle:array<string,array<string,string>>}
+     */
+    private function mixedPresentation(DOMElement $control, array $mixed, bool $always): array
+    {
+        $breakpoints = $always ? $this->styles->authorViewport->widthBreakpoints() : array();
+        $samples = array();
+        $lower = 0.0;
+        foreach ($breakpoints as $edge) {
+            if ($edge <= $lower) continue;
+            $samples[] = array(($lower + $edge) / 2, $lower, $edge, false);
+            $samples[] = array($edge, $edge, $edge, true);
+            $lower = $edge;
+        }
+        $samples[] = array($always ? $lower + 1 : StyleResolver::MOBILE_REFERENCE_WIDTH, $lower, null, false);
+        $branches = array();
+        $visible = false;
+        foreach ($samples as [$width, $start, $end, $exact]) {
+            $snapshot = $this->mixedAt($control, $mixed['layout'], $mixed['svg'], $mixed['labelBox'], $width);
+            $visible = $visible || 'none' !== ($snapshot['labelStyle']['display'] ?? '');
+            $last = array_key_last($branches);
+            if (null !== $last && $branches[$last]['styles'] === $snapshot) {
+                $branches[$last]['end'] = $end;
+                $branches[$last]['endInclusive'] = $exact;
+            } else {
+                $branches[] = array('start' => $start, 'end' => $end, 'startInclusive' => $exact, 'endInclusive' => $exact, 'styles' => $snapshot);
+            }
+        }
+        $result = array('label' => $visible ? $mixed['label'] : '', 'labelBeforeIcon' => $mixed['labelBeforeIcon'], 'button' => array(), 'icon' => array(), 'labelStyle' => array());
+        foreach ($branches as $index => $branch) {
+            $query = array();
+            // Bound both sides so an omitted property never leaks from the
+            // previous width. Keep exact boundary values for inclusive queries.
+            if ($index > 0) $query[] = '(width ' . ($branch['startInclusive'] ? '>=' : '>') . ' ' . CssLength::format($branch['start']) . ')';
+            if (null !== $branch['end']) $query[] = '(width ' . ($branch['endInclusive'] ? '<=' : '<') . ' ' . CssLength::format($branch['end']) . ')';
+            $condition = array() === $query ? '' : '@media ' . implode(' and ', $query);
+            foreach ($branch['styles'] as $part => $values) $result[$part][$condition] = $values;
+        }
+        return $result;
+    }
+
+    /** @return array{button:array<string,string>,icon:array<string,string>,labelStyle:array<string,string>} */
+    private function mixedAt(DOMElement $control, DOMElement $layout, DOMElement $svg, DOMElement $labelBox, float $width): array
+    {
+        $button = $this->resolvedAt($control, array_merge(self::BOX, array('padding-inline', 'padding-block', 'text-align', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')), $width);
+        $flow = $this->resolvedAt($layout, self::LAYOUT, $width);
+        // Core defaults to flex; a native flow-root button instead lays out
+        // plain inline children in a line box, as the source button does.
+        $display = $flow['display'] ?? '';
+        $flow['display'] = in_array($display, array('', 'none', 'contents', 'inline'), true) ? 'flow-root' : $display;
+        $flow += array('align-items' => 'normal', 'justify-content' => 'normal');
+        $button = array_replace(array_diff_key($button, array_flip(self::LAYOUT)), $flow);
+        $icon = $this->resolvedAt($svg, array_merge(self::BOX, self::PAINT), $width);
+        foreach (array_merge(array('width', 'height'), self::PAINT) as $property) {
+            if (!isset($icon[$property]) && $svg->hasAttribute($property)) {
+                $value = $svg->getAttribute($property);
+                $icon[$property] = is_numeric($value) && in_array($property, array('width', 'height'), true) ? $value . 'px' : $value;
+            }
+        }
+        $margins = array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-inline', 'margin-inline-start', 'margin-inline-end');
+        for ($box = $svg->parentNode; $box instanceof DOMElement; $box = $box->parentNode) {
+            $inheritedPaint = $this->resolvedAt($box, array_merge(array('color'), self::PAINT), $width);
+            $icon += $inheritedPaint;
+            if ($box->isSameNode($layout)) break;
+            foreach ($this->resolvedAt($box, array_merge(array('width', 'height'), $margins), $width) as $property => $value) {
+                if (!in_array($property, array('width', 'height'), true) || !str_ends_with($value, '%')) $icon[$property] = $value;
+            }
+        }
+        if ('' !== ($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))) {
+            $icon['width'] ??= 'auto';
+            $icon['height'] ??= 'auto';
+        }
+        // Core gives its stock artwork display:block, including in a flow button.
+        $icon += array('display' => 'inline', 'fill' => 'black', 'stroke' => 'none');
+        $label = array();
+        $hidden = false;
+        for ($box = $labelBox; $box instanceof DOMElement; $box = $box->parentNode) {
+            $type = array();
+            foreach ($this->resolvedAt($box, self::LABEL_TYPE, $width) as $property => $value) {
+                $expanded = 'font' === $property ? CssFontShorthand::expand($value, true) : array();
+                $type = array_replace($type, $expanded ?: array($property => $value));
+            }
+            $label += array_filter($type, static fn (string $value): bool => !in_array(strtolower($value), array('inherit', 'unset'), true));
+            if (!$box->isSameNode($control) && SourceDom::elementContains($control, $box)) {
+                $hidden = $hidden || $box->hasAttribute('hidden') || HiddenStateResolver::visuallyHidden($this->resolvedAt($box, HiddenStateResolver::VISUAL_HIDING_PROPERTIES, $width));
+            }
+        }
+        if (!$labelBox->isSameNode($layout)) {
+            $label += $this->resolvedAt($labelBox, array_merge(array('display'), $margins), $width);
+        }
+        if ($hidden) $label['display'] = 'none';
+        return array('button' => $button, 'icon' => $icon, 'labelStyle' => $label);
     }
 
     /**
@@ -273,18 +439,20 @@ final class NavigationOpenerPresentation
     }
 
     /** @param array<string,array<string,string>> $rules */
-    public function css(string $selector, array $rules, DOMElement $source): string
+    public function css(string $selector, array $rules, DOMElement $source, bool $resolved = false): string
     {
-        $rules = $this->sourceFontInheritance($rules, $source);
+        if (!$resolved) $rules = $this->sourceFontInheritance($rules, $source);
         $css = '';
         foreach ($rules as $condition => $values) {
             $parts = array();
             foreach ($values as $property => $value) {
                 // The opener only paints in the collapsed state, so an
                 // unconditional value takes its tokens at that viewport.
-                $value = '' === $condition
-                    ? $this->styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $source, StyleResolver::MOBILE_REFERENCE_WIDTH)
-                    : $this->styles->customProperties->resolve(CssValueInspector::withoutImportant($value), $source);
+                if (!$resolved) {
+                    $value = '' === $condition
+                        ? $this->styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $source, StyleResolver::MOBILE_REFERENCE_WIDTH)
+                        : $this->styles->customProperties->resolve(CssValueInspector::withoutImportant($value), $source);
+                }
                 if ('' === $value || preg_match('/[{}<>;]|var\(|url\(/i', $value)) continue;
                 $safeValues = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $value));
                 // Resting classification deliberately omits transforms and
