@@ -179,9 +179,11 @@ final class RouteShellVariants
                 // landmark is when it shares what the site part shows, or when
                 // the site part is the entry route's alone: the two page
                 // landmarks tied, so each is its route's chrome by declaration.
+                // A page hero in a header element can hold a menu too, so for
+                // headers menu items alone do not prove chrome.
                 // A section or div named footer that ends the page is that
                 // route's footer as a contentinfo landmark is.
-                $pageChrome = $edgeRow || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
+                $pageChrome = $edgeRow || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || self::sharesChrome($row['markup'], $partLandmark, 'footer' === $area));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -269,8 +271,7 @@ final class RouteShellVariants
         // Each device copy must show the shared part's chrome. A copy is
         // already its document's own landmark, so the menu items it shares
         // count too: a header that is only the site menu shows nothing else.
-        $partReferences = array_merge(self::chromeReferences($partLandmark), self::menuItemReferences($partLandmark));
-        foreach ($rows as $row) if (array() === array_intersect(array_merge(self::chromeReferences($row['markup']), self::menuItemReferences($row['markup'])), $partReferences)) return null;
+        foreach ($rows as $row) if (!self::sharesChrome($row['markup'], $partLandmark)) return null;
         $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $rows);
         if ($bindings['blocked']) return null;
         $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $candidate, $area);
@@ -438,6 +439,16 @@ final class RouteShellVariants
         $source = $part['placement']['source_paths'][0] ?? null;
         foreach ($pages as $page) if ($source === $page['source_path']) return self::withoutEdgeCurrentState($markup, $page);
         return null;
+    }
+
+    /**
+     * Whether two landmarks show or point to some of the same things. One
+     * design can hold a link in a menu that another holds as plain text.
+     */
+    private static function sharesChrome(string $markup, string $partLandmark, bool $menuItems = true): bool
+    {
+        $references = static fn(string $landmark): array => array_merge(self::chromeReferences($landmark), $menuItems ? self::menuItemReferences($landmark) : array());
+        return array() !== array_intersect($references($markup), $references($partLandmark));
     }
 
     /**

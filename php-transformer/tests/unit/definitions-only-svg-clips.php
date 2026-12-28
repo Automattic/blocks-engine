@@ -122,4 +122,14 @@ foreach ($result['source_reports']['wordpress_site_plan']['assets'] ?? array() a
 if (!preg_match('/clip-path:\s*path\("M0,270V80/', $css) || !preg_match('/clip-path:\s*path\("M498\.5,270c/', $css) || preg_match('/clip-path\s*:\s*url\(/i', $css)) {
     throw new RuntimeException('repeated user-space clip frame: each layer needs its exact path() clip and no dead url() reference');
 }
+// The editor restates id rules for its canvas; they need the native shape too (#4481).
+$html = '<!doctype html><html><head><style>#block-x .frame{overflow:hidden;clip-path:url("#m")}</style></head><body><main><h1>Clip</h1><div id="block-x"><div class="frame"><svg width="0" height="0" style="position:absolute"><defs><clipPath id="m" clipPathUnits="objectBoundingBox"><path d="' . $path . '"></path></clipPath></defs></svg><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="300" height="300" alt="x"></div></div></main></body></html>';
+$editor = array_values(array_filter(
+    (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['assets'],
+    static fn (array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')
+));
+$css = implode("\n", array_column($editor, 'content'));
+if (!str_contains($css, 'clip-path:ellipse(50% 50% at 50% 50%)') || str_contains($css, 'url("#m")')) {
+    throw new RuntimeException('editor canvas clip: expected the native shape and no reference to the removed carrier');
+}
 echo "Definitions-only SVG compiler contracts passed\n";
