@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -29,6 +30,16 @@ use DOMElement;
  */
 final class InlineTextWrapperLowering
 {
+    /** What an inline image restates of a rule naming the `svg` it was. */
+    private const ICON_TAG_PROPERTIES = array(
+        'display', 'vertical-align', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'aspect-ratio',
+        'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'order',
+        'color', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+    );
+
+    private readonly RestatedWrapperIdentity $identity;
+    private readonly ScreenAuthorRules $authorRules;
+
     public function __construct(
         private readonly PatternTreeConverter $tree,
         private readonly SourceBlockCreator $blocks,
@@ -40,8 +51,11 @@ final class InlineTextWrapperLowering
         private readonly StructuredInlineItemLowering $structuredInlineItemLowering,
         private readonly AuthorLayoutOwnership $authorLayoutOwnership,
         private readonly EmptyVisualRetentionPolicy $emptyVisualRetention,
-        private readonly Runtime $runtime
+        private readonly Runtime $runtime,
+        private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {
+        $this->identity = new RestatedWrapperIdentity($session, $runtimeIslands);
+        $this->authorRules = new ScreenAuthorRules($session);
     }
 
     public function visualTextWrapperBlockFromElement(DOMElement $element): ?array
@@ -148,6 +162,77 @@ final class InlineTextWrapperLowering
         }
 
         return $this->styleResolver->hasNonZeroStructuralDeclaration($element, self::BOX_MODEL_WRAPPER_PROPERTIES);
+    }
+
+    /**
+     * A flex row of one inline SVG icon and one plain label is one paragraph.
+     *
+     * Rich text holds the icon as an inline image beside the label's own
+     * `span`, so the row keeps its two flex items, and its gap and alignment
+     * stay on the box that states them. A `<p>` row already lowers this way.
+     * A group would add a level around the icon to hold the same two items.
+     * A photo beside a name stays a group: its image is content to replace.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function iconLabelRowParagraph(DOMElement $element): ?array
+    {
+        if ( 'div' !== strtolower($element->tagName) || $this->hasIdentityBeyondClasses($element)
+            || ! in_array($this->styleResolver->resolvedDeclaration($element, 'display'), array( 'flex', 'inline-flex' ), true) ) return null;
+        $icon = null;
+        $label = null;
+        foreach ( $element->childNodes as $node ) {
+            if ( XML_COMMENT_NODE === $node->nodeType || ( XML_TEXT_NODE === $node->nodeType && '' === trim((string) $node->nodeValue) ) ) continue;
+            if ( ! $node instanceof DOMElement ) return null;
+            if ( 'svg' === strtolower($node->tagName) && null === $icon ) {
+                $icon = $node;
+            } elseif ( 'span' === strtolower($node->tagName) && null === $label && 0 === SourceDom::childElementCount($node) && '' !== trim($node->textContent) ) {
+                $label = $node;
+            } else {
+                return null;
+            }
+        }
+        if ( null === $icon || null === $label || $this->hasIdentityBeyondClasses($label) || '' !== trim(SourceDom::attr($label, 'class'))
+            || '' !== SourceDom::attr($icon, 'id')
+            || in_array($this->styleResolver->resolvedDeclaration($icon, 'display'), array( 'none', 'contents' ), true)
+            || ! $this->inlineImageKeepsTagRulesOf($icon) ) return null;
+        $content = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, $this->richTextMaterializer->content($element));
+        if ( null === $content || ! str_contains($content, '<img') || $this->richTextMaterializer->requiresHtmlFallbackWithoutNativeSvgImageObjects($content) ) return null;
+
+        $attrs = $this->styleResolver->presentationAttributes($element);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ' ' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS);
+        $attrs['content'] = $content;
+
+        return $this->blocks->createBlock('core/paragraph', $attrs, array(), $element);
+    }
+
+    /**
+     * Whether every rule that finds the icon by its `svg` tag states only what
+     * its inline image restates: its size and flex item, or its own artwork.
+     */
+    private function inlineImageKeepsTagRulesOf(DOMElement $icon): bool
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->authorRules->all() as $rule ) {
+            if ( 1 !== preg_match('/(?<![\w.#-])svg(?![\w-])/i', $rule['selector']) || ! $rule['parsed']['supported']
+                || ! $cache->matches($icon, $rule['selector'], $rule['parsed'], true)['matches'] ) continue;
+            $layers = preg_grep('/^\s*@layer\b/i', $rule['conditions']);
+            if ( ! $rule['exact'] || '' !== $rule['pseudo'] || count(false === $layers ? array() : $layers) !== count($rule['conditions'])
+                || array() !== array_diff(array_keys($rule['declarations']), self::ICON_TAG_PROPERTIES) ) return false;
+        }
+
+        return true;
+    }
+
+    /** Whether something other than a class or an unread build attribute names the element. */
+    private function hasIdentityBeyondClasses(DOMElement $element): bool
+    {
+        foreach ( BoxTree::authoredAttributes($element) as $attribute ) {
+            $name = strtolower($attribute->nodeName);
+            if ( 'class' !== $name && ( ! str_starts_with($name, 'data-') || RestatedWrapperIdentity::DROP !== $this->identity->attributeUse($element, $name)[0] ) ) return true;
+        }
+
+        return $this->runtimeIslands->isRuntimeDomTarget($element);
     }
 
     public function paragraphBlockFromInlineContentWrapper(DOMElement $element): ?array

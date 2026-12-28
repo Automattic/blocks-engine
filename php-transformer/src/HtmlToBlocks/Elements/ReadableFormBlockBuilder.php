@@ -414,7 +414,8 @@ final class ReadableFormBlockBuilder
             $ownsShell = ! $ownedLabel && ! $inFieldBox && ($isFieldset || ('p' === strtolower($element->tagName) && ! $this->isBareFrame($element))
                 || $element->hasAttributes() || isset($graphNodes[$entry['id']]));
             $elements = array($element);
-            $descendants = $children[$entry['id']] ?? array();
+            $frameId = $entry['id'];
+            $descendants = $children[$frameId] ?? array();
             // A shell starting at a control's own frame (its caption level
             // holds other content, such as an empty error slot) is that
             // control's box: it takes the whole frame chain down to the
@@ -461,7 +462,8 @@ final class ReadableFormBlockBuilder
                     // provider replacing that field's box keeps this wrapper.
                     if ($hasEmptySibling && null === $controlBox && 2 > $this->controlItemCount($next['id'], $children)) break;
                     $elements[] = $nextElement;
-                    $descendants = $children[$next['id']] ?? array();
+                    $frameId = $next['id'];
+                    $descendants = $children[$frameId] ?? array();
                 }
             }
             $inner = $this->blocksFromGraphEntries($elements[ count($elements) - 1 ], $descendants, $children, $fallbacks);
@@ -507,10 +509,12 @@ final class ReadableFormBlockBuilder
                 // child count. A row or a field's error/help content does not
                 // require a generated block. Provider control boxes and wrappers
                 // with attributes outside this native contract still need shells.
-                // A `<span>` around several items (an input with its icon) draws
-                // one composite control, whose frame a provider moves as a whole.
+                // One control and what stands beside it (its option list, an
+                // icon) are that field's frame, whichever tag draws it. Several
+                // controls in a `<span>` draw one composite control.
+                $framesOneControl = $this->framesOneControl($frameId, $elements[count($elements) - 1], $children);
                 $isNativeFrame = static fn (DOMElement $source): bool => FormFieldFrame::isNativeTag($source)
-                    && ('span' !== strtolower($source->tagName) || 1 === count($inner));
+                    && ('span' !== strtolower($source->tagName) || 1 === count($inner) || $framesOneControl);
                 $nativeContainerGroup = 1 === count($elements)
                     && $isNativeFrame($element)
                     && $this->hasNativeContainerAttributes($element)
@@ -533,7 +537,7 @@ final class ReadableFormBlockBuilder
                 // Nor is a chain through a paragraph: it is lines of fields.
                 $holdsParagraph = array() !== array_filter($elements, static fn (DOMElement $source): bool => 'p' === strtolower($source->tagName));
                 $nativeChain = ! $providerBox && count($elements) > 1
-                    && (1 === count($inner) || $controlWithFeedback || $fieldLayout || $holdsParagraph);
+                    && (1 === count($inner) || $controlWithFeedback || $framesOneControl || $fieldLayout || $holdsParagraph);
                 foreach ($elements as $source) {
                     $nativeChain = $nativeChain && $isNativeFrame($source)
                         && $this->hasNativeContainerAttributes($source);
@@ -568,6 +572,27 @@ final class ReadableFormBlockBuilder
         }
 
         return $blocks;
+    }
+
+    /**
+     * Whether a frame holds one control whose caption, if any, stands outside
+     * it. The walk lifts a caption out of the frame, so a Group could not tell
+     * a provider that the source drew it inside.
+     *
+     * @param array<string, list<array<string, mixed>>> $children
+     */
+    private function framesOneControl(string $id, DOMElement $frame, array $children): bool
+    {
+        $control = $this->soleControlEntry($id, $children);
+        if (null === $control) {
+            return false;
+        }
+        for ($node = $this->metadataBuilder->labelElement($control['element']); null !== $node; $node = $node->parentNode) {
+            if ($node->isSameNode($frame)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** @param array<string, mixed> $block */

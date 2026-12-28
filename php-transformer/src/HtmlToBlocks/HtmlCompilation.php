@@ -557,7 +557,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $structuredInlineItemLowering,
             $this->authorLayoutOwnership,
             $this->emptyVisualRetention,
-            $this->runtime
+            $this->runtime,
+            $this->runtimeIslands
         );
         $inertElements = new Elements\InertElements($this->styleResolver, $this->sourceElementClassifier, $this->sourceVisibility, $this->runtimeIslands);
         $this->emptyInlineGeometry = new Elements\EmptyInlineGeometryLowering($this, $this->session, $this->sourceElementClassifier, $this->emptyElementFootprint, $authoredStateButtons, $this->layoutShells, $this->runtimeIslands);
@@ -889,6 +890,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             runtimeDomTargets: $this->runtimeIslands,
             sourceElementClassifier: $this->sourceElementClassifier,
             paragraphBlockFromInlineContentWrapper: $inlineTextWrappers->paragraphBlockFromInlineContentWrapper(...),
+            iconLabelRowParagraph: $inlineTextWrappers->iconLabelRowParagraph(...),
             inlineAddressableRunGroupBlock: $inlineTextWrappers->inlineAddressableRunGroupBlock(...),
             proofBackedWrapperCoalescing: $this->boundedProofBackedCoalescing(...),
             isInertEmptyElement: $this->emptyVisualRetention->isInertOutOfFlowEmptyElement(...),
@@ -1406,6 +1408,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // conversion and keeps every downstream pass — style matching, selector
         // projection, rich-text materialization — from ever observing it.
         NonRenderedMetadata::prune($body);
+        // Before author selectors are prepared: a marker recorded for a
+        // redundant hide would outlive the class.
+        SourceDom::dropNestedDeviceIslandClasses($body);
         // Prune before selector/layout analysis so neither frames nor emptied
         // checkout wrappers can contribute a block or captured box geometry.
         $paymentWidgetFindings = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\PaymentProcessorWidgetPruner::prune($body);

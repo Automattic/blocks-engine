@@ -114,11 +114,7 @@ HTML;
 foreach ( array(
     'nested Canva video controls' => $nestedMediaControls,
     'nested audio controls' => str_replace(array( '<video muted></video>', 'Video controls' ), array( '<audio></audio>', 'Audio controls' ), $nestedMediaControls),
-    'media at the third ancestor' => str_replace(
-        array( '<div class="QhExXw">', "      </div>\n    </div>" ),
-        array( '<div class="QhExXw"><div>', "      </div></div>\n    </div>" ),
-        $nestedMediaControls
-    ),
+    'phone controls over a poster image' => str_replace('<video muted></video>', '<img src="poster.jpg" alt="">', $nestedMediaControls),
 ) as $case => $playerChrome ) {
     $playerResult = ( new HtmlTransformer() )->transform($playerChrome)->toArray();
     $playerCss = $cssContent($playerResult, 'after-author', 'both');
@@ -140,10 +136,6 @@ $assert(
 );
 
 foreach ( array(
-    'without a media element' => str_replace('<video muted src="v.mp4"></video>', '', $mediaControls),
-    'with media only in body' => '<html><body><video></video>' . str_replace('<video muted src="v.mp4"></video>', '', $mediaControls) . '</body></html>',
-    'with media only in html' => '<html><video></video><body>' . str_replace('<video muted src="v.mp4"></video>', '', $mediaControls) . '</body></html>',
-    'with media beyond three ancestors' => str_replace('<video muted src="v.mp4"></video>', '', '<div><video></video><div><div>' . $mediaControls . '</div></div></div>'),
     'without a controls group' => str_replace('role="group" aria-label="Video controls"', 'role="region" aria-label="Settings"', $mediaControls),
     'without a seek range' => str_replace('type="range"', 'type="text"', $mediaControls),
     'without a media button' => str_replace('aria-label="Play"', 'aria-label="Submit"', $mediaControls),

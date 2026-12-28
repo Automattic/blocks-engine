@@ -10,7 +10,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  * WordPress renders a block template before it prints the head, so the markup
  * of the view is known when its styles are enqueued. The copy loads only when
  * none of the classes its missing rules require is in that markup; a view
- * without a block template loads the whole sheet.
+ * without a block template loads the whole sheet. A view that borrows a
+ * document's identity picks the same way between that document's sheets and
+ * their copies.
  */
 final class UnownedViewStylesheets
 {
@@ -36,7 +38,7 @@ PHP;
     /** @param list<array<string,mixed>> $enqueues */
     public static function runtime(array $enqueues): ?string
     {
-        foreach ($enqueues as $enqueue) if (null !== self::copy($enqueue)) return self::RUNTIME;
+        foreach ($enqueues as $enqueue) if (null !== self::copy($enqueue) || isset($enqueue['borrowed'])) return self::RUNTIME;
         return null;
     }
 

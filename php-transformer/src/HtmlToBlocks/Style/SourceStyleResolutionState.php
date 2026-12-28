@@ -244,7 +244,9 @@ final class SourceStyleResolutionState
      * The candidate index returns a *superset* (everything sharing a tag,
      * class, id or attribute with the element) that still has to be confirmed
      * against the real selector. It stays private: every reader takes matched
-     * rules here. Each element's matches per collection are found once and
+     * rules here. A rule of a sheet the capture limits to another device than
+     * the one the element is read on does not match: the browser never applies
+     * it there. Each element's matches per collection are found once and
      * remembered with the selector match cache that decided them.
      *
      * @return list<array<string, mixed>>
@@ -265,6 +267,7 @@ final class SourceStyleResolutionState
                 // A panel's content keeps living under the visitor's state: a
                 // value read from the captured one would be frozen into it.
                 if ( $this->matches($element, $selector)
+                    && DeviceDocumentCopies::sheetApplies($element, $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array())
                     && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
                 }

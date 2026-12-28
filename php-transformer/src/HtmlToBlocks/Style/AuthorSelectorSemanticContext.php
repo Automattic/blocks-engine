@@ -152,6 +152,21 @@ final class AuthorSelectorSemanticContext
             || ('p' === strtolower($element->tagName) && $this->paragraphImages->paragraphImageChild($element) instanceof DOMElement);
     }
 
+    /**
+     * Whether the element is an empty marker box conversion leaves out, so an
+     * author rule reaching later siblings through it (`.at-start ~ div .item`)
+     * finds nothing in the block tree.
+     */
+    public function dropsEmptySibling(DOMElement $element): bool
+    {
+        return in_array(strtolower($element->tagName), array( 'div', 'span' ), true)
+            && ! $element->firstElementChild instanceof DOMElement
+            && '' === trim($element->textContent ?? '')
+            && '' !== trim($element->getAttribute('class'))
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! ($this->preservesEmptyVisualElement)($element);
+    }
+
     /** Whether the element is a canvas saved as a group or not at all; one within a line of text stays in that text's markup. */
     private function lowersCanvas(DOMElement $element): bool
     {

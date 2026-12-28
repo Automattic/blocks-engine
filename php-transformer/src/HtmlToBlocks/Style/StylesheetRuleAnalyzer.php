@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Closure;
 
 /** Classifies author stylesheet rules into source cascade streams. */
@@ -198,6 +199,9 @@ final class StylesheetRuleAnalyzer
             $selectorIsStaticLayerRule = array() !== $selectorConditions
                 && array_reduce($selectorConditions, fn (bool $static, string $condition): bool => $static && ConditionalStyleResolver::conditionResolvesStatically($condition), true);
             $supportedRestingSelector = ! StyleResolver::selectorCarriesPseudoState($selector) && $this->isSupportedCssSelector($selector);
+            // A print or speech rule never draws a screen box, so its values are
+            // no viewport variant. Only the custom properties it reads count.
+            $paintsScreen = MediaCondition::allTargetScreen($selectorConditions);
             if ($supportedRestingSelector && (array() === $selectorConditions || $selectorIsStaticLayerRule) && (array() !== $declarations || array() !== $mediaTextDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
                 $staticRule = $readingCustomProperties(array(
                     'selector' => $selector,
@@ -213,8 +217,8 @@ final class StylesheetRuleAnalyzer
             if (! StyleResolver::selectorCarriesPseudoState($selector) && array() !== $selectorConditions && ! $selectorIsStaticLayerRule && (array() !== $declarations || array() !== $cascadedValueDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
                 $conditionalRule = $readingCustomProperties(array(
                     'selector' => $selector,
-                    'declarations' => $declarations,
-                    'cascadedDeclarations' => $cascadedValueDeclarations,
+                    'declarations' => $paintsScreen ? $declarations : array(),
+                    'cascadedDeclarations' => $paintsScreen ? $cascadedValueDeclarations : array(),
                     'conditions' => $selectorConditions,
                     'layer' => $layer,
                     'layerRank' => null === $layer ? null : ($layers[$layer] ?? null),
@@ -222,7 +226,7 @@ final class StylesheetRuleAnalyzer
                 $conditionalRule['cascadeOrder'] = $cascadeOrder++;
                 $analysis['conditional'][] = $conditionalRule;
             }
-            if ($supportedRestingSelector) {
+            if ($supportedRestingSelector && $paintsScreen) {
                 foreach ($imageEntries as $entry) {
                     $analysis['image_shape'][] = array(
                         'selector' => $selector,

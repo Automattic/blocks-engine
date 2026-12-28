@@ -67,9 +67,6 @@ final class ArtifactPageCompiler
     /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
     public array $destinationBlockSupports = array();
 
-    /** @var array<string, string> {@see htmlDocumentBlockMarkup()} of the artifact being compiled, by content hash. */
-    public array $documentBlockMarkup = array();
-
     /** The captured site's URL, or an empty string. */
     public string $sourceUrl = '';
 
@@ -923,20 +920,13 @@ final class ArtifactPageCompiler
             return '';
         }
 
-        // Template parts are read twice while an artifact is finalized: as
-        // selector evidence, then for the report.
-        $key = hash('sha256', $html);
-        if ( isset($this->documentBlockMarkup[$key]) ) {
-            return $this->documentBlockMarkup[$key];
-        }
-
         $result = ( new HtmlTransformer() )->transform($html, array(
             'source'       => 'html-document',
             'source_scope' => 'artifact-document',
             'destination_block_supports' => $this->destinationBlockSupports,
         ))->toArray();
 
-        return $this->documentBlockMarkup[$key] = isset($result['serialized_blocks']) && is_scalar($result['serialized_blocks']) ? trim((string) $result['serialized_blocks']) : '';
+        return isset($result['serialized_blocks']) && is_scalar($result['serialized_blocks']) ? trim((string) $result['serialized_blocks']) : '';
     }
 
     /**

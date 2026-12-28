@@ -645,8 +645,18 @@ final class ShellCandidateDiscovery
         // of the masthead (a desktop bar and a mobile bar, each shown by its
         // own media query), so the header runs through it as well.
         $menuAt = $navAt;
-        $menu = self::menuItems(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']));
-        while (array() !== $menu && $navAt + 2 < count($ranges) && $menu === self::menuItems(substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']))) ++$navAt;
+        $firstMenuBox = substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']);
+        $menu = self::menuItems($firstMenuBox);
+        while ($navAt + 2 < count($ranges)) {
+            $next = substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']);
+            if (array() !== $menu && $menu === self::menuItems($next)) { ++$navAt; continue; }
+            // A drawer and an inline menu need not lower to the same menu
+            // items. Complementary capture gates on the same authored header
+            // prove that these adjacent boxes are one masthead all the same.
+            $end = $ranges[$navAt]['offset'] + $ranges[$navAt]['length'];
+            if ($navAt === $menuAt && '' === trim(substr($markup, $end, $ranges[$navAt + 1]['offset'] - $end)) && self::isDeviceHeaderPair($firstMenuBox, $next)) ++$navAt;
+            break;
+        }
         if (2 <= count($ranges) - $navAt) {
             $head = $ranges[$navAt];
             $start = $ranges[$lead]['offset'];
@@ -947,6 +957,23 @@ final class ShellCandidateDiscovery
         if (1 !== preg_match('#^<!--\s*wp:group\s+(\{.*?\})\s*-->#s', ltrim($markup), $match)) return false;
         $shell = json_decode($match[1], true)['metadata']['blocksEngineDialog'] ?? null;
         return is_array($shell) && 'dropdown' !== ($shell['attributes']['data-blocks-engine-presentation'] ?? null);
+    }
+
+    /** @return list<array{offset:int,length:int}> The ranges of the captured modal dialogs in a page. */
+    private static function capturedModalDialogRanges(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): array
+    {
+        $openings = array();
+        foreach ($index->tokens() as $token) {
+            if ((str_contains($token['attributes'], 'blocksEngineDialog') || str_ends_with($token['name'], '/captured-dialog')) && self::isCapturedModalDialogBlock($token['token'])) $openings[$token['offset']] = true;
+        }
+        return array() === $openings ? array() : array_values(array_filter($index->ranges(), static fn(array $range): bool => isset($openings[$range['offset']])));
+    }
+
+    /** @param list<array{offset:int,length:int}> $ranges */
+    private static function isWithinRanges(int $offset, array $ranges): bool
+    {
+        foreach ($ranges as $range) if ($offset > $range['offset'] && $offset < $range['offset'] + $range['length']) return true;
+        return false;
     }
 
     /** @return list<string> The ids of the controls that open a captured dialog block. */
@@ -1347,9 +1374,10 @@ final class ShellCandidateDiscovery
         ++self::$landmarkScans;
         $markup = $index->markup;
         $tokens = $index->tokens();
+        $dialogs = self::capturedModalDialogRanges($index);
         $landmarks = array();
         foreach ($tokens as $token) {
-            if ($token['closing']) continue;
+            if ($token['closing'] || self::isWithinRanges($token['offset'], $dialogs)) continue;
             $attrs = json_decode($token['attributes'], true);
             if (is_array($attrs) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''), (string) ($attrs['role'] ?? ''))) $landmarks[] = $token['offset'];
         }
@@ -1395,7 +1423,8 @@ final class ShellCandidateDiscovery
                     }
                 }
             }
-            $disallowedAncestor = false; $mainAncestors = array(); $documentScope = -1;
+            // A header or footer inside a captured dialog titles the dialog.
+            $disallowedAncestor = self::isWithinRanges($offset, $dialogs); $mainAncestors = array(); $documentScope = -1;
             foreach ($stack as $ancestor) if ($ancestor['capture_document']) $documentScope = $ancestor['offset'];
             foreach ($stack as $ancestor) {
                 if ('main' === ($ancestor['tag_name'] ?? null)) $mainAncestors[] = $ancestor['offset'];
@@ -1871,6 +1900,30 @@ final class ShellCandidateDiscovery
     {
         if (!preg_match('/^(<!--\s*wp:group(?:\s+[^>]*?)?-->)(<div\b[^>]*>)/s', $markup, $match)) return null;
         return $match[1] . $match[2];
+    }
+
+    private static function isDeviceHeaderPair(string $first, string $second): bool
+    {
+        $header = static function (string $markup): array {
+            $end = strpos($markup, '-->');
+            if (false === $end || !preg_match('~^<!--\s*wp:[^\s/]+/layout-shell\s+(\{.*\})\s*$~sD', substr($markup, 0, $end), $match)) return array();
+            $attrs = json_decode($match[1], true);
+            $wrapper = $attrs['wrappers'][0] ?? null;
+            return is_array($wrapper) && 'header' === ($wrapper['tagName'] ?? null) ? ArrayField::array($wrapper, 'attributes') : array();
+        };
+        $left = $header($first);
+        $right = $header($second);
+        // Compare both source orders; the non-primary capture id carries
+        // the profile suffix, but both boxes retain their own id in the part.
+        foreach (array(array($left, $right), array($right, $left)) as [$only, $other]) {
+            $profile = $only[CaptureEvidence::DEVICE_ONLY] ?? null;
+            $id = $other['id'] ?? '';
+            if (is_string($profile) && '' !== $profile && is_string($id) && '' !== $id
+                && $profile === ($other[CaptureEvidence::DEVICE_HIDE] ?? null)
+                && !isset($only[CaptureEvidence::DEVICE_HIDE]) && !isset($other[CaptureEvidence::DEVICE_ONLY])
+                && $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $profile === ($only['id'] ?? null)) return true;
+        }
+        return false;
     }
 
     private static function isShellLandmarkBlock(string $name): bool

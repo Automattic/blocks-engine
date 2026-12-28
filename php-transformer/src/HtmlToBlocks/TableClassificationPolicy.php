@@ -588,6 +588,8 @@ final class TableClassificationPolicy
      * CSS has no `colspan`, so such a cell would sit in the first column and
      * widen it. After every shared row it needs no column at all: it is as wide
      * as the table. A caption would share that place, so it leaves none.
+     * When no row has a second cell, the table has one real column and each
+     * such cell is an ordinary cell of it, which also sizes that column.
      *
      * @return list<DOMElement>
      */
@@ -597,18 +599,19 @@ final class TableClassificationPolicy
             return array();
         }
         $rows = $this->rowsForTable($table);
+        if ( array() === array_filter($rows, fn (DOMElement $row): bool => 1 < count($this->cellsForRow($row))) ) {
+            return array();
+        }
         $columns = max(array( 0, ...array_map($this->rowGridWidth(...), $rows) ));
         $spanning = array();
-        while ( array() !== $rows ) {
-            $row = array_pop($rows);
-            if ( 1 !== count($this->cellsForRow($row)) || $columns !== $this->rowGridWidth($row) || 2 > $columns ) {
-                return $spanning;
+        foreach ( array_reverse($rows) as $row ) {
+            if ( 1 !== count($this->cellsForRow($row)) || $columns !== $this->rowGridWidth($row) ) {
+                break;
             }
             array_unshift($spanning, $row);
         }
 
-        // Nothing but full-width rows: the table has one real column.
-        return array();
+        return $spanning;
     }
 
     /**

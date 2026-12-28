@@ -52,22 +52,17 @@ final class StandaloneBreakLowering
             $bounds[] = $node;
         }
         if ( null === $bounds[0] && null === $bounds[1] ) return null;
-        foreach ( $bounds as $bound ) {
-            if ( null === $bound ) continue;
-            if ( ! $bound instanceof DOMElement ) return null;
-            $boundDisplay = strtolower($this->styleResolver->resolvedPresentationDeclarations($bound)['display'] ?? '');
-            if ( '' === $boundDisplay ) {
-                if ( ! in_array(strtolower($bound->tagName), array( 'address', 'article', 'aside', 'blockquote', 'div', 'dl', 'fieldset', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul' ), true) ) return null;
-            } elseif ( ! in_array($boundDisplay, array( 'block', 'flow-root', 'flex', 'grid', 'table', 'list-item', 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true) ) return null;
-        }
+        $atomic = $bounds[0] instanceof DOMElement && $this->isAtomicInline($bounds[0]);
+        if ( null !== $bounds[0] && ! $atomic && ! $this->isBlock($bounds[0]) ) return null;
+        // After a block, each break of the run ends an empty line, also when
+        // text or another inline node continues on the line after it.
+        if ( null !== $bounds[1] && ( null === $bounds[0] || $atomic )
+            && ! ( $bounds[1] instanceof DOMElement && $this->isAtomicInline($bounds[1]) ) && ! $this->isBlock($bounds[1]) ) return null;
         if ( $first !== $break ) return array();
         ++$count;
         // An atomic inline sibling already occupies the line the first break
         // terminates. Only subsequent breaks create empty line boxes.
-        if ( $bounds[0] instanceof DOMElement ) {
-            $previousDisplay = strtolower($this->styleResolver->resolvedPresentationDeclarations($bounds[0])['display'] ?? '');
-            if ( in_array($previousDisplay, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true) ) --$count;
-        }
+        if ( $atomic ) --$count;
         if ( 0 === $count ) return array();
 
         $leading = $this->inheritedTypography($parent, 'line-height');
@@ -87,6 +82,21 @@ final class StandaloneBreakLowering
             'style' => array('spacing' => array('margin' => array('top' => '0', 'bottom' => '0'))),
         ));
         return $blocks;
+    }
+
+    private function isBlock(DOMNode $node): bool
+    {
+        if ( ! $node instanceof DOMElement ) return false;
+        $display = strtolower($this->styleResolver->resolvedPresentationDeclarations($node)['display'] ?? '');
+        return '' === $display
+            ? in_array(strtolower($node->tagName), array( 'address', 'article', 'aside', 'blockquote', 'center', 'div', 'dl', 'fieldset', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul' ), true)
+            : in_array($display, array( 'block', 'flow-root', 'flex', 'grid', 'table', 'list-item' ), true);
+    }
+
+    private function isAtomicInline(DOMElement $element): bool
+    {
+        $display = strtolower($this->styleResolver->resolvedPresentationDeclarations($element)['display'] ?? '');
+        return in_array($display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true);
     }
 
     /**

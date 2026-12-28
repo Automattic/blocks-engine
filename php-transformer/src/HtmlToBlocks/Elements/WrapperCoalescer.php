@@ -676,7 +676,10 @@ final class WrapperCoalescer
      */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
-        $folded = $this->foldedSingleChildWrapper($element, $childBlock);
+        // Where no fold can keep both boxes on one block, a section around a
+        // centred measure can still hold that measure as its padding (#8427).
+        $folded = $this->foldedSingleChildWrapper($element, $childBlock)
+            ?? ($this->centredMeasures ??= new CentredMeasureFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
     }
 
@@ -798,6 +801,8 @@ final class WrapperCoalescer
     private ?PaintedTextFrameFold $paintedTextFrames = null;
 
     private ?PaddingOnlyChildFold $paddingOnlyChildren = null;
+
+    private ?CentredMeasureFold $centredMeasures = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 

@@ -11,9 +11,20 @@ interface ConditionalPresentation
     /** Everything the source stylesheet declares for one property, conditions included. */
     public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation;
 
+    /**
+     * Cascade winners among the authored declarations, per condition stack.
+     *
+     * @param list<string> $properties
+     * @return array<string, array<string, string>> Empty key is the base rule.
+     */
+    public function authoredControlPresentation(DOMElement $element, array $properties): array;
+
     /** Recognition only: whether the resolved author value matches at every viewport. */
     public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool;
 
     /** Whether the element's own resolved author cascade is `display:none` at every viewport. */
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool;
+
+    /** The same, also reading a `display` the source states through a custom property. */
+    public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool;
 }

@@ -294,12 +294,13 @@ PHP;
      */
     private static function routeStylesheetTable(array $routes): array
     {
-        $sequences = $indices = $matches = $files = array();
+        $sequences = $indices = $matches = $files = $borrowed = array();
         foreach ($routes as $route) {
             // A style is its file's number, with its media unless it is `all`.
             $styles = array();
-            foreach ($route['styles'] as [$path, $media]) {
+            foreach ($route['styles'] as [$path, $media, $copy]) {
                 $file = $files[$path] ??= count($files);
+                if (null !== $copy) $borrowed[$file] = array(self::encodedAssetUrlPath($copy['target_path']), implode(' ', $copy['classes']));
                 $styles[] = in_array($media, array('', 'all'), true) ? $file : array($file, $media);
             }
             $key = serialize($styles);
@@ -317,12 +318,17 @@ PHP;
             ), $matches, array(
                 '    $blocks_engine_route_styles = array() !== $blocks_engine_style_routes;',
             )),
-            'enqueue' => array(
+            'enqueue' => array_merge(array() === $borrowed ? array() : array(
+                // Another entry's view selected this route: it borrows the
+                // identity, and loads a lighter copy where it renders nothing
+                // the copy leaves out.
+                '    if ( is_singular() && get_queried_object_id() !== $blocks_engine_page_id ) foreach ( ' . BootstrapData::literal($borrowed) . ' as $file => [$copy, $classes] ) if ( $blocks_engine_renders_none_of( $classes ) ) $blocks_engine_style_files[$file] = $copy;',
+            ), array(
                 '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
                 '        $handles = explode( \' \', $handles );',
                 '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( \'' . self::INSTANCE_HANDLE_PREFIX . '\' . $handles[$position], get_theme_file_uri( $blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ] ), array(), null, is_array( $style ) ? $style[1] : \'all\' );',
                 '    }',
-            ),
+            )),
         );
     }
 
@@ -540,7 +546,7 @@ PHP;
                 if (null === $routePosition) $routePosition = count($lines);
                 $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
                 $routeRows[$key]['condition'] = null === $sharedTag ? $enqueue['condition'] : str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $enqueue['condition']);
-                $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media']);
+                $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $enqueue['borrowed'] ?? null);
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
                 continue;
             }
@@ -1338,7 +1344,8 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
                 $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
                 $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
                 $media = self::defaultDeviceStylesheetMedia($occurrence);
-                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $media, 'default_device_media' => $media !== $occurrence['media'], 'handle' => self::INSTANCE_HANDLE_PREFIX . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
+                $borrowed = RouteStylesheetDeliveries::borrowedCopy($asset, $source, $byTarget);
+                $instances[$source][] = (null === $borrowed ? array() : array('borrowed' => $borrowed)) + array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $media, 'default_device_media' => $media !== $occurrence['media'], 'handle' => self::INSTANCE_HANDLE_PREFIX . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.

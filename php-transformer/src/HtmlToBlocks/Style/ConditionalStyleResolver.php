@@ -1068,13 +1068,6 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             }
 
             $conditions = array_map('trim', $rule['conditions'] ?? array());
-            // A print or speech rule (Bootstrap's `@media print{.navbar{display:none}}`)
-            // never draws a screen box, so it is not a viewport variant.
-            foreach ( $conditions as $condition ) {
-                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media ) && ! MediaCondition::targetsScreen($media[1]) ) {
-                    continue 2;
-                }
-            }
             // `@layer` scopes a declaration without conditioning it on the
             // viewport, so it is carried as the entry's layer rather than as a
             // condition the author could restate.
@@ -1488,6 +1481,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
     {
         return $this->hasPropertyValueAtEveryViewport($element, 'display', 'none');
+    }
+
+    /**
+     * {@see isDisplayNoneAtEveryViewport()}, also reading a `display` stated
+     * through a custom property (`display:var(--submit-display)`). A property
+     * that a condition or an interaction state redefines proves nothing.
+     */
+    public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool
+    {
+        foreach ( $this->propertyViewportWidths($element, array( 'display' )) as $width ) {
+            $display = (string) ( SourceDeclarations::parse(($this->resolvedCascadeStyle)($element, 'static-conditional', $width))['display'] ?? '' );
+            if ( str_contains($display, 'var(') ) {
+                if ( $this->valueReadsDynamicCustomProperty($element, $display) ) {
+                    return false;
+                }
+                $display = $this->customProperties->resolveCascaded($display, $element);
+            }
+            if ( 'none' !== CssValueInspector::comparable($display) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Recognition only: the resolved author value must match across every viewport partition. */

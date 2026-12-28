@@ -1966,6 +1966,34 @@ final class NavigationPatternContext
     {
         $marker = $this->navigationSubjectMarker($item, 'item');
         $this->pendingNavigationSubjects[$item->getNodePath() ?? ''] = array('marker' => $marker, 'target' => '.wp-block-navigation .wp-block-navigation-item.' . $marker);
+        $this->registerItemInlineStyle($item, $marker);
+        return $marker;
+    }
+
+    /**
+     * Core repeats a submenu block's classes on its dropdown list, so a class
+     * that carries the item's inline position and size would lay out the list
+     * too. State them on the item alone.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSubmenuItemInlineBox(array $attrs, DOMElement $item): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        $own = array_values(preg_grep('/^be-inline-geometry-/', $classes, PREG_GREP_INVERT) ?: array());
+        if ( $own === $classes ) {
+            return $attrs;
+        }
+        $marker = $this->navigationSubjectMarker($item, 'item');
+        $this->registerItemInlineStyle($item, $marker);
+        $attrs['className'] = SourceDom::mergeClassNames(implode(' ', $own), $marker);
+
+        return $attrs;
+    }
+
+    private function registerItemInlineStyle(DOMElement $item, string $marker): void
+    {
         // The item's inline style travels as render-time metadata, which the
         // editor never applies. The marker's identity includes that style, so
         // one marker always names one declaration list.
@@ -1979,7 +2007,6 @@ final class NavigationPatternContext
             }
         }
         $this->session->generatedSupportStylesheetState()->registerNavigationEditorItemStyle($marker, implode(';', $declarations));
-        return $marker;
     }
 
     /**

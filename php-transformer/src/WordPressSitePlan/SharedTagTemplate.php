@@ -4,9 +4,14 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 
 /** Consolidate the most common proven tag design without flattening archive variants. */
 final class SharedTagTemplate
@@ -73,7 +78,11 @@ final class SharedTagTemplate
         // markers, and in the header and footer around the archive. Each
         // capture's stylesheets name its own markers, so one represents the
         // design and the others keep their templates.
-        if (count($members) < 2) [$design, $members] = self::representative($groups, array_column($templates, 'canonical_block_markup'));
+        if (count($members) < 2) {
+            $markups = array_column($templates, 'canonical_block_markup');
+            [$design, $members] = self::representative($groups, $markups);
+            if (array() === $members) [$design, $members] = self::representative($groups, $markups, true);
+        }
         if (array() === $members) return $templates;
         $first = array_key_first($members);
         $shared = $templates[$first];
@@ -100,15 +109,16 @@ final class SharedTagTemplate
      *
      * @param array<string,array<string,array<int,array<string,mixed>>>> $groups
      * @param list<string> $markups Every template of the site.
+     * @param bool $ignoreCardObservations Only after the stricter comparison finds no donor.
      * @return array{string,array<int,array<string,mixed>>} Its design, and the capture by template index.
      */
-    private static function representative(array $groups, array $markups): array
+    private static function representative(array $groups, array $markups, bool $ignoreCardObservations = false): array
     {
         $families = array();
         foreach ($groups as $design => $variants) {
             $design = (string) $design;
             [$body, $chrome, $parts] = self::withoutSiteChrome($design);
-            $family = hash('sha256', EngineMarker::withoutDocumentSeeds($body));
+            $family = hash('sha256', EngineMarker::withoutDocumentSeeds($ignoreCardObservations ? self::withoutCardObservations($body) : $body));
             $chrome = hash('sha256', EngineMarker::withoutDocumentSeeds($chrome));
             $siteUses = 0;
             foreach ($parts as $part) $siteUses += count(array_filter($markups, static fn(string $markup): bool => str_contains($markup, $part)));
@@ -153,6 +163,59 @@ final class SharedTagTemplate
             }
         }
         return array($body . trim(substr($design, $end)), $chrome, $parts);
+    }
+
+    /**
+     * Compare the reusable card design, not its sampled device attributes or
+     * generated geometry carriers. This is used only to choose a donor; the
+     * emitted markup and stylesheet context still come from the same capture.
+     */
+    private static function withoutCardObservations(string $body): string
+    {
+        $classes = static function (string $value): array {
+            return preg_split('/\s+/', trim($value), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        };
+        $geometry = static fn(string $class): bool => 1 === preg_match('/^be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/D', $class);
+        return preg_replace_callback('~<!-- wp:post-template(?: \{[^\n]*?\})? -->.*?<!-- /wp:post-template -->~s', static function (array $card) use ($classes, $geometry): string {
+            return preg_replace_callback('~<!--.*?-->|<([a-zA-Z][^\s/>]*)(?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>~s', static function (array $piece) use ($classes, $geometry): string {
+                if (isset($piece[1])) {
+                    $attrs = HtmlTagScanner::attributes($piece[0]);
+                    unset($attrs[CaptureEvidence::DEVICE_INLINE], $attrs[CaptureEvidence::DEVICE_CLASS]);
+                    $kept = array();
+                    $font = null;
+                    foreach ($classes($attrs['class'] ?? '') as $class) {
+                        if ($geometry($class)) continue;
+                        if (preg_match('/^has-([a-z0-9-]+)-font-family$/D', $class, $preset)) $font = $preset[1];
+                        else $kept[] = $class;
+                    }
+                    if (null !== $font && array() === CssRuleAnalyzer::declarations($attrs['style'] ?? '', array('font', 'font-family'))) {
+                        $attrs['style'] = 'font-family:var(--wp--preset--font-family--' . $font . ');' . ($attrs['style'] ?? '');
+                    }
+                    if (array() === $kept) unset($attrs['class']); else $attrs['class'] = implode(' ', $kept);
+                    if (isset($attrs['style'])) $attrs['style'] = RenderEquivalentMarkup::canonicalStyle($attrs['style']);
+                    ksort($attrs, SORT_STRING);
+                    return '<' . $piece[1] . HtmlSerialization::attributes($attrs, array_keys($attrs)) . (str_ends_with($piece[0], '/>') ? ' />' : '>');
+                }
+                if (!preg_match('~^<!-- wp:([^ ]+) \{.*\} /?-->$~sD', $piece[0], $block)) return $piece[0];
+                $attrs = PostBlocks::sourceAttributes($piece[0]);
+                if (is_string($attrs['className'] ?? null)) {
+                    $className = implode(' ', array_filter($classes($attrs['className']), static fn(string $class): bool => !$geometry($class)));
+                    if ('' === $className) unset($attrs['className']); else $attrs['className'] = $className;
+                }
+                if (is_array($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null)) {
+                    unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS]);
+                    if (array() === $attrs['metadata']['blocksEngineRuntimeAttributes']) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
+                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
+                }
+                $family = $attrs['fontFamily'] ?? null;
+                if (is_string($family) && !isset($attrs['style']['typography']['fontFamily'])) {
+                    $attrs['style']['typography']['fontFamily'] = 'var:preset|font-family|' . $family;
+                    unset($attrs['fontFamily']);
+                }
+                ChromeIdentity::ksortRecursive($attrs);
+                return '<!-- wp:' . $block[1] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . (str_ends_with($piece[0], '/-->') ? ' /-->' : ' -->');
+            }, $card[0]) ?? $card[0];
+        }, $body) ?? $body;
     }
 
     /** Index complete, disjoint claims by their byte offsets in the shared design. */
