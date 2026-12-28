@@ -1483,6 +1483,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $this->hasPropertyValueAtEveryViewport($element, 'display', 'none');
     }
 
+    /**
+     * {@see isDisplayNoneAtEveryViewport()}, also reading a `display` stated
+     * through a custom property (`display:var(--submit-display)`). A property
+     * that a condition or an interaction state redefines proves nothing.
+     */
+    public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool
+    {
+        foreach ( $this->propertyViewportWidths($element, array( 'display' )) as $width ) {
+            $display = (string) ( SourceDeclarations::parse(($this->resolvedCascadeStyle)($element, 'static-conditional', $width))['display'] ?? '' );
+            if ( str_contains($display, 'var(') ) {
+                if ( $this->valueReadsDynamicCustomProperty($element, $display) ) {
+                    return false;
+                }
+                $display = $this->customProperties->resolveCascaded($display, $element);
+            }
+            if ( 'none' !== CssValueInspector::comparable($display) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** Recognition only: the resolved author value must match across every viewport partition. */
     public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool
     {

@@ -1322,18 +1322,68 @@ final class SourceElementClassifier
         );
     }
 
-    public function slideshowImageCaption(DOMElement $image): string
+    /**
+     * The whole slide around a stage image: its outermost slide-like ancestor
+     * that holds no other image. Item-named wrappers nest inside a slide, and
+     * the innermost one often holds the bare image, beside its caption and link.
+     */
+    public function slideshowSlide(DOMElement $image): ?DOMElement
     {
-        for ( $node = $image->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( ! $this->isCarouselSlideChild($node) ) {
-                continue;
+        $slide = null;
+        for ( $node = $image->parentNode; $node instanceof DOMElement && 1 === $node->getElementsByTagName('img')->length; $node = $node->parentNode ) {
+            if ( $this->isCarouselSlideChild($node) ) {
+                $slide = $node;
             }
-            $text = trim((string) preg_replace('/\s+/', ' ', str_replace("\xc2\xa0", ' ', $node->textContent ?? '')));
-
-            return $text;
         }
 
-        return '';
+        return $slide;
+    }
+
+    /** The slide's text, one line per source block. */
+    public function slideshowImageCaption(DOMElement $image): string
+    {
+        $slide = $this->slideshowSlide($image);
+        if ( ! $slide instanceof DOMElement ) {
+            return '';
+        }
+        $lines = preg_split('/\n/', $this->slideText($slide)) ?: array();
+        $lines = array_map(static fn (string $line): string => trim((string) preg_replace('/\s+/', ' ', str_replace("\xc2\xa0", ' ', $line))), $lines);
+
+        return implode("\n", array_filter($lines, static fn (string $line): bool => '' !== $line));
+    }
+
+    private function slideText(DOMElement $element): string
+    {
+        $text = '';
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof \DOMText ) {
+                $text .= preg_replace('/\s+/', ' ', $child->data);
+            } elseif ( $child instanceof DOMElement ) {
+                $tag = strtolower($child->tagName);
+                if ( in_array($tag, array( 'script', 'style', 'template', 'noscript', 'svg', 'button' ), true) ) {
+                    continue;
+                }
+                $isLine = in_array($tag, array( 'div', 'p', 'figcaption', 'li', 'br' ), true);
+                $text .= $isLine ? "\n" . $this->slideText($child) . "\n" : $this->slideText($child);
+            }
+        }
+
+        return $text;
+    }
+
+    /** The slide's one destination: a link around the image, or one laid over it. */
+    public function slideshowImageLink(DOMElement $image): ?DOMElement
+    {
+        $slide = $this->slideshowSlide($image);
+        $links = array();
+        foreach ( $slide?->getElementsByTagName('a') ?? array() as $link ) {
+            $href = trim(SourceDom::attr($link, 'href'));
+            if ( '' !== $href && ! str_starts_with($href, '#') ) {
+                $links[$href] ??= $link;
+            }
+        }
+
+        return 1 === count($links) ? reset($links) : null;
     }
 
     public function isExpandedCarouselState(DOMElement $element, DOMElement $root): bool

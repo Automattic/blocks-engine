@@ -1099,6 +1099,14 @@ final class EngineSupportCss
                 . "\n" . ':root .wp-block-gallery.' . self::SLIDESHOW_GALLERY_CLASS . '.columns-8>.wp-block-image{width:calc((100% - 7 * ' . $gap . ') / 8) !important}'
                 . "\n" . ':root .wp-block-gallery.' . self::SLIDESHOW_GALLERY_CLASS . '.is-cropped>.wp-block-image img{aspect-ratio:1;height:auto;object-fit:cover;width:100%}';
         }
+        if ( str_contains($serializedBlocks, ScrollStripPresentation::CLASS_NAME) ) {
+            // One scrolling row of source-sized tiles; Core wraps a gallery
+            // into columns and caps each image at its column.
+            $strip = ':root .wp-block-gallery.' . ScrollStripPresentation::CLASS_NAME . '.has-nested-images';
+            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overflow-y:hidden}'
+                . "\n" . $strip . '>figure.wp-block-image:not(#individual-image){flex:0 0 auto;width:auto;max-width:none;margin:0}'
+                . "\n" . $strip . '>figure.wp-block-image img{max-width:none!important}';
+        }
         if ( str_contains($serializedBlocks, LayoutTableLowering::LAYOUT_TABLE_ROOT_CLASS) ) {
             // A lowered table root stays a block formatting context, as the
             // source table was: it moves below a float it cannot fit beside

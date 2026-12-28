@@ -1005,11 +1005,39 @@ final class AuthorSelectorProjector
         $host = substr($selector, 0, -strlen($suffix[0]));
         // A bare or combinator-ended host originates on any element.
         $parsed = CssSelectorMatcher::parse('' === trim($host) || preg_match('/[\s>+~]$/', $host) ? $host . '*' : $host);
-        if (!$parsed['supported'] || array() === $parsed['type_spans']) {
+        if (!$parsed['supported']) {
             return null;
         }
-        $projected = $this->rewriteSourceTagTypes($selector, $parsed, $context);
-        return $projected === $selector ? null : array($projected);
+        $projected = array() === $parsed['type_spans'] ? $selector : $this->rewriteSourceTagTypes($selector, $parsed, $context);
+        $arms = array_values(array_unique(array($projected, ...$this->projectInnerPseudoElements($host, $suffix[0], $context))));
+        return array($selector) === $arms ? null : $arms;
+    }
+
+    /**
+     * A source control lowered to an inner part of a native block
+     * (core/search's input) keeps none of its classes, so the rules on its own
+     * pseudo-elements (`::placeholder`, `::-webkit-search-cancel-button`)
+     * follow it to that part, like the control's own rules.
+     *
+     * @return array<int, string>
+     */
+    private function projectInnerPseudoElements(string $host, string $pseudoElement, AuthorStylesheetProjectionContext $context): array
+    {
+        if (1 !== preg_match('/(?:placeholder|-search-(?:cancel-button|decoration|results-button|results-decoration))$/i', $pseudoElement)) {
+            return array();
+        }
+        $host = '' === trim($host) || preg_match('/[\s>+~]$/', $host) ? $host . '*' : $host;
+        $parsed = $context->sourceStyles->parsedSelector($host);
+        if (!$parsed['supported']) {
+            return array();
+        }
+        // Only an input has these pseudo-elements.
+        $controls = array_values(array_filter(
+            $this->matchingSourceElements($host, $parsed, $context),
+            static fn (DOMElement $element): bool => 'input' === strtolower($element->tagName)
+        ));
+        [$arms] = $this->projectInnerSubjects($host, $parsed, $controls, $context, array());
+        return array_map(static fn (string $arm): string => $arm . $pseudoElement, array_values(array_unique($arms)));
     }
 
     /**

@@ -17,6 +17,9 @@ final class NavigationEntityProjection
     /** Reference metadata: each item's own presentation, in document order. */
     public const ITEMS_KEY = 'blocksEngineNavigationItems';
 
+    /** Entity item metadata: the place of the item's recorded presentation in those lists. */
+    public const ITEM_KEY = 'blocksEngineNavigationItem';
+
     private const ITEM_PATTERN = '/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*(\/)?-->/s';
 
     /**
@@ -99,6 +102,7 @@ final class NavigationEntityProjection
                 'token' => $token, 'reconciliation_identity' => $identity,
             );
             $shared = self::itemPresentation($markup);
+            $recorded = false;
             foreach ($references as $reference => $occurrence) {
                 $attrs = $occurrence['block']['attrs'];
                 $attrs['ref'] = WordPressSitePlan::NAVIGATION_TOKEN_PREFIX . $token . '}}';
@@ -113,12 +117,14 @@ final class NavigationEntityProjection
                     $own = self::withEntityLabels($own, $occurrence['inner'], $markup);
                     foreach ($ownTypography as $position => $item) $own[$position]['typography'] = $item;
                     $attrs['metadata'][self::ITEMS_KEY] = $own;
+                    $recorded = true;
                 }
                 $replacements[$occurrence['kind']][$occurrence['index']][] = array(
                     'offset' => $occurrence['block']['offset'], 'length' => $occurrence['block']['length'],
                     'markup' => '<!-- wp:navigation ' . BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR) . ' /-->',
                 );
             }
+            if ($recorded) $entities[array_key_last($entities)]['block_markup'] = self::withItemPlaces($markup);
         }
         self::replaceOccurrences($pages, $replacements['page'] ?? array());
         self::replaceOccurrences($parts, $replacements['part'] ?? array());
@@ -499,6 +505,31 @@ final class NavigationEntityProjection
                 + (is_array($anchor) ? array('blocksEngineNavigationAnchor' => $anchor) : array())
                 + (null === $label ? array() : array('label' => $label));
         }, $matches[1]);
+    }
+
+    /**
+     * Name each entity item's place in the recorded lists, and its submenu
+     * depth, on the item itself. The owner edits the entity, not the
+     * references: an item keeps its place when it is renamed or moved, or when
+     * other items are added or removed.
+     */
+    private static function withItemPlaces(string $markup): string
+    {
+        $position = 0;
+        $depth = 0;
+        $pattern = substr(self::ITEM_PATTERN, 0, -2) . '|<!--\s*\/wp:navigation-submenu\s*-->/s';
+        return preg_replace_callback($pattern, static function (array $match) use (&$position, &$depth): string {
+            if (!isset($match[1])) {
+                --$depth;
+                return $match[0];
+            }
+            $place = array('position' => $position++, 'depth' => $depth);
+            if (!isset($match[2]) && str_contains(substr($match[0], 0, 32), 'wp:navigation-submenu')) ++$depth;
+            $attrs = json_decode($match[1], true);
+            if (!is_array($attrs) || !is_array($attrs['metadata'] ?? array())) return $match[0];
+            $attrs['metadata'][self::ITEM_KEY] = $place;
+            return str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]);
+        }, $markup) ?? $markup;
     }
 
     /**
