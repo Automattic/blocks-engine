@@ -6,8 +6,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -1996,7 +1998,42 @@ final class CommerceStructureRecognizer
             ), static fn (mixed $value): bool => '' !== $value);
         }
 
-        return null;
+        return $this->lazyPhoto($card);
+    }
+
+    /**
+     * The photo of a card whose lazy loader left no `src`: the background a
+     * media wrapper paints, or else the largest candidate the loader declares.
+     *
+     * @return array<string, string>|null
+     */
+    private function lazyPhoto(DOMElement $card): ?array
+    {
+        $painted = $declared = null;
+        foreach ( $card->getElementsByTagName('*') as $node ) {
+            if ( ! $node instanceof DOMElement || '' !== $this->collapsedText($node) ) {
+                continue;
+            }
+            $painted ??= $this->photoUrl((new BackgroundImageExtractor())->urlFromStyle(SourceDom::attr($node, 'style')));
+            $attributes = in_array(strtolower($node->tagName), array( 'img', 'source' ), true) ? array( 'srcset', 'data-srcset' ) : array( 'data-bgset' );
+            foreach ( $attributes as $attribute ) {
+                $candidates = SrcsetParser::parse(SourceDom::attr($node, $attribute));
+                usort($candidates, static fn (array $a, array $b): int => (float) $b['descriptor'] <=> (float) $a['descriptor']);
+                $declared ??= $this->photoUrl($candidates[0]['url'] ?? '');
+            }
+        }
+        $src = $painted ?? $declared;
+        if ( null === $src ) {
+            return null;
+        }
+        $image = $card->getElementsByTagName('img')->item(0);
+        return array_filter(array( 'src' => $src, 'alt' => null === $image ? '' : trim(SourceDom::attr($image, 'alt')) ));
+    }
+
+    /** A URL that names an image file, not an inline placeholder. */
+    private function photoUrl(string $url): ?string
+    {
+        return '' === $url || 1 === preg_match('/^\s*(?:javascript|data)\s*:/i', $url) ? null : $url;
     }
 
     /**
