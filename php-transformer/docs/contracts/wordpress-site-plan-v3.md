@@ -257,6 +257,13 @@ entity that could fail the whole plan. Link evidence counts only when it is
 root-relative or absolute on the declared source origin, so an unrelated
 external link can never corroborate local term membership.
 
+A menu of terms on a post is not a return link. A slot is a menu when it prints
+the same two or more archives of one taxonomy on every post that has it, and
+at least two of those posts also print terms of that taxonomy in a slot that
+varies from post to post. A repeated lone link to an archive such a menu names
+is part of that menu. Without such a slot the repeated links remain proof. An
+archive that a menu names, but no post is filed under, is an empty term.
+
 WordPress body classes are a second identity proof. A `/category/` or `/tag/`
 document whose body carries `archive`, the taxonomy, and `<taxonomy>-<class>`
 is that term's archive, where `<class>` is the slug through
@@ -458,7 +465,9 @@ footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
 see each box in its original template context. A template can reference the
 same part at multiple positions when it repeats the subtree outside chrome
-already shared as a larger part. Each reference stays in its original box
+already shared as a larger part. An identical copy in a page's own content
+stays in that page and does not prevent templates from sharing their copies.
+Each reference stays in its original box
 position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
 original frontend structure. A `page-shared-*` template keeps its member

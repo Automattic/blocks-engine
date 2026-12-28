@@ -711,6 +711,7 @@ final class SourceBlockAttributeProjector
         if ( 'core/button' === $name
             && $this->buttonLabelHasAuthoredColor($sourceElement, $logicalSourceElement, (string) ($attrs['text'] ?? ''), $sourceElement->getNodePath() ?? '', $logicalSourceElement->getNodePath() ?? '')
         ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ButtonLabelColorGuard::GROUP_COLOR_CLASS);
             unset($attrs['style']['color']['text']);
             if ( array() === ($attrs['style']['color'] ?? null) ) {
                 unset($attrs['style']['color']);

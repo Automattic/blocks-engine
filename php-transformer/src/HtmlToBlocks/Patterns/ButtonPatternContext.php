@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelInset;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
@@ -144,6 +145,26 @@ final class ButtonPatternContext
     public function hostFloat(DOMElement $element): string
     {
         return CssValueInspector::declared($this->styleResolver?->authorViewport->reference($element, array( 'float' )) ?? array(), 'float');
+    }
+
+    /**
+     * Where a native button that is a block of its own sits on its line, or
+     * null for any other control. Its automatic width is fit-content, so its
+     * side margins place it and the inherited `text-align` does not.
+     */
+    public function blockButtonAlignment(DOMElement $element): ?string
+    {
+        if ( ! $this->styleResolver instanceof StyleResolver
+            || ! FormControlClassifier::isNativeButton($element)
+            || ! in_array(CssValueInspector::declared($this->resolvedDeclarations($element), 'display'), array( 'block', 'flex', 'grid', 'table' ), true) ) {
+            return null;
+        }
+        $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+        if ( LayoutParticipation::BLOCK !== $participation->context || $participation->positioned || ! in_array($this->hostFloat($element), array( '', 'none' ), true) ) {
+            return null;
+        }
+
+        return ButtonLabelInset::autoMarginAlignment($this->styleResolver->authorViewport->reference($element, ButtonLabelInset::SPACING_PROPERTIES));
     }
 
     /**

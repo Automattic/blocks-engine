@@ -533,7 +533,7 @@ final class ButtonsPattern
             $attrs['style']['spacing']['margin'] = $margin;
         }
 
-        $alignment = $this->inheritedTextAlignment($element, $buttons);
+        $alignment = $buttons->blockButtonAlignment($element) ?? $this->inheritedTextAlignment($element, $buttons);
         if ( in_array($alignment, array( 'left', 'center', 'right' ), true) ) {
             $attrs['layout'] = array(
                 'type'           => 'flex',
