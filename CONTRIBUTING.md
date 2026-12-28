@@ -35,7 +35,7 @@ The `blocks-engine-monorepo` root manifest declares the Cook gate. Homeboy disco
 
 For a publishing Cook, use `--verify 'sh scripts/cook-changed-packages.sh __HOMEBOY_COOK_BASE_SHA__'`. Use `--no-component-lint-gate --no-component-test-gate` when using this dispatcher so Homeboy does not also run the registered components' generic lint and test gates.
 
-- PHP changes run Composer lint and tests plus the production acceptance contract. Changes to website fixtures or the acceptance matrix run that contract without the whole PHP suite. The PHP suite does not use pnpm or Playwright, but some existing Composer tests require system Chromium.
+- PHP changes run PHPCS on changed PHP files covered by the ruleset (or the whole package when `phpcs.xml.dist`, `composer.json`, or `composer.lock` changes), plus the existing PHPStan, Composer lint contract, tests, and production acceptance contract. Changes to website fixtures or the acceptance matrix run that contract without the whole PHP suite. The PHP suite does not use pnpm or Playwright, but some existing Composer tests require system Chromium.
 - JS changes run typecheck, build, and tests in both runtime modes. Only JS source, browser fixtures, or build/toolchain changes select the Playwright tests. The JS tests install PHP dependencies for the compiler without running PHP lint or tests.
 - Figma changes run its Composer tests. Solved-fixture changes run the local compiler regression contracts; PHP's full suite already includes those contracts.
 
