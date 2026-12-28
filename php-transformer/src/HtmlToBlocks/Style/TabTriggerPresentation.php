@@ -43,6 +43,9 @@ final class TabTriggerPresentation
         'min-width',
     );
 
+    /** Core inherits these from the tab list with `!important`; no rule on a button can state them. */
+    private const LIST_OWNED_PROPERTIES = array('flex', 'flex-grow', 'flex-basis');
+
     /** Properties a source hides a panel with, and the value that shows it. */
     private const HIDING_PROPERTIES = array(
         'display' => 'block',
@@ -87,8 +90,7 @@ final class TabTriggerPresentation
             }
         }
         // The source marks the selected trigger with state attributes its own CSS
-        // keys on (aria-selected, data-state). Carry the unselected look to every
-        // button and only the selected trigger's differences to the active one.
+        // keys on (aria-selected, data-state).
         $active = null;
         foreach ($triggers as $trigger) {
             if ('true' === strtolower(trim(SourceDom::attr($trigger, 'aria-selected')))
@@ -109,22 +111,33 @@ final class TabTriggerPresentation
                 break;
             }
         }
-        $declarations = self::safeDeclarations($this->triggerDeclarations($base));
-        $activeDeclarations = array();
+        $look = $this->triggerLook($base);
+        $selected = array();
+        $looks = array();
         if ($active instanceof DOMElement && ! $active->isSameNode($base)) {
-            $activeDeclarations = array_diff_assoc(
-                self::safeDeclarations($this->triggerDeclarations($active)),
-                $declarations
-            );
+            $selected = $this->triggerLook($active);
+            $unselected = $this->unselectedLook($active, $base, $triggers);
+            $selected = self::differences($selected, $unselected);
         }
+        // Buttons follow the triggers' order only when they map one to one.
+        if (null !== $restingIndex) {
+            foreach ($triggers as $index => $trigger) {
+                $looks[$index + 1] = null !== $active && $trigger->isSameNode($active) && isset($unselected) ? $unselected : $this->triggerLook($trigger);
+            }
+            // A property some trigger does not have is not shared.
+            foreach ($looks as $own) {
+                $look = array_intersect_key($look, $own);
+            }
+        }
+        $own = array_filter(array_map(static fn (array $trigger): array => self::differences($trigger, $look), $looks));
+
+        $declarations = array_filter(array_map(static fn (array $values): string => $values[''] ?? '', $look), 'strlen');
         $declarations = $this->withoutElementRuleRestatements($base, $declarations);
-        $declarations = self::withoutUndrawnBorderPaint($declarations, $activeDeclarations);
+        $declarations = self::withoutUndrawnBorderPaint($declarations, $look, $selected, ...array_values($own));
         $width = $this->cellWidth($base);
         if ('' !== $width) {
             $declarations['width'] = $width;
         }
-        $declarations = self::withBoxShorthands($declarations);
-        $activeDeclarations = self::withBoxShorthands($activeDeclarations);
         // core/tab-list sets `flex-grow` and `flex-basis` on its buttons to
         // `inherit !important`, so a source trigger that stretches (flex: 1) can
         // only do so through the tab list element itself.
@@ -133,35 +146,55 @@ final class TabTriggerPresentation
         if (isset($declarations['color']) && ! CssValueInspector::isImportant($declarations['color'])) {
             $attributes['style'] = array_replace_recursive(ArrayField::array($attributes, 'style'), array('color' => array('text' => $declarations['color'])));
             unset($declarations['color']);
-            // The colour is inline on every button, the selected one too.
-            if (isset($activeDeclarations['color']) && ! CssValueInspector::isImportant($activeDeclarations['color'])) {
-                $activeDeclarations['color'] .= ' !important';
-            }
-        }
-        if (array() === $listRule && array() === $declarations && array() === $activeDeclarations) {
-            return $attributes;
+            // The colour is inline on every button, so any other one has to beat it.
+            unset($look['color']['']);
+            $look = self::withImportantColor($look);
+            $selected = self::withImportantColor($selected);
+            $own = array_map(self::withImportantColor(...), $own);
         }
         // Core marks the selected tab with a `::before` underline the source's
         // selected trigger never drew; a carried trigger look replaces it.
         $hideUnderline = $active instanceof DOMElement && ! $this->drawsUnderline($active);
-        $body = static fn (array $rules): string => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($rules), $rules));
-        $className = 'blocks-engine-tab-list-' . substr(md5($body($listRule) . '|' . serialize($conditionalWrap) . '|' . $body($declarations) . '|' . $body($activeDeclarations) . '|' . ($hideUnderline ? 'u' : '')), 0, 10);
+        $list = '.wp-block-tab-list.{class}';
         $css = array();
         if (array() !== $listRule) {
-            $css[] = '.wp-block-tab-list.' . $className . '{' . $body($listRule) . '}';
+            $css[] = $list . '{' . self::body($listRule) . '}';
         }
         foreach ($conditionalWrap as $condition => $value) {
-            $css[] = $condition . '{.wp-block-tab-list.' . $className . '{flex-wrap:' . $value . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+            $css[] = self::underCondition($condition, $list . '{flex-wrap:' . $value . '}');
         }
-        if (array() !== $declarations) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button{' . $body($declarations) . '}';
+        $shared = array();
+        foreach ($declarations as $property => $value) {
+            $shared[$property][''] = $value;
         }
-        if (array() !== $activeDeclarations) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button[aria-selected="true"]{' . $body($activeDeclarations) . '}';
+        foreach ($look as $property => $values) {
+            unset($values['']);
+            $shared[$property] = ($shared[$property] ?? array()) + $values;
+        }
+        array_push($css, ...self::rules($list . ' button', $shared));
+        $positions = array();
+        foreach ($own as $position => $trigger) {
+            $positions[implode("\n", self::rules('{button}', $trigger))][] = ':nth-child(' . $position . ')';
+        }
+        foreach ($positions as $rules => $selectors) {
+            // `:where()` keeps a position's rule no stronger than the shared one, so order decides.
+            $css[] = str_replace('{button}', $list . ' button:where(' . implode(',', $selectors) . ')', $rules);
+        }
+        array_push($css, ...self::rules($list . ' button[aria-selected="true"]', $selected));
+        if (array() === $css) {
+            return $attributes;
+        }
+        // The editor wraps a label in one editable box, so an icon and its text
+        // are laid out by that box there instead of by the button.
+        if (1 === preg_match('/flex|grid/', implode(' ', $shared['display'] ?? array()))
+            && array() !== array_filter($triggers, static fn (DOMElement $trigger): bool => null !== $trigger->firstElementChild)) {
+            $css[] = $list . ' button>[contenteditable]{display:inherit;flex-direction:inherit;align-items:inherit;justify-content:inherit;gap:inherit}';
         }
         if ($hideUnderline) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button[aria-selected="true"]::before{display:none}';
+            $css[] = $list . ' button[aria-selected="true"]::before{display:none}';
         }
+        $className = 'blocks-engine-tab-list-' . substr(md5(implode("\n", $css)), 0, 10);
+        $css = str_replace('{class}', $className, $css);
         $this->session->layoutGeometryState()->registerRule($className, implode("\n", $css));
         $attributes['className'] = trim((string) ($attributes['className'] ?? '') . ' ' . $className);
 
@@ -169,10 +202,207 @@ final class TabTriggerPresentation
     }
 
     /**
+     * The trigger's look: its resting declarations, and what the author states
+     * for it under a media, support or container condition.
+     *
+     * @return array<string, array<string, string>>
+     */
+    private function triggerLook(DOMElement $trigger): array
+    {
+        $look = array();
+        foreach (self::safeDeclarations($this->triggerDeclarations($trigger)) as $property => $value) {
+            $look[$property][''] = $value;
+        }
+        $names = array();
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($trigger, 'static-conditional') as $rule) {
+            if (array() !== ($rule['conditions'] ?? array())) {
+                $names += $rule['declarations'] ?? array();
+            }
+        }
+        $names = array_map('strval', array_keys(array_diff_key($names, array_flip(self::LIST_OWNED_PROPERTIES))));
+        $carried = array_merge(array_keys($look), $names);
+        $inline = SourceDeclarations::inline($trigger);
+        foreach ($names as $property) {
+            foreach ($this->presentation->conditionalStyle()->restatableConditionalValues($trigger, $property, $carried) as $condition => $value) {
+                if (self::isRestatableCondition($condition)
+                    && ( ! isset($inline[$property]) || CssValueInspector::isImportant($value) )
+                    && array() !== self::safeDeclarations(array($property => $value))) {
+                    $look[$property][$condition] = trim($value);
+                }
+            }
+        }
+
+        return $look;
+    }
+
+    /**
+     * The selected trigger's look were it not selected, at its own position.
+     *
+     * The state may sit on the trigger or on a box around it (`li.on a`), so
+     * the outermost box holding only this trigger is swapped for a copy whose
+     * state is the unselected trigger's while the cascade is read.
+     *
+     * @param list<DOMElement> $triggers
+     * @return array<string, array<string, string>>
+     */
+    private function unselectedLook(DOMElement $active, DOMElement $base, array $triggers): array
+    {
+        $chains = array();
+        foreach ($triggers as $trigger) {
+            if (! $trigger->isSameNode($active)) {
+                $chains[] = self::ancestry($trigger);
+            }
+        }
+        $baseChain = self::ancestry($base);
+        $chain = array();
+        foreach (self::ancestry($active) as $node) {
+            if (array() !== $chain && array() !== array_filter($baseChain, static fn (DOMElement $other): bool => $other->isSameNode($node))) {
+                break;
+            }
+            $chain[] = $node;
+        }
+        $item = $chain[count($chain) - 1];
+        $copy = $item->cloneNode(true);
+        $parent = $item->parentNode;
+        if (! $copy instanceof DOMElement || null === $parent) {
+            return $this->triggerLook($active);
+        }
+        $node = $copy;
+        for ($level = count($chain) - 1; $level >= 0; --$level) {
+            if ($level < count($chain) - 1) {
+                $offset = 0;
+                for ($sibling = $chain[$level]->previousSibling; null !== $sibling; $sibling = $sibling->previousSibling) {
+                    ++$offset;
+                }
+                $node = $node->childNodes->item($offset);
+            }
+            $others = array();
+            foreach ($chains as $other) {
+                $others = array_merge($others, isset($other[$level]) ? SourceDom::classNames($other[$level]) : array());
+            }
+            $node->setAttribute('class', implode(' ', array_intersect(SourceDom::classNames($node), $others)));
+            foreach (array('aria-selected', 'data-state', 'style') as $name) {
+                if (isset($baseChain[$level]) && $baseChain[$level]->hasAttribute($name)) {
+                    $node->setAttribute($name, $baseChain[$level]->getAttribute($name));
+                } else {
+                    $node->removeAttribute($name);
+                }
+            }
+        }
+        $parent->replaceChild($copy, $item);
+        try {
+            return $this->triggerLook($node);
+        } finally {
+            $parent->replaceChild($item, $copy);
+        }
+    }
+
+    /** @return list<DOMElement> The element and its ancestors, nearest first. */
+    private static function ancestry(DOMElement $element): array
+    {
+        $chain = array();
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $chain[] = $node;
+        }
+
+        return $chain;
+    }
+
+    /**
+     * What `$look` has to restate over `$over`: each property whose values
+     * differ under any condition, whole, with its shorthand or longhands
+     * (`border` leaves `border-radius` alone).
+     *
+     * @param array<string, array<string, string>> $look
+     * @param array<string, array<string, string>> $over
+     * @return array<string, array<string, string>>
+     */
+    private static function differences(array $look, array $over): array
+    {
+        $changed = array_keys(array_filter(
+            $look,
+            static fn (array $values, string $property): bool => $values !== ($over[$property] ?? null),
+            ARRAY_FILTER_USE_BOTH
+        ));
+
+        return array_filter($look, static function (string $property) use ($changed): bool {
+            foreach ($changed as $other) {
+                $related = str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-');
+                if ($property === $other || ($related && ! str_ends_with($property . $other, 'radius') && ! str_starts_with($property, 'border-radius'))) {
+                    return true;
+                }
+            }
+
+            return false;
+        }, ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * @param array<string, array<string, string>> $look
+     * @return array<string, array<string, string>>
+     */
+    private static function withImportantColor(array $look): array
+    {
+        foreach ($look['color'] ?? array() as $condition => $value) {
+            $look['color'][$condition] = CssValueInspector::isImportant($value) ? $value : $value . ' !important';
+        }
+
+        return $look;
+    }
+
+    /**
+     * The rules that state a look: the resting one, then one per condition. A
+     * property's conditions keep their cascade order, so a condition is
+     * stated again where another property orders it differently.
+     *
+     * @param array<string, array<string, string>> $look
+     * @return list<string>
+     */
+    private static function rules(string $selector, array $look): array
+    {
+        $groups = array(array('condition' => '', 'declarations' => array()));
+        foreach ($look as $property => $values) {
+            $from = 0;
+            foreach ($values as $condition => $value) {
+                while (isset($groups[$from]) && $groups[$from]['condition'] !== $condition) {
+                    ++$from;
+                }
+                $groups[$from]['condition'] = $condition;
+                $groups[$from]['declarations'][$property] = $value;
+            }
+        }
+        $rules = array();
+        foreach ($groups as $group) {
+            if (array() !== $group['declarations']) {
+                $rules[] = self::underCondition($group['condition'], $selector . '{' . self::body(self::withBoxShorthands($group['declarations'])) . '}');
+            }
+        }
+
+        return $rules;
+    }
+
+    private static function underCondition(string $condition, string $rule): string
+    {
+        return '' === $condition ? $rule : $condition . '{' . $rule . str_repeat('}', substr_count($condition, '{') + 1);
+    }
+
+    private static function isRestatableCondition(string $condition): bool
+    {
+        return 1 === preg_match('/^@(?:media|supports|container)\b[^;<>}]*$/i', $condition);
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function body(array $declarations): string
+    {
+        return implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($declarations), $declarations));
+    }
+
+    /**
      * The look of a tablist's own triggers, {@see withLook()}, with the row's
-     * wrapping. Core's tab list is a wrapping flex row, so a source row that is
-     * flex at some width must bring its own `flex-wrap`. A row that is a block
-     * at another width wraps its triggers as text there, as core's does.
+     * wrapping and stretching. Core's tab list is a wrapping flex row, so a
+     * source row that is flex at some width must bring its own `flex-wrap`. A
+     * row that is a block at another width wraps its triggers as text there,
+     * as core's does.
      *
      * @param array<string, mixed> $attributes
      * @param list<DOMElement> $triggers
@@ -186,13 +416,32 @@ final class TabTriggerPresentation
             array('' !== $display->base() ? $display->base() : (string) ($declarations['display'] ?? '')),
             array_values($display->conditional())
         ));
-        $flex = array_filter($values, static fn (string $value): bool => str_contains($value, 'flex'));
-        if (array() === $flex || array() !== array_filter($values, static fn (string $value): bool => 1 !== preg_match('/flex|grid|^none$/', $value))) {
+        if (array() !== array_filter($values, static fn (string $value): bool => 1 !== preg_match('/flex|grid|^none$/', $value))) {
             return $this->withLook($attributes, $triggers, $activeIndex);
         }
-        [$wrap, $conditionalWrap] = $this->rowFlexWrap($row, $declarations);
+        $listRule = array();
+        $conditionalWrap = array();
+        if (array() !== array_filter($values, static fn (string $value): bool => str_contains($value, 'flex'))) {
+            [$listRule['flex-wrap'], $conditionalWrap] = $this->rowFlexWrap($row, $declarations);
+        }
+        // Core's flex layout centres the buttons; a row that aligns nothing stretches them.
+        if (! isset($attributes['layout']['verticalAlignment']) && ! $this->alignsItems($row, $declarations)) {
+            $listRule['align-items'] = 'normal';
+        }
 
-        return $this->withLook($attributes, $triggers, $activeIndex, array('flex-wrap' => $wrap), $conditionalWrap);
+        return $this->withLook($attributes, $triggers, $activeIndex, $listRule, $conditionalWrap);
+    }
+
+    /** @param array<string, string> $rowDeclarations */
+    private function alignsItems(DOMElement $row, array $rowDeclarations): bool
+    {
+        foreach (array('align-items', 'place-items') as $property) {
+            if (isset($rowDeclarations[$property]) || ! $this->presentation->conditionalStyle()->declaredPresentation($row, $property)->isEmpty()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -223,7 +472,7 @@ final class TabTriggerPresentation
         }
         $conditional = array_filter(
             $conditional,
-            static fn (string $value, string $condition): bool => 1 === preg_match('/^@(?:media|supports|container)\b[^;<>}]*$/i', $condition),
+            static fn (string $value, string $condition): bool => self::isRestatableCondition($condition),
             ARRAY_FILTER_USE_BOTH
         );
 
@@ -278,14 +527,13 @@ final class TabTriggerPresentation
         if (array() === $base) {
             return '';
         }
-        $body = static fn (array $rules): string => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($rules), $rules));
-        $className = 'blocks-engine-tab-panel-' . substr(md5($body($base) . '|' . serialize($conditional)), 0, 10);
+        $className = 'blocks-engine-tab-panel-' . substr(md5(self::body($base) . '|' . serialize($conditional)), 0, 10);
         $selector = '.wp-block-tab-panel.' . $className . ':not([hidden])';
-        $css = array($selector . '{' . $body($base) . '}');
+        $css = array($selector . '{' . self::body($base) . '}');
         foreach ($conditional as $condition => $rules) {
             $rules = self::safeDeclarations($rules);
             if (array() !== $rules) {
-                $css[] = $condition . '{' . $selector . '{' . $body($rules) . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+                $css[] = self::underCondition($condition, $selector . '{' . self::body($rules) . '}');
             }
         }
         $this->session->layoutGeometryState()->registerRule($className, implode("\n", $css));
@@ -394,23 +642,23 @@ final class TabTriggerPresentation
 
     /**
      * Border style and color paint nothing while every carried border width
-     * is zero, on the unselected and the selected button alike.
+     * is zero, in every look a button takes.
      *
      * @param array<string, string> $declarations
-     * @param array<string, string> $activeDeclarations
+     * @param array<string, array<string, string>> ...$looks
      * @return array<string, string>
      */
-    private static function withoutUndrawnBorderPaint(array $declarations, array $activeDeclarations): array
+    private static function withoutUndrawnBorderPaint(array $declarations, array ...$looks): array
     {
         $side = '(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?';
         $widths = array();
-        foreach (array($declarations, $activeDeclarations) as $rule) {
-            foreach ($rule as $property => $value) {
+        foreach ($looks as $look) {
+            foreach ($look as $property => $values) {
                 if (1 === preg_match('/^border' . $side . '$/', $property)) {
                     return $declarations;
                 }
                 if (1 === preg_match('/^border' . $side . '-width$/', $property)) {
-                    $widths[] = $value;
+                    array_push($widths, ...array_values($values));
                 }
             }
         }

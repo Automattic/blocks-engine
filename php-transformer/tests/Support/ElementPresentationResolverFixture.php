@@ -63,6 +63,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
             public function authoredControlPresentation(DOMElement $element, array $properties): array
             { return array(); }
 
+            public function restatableConditionalValues(DOMElement $element, string $property, array $carried, ?callable $excludeSelector = null): array
+            { return array(); }
+
             public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
             { return false; }
 
