@@ -66,12 +66,10 @@ final class ContextTextPaint
         // path gives them a native owner. A group can carry a component class
         // without a class recipe for its colour. In that case the contextual
         // winner belongs to this instance.
-        // A text wrapper is an intermediate paint owner, not a layout group.
-        // Don't pin inherited color on a page section or a mixed-content card.
+        // That holds for a card of nested layout as much as for a text
+        // wrapper: its rule stops an outer group's colour either way, so the
+        // colour control has to show it. Only a text wrapper owns a font.
         $looseText = $group && self::wrapsLooseText($sourceElement);
-        if ( $group && ! $looseText && ! $this->wrapsParagraphText($sourceElement) ) {
-            return $attrs;
-        }
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
         // Media rules that together cover every width with one colour leave
@@ -93,7 +91,7 @@ final class ContextTextPaint
         // A contextual typography recipe can bind the wrapper's font and
         // color together. Promote its invariant family with its color,
         // leaving the recipe's responsive sizes in CSS.
-        $typographyRecipe = $group && str_contains((string) ( $resting['color'] ?? '' ), 'var(')
+        $typographyRecipe = $group && ( $looseText || $this->wrapsParagraphText($sourceElement) ) && str_contains((string) ( $resting['color'] ?? '' ), 'var(')
             && str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(');
         // Only a context selector's paint: a class recipe is the site plan's,
         // unless one device's own sheet paints it, which another device's may

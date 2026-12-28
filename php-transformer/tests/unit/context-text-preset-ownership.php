@@ -61,7 +61,7 @@ if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Clas
 if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
 // The source paint belongs to the intermediate group, not to each of its
 // paragraphs, including a rich-text wrapper whose only flow is a list of
-// paragraphs, a heading or a quotation of text. Ancestor controls can distinguish that explicit color boundary.
+// paragraphs, a heading or a quotation of text, and a card of nested layout. Ancestor controls can distinguish that explicit color boundary.
 $palette = array();
 foreach ($plan['writes'] as $write) {
     if ('theme.json' !== $write['target_path']) continue;
@@ -69,10 +69,10 @@ foreach ($plan['writes'] as $write) {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
 }
-foreach (array('rich-copy' => true, 'list-copy' => true, 'title-copy' => true, 'quote-copy' => true, 'nested-quote-copy' => false, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => true, 'color-only-copy' => true, 'plain-copy' => true, 'plain-hover-copy' => false, 'plain-narrow-copy' => false, 'every-width-copy' => true, 'changing-width-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
+foreach (array('rich-copy' => true, 'list-copy' => true, 'title-copy' => true, 'quote-copy' => true, 'nested-quote-copy' => true, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => true, 'color-only-copy' => true, 'plain-copy' => true, 'plain-hover-copy' => false, 'plain-narrow-copy' => false, 'every-width-copy' => true, 'changing-width-copy' => false, 'mixed-copy' => true) as $class => $ownsColor) {
     if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
     $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
-    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only paragraph wrappers with a static contextual color own that color: ' . $class);
+    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only groups with a static contextual color own that color: ' . $class);
     if ($ownsColor !== str_contains($match[2], 'has-text-color')) throw new RuntimeException('The saved group must expose its native color ownership.');
     if ($ownsColor) {
         $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';

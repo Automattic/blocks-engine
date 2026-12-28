@@ -68,8 +68,8 @@ $hash = hash('sha256', json_encode($withoutDiagnostics($result), JSON_THROW_ON_E
 // navigation, its inner-blocks carrier is marked) with its carrier rule.
 // Also includes the shared helpers in the input, textarea and button scripts,
 // the native submit's UA chrome in the presentation graph (stated as paint
-// values, not reverts), the input script's size attribute, and what each
-// wrapper holds besides controls.
-$assert('50ec578b9f6055c8963a2d8b1460a74a84aab2524837f1f196845a70f97a92f0' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
+// values, not reverts), the input script's size attribute, what each
+// wrapper holds besides controls, and the field rows' own text colour.
+$assert('438c6393820eef0bfa9b7b1508f4b8a531f5e0de02a7d18d27f898f4c67a466c' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
 fwrite(STDOUT, 'fixture layout graph bytes: ' . strlen(json_encode($layout, JSON_THROW_ON_ERROR)) . PHP_EOL);
 exit($failures ? 1 : 0);
