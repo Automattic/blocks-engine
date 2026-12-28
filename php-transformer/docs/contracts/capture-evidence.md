@@ -131,6 +131,7 @@ Two audiences read this vocabulary:
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-listbox-trigger` | attribute on `<button>` | binding key | Opens a captured listbox. |
 | `data-blocks-engine-capture-listbox-panel` | attribute | binding key | The option panel; equals its trigger's key. |
+| `data-blocks-engine-capture-listbox-runtime` | attribute on `<script>` | `true` | The script that opens a captured listbox and picks from it. It drives no dialog wiring. |
 
 ### Slideshows and galleries
 

@@ -390,7 +390,7 @@ class CapturedDialogBlockContract
         } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
-        dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
+        dialog.addEventListener( 'close', function() { expanded( false ); if ( added ) { added.remove(); added = null; } if ( panel ) replayPanels( resting.opened, resting.closed ); } );
         if ( dropdown ) document.addEventListener( 'keydown', function( event ) {
             if ( 'Escape' !== event.key || ! dialog.hasAttribute( 'open' ) ) return;
             event.preventDefault();
@@ -416,6 +416,26 @@ class CapturedDialogBlockContract
             var closer = event.target.matches( '[role="button"]' ) && closeControl( event.target, dialog );
             if ( closer ) activateByKey( event, closer );
         } );
+        // A panel the source opened over the whole page covers its own trigger.
+        // Where the source kept that trigger above the panel as the close
+        // control, the panel holds none, so one is offered at the same spot.
+        var added = null;
+        function offerClose( trigger ) {
+            if ( ! panel || true !== resting.modal || added ) return;
+            if ( Array.from( dialog.querySelectorAll( 'button,a,[role="button"]' ) ).some( function( node ) { return node.getClientRects().length && closeControl( node, dialog ); } ) ) return;
+            added = document.createElement( 'button' );
+            added.type = 'button';
+            added.setAttribute( 'data-blocks-engine-dialog-close', 'added' );
+            added.setAttribute( 'aria-label', 'Close' );
+            added.textContent = '\u00d7';
+            dialog.appendChild( added );
+            var at = control( trigger ).getBoundingClientRect();
+            var box = added.getBoundingClientRect();
+            if ( ! at.width || ! at.height || at.left < 0 || at.top < 0 || at.right > document.documentElement.clientWidth || at.bottom > window.innerHeight ) return;
+            added.style.right = 'auto';
+            added.style.left = ( at.left + at.width / 2 - box.width / 2 ) + 'px';
+            added.style.top = ( at.top + at.height / 2 - box.height / 2 ) + 'px';
+        }
         function openDropdown( trigger ) {
             opener = trigger;
             applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
@@ -425,6 +445,7 @@ class CapturedDialogBlockContract
             if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
+            offerClose( trigger );
             expanded( true );
         }
         // A resting non-modal panel bound to a list item is an overflow menu. Keep
@@ -525,7 +546,8 @@ JS;
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="in-place"]){position:static;inset:auto;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0;background-color:transparent;color:inherit;overflow:visible}'
             . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}'
-            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647;padding:.75em}';
+            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647;padding:.75em}'
+            . ':not(dialog)[data-blocks-engine-resting-state] > [data-blocks-engine-dialog-close="added"]{position:fixed;top:0;right:0;z-index:2147483647;min-width:44px;min-height:44px;margin:0;padding:0;border:0;background:transparent;color:inherit;font-size:32px;line-height:1;cursor:pointer}';
 
         return array(
             'name' => self::LOCAL_NAME,

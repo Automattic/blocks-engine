@@ -191,6 +191,9 @@ final class CaptureEvidence
 
     /** Listbox binding key on the button that opens a captured listbox. */
     public const LISTBOX_TRIGGER = 'data-blocks-engine-capture-listbox-trigger';
+
+    /** The script that opens a captured list and picks from it. */
+    public const LISTBOX_RUNTIME = 'data-blocks-engine-capture-listbox-runtime';
     /** Listbox binding key on the captured option panel; equals its trigger's key. */
     public const LISTBOX_PANEL = 'data-blocks-engine-capture-listbox-panel';
 

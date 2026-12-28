@@ -115,6 +115,28 @@ for (const shape of ['clickOpener', 'ordinaryClickOpener']) {
   await page.close();
 }
 
+// A menu the source opened over the whole page, its own trigger included. The
+// source kept that trigger on top as the close control, so the panel has none.
+for (const own of [false, true]) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const resting = JSON.stringify({ closed: { class: null, style: null }, opened: { class: null, style: 'display:block;position:fixed;inset:0;z-index:2147483646;overflow:auto;background:#fff' }, modal: true });
+  await page.setContent(`<!doctype html><style>${fixture.css}#opener{position:absolute;top:24px;left:330px;width:26px;height:26px}.drawer{position:fixed;inset:0}</style>
+    <header><div id="opener" role="button" tabindex="0" aria-label="Menu"></div>
+    <div id="menu" data-blocks-engine-presentation="dropdown" data-blocks-engine-placement="in-place" data-blocks-engine-triggers="opener" data-blocks-engine-resting="hidden" data-blocks-engine-resting-state='${resting}'><div class="drawer">${own ? '<button type="button" aria-label="Close menu">Close menu</button>' : '<button type="button">Sign in</button>'}<nav><a href="#about">About</a></nav></div></div></header>
+    <script>${fixture.script}</script>`);
+  const menu = page.locator('#menu');
+  const added = menu.locator('[data-blocks-engine-dialog-close="added"]');
+  check([await menu.isVisible(), await added.count()], [false, 0], 'covering menu: it rests closed with nothing added');
+  for (let round = 0; round < 2; round++) {
+    await page.touchscreen.tap(343, 37);
+    check([await menu.isVisible(), await added.count()], [true, own ? 0 : 1], 'covering menu: a close button is added only when the menu has none');
+    if (own) await menu.getByRole('button', { name: 'Close menu' }).click();
+    else await page.touchscreen.tap(343, 37);
+    check([await menu.isVisible(), await added.count()], [false, 0], 'covering menu: a tap where the trigger was closes it, and the added button goes');
+  }
+  await page.close();
+}
+
 // A panel adopted at its authored rest whose source closed rule targets a
 // descendant captured open (#8255). The capture runtime hid a closed panel
 // whenever its trigger was rendered, and left authored CSS in charge only
