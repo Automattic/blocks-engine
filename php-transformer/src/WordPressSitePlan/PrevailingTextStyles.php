@@ -203,6 +203,21 @@ final class PrevailingTextStyles
     }
 
     /**
+     * A page can be served in the context of a captured document it is not (a
+     * store's cart in a product's), for the design that document carries. Its
+     * own content is still the site's, so it reads the theme's text and only
+     * the chrome beside it the source's.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function ownPageCondition(string $condition, array $asset): string
+    {
+        $borrowed = 'is_page() && get_queried_object_id() !== $blocks_engine_page_id';
+
+        return str_contains((string) ($asset['content'] ?? ''), self::CHROME . '{') ? "( {$borrowed} ) || ( {$condition} )" : "! ( {$borrowed} ) && ( {$condition} )";
+    }
+
+    /**
      * Theme code that drops a source value from these stylesheets once the
      * owner's Global Styles state another one than the theme, so the text that
      * inherits it follows the owner. The sheet then prints inline, in its own
