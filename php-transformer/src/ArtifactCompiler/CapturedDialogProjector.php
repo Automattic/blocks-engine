@@ -1311,13 +1311,13 @@ final class CapturedDialogProjector
 
     /**
      * A script the capture itself adds to select a device document, resolve
-     * fragments or replay entrances. It is not author code and does not drive
+     * fragments, replay entrances or turn cards. It is not author code and does not drive
      * panels. The marker alone does not prove that, so a body that names the
      * disclosure wiring still counts as a possible driver.
      */
     private static function isUninvolvedCaptureScript(DOMElement $script): bool
     {
-        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR);
+        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR, CaptureEvidence::TRANSFORM_TOGGLE_RUNTIME);
         if (array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
 
         // Every dialog wiring attribute starts with the dialog marker.
