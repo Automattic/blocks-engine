@@ -109,10 +109,11 @@ final class BlockMaterializer
                     $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
                 }
             }
-            $operated = $element->hasAttribute('inert') || $element->hasAttribute(CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER);
+            $operated = $element->hasAttribute('inert') || $element->hasAttribute(CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER) || $element->hasAttribute(CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE);
             // Inert slides and closed dialogs keep their role, ARIA state and the
             // tabindex a script focuses them by once they open, and what turns a
-            // card stays a named control. Hidden Groups and
+            // card stays a named control. A row that choices scroll keeps its
+            // name and its keyboard focus. Hidden Groups and
             // paragraphs keep ARIA so their names and live regions still work
             // when revealed, but do not take over a hidden dialog's role.
             if ($operated || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
