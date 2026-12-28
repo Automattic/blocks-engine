@@ -24,6 +24,18 @@ try {
     assert.deepEqual(await offset(1), [-205, 29], `${width}: reopening places it the same way`);
     await page.locator('#more-2').click();
     assert.deepEqual(await offset(2), second, `${width}: a control near the edge keeps its panel on the page`);
+    // A card that hides its overflow does not cut its panel, also after a scroll.
+    await page.addStyleTag({ content: 'main > div { height: 40px; overflow: hidden } body { min-height: 3000px }' });
+    await page.locator('#more-1').click(); // Closes it from above.
+    await page.locator('#more-1').click();
+    for (const scroll of [0, 60]) {
+      await page.evaluate(top => new Promise(done => { scrollTo(0, top); requestAnimationFrame(() => requestAnimationFrame(done)); }), scroll);
+      assert.deepEqual(await offset(1), [-205, 29], `${width}: the panel follows its control`);
+      assert.ok(await page.evaluate(() => {
+        const panel = document.getElementById('panel-1'), { left, top } = panel.getBoundingClientRect();
+        return panel.contains(document.elementFromPoint(left + 4, top + 4));
+      }), `${width}: the panel is not cut off`);
+    }
     await page.close();
   }
 } finally {
