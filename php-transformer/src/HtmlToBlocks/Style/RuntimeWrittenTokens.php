@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use DOMElement;
@@ -50,6 +51,7 @@ final class RuntimeWrittenTokens
     private function readReplayState(DOMElement $element): void
     {
         foreach (preg_split('/\s+/', $element->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $this->classes[$class] = true;
+        foreach (CapturedPanelClassProjector::writtenClasses($element) as $class) $this->classes[$class] = true;
         $this->readRouteState($element);
         if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return;
         $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
