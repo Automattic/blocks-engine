@@ -96,7 +96,7 @@ $assert(
     implode("\n", $wrapperRules($css))
 );
 $assert(
-    (bool) preg_match('/\.wp-block-button\)\{display:block!important;margin:0!important;min-width:0\}/', $css),
+    (bool) preg_match('/\.wp-block-button\)\{display:flex!important;flex-direction:column;margin:0!important;min-width:0\}/', $css),
     '5: the synthetic inner wrapper keeps its neutral margin reset',
     $css
 );

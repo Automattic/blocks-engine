@@ -30,6 +30,7 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
     'privacy/index.html' => $page('Privacy', '<div class="rule"></div>', 'long'),
     'terms/index.html' => $page('Terms', '<div class="rule"></div>', 'short'),
     'policies/index.html' => $page('Policies', '<div class="rule"></div>', 'short'),
+    'bulletin/index.html' => '<html><head><title>Bulletin</title></head><body><main><h1>Bulletin</h1>' . $notice . '</main></body></html>',
     'chat.png' => (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
 )))->toWordPressSitePlanView()['wordpress_site_plan'];
 
@@ -66,7 +67,10 @@ foreach ($shared as $text => $slug) {
 // The two notice frames share a whole panel and repeat the same paragraph
 // outside it. The paragraph must be shared without changing its positions.
 $rendered = ThemeTemplates::rendered($plan);
-$noticeParts = array_keys($parts, '<!-- wp:paragraph -->' . $notice . '<!-- /wp:paragraph -->', true);
+$noticeBlock = '<!-- wp:paragraph -->' . $notice . '<!-- /wp:paragraph -->';
+$contents = array_column($plan['pages'], 'canonical_block_markup', 'source_path');
+if (1 !== substr_count($contents['bulletin/index.html'] ?? '', $noticeBlock)) $fail('the unframed bulletin must retain its own copy of the notice');
+$noticeParts = array_keys($parts, $noticeBlock, true);
 if (1 !== count($noticeParts)) $fail('store the notices outside the shared panel in one part');
 foreach (array('long' => 3, 'short' => 2) as $variant => $copies) {
     $owners = array_keys(array_filter($rendered, static fn(string $markup): bool => str_contains($markup, 'id="' . $variant . '-wide"')));

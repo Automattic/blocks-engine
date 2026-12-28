@@ -232,16 +232,16 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             return false;
         }
 
-        if ( $this->appShellRuntimeTargetCount($element, 2) < 2 ) {
+        // Every container asks this about its whole subtree. Few carry a
+        // signal, so read those before matching descendants against every
+        // runtime selector.
+        if ( ! $this->hasRuntimeAppRootToken($element)
+            && ( in_array($tagName, array( 'body', 'main' ), true) || ! $this->hasWorkspaceSurface($element) )
+        ) {
             return false;
         }
 
-        $signals = $this->runtimeAppShellSignals($element);
-        if ( in_array($tagName, array( 'body', 'main' ), true) && ! in_array('app_root_token', $signals, true) ) {
-            return false;
-        }
-
-        return in_array('app_root_token', $signals, true) || in_array('workspace_surface', $signals, true);
+        return $this->appShellRuntimeTargetCount($element, 2) >= 2;
     }
 
     /**
@@ -901,6 +901,10 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     {
         foreach ( SourceDom::descendantElements($element) as $descendant ) {
             $tagName = strtolower($descendant->tagName);
+            // Only these can be a surface; skip the ancestor walk for the rest.
+            if ( ! in_array($tagName, array( 'canvas', 'iframe', 'textarea' ), true) && ! $descendant->hasAttribute('contenteditable') ) {
+                continue;
+            }
             // Templates and their contents are inert, not visitor workspaces.
             if ( 'template' === $tagName || SourceDom::hasNonAuthoredAncestor($descendant) ) {
                 continue;

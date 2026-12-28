@@ -28,4 +28,13 @@ if ( false === $marker || 1 !== preg_match('/(?:^|[},])\s*:where\(\.' . preg_quo
     fwrite(STDERR, "The rule behind the dropped marker does not reach the slide.\n" . $css . "\n");
     exit(1);
 }
+
+// A rule between two kept siblings needs no marker, wherever an empty element
+// was left out above them: the line stays one line of text.
+$line = (string) ((new HtmlTransformer())->transform('<!doctype html><html><head><style>.address + .phone{margin-left:14px}</style></head><body><main>'
+    . '<div class="at-start"></div><div class="line"><span class="address">1 Main St</span><span class="phone">555-0123</span></div></main></body></html>')->toArray()['serialized_blocks'] ?? '');
+if ( str_contains($line, 'semantic-') ) {
+    fwrite(STDERR, "A rule that names no dropped element marks its subject.\n" . $line . "\n");
+    exit(1);
+}
 fwrite(STDOUT, "dropped sibling marker rules passed\n");

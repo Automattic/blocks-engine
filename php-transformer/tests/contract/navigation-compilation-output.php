@@ -47,7 +47,8 @@ $hash   = hash('sha256', serialize($output));
 // Generated navigation rules no longer state what a later rule always overrides.
 // A class its compound already requires leaves the `:where()` beside it (selectors only).
 // New entries take a titled, padded column where no layout was captured (#10089).
-if ('e42730670f41475dbed733ace35ac6acbe998dad8a6149da7f00ac93cb42db27' !== $hash) {
+// Rules for the saved parts of native blocks fold in the support stylesheet.
+if ('5f14a44d12cf9072931d4f2cd78c66d14c2ede6ef11fccb6c468dc0ca49c99de' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

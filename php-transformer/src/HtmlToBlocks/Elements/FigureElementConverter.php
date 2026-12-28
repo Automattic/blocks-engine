@@ -70,6 +70,9 @@ final class FigureElementConverter implements ElementConverter
 
         $linkedMedia = $this->context->linkedMediaAnchor($element);
         if ( $linkedMedia instanceof DOMElement ) {
+            if ( $this->context->hasPaintedOverlay($linkedMedia) ) {
+                return ConversionOutcome::handled($this->context->convertGeneric($element, $fallbacks));
+            }
             $linkedPicture = SourceDom::firstChildElement($linkedMedia, 'picture');
             if ( $linkedPicture instanceof DOMElement ) {
                 return ConversionOutcome::handled($this->context->convertPicture($linkedPicture, $element, $linkedMedia));

@@ -107,7 +107,7 @@ final class GalleryPattern implements PatternRecognizerInterface
                 continue;
             }
 
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $context);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $images = array_values(array_filter($images));
@@ -117,7 +117,7 @@ final class GalleryPattern implements PatternRecognizerInterface
             return null;
         }
         if ( count($images) < 2 ) {
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $context);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $attrs = $presentationAttributes($element);
@@ -132,9 +132,10 @@ final class GalleryPattern implements PatternRecognizerInterface
     /**
      * @param callable(DOMElement, DOMElement|null, DOMElement|null, DOMElement|null): (array<string, mixed>|null) $convertImageElement
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @return array<string, mixed>|null
      */
-    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, ?PatternContext $context): ?array
+    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, callable $presentationAttributes, ?PatternContext $context): ?array
     {
         $classifier = new SourceElementClassifier();
         $stageImages = $classifier->imageSlideshowStageImages($element, $context?->scrollTest());
@@ -174,7 +175,12 @@ final class GalleryPattern implements PatternRecognizerInterface
         }
 
         if ( null !== $strip ) {
-            return $createBlock('core/gallery', $strip['gallery'], $images, null);
+            // The slideshow's box may be placed by its own layout rules, which
+            // can also lay out its children. It stays a group around the strip.
+            $host = $presentationAttributes($element);
+            $gallery = $createBlock('core/gallery', $strip['gallery'], $images, null);
+
+            return isset($host['className']) || isset($host['anchor']) ? $createBlock('core/group', $host, array( $gallery ), $element) : $gallery;
         }
         $layout = $classifier->imageSlideshowGalleryLayout($element);
         $layout['className'] = 'blocks-engine-slideshow-gallery';

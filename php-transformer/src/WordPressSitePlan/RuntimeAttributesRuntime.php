@@ -30,7 +30,7 @@ final class RuntimeAttributesRuntime
 
     public static function source(): string
     {
-        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__TRANSFORM_TOGGLE__', '__TRANSFORM_TOGGLE_TRIGGER__', '__CHOICE_SCROLLER__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::DOCUMENT_SCOPE, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR), <<<'PHP'
+        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__TRANSFORM_TOGGLE__', '__TRANSFORM_TOGGLE_TRIGGER__', '__CHOICE_SCROLLER__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__', '__TAB_ATTRIBUTES__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::DOCUMENT_SCOPE, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR, RenderMetadataVocabulary::TAB_ATTRIBUTES), <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
     $control_label = true === ( $block['attrs']['metadata']['blocksEngineControlLabel'] ?? null );
@@ -106,6 +106,17 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
             }
             return $content;
         }
+    }
+    // Core saves tab buttons bare; what a source tab carried lands on its button.
+    $tab_attributes = $block['attrs']['metadata']['__TAB_ATTRIBUTES__'] ?? null;
+    if ( 'core/tab-list' === ( $block['blockName'] ?? '' ) && is_array( $tab_attributes ) ) {
+        $tabs = new WP_HTML_Tag_Processor( $content );
+        foreach ( $tab_attributes as $tab ) {
+            if ( ! $tabs->next_tag( 'button' ) ) break;
+            $entrance = is_array( $tab ) ? $tab['__VIEWPORT_ENTRANCE__'] ?? null : null;
+            if ( is_string( $entrance ) ) $tabs->set_attribute( '__VIEWPORT_ENTRANCE__', $entrance );
+        }
+        $content = $tabs->get_updated_html();
     }
     $attributes = $block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null;
     if ( ! is_array( $attributes ) || array() === $attributes || '' === $content ) return $content;

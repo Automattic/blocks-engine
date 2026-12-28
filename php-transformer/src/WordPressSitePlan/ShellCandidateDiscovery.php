@@ -130,7 +130,8 @@ final class ShellCandidateDiscovery
      *
      * Siblings on one side with the same content are copies of one element. A
      * post can hold several of them (a hidden and a visible one), so as many
-     * are placed as every post has, those most posts agree on first.
+     * are placed as every post has, those most posts agree on first. A dialog
+     * is placed when only some posts have it: their buttons still open it.
      *
      * @param array<string,array{copies:array<string,array<string,true>>,position:string,sides:array<string,true>,sources:array<string,true>}> $siblings
      * @return array{0:list<array{markup:string,position:string}>,1:list<array{markup:string,sources:array<string,true>}>}
@@ -151,6 +152,9 @@ final class ShellCandidateDiscovery
         foreach ($groups as $members) {
             $held = array_count_values(array_merge(...array_map('array_keys', array_values($members))));
             $shared = count($held) === $postCount ? min($held) : 0;
+            // A closed dialog shows nothing until its own button opens it, so
+            // posts captured without it are no reason to take it from the rest.
+            if (0 === $shared && array() !== self::dialogTriggerIds($siblings[array_key_first($members)]['markup'])) $shared = min($held);
             $slots = array_slice(array_keys($members), 0, $shared);
             uasort($members, $mostPosts);
             $chosen = array_slice(array_keys($members), 0, $shared);

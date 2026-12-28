@@ -38,7 +38,8 @@ $navClasses = 'wp-block-navigation ' . htmlspecialchars($navigation['className']
 $rendered = '<nav class="' . $navClasses . '"><ul class="wp-block-navigation__container ' . $navClasses . '">'
     . '<li class="wp-block-navigation-item"><a class="wp-block-navigation-item__content" href="/">Home</a></li>'
     . '<li id="item" class="wp-block-navigation-item has-child wp-block-navigation-submenu ' . htmlspecialchars($submenu['className'] ?? '') . '">'
-    . '<a id="link" class="wp-block-navigation-item__content ' . htmlspecialchars($submenu['metadata']['blocksEngineNavigationAnchor']['className'] ?? '') . '" href="/about/">About</a><ul class="wp-block-navigation__submenu-container"></ul></li></ul></nav>';
+    . '<a id="link" class="wp-block-navigation-item__content ' . htmlspecialchars($submenu['metadata']['blocksEngineNavigationAnchor']['className'] ?? '') . '" href="/about/">About</a><ul class="wp-block-navigation__submenu-container">'
+    . '<li class="wp-block-navigation-item"><a id="child" class="wp-block-navigation-item__content" href="/team/">Team</a></li></ul></li></ul></nav>';
 $dom = new DOMDocument();
 $dom->loadHTML('<html><body>' . $rendered . '</body></html>', LIBXML_NOERROR | LIBXML_NOWARNING);
 $reaches = static function (DOMElement $element) use ($result): bool {
@@ -57,6 +58,10 @@ $reaches = static function (DOMElement $element) use ($result): bool {
 };
 $assert(!$reaches($dom->getElementById('item')), 'the link padding does not land on the rendered item');
 $assert($reaches($dom->getElementById('link')), 'the link padding lands on the rendered link');
+$assert(!$reaches($dom->getElementById('child')), 'the link padding does not land on a link in the submenu');
+// The exclusion of submenu links does not spell the item's path a second time.
+$delivered = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $result['assets']));
+$assert(str_contains($delivered, 'submenu-container *') && 1 !== preg_match('/:where\([^()]*__container>[^,{]*submenu-container \*\)/', $delivered), 'a top-level item is named once per rule');
 
 // A classless parent link keeps the plain linked-submenu path.
 $plain = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>' . $css . '</style>' . str_replace(' class="dropdown-toggle"', '', $html))))->toArray();
