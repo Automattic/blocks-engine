@@ -556,8 +556,9 @@ JS;
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="in-place"]){position:static;inset:auto;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0;background-color:transparent;color:inherit;overflow:visible}'
             . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}'
-            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647;padding:.75em}'
-            . ':not(dialog)[data-blocks-engine-resting-state] > [data-blocks-engine-dialog-close="added"]{position:fixed;top:0;right:0;z-index:2147483647;min-width:44px;min-height:44px;margin:0;padding:0;border:0;background:transparent;color:inherit;font-size:32px;line-height:1;cursor:pointer}';
+            . '[data-blocks-engine-dialog-close="added"]{min-width:44px;min-height:44px;margin:0;padding:0;border:0;background:transparent;color:inherit;font-size:32px;line-height:1;cursor:pointer}'
+            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647}'
+            . ':not(dialog)[data-blocks-engine-resting-state] > [data-blocks-engine-dialog-close="added"]{position:fixed;top:0;right:0;z-index:2147483647}';
 
         return array(
             'name' => self::LOCAL_NAME,
