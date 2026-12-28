@@ -156,6 +156,24 @@ add_filter( 'render_block', static function ( string $html, array $block, WP_Blo
 PHP;
     }
 
+    /** The first and the last card of a page drop the classes their place in the list does not take. */
+    public static function edgeCardBootstrap(): string
+    {
+        return <<<'PHP'
+add_action( 'the_post', static function ( $post, $query = null ): void {
+    if ( $query instanceof WP_Query ) $GLOBALS['blocks_engine_card_edges'] = array( 'first' => 0 === $query->current_post, 'last' => $query->current_post + 1 === $query->post_count );
+}, 10, 2 );
+add_filter( 'render_block', static function ( string $html, array $block ): string {
+    $classes = $block['attrs']['metadata']['blocksEngineEdgeCardClasses'] ?? null;
+    if ( ! is_array( $classes ) ) return $html;
+    $card = new WP_HTML_Tag_Processor( $html );
+    if ( ! $card->next_tag() ) return $html;
+    foreach ( $classes as $class => $edge ) if ( ! empty( $GLOBALS['blocks_engine_card_edges'][ $edge ] ) ) $card->remove_class( (string) $class );
+    return $card->get_updated_html();
+}, 10, 2 );
+PHP;
+    }
+
     /** A date without a year names it for a post of an earlier year. */
     public static function earlierYearBootstrap(): string
     {

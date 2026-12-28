@@ -594,6 +594,88 @@ final class ListingQueryLoops
     }
 
     /**
+     * A block named after one card's post does not name the loop's block.
+     *
+     * @param list<array<string,mixed>> $cards
+     */
+    private static function withoutPostNames(string $template, string $markup, array $cards): string
+    {
+        $pattern = '/,?"name":"((?:[^"\\\\]|\\\\.)*)"/';
+        $shared = null;
+        foreach ($cards as $card) {
+            preg_match_all($pattern, substr($markup, $card['offset'], $card['length']), $names);
+            $shared = null === $shared ? array_flip($names[1]) : array_intersect_key($shared, array_flip($names[1]));
+        }
+        if (count($cards) < 2) return $template;
+        return (string) preg_replace_callback('/<!-- wp:([a-z][a-z0-9_\/-]*) (\{.*?\})( \/)? -->/s', static function (array $match) use ($pattern, $shared): string {
+            if (!str_contains($match[2], '"metadata":{') || !preg_match($pattern, $match[2], $name) || isset($shared[$name[1]])) return $match[0];
+            $attrs = BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . $match[2]);
+            if (!is_string($attrs['metadata']['name'] ?? null)) return $match[0];
+            unset($attrs['metadata']['name']);
+            if (array() === $attrs['metadata']) unset($attrs['metadata']);
+            return '<!-- wp:' . $match[1] . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ($match[3] ?? '') . ' -->';
+        }, $template);
+    }
+
+    /**
+     * A list can space its cards with a class that its first or its last card
+     * lacks. The loop repeats that class, and the card at that edge drops it.
+     *
+     * @param list<array<string,mixed>> $cards
+     */
+    private static function withEdgeCardClasses(string $template, string $markup, array $cards): string
+    {
+        // Two cards do not tell a class of the edge from one of the post.
+        if (count($cards) < 3) return $template;
+        $holders = array();
+        foreach ($cards as $position => $card) foreach (self::blocksByPath(substr($markup, $card['offset'], $card['length'])) as $path => $block) {
+            foreach ($block['classes'] as $class) $holders[$path . ' ' . $block['name']][$class][$position] = true;
+        }
+        $edits = array();
+        foreach (self::blocksByPath($template) as $path => $block) {
+            if ('' === $block['name'] || str_contains($block['name'], ':')) continue;
+            $edges = array();
+            foreach ($holders[$path . ' ' . $block['name']] ?? array() as $class => $positions) {
+                $class = (string) $class;
+                if (count($positions) !== count($cards) - 1 || str_starts_with($class, 'be-') || str_starts_with($class, 'blocks-engine-')) continue;
+                $edge = !isset($positions[0]) ? 'first' : (!isset($positions[count($cards) - 1]) ? 'last' : null);
+                if (null !== $edge) $edges[$class] = $edge;
+            }
+            // The same blocks stand at a path only while the cards share classes there.
+            if (array() !== $edges && array() !== array_filter($holders[$path . ' ' . $block['name']], static fn(array $positions, int|string $class): bool => count($positions) === count($cards) && in_array((string) $class, $block['classes'], true), ARRAY_FILTER_USE_BOTH)) $edits[$block['offset']] = array($edges, $block['classes']);
+        }
+        krsort($edits);
+        foreach ($edits as $offset => [$edges, $classes]) {
+            $added = array_values(array_diff(array_map('strval', array_keys($edges)), $classes));
+            $block = preg_replace_callback('/^(<!-- (wp:[a-z][a-z0-9_\/-]*) )(\{.*?\})( -->\s*<[a-z][^>]*? class=")([^"]*)/s', static function (array $match) use ($edges, $added): string {
+                $attrs = BlockAttributes::decodeComment($match[2] . ' ' . $match[3]);
+                if (!is_array($attrs)) return $match[0];
+                $attrs['className'] = implode(' ', array(...preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array(), ...$added));
+                $attrs['metadata']['blocksEngineEdgeCardClasses'] = $edges;
+                return $match[1] . BlockAttributes::encode($attrs) . $match[4] . implode(' ', array($match[5], ...$added));
+            }, substr($template, $offset)) ?? substr($template, $offset);
+            $template = substr($template, 0, $offset) . $block;
+        }
+        return $template;
+    }
+
+    /** @return array<string,array{name:string,offset:int,classes:list<string>}> Blocks by their place in the tree. */
+    private static function blocksByPath(string $markup): array
+    {
+        $index = new BlockMarkupIndex($markup);
+        $paths = $children = $blocks = array();
+        foreach ($index->ranges() as $range) {
+            $parent = $index->parent($range);
+            $parentPath = null === $parent ? '' : $paths[$parent['offset']];
+            $children[$parentPath] = ($children[$parentPath] ?? -1) + 1;
+            $path = $paths[$range['offset']] = $parentPath . '/' . $children[$parentPath];
+            $slice = substr($markup, $range['offset'], $range['length']);
+            $blocks[$path] = array('name' => (string) PostBlocks::sourceBlockName($slice), 'offset' => $range['offset'], 'classes' => array_values(array_filter(self::blockClasses($slice), static fn(string $class): bool => '' !== $class)));
+        }
+        return $blocks;
+    }
+
+    /**
      * Builders leave the year out of a post's date while that year lasts.
      * When the cards show both forms, so does the loop: one that repeats
      * either form alone would drop a year or add one.
@@ -1219,6 +1301,7 @@ final class ListingQueryLoops
         } elseif (1 === count($uniqueGaps) && 1 === preg_match('/^<!-- wp:(?:separator|spacer)\b/', trim($uniqueGaps[0]))) {
             $template .= $uniqueGaps[0];
         }
+        $template = self::withEdgeCardClasses(self::withoutPostNames($template, $markup, $cards), $markup, $cards);
         $template = self::withEarlierYears($template, $markup, array_merge($cards, $foldedCards));
         return $this->withCardImageRatio($this->withCardImageHeights($template, $markup, $cards, $foldedCards, $fields), $markup, $cards);
     }

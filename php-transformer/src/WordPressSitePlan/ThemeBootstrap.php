@@ -451,6 +451,7 @@ PHP;
         if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
         if (self::markupContains($documents, 'blocksEngineOptionalListingField')) $lines[] = ListingFieldProjection::optionalBootstrap();
         if (self::markupContains($documents, 'blocksEngineListingVariant')) $lines[] = ListingFieldProjection::variantBootstrap();
+        if (self::markupContains($documents, 'blocksEngineEdgeCardClasses')) $lines[] = ListingFieldProjection::edgeCardBootstrap();
         if (self::markupContains($documents, 'blocksEngineEarlierYear')) $lines[] = ListingFieldProjection::earlierYearBootstrap();
         if (self::markupContains($documents, 'blocksEngineListingImageRatio')) $lines[] = ListingFieldProjection::imageRatioBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
