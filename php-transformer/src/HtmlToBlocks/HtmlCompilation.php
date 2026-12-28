@@ -1530,8 +1530,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // which containers hold the form that prints these ids itself.
         $projections = $this->session->authorSelectorProjectionState();
         $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        Elements\AccordionPanelIds::release($blocks, $projections);
         foreach ( $shellArtifacts as &$shellArtifact ) {
             $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            Elements\AccordionPanelIds::release($shellBlocks, $projections);
             if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
                 $shellArtifact['_binding_blocks'] = $shellBlocks;
                 $shellArtifact['block_markup'] = $this->runtime->serializeBlocks($shellBlocks);
