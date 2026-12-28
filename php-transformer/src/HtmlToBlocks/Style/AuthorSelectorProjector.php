@@ -3082,7 +3082,9 @@ final class AuthorSelectorProjector
         }
         $prefix = substr($selector, 0, (int) $rightmost['start']);
         $right = substr($selector, (int) $rightmost['start']);
-        $carrierChild = 'p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' > ';
+        // The carrier adds no specificity: a reset such as `*{padding:0}` must
+        // still lose to the class rules it loses to in the source.
+        $carrierChild = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ') > ';
         // A content-wrapping <a> is pushed down onto the carrier as a child
         // wrapping the source leaf. Child combinators that targeted that leaf
         // must also reach it through the propagated anchor, or authored

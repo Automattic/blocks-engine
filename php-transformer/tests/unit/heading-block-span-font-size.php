@@ -10,7 +10,7 @@ declare(strict_types=1);
  * `display:block` and its own, smaller `font-size`. The span stays an inline
  * element of the heading's RichText, but source analysis classified the
  * `display:block` span as an inline-layout carrier and scoped every rule that
- * addressed it behind `p.blocks-engine-inline-layout-carrier > …`, a paragraph
+ * addressed it behind `:where(p.blocks-engine-inline-layout-carrier) > …`, a paragraph
  * that is never emitted for heading content. The span's `font-size` therefore
  * matched nothing and the second line inherited the heading's far larger size.
  */
