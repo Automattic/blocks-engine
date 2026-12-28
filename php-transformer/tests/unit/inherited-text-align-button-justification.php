@@ -182,7 +182,7 @@ $assert(
     $compiledMarkup
 );
 $assert(
-    1 === preg_match('/>\\.wp-block-button__link\\{[^}]*text-align:center!important/', $cssFor($compiled)),
+    1 === preg_match('/>\\.wp-block-button__link(?::not\([^{]*\))?\\{[^}]*text-align:center!important/', $cssFor($compiled)),
     'the anchor retains its own centered label styling',
     $cssFor($compiled)
 );
