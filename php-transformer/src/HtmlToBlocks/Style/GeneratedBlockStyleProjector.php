@@ -1465,7 +1465,8 @@ final class GeneratedBlockStyleProjector
      * fills it. Only a block-level control spans its container, and only
      * through ancestors in block flow: an inline-level control, or any
      * shrink-to-fit, flex, floated or out-of-flow box on the way up, sizes the
-     * control to its content instead of the sized ancestor.
+     * control to its content instead of the sized ancestor. A width that a
+     * media query changes is not one width, so it is left to the source rules.
      *
      * @param array<string, string> $sourceDeclarations
      */
@@ -1480,7 +1481,7 @@ final class GeneratedBlockStyleProjector
                 + $this->styleResolver->authorViewport->reference($ancestor, array( 'float' ));
             $width = CssValueInspector::declared($declarations, 'width');
             if ( preg_match('/^(?:\d+(?:\.\d+)?)px$/', $width) ) {
-                return $width;
+                return $this->styleResolver->conditionalStyle()->hasConditionalDeclarationForProperties($ancestor, array( 'width', 'inline-size' )) ? '' : $width;
             }
             if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( '', 'block', 'flow-root', 'list-item' ), true)
                 || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true)

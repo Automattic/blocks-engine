@@ -73,6 +73,14 @@ $css = $cssOf($out);
 $assert(! preg_match('/wp-block-buttons\{width:900px/', $css), 'a button in a float does not take the width of the section around the float', $css);
 $assert(1 === preg_match('/wp-block-button__link\{box-sizing:border-box;width:100%/', $css), 'a padded link fills its line with its outer box', $css);
 
+// A width that a media query changes is not one width to fix on the button.
+$out = ( new HtmlTransformer() )->transform(
+    '<style>.strip{width:1100px}.btn{display:block;padding:10px 20px;background:#444;color:#fff}@media(min-width:1600px){.strip{width:1400px}}</style>'
+    . '<main><div class="strip"><div class="item"><a class="btn" href="/soups">Soups</a></div></div></main>'
+)->toArray();
+$css = $cssOf($out);
+$assert(str_contains((string) ( $out['serialized_blocks'] ?? '' ), 'wp:button') && ! preg_match('/wp-block-buttons\{[^}]*width:1100px/', $css), 'a button does not take one width of a responsive ancestor', $css);
+
 if ( $failures > 0 ) {
     exit(1);
 }
