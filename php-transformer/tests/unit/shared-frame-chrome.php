@@ -64,6 +64,12 @@ foreach ($shared as $text => $slug) {
         if (strpos($content, $reference) <= strpos($content, '"slug":"footer"')) $fail("{$template} must keep {$slug} after the app shell, where the frame had it");
     }
 }
+// An owner tells the parts apart by what they show.
+$titles = array_column(json_decode($writes['theme.json']['data'], true)['templateParts'], 'title', 'name');
+if (count($titles) !== count(array_unique($titles))) $fail('every part needs its own title: ' . json_encode($titles));
+foreach (array('bottom of page' => 'bottom of page', 'Back to top' => 'Back to top', 'Chat with us' => 'Write to us') as $text => $title) {
+    if ($title !== $titles[$shared[$text]]) $fail("the part showing '{$text}' should be titled '{$title}', got '{$titles[$shared[$text]]}'");
+}
 // The two notice frames share a whole panel and repeat the same paragraph
 // outside it. The paragraph must be shared without changing its positions.
 $rendered = ThemeTemplates::rendered($plan);
@@ -72,6 +78,7 @@ $contents = array_column($plan['pages'], 'canonical_block_markup', 'source_path'
 if (1 !== substr_count($contents['bulletin/index.html'] ?? '', $noticeBlock)) $fail('the unframed bulletin must retain its own copy of the notice');
 $noticeParts = array_keys($parts, $noticeBlock, true);
 if (1 !== count($noticeParts)) $fail('store the notices outside the shared panel in one part');
+if (1 !== preg_match('~^The community garden opens on Saturday\.(?:…)?(?: \d)?$~u', $titles[$noticeParts[0]])) $fail('a long text gives a short title: ' . $titles[$noticeParts[0]]);
 foreach (array('long' => 3, 'short' => 2) as $variant => $copies) {
     $owners = array_keys(array_filter($rendered, static fn(string $markup): bool => str_contains($markup, 'id="' . $variant . '-wide"')));
     if (1 !== count($owners)) $fail("expected one {$variant} notice frame");

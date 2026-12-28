@@ -794,7 +794,7 @@ final class ThemeTemplates
             if (count($owners) < 2) continue;
             $decoration = 1 === preg_match('~^<!-- wp:group \{[^>]*blocks-engine-empty-visual-group[^>]*--><div\b[^<>]*></div><!-- /wp:group -->$~D', $markup);
             $base = $decoration ? 'frame-decoration' : 'frame-chrome';
-            $title = $decoration ? 'Frame decoration' : 'Frame chrome';
+            $title = self::partTitle($markup, $decoration ? 'Frame decoration' : 'Frame chrome', array_column($parts, 'title'));
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = $base . '-' . $suffix;
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
@@ -938,7 +938,7 @@ final class ThemeTemplates
                 $claimed[$index][] = $range;
                 $edits[$index][$range[0]] = array($reference, $range[1] - $range[0]);
             }
-            $shared[] = self::sharedContentPart($slug, 'Article chrome' . ($suffix > 2 ? ' ' . ($suffix - 1) : ''), $markup, array_map(static fn(int $index): string => $templates[$index]['slug'], array_keys($owners)), true);
+            $shared[] = self::sharedContentPart($slug, self::partTitle($markup, 'Article chrome', array_column(array_merge($parts, $shared), 'title')), $markup, array_map(static fn(int $index): string => $templates[$index]['slug'], array_keys($owners)), true);
         }
         if (array() === $shared) return $bindings;
         $rewritten = $templates;
@@ -1033,6 +1033,29 @@ final class ThemeTemplates
     }
 
     /** @param list<string> $owners @return array<string,mixed> */
+    /**
+     * Name a shared part after the words it shows, or the image it holds, so
+     * an owner can tell the parts apart in the site editor.
+     *
+     * @param list<string> $taken
+     */
+    private static function partTitle(string $markup, string $fallback, array $taken): string
+    {
+        $html = (string) preg_replace('/<!--.*?-->/s', '', $markup);
+        $words = self::plainWords((string) preg_replace('/<[^>]*>/', ' ', $html));
+        if ('' === $words && 1 === preg_match('/<img\b[^>]*\salt="([^"]+)"/', $html, $alt)) $words = self::plainWords($alt[1]);
+        if (1 === preg_match('/^.{40}/u', $words)) $words = (string) preg_replace('/^(.{1,39})(?:\s.*|(?<=.{39}).*)$/u', '$1…', $words);
+        $base = '' === $words ? $fallback : $words;
+        $title = $base;
+        for ($suffix = 2; in_array($title, $taken, true); ++$suffix) $title = $base . ' ' . $suffix;
+        return $title;
+    }
+
+    private static function plainWords(string $html): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    }
+
     private static function sharedContentPart(string $slug, string $title, string $markup, array $owners, bool $unwrapped = false): array
     {
         $source = 'wordpress-site-plan/parts/' . $slug . '.html';
