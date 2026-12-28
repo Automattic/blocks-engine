@@ -87,9 +87,15 @@ $render = static function (string $route, array $presentation) use (&$entityItem
         $block->parsed_block = array('attrs' => $attrs);
         return $block;
     }, $entityItems);
+    // Core nests a submenu's items in it.
+    $top = array();
+    foreach ($blocks as $block) {
+        $depth = $block->parsed_block['attrs']['metadata']['blocksEngineNavigationItem']['depth'] ?? 0;
+        if (0 === $depth) $top[] = $block; else end($top)->inner_blocks[] = $block;
+    }
     $data = $GLOBALS['__filters']['render_block_data'][0];
     $data(array('blockName' => 'core/navigation', 'attrs' => array('metadata' => array('blocksEngineNavigationItems' => $presentation))));
-    $blocks = ($GLOBALS['__filters']['block_core_navigation_render_inner_blocks'][0])($blocks);
+    ($GLOBALS['__filters']['block_core_navigation_render_inner_blocks'][0])($top);
     ($GLOBALS['__filters']['render_block_core/navigation'][0])('');
     return array_map(static fn (object $block): string => (string) ($block->parsed_block['attrs']['className'] ?? '') . '|' . (string) ($block->parsed_block['attrs']['metadata']['blocksEngineNavigationAnchor']['className'] ?? ''), $blocks);
 };

@@ -269,6 +269,8 @@ final class CaptureEvidence
     public const CHOICE_GROUP = 'data-blocks-engine-capture-choice-group';
     /** Capture-internal option index; stripped from projected choice markup. */
     public const CHOICE_INDEX = 'data-blocks-engine-capture-choice-index';
+    /** Config key of the choice group that scrolls this container; stripped once projected. */
+    public const CHOICE_SCROLLER = 'data-blocks-engine-capture-choice-scroller';
     /** Marker on the capture's choice-group runtime `<script>`. */
     public const CHOICE_RUNTIME = 'data-blocks-engine-capture-choice-runtime';
     /**

@@ -1432,6 +1432,7 @@ final class NavigationItemExtractor
             $itemAttrs = $navigationContext->withItemDeviceVisibility($itemAttrs, $item);
         }
         if ( $submenuContainer instanceof DOMElement ) {
+            $itemAttrs = $navigationContext?->withSubmenuItemInlineBox($itemAttrs, $item) ?? $itemAttrs;
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);

@@ -67,4 +67,22 @@ $assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->pars
 $result = (new HtmlTransformer())->transform($deep(''))->toArray();
 $assert(3 === substr_count($result['serialized_blocks'], '<!-- wp:custom/layout-shell '), 'foldable cards still fold to meet the depth budget');
 $assert(20 === ($result['source_reports']['editability_report']['metrics']['max_nesting_depth'] ?? null), 'folded cards are within the depth budget');
+// A folded modal is not necessarily empty just because it starts closed.
+// Keep its editable children and restore its source box on the front end.
+$source = '<style data-blocks-engine-capture-device-visibility="">html:not([data-blocks-engine-capture-selected-document="mobile"]) [data-blocks-engine-capture-device-only="mobile"]{display:none!important}</style>'
+    . '<main><div id="pickup-panel" class="pickup-panel" role="dialog" aria-modal="true" tabindex="-1" data-panel-state="closed" data-blocks-engine-capture-device-only="mobile">'
+    . '<nav><a href="/bread/">Order bread</a></nav></div></main>';
+$result = (new HtmlTransformer())->transform($source)->toArray();
+$markup = $result['serialized_blocks'];
+$parsed = $runtime->parseBlocks($markup);
+$dialogs = array_values(array_filter($flatten($parsed), static fn (array $block): bool => 'pickup-panel' === ($block['attrs']['metadata']['blocksEngineControlBox']['id'] ?? null)));
+$assert(! str_contains($markup, 'layout-shell') && 1 === count($dialogs) && 'core/group' === $dialogs[0]['blockName'], 'a device variant dialog is one Core Group');
+$box = $dialogs[0]['attrs']['metadata']['blocksEngineControlBox'];
+$assert('dialog' === $box['role'] && 'true' === $box['aria-modal'] && '-1' === $box['tabindex'] && 'closed' === $box['data-panel-state'], 'the published box keeps dialog semantics, focus and state hooks');
+$assert('mobile' === $box['data-blocks-engine-capture-device-only'] && str_contains($dialogs[0]['attrs']['className'], 'blocks-engine-device-only-mobile'), 'the dialog keeps both its source device hook and the native device visibility class');
+$css = implode("\n", array_column($result['assets'], 'content'));
+$assert(1 === preg_match('/html:not\(\[data-blocks-engine-capture-selected-document(?:="mobile")?\]\) \.blocks-engine-device-only-mobile[^{}]*\{display:none!important\}/', $css), 'the selected-document rule still hides the dialog outside its device profile');
+$assert(str_contains(json_encode($dialogs[0]['innerBlocks']), 'Order bread'), 'the dialog keeps its content');
+$assert('pass' === (new BlockValidityValidator())->validateBlocks($parsed)['status'], 'device variant dialog: valid blocks');
+
 echo "Device variant layout wrapper core group passed.\n";

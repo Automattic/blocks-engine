@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -40,6 +41,33 @@ final class DeviceDocumentCopies
         }
 
         return array_values($devices);
+    }
+
+    /**
+     * Whether a sheet limited to these devices styles the element where its
+     * static cascade is read: on the device whose document holds it, on the
+     * desktop for markup the devices share, or on a device that shows it when
+     * neither does.
+     *
+     * @param list<string> $sheetDevices Empty when the sheet applies to every device.
+     */
+    public static function sheetApplies(DOMElement $element, array $sheetDevices): bool
+    {
+        if ( array() === $sheetDevices ) {
+            return true;
+        }
+        $showing = self::devicesShowing($element, EngineMarker::CORE_VIEWPORTS);
+        $reading = 'desktop';
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) {
+                $reading = $node->getAttribute(CaptureEvidence::DEVICE_DOCUMENT);
+                break;
+            }
+        }
+
+        return in_array($reading, $showing, true) || array() === $showing
+            ? in_array($reading, $sheetDevices, true)
+            : array() !== array_intersect($showing, $sheetDevices);
     }
 
     /**

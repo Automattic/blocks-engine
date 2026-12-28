@@ -61,7 +61,7 @@ $compile = static function (array $rules, bool $compiled, bool $owned = true) us
 $arm = static function (string $selector, bool $compiled): string {
     if (!$compiled) return $selector;
     $class = 'be-m-' . substr(hash('sha256', $selector), 0, 10);
-    return '.' . $class . (str_contains($selector, ' ') ? ':not(' . $class . ')' : '');
+    return '.' . $class . (str_contains($selector, ' ') ? ':not(be-t-0)' : '');
 };
 /** Declarations of the rules whose selector list has the arm. */
 $declared = static fn(array $rules, string $arm): string => implode(';', array_column(array_filter($rules, static fn(array $rule): bool => in_array($arm, explode(',', $rule[0]), true)), 1));

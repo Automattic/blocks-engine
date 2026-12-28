@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
@@ -20,8 +21,13 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * argument. Within one compound:
  *
  * - all shim negations fold into one, `:not(be-t-0#be-i-0.be-c-0.be-c-0)`;
+ * - a compiled rule can pad its type and id weight with its own hashed class
+ *   name (`.be-m-1f…:not(be-m-1f…)`), which no element has as its type or id:
+ *   that is a shim too, written with the short shared name;
  * - a class the compound names twice is named once, its second weight folded
  *   in as a class shim;
+ * - a class the compound requires outside `:where()` is not required again
+ *   inside it;
  * - inside `:where()`, which weighs nothing, shims are dropped;
  * - adjacent weightless exclusions share one negated selector list;
  * - a shim beside a one-compound `:where()` is paid by a simple selector the
@@ -39,11 +45,15 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 final class CssSpecificityShimCompactor
 {
     private const ELEMENT_PSEUDOS = array('before', 'after', 'first-line', 'first-letter');
+    /** Hashed engine classes that pad a rule's weight with their own name as a type or id. */
+    private const HASHED_NAME = '(?:' . BoxTree::RULE_MATCH_CLASS_PREFIX . '|be-inline-geometry-)[0-9a-f][0-9a-f-]*';
+    /** Shared shim names, per kind of weight. */
+    private const SHIMS = array('type' => 'be-t-0', 'id' => 'be-i-0', 'class' => 'be-c-0');
     private const IDENT = '(?:-?[A-Za-z_]|--)[\w-]*';
 
     public static function stylesheet(string $css, bool $mixedArms = false): string
     {
-        if (1 !== preg_match('/:not\([.#]?' . EngineMarker::specificityPatternBody() . '\)|:where\(/', $css)) return $css;
+        if (1 !== preg_match('/:not\([.#]?(?:' . EngineMarker::specificityPatternBody() . '|' . self::HASHED_NAME . ')\)|:where\(/', $css)) return $css;
         return (new CssStylesheetTransformer())->transform($css, static fn (string $prelude): string => self::selectorList($prelude, false, $mixedArms));
     }
 
@@ -117,7 +127,7 @@ final class CssSpecificityShimCompactor
     {
         $pieces = self::pieces($compound);
         if (null === $pieces) return null;
-        $shim = '/^([.#]?)(' . EngineMarker::specificityPatternBody() . ')$/D';
+        $shim = '/^(?:([.#]?)(' . EngineMarker::specificityPatternBody() . ')|(#?)' . self::HASHED_NAME . ')$/D';
         $shims = array('type' => array(), 'id' => array(), 'class' => array());
         $kept = array();
         $element = false;
@@ -126,7 +136,8 @@ final class CssSpecificityShimCompactor
             if (!$element && 'pseudo' === $piece['kind'] && in_array($piece['name'], array('is', 'not', 'where'), true)) {
                 if (!isset($piece['args'])) return null;
                 if ('not' === $piece['name'] && 1 === preg_match($shim, $piece['args'], $match)) {
-                    $shims['#' === $match[1] ? 'id' : ('.' === $match[1] ? 'class' : 'type')][] = $match[2];
+                    $kind = array('' => 'type', '#' => 'id', '.' => 'class')[$match[1] . ($match[3] ?? '')];
+                    $shims[$kind][] = '' === $match[2] ? self::SHIMS[$kind] : $match[2];
                     continue;
                 }
                 $piece['args'] = self::selectorList($piece['args'], $weightless || 'where' === $piece['name']);
@@ -140,25 +151,38 @@ final class CssSpecificityShimCompactor
             if (array() === $pieces) return $compound;
         }
 
-        // Classes the compound requires outside any argument.
-        $classes = array();
+        // Classes the compound requires outside any argument. A repeated one
+        // is weight only: a `:where()` may pay it with a class of its own.
+        $classes = $repeats = array();
         $kept = array();
         $element = false;
         foreach ($pieces as $piece) {
             if ('element' === $piece['kind']) $element = true;
             if (!$element && 'class' === $piece['kind']) {
                 if (isset($classes[$piece['text']])) {
-                    // A repeated class weighs one more class; a shim names it shorter.
-                    $name = $shims['class'][0] ?? null;
-                    if ($weightless) continue;
-                    if (null !== $name && strlen('.' . $name) < strlen($piece['text'])) { $shims['class'][] = $name; continue; }
+                    if (!$weightless) $repeats[] = $piece['text'];
+                    continue;
                 }
                 $classes[$piece['text']] = true;
             }
             $kept[] = $piece;
         }
         $pieces = $kept;
+        // Repeats come last, so they are paid first.
+        array_push($shims['class'], ...$repeats);
         if (!$weightless) $pieces = self::withLiftedWeight($pieces, $shims, $classes);
+        $pieces = self::withoutRestatedClasses($pieces, $classes);
+        $repeats = array_filter($shims['class'], static fn (string $name): bool => str_starts_with($name, '.'));
+        $shims['class'] = array_values(array_diff_key($shims['class'], $repeats));
+        foreach ($repeats as $class) {
+            $folded = array() !== array_merge(...array_values($shims));
+            if (strlen($class) > strlen('.' . self::SHIMS['class']) + ($folded ? 0 : strlen(':not()'))) {
+                $shims['class'][] = $shims['class'][0] ?? self::SHIMS['class'];
+                continue;
+            }
+            $at = array_search($class, array_column($pieces, 'text'), true);
+            array_splice($pieces, (int) $at, 0, array(array('kind' => 'class', 'text' => $class)));
+        }
         $pieces = self::mergeExclusionGuards($pieces);
 
         if (array() === $pieces && array() === $shims['type'] && array() === $shims['id'] && array() === $shims['class']) return $compound;
@@ -216,6 +240,35 @@ final class CssSpecificityShimCompactor
             $pieces[$index] = array('kind' => 'pseudo', 'text' => ':not(:where(' . $args . '))', 'name' => 'not');
         }
         return array_values($pieces);
+    }
+
+    /**
+     * A one-compound `:where()` weighs nothing, so a class in it that the
+     * same compound also requires outside decides nothing:
+     * `:where(.a.b).a` is `:where(.b).a`.
+     *
+     * @param list<array{kind: string, text: string, name?: string, args?: string}> $pieces
+     * @param array<string,true> $classes
+     * @return list<array{kind: string, text: string, name?: string, args?: string}>
+     */
+    private static function withoutRestatedClasses(array $pieces, array $classes): array
+    {
+        $result = array();
+        $element = false;
+        foreach ($pieces as $piece) {
+            if ('element' === $piece['kind']) $element = true;
+            $inner = !$element && 'pseudo' === $piece['kind'] && 'where' === $piece['name'] ? self::pieces(trim((string) $piece['args'])) : null;
+            if (null !== $inner && !in_array('element', array_column($inner, 'kind'), true)) {
+                $rest = array_filter($inner, static fn (array $simple): bool => 'class' !== $simple['kind'] || !isset($classes[$simple['text']]));
+                if (array() === $rest && array() !== $inner) continue;
+                if (count($rest) < count($inner)) {
+                    $piece['args'] = implode('', array_column($rest, 'text'));
+                    $piece['text'] = ':where(' . $piece['args'] . ')';
+                }
+            }
+            $result[] = $piece;
+        }
+        return $result;
     }
 
     /**

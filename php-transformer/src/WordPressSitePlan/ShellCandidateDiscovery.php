@@ -959,6 +959,23 @@ final class ShellCandidateDiscovery
         return is_array($shell) && 'dropdown' !== ($shell['attributes']['data-blocks-engine-presentation'] ?? null);
     }
 
+    /** @return list<array{offset:int,length:int}> The ranges of the captured modal dialogs in a page. */
+    private static function capturedModalDialogRanges(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): array
+    {
+        $openings = array();
+        foreach ($index->tokens() as $token) {
+            if ((str_contains($token['attributes'], 'blocksEngineDialog') || str_ends_with($token['name'], '/captured-dialog')) && self::isCapturedModalDialogBlock($token['token'])) $openings[$token['offset']] = true;
+        }
+        return array() === $openings ? array() : array_values(array_filter($index->ranges(), static fn(array $range): bool => isset($openings[$range['offset']])));
+    }
+
+    /** @param list<array{offset:int,length:int}> $ranges */
+    private static function isWithinRanges(int $offset, array $ranges): bool
+    {
+        foreach ($ranges as $range) if ($offset > $range['offset'] && $offset < $range['offset'] + $range['length']) return true;
+        return false;
+    }
+
     /** @return list<string> The ids of the controls that open a captured dialog block. */
     public static function dialogTriggerIds(string $markup): array
     {
@@ -1357,9 +1374,10 @@ final class ShellCandidateDiscovery
         ++self::$landmarkScans;
         $markup = $index->markup;
         $tokens = $index->tokens();
+        $dialogs = self::capturedModalDialogRanges($index);
         $landmarks = array();
         foreach ($tokens as $token) {
-            if ($token['closing']) continue;
+            if ($token['closing'] || self::isWithinRanges($token['offset'], $dialogs)) continue;
             $attrs = json_decode($token['attributes'], true);
             if (is_array($attrs) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''), (string) ($attrs['role'] ?? ''))) $landmarks[] = $token['offset'];
         }
@@ -1405,7 +1423,8 @@ final class ShellCandidateDiscovery
                     }
                 }
             }
-            $disallowedAncestor = false; $mainAncestors = array(); $documentScope = -1;
+            // A header or footer inside a captured dialog titles the dialog.
+            $disallowedAncestor = self::isWithinRanges($offset, $dialogs); $mainAncestors = array(); $documentScope = -1;
             foreach ($stack as $ancestor) if ($ancestor['capture_document']) $documentScope = $ancestor['offset'];
             foreach ($stack as $ancestor) {
                 if ('main' === ($ancestor['tag_name'] ?? null)) $mainAncestors[] = $ancestor['offset'];

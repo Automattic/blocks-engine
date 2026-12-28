@@ -443,11 +443,11 @@ final class ArtifactAssets
     public function assetMetadataForSource(string $sourcePath, array $files, string $html): array
     {
         $metadata = array();
-        $capturedGlyphPaths = $this->capturedGlyphAssetPaths($html, $sourcePath, $files);
+        [$capturedGlyphPaths, $annotatedGlyphPaths] = $this->glyphCapturePaths($html, $sourcePath, $files);
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
         $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
-        $glyphSources = array() !== $capturedGlyphPaths ? $this->sharpestGlyphFiles($html, $sourcePath, $files) : array();
+        $glyphSources = array() !== $annotatedGlyphPaths ? $this->sharpestGlyphFiles($html, $sourcePath, $files) : array();
         $widthFamilyPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
@@ -486,8 +486,10 @@ final class ArtifactAssets
                 }
             }
 
-            // A transparent one-colour raster icon: its alpha is its drawing.
-            if ( 'image/svg+xml' !== $mimeType && ( ($capturedGlyphPaths[$path] ?? false) || '' !== $glyph['color'] ) ) {
+            // One annotated reference is enough to identify the file's alpha
+            // as glyph artwork, even when other references still need decoding
+            // for their colour (for example, in another responsive snapshot).
+            if ( 'image/svg+xml' !== $mimeType && ( isset($annotatedGlyphPaths[$path]) || '' !== $glyph['color'] ) ) {
                 $sharpest = $glyphSources[$path] ?? $file;
                 $asset['glyph_image'] = $this->rasterDataUri($sharpest, (string) ($sharpest['mime_type'] ?? $mimeType), self::GLYPH_ARTWORK_MAX_BYTES)
                     ?: $this->rasterDataUri($file, $mimeType, self::GLYPH_ARTWORK_MAX_BYTES);
@@ -676,20 +678,29 @@ final class ArtifactAssets
     }
 
     /**
-     * Image paths whose every `<img>` reference on the page carries a valid
-     * captured `data-blocks-engine-capture-glyph-color`. Their glyph colour comes from that
-     * evidence, so their bytes are not decoded.
+     * Whether every `<img>` reference to each image path carries a valid
+     * captured glyph colour. Only those images can skip decoding for colour.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array<string, bool>
      */
     public function capturedGlyphAssetPaths(string $html, string $sourcePath, array $files): array
     {
+        return $this->glyphCapturePaths($html, $sourcePath, $files)[0];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $files
+     * @return array{array<string, bool>,array<string, true>} By path: all references annotated, and at least one annotated.
+     */
+    private function glyphCapturePaths(string $html, string $sourcePath, array $files): array
+    {
         if ( ! str_contains($html, CaptureEvidence::GLYPH_COLOR) ) {
-            return array();
+            return array(array(), array());
         }
 
-        $captured = array();
+        $fullyAnnotated = array();
+        $annotated = array();
         foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
             $attributes = HtmlTagScanner::attributes($image['tag']);
             $asset = $this->fileIndex->findAssetByHtmlReference($attributes['src'] ?? '', $sourcePath, $files);
@@ -697,11 +708,12 @@ final class ArtifactAssets
             if ( '' === $path ) {
                 continue;
             }
-            $captured[$path] = ($captured[$path] ?? true)
-                && '' !== CapturedGlyphColor::normalize($attributes[CaptureEvidence::GLYPH_COLOR] ?? '');
+            $hasColor = '' !== CapturedGlyphColor::normalize($attributes[CaptureEvidence::GLYPH_COLOR] ?? '');
+            $fullyAnnotated[$path] = ($fullyAnnotated[$path] ?? true) && $hasColor;
+            if ($hasColor) $annotated[$path] = true;
         }
 
-        return $captured;
+        return array($fullyAnnotated, $annotated);
     }
 
     /**
