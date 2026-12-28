@@ -24,7 +24,7 @@ $assert = static function (bool $condition, string $message) use (&$failures): v
 };
 
 $assert(1 === preg_match('/<figure class="wp-block-image icon\b[^"]*"><img\b/', $markup), 'The SVG becomes a core/image figure carrying its class.');
-$assert(1 === preg_match('/\.wrap :where\(figure\)[^{,]*\.icon\.wp-block-image\s*\{\s*position:\s*absolute;\s*left:\s*14px/', $css), 'The positioned SVG rule targets the figure: ' . $css);
+$assert(1 === preg_match('/\.wrap :where\(figure\)[^{,]*\.icon\.wp-block-image:where\(:has\([^{]*\{\s*position:\s*absolute;\s*left:\s*14px/', $css), 'The positioned SVG rule targets the figure: ' . $css);
 $assert(! str_contains($css, 'svg.icon {position') && ! str_contains($css, 'svg.icon{position'), 'No positioning is left on the vanished SVG subject.');
 
 // As in the other geometry regressions, measure when Chrome is available.
