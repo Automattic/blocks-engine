@@ -117,6 +117,21 @@ $assert(
     $mixedCss
 );
 
+// A label that never wraps is one line at its minimum content width, so the
+// limit still ends the painted link at its label instead of filling the row.
+$limited = static fn (string $whiteSpace): string => $cssOf(( new HtmlTransformer() )->transform(
+    '<style>.row{text-align:center}.tag{display:inline-block;width:100%;max-width:-moz-min-content;max-width:min-content;' . $whiteSpace . 'padding:6px 12px;background:#111;color:#fff}</style>'
+    . '<main><div class="row"><a class="tag" href="/travel">Travel ideas</a></div></main>'
+)->toArray());
+$nowrap = $limited('white-space:nowrap;');
+$assert(
+    1 === preg_match('/>\s*:where\(\.wp-block-button__link\)[^{}]*\{display:inline-block;[^}]*max-width:max-content/', $nowrap) && ! str_contains($nowrap, 'min-content'),
+    '13: an unwrapped label keeps its content limit on the link',
+    $nowrap
+);
+$wraps = $limited('');
+$assert(! str_contains($wraps, 'max-width:max-content') && ! str_contains($wraps, 'min-content'), '14: a wrapping label drops the limit, prefixed or not', $wraps);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, PHP_EOL . "button link min-content tests: {$passes} passed, {$failures} FAILED" . PHP_EOL);
     exit(1);
