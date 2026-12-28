@@ -59,6 +59,12 @@ foreach ( array( array( 40, 80 ), array( 80, 160 ) ) as [ $small, $large ] ) {
     $assert($ratio < 2.5, 'Doubling the controls at most about doubles the control-scan visits (' . $small . ' -> ' . $large . ').', json_encode($visits) . ' ratio ' . round($ratio, 2));
 }
 
+// One dispatch asks the same wrappers for their controls from several places,
+// and scans each of them once.
+$elements = substr_count(strstr($survey(160), '<form'), '</');
+$perElement = $visits[160] / $elements;
+$assert($perElement < 25, 'A form is not scanned again for controls it already listed.', $visits[160] . ' visits for ' . $elements . ' elements');
+
 // A closed configurator: capture saw none of its fields rendered, so each one
 // asks whether the form has a rendered field and no field answers early.
 $unrendered = static function (int $controls): int {
