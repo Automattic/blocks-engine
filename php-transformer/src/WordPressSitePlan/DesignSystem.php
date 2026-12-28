@@ -1405,6 +1405,9 @@ final class DesignSystem
             if ('color' === $kind) {
                 $words = trim((string) preg_replace('/\b(?:hsl|rgb|rgba|hex)\b/', '', $words));
                 $words = trim((string) preg_replace('/\bcolor$/', '', $words));
+                // Design systems namespace their tokens with abbreviations
+                // (md-sys-color-line): the name starts after them.
+                $words = (string) preg_replace('/^(?:(?!red\b|tan\b)[a-z]{2,3} )+color (?=[a-z])/', '', $words);
                 // A token for one part or state of a component, or a numbered
                 // custom slot, says where a colour is used, not which it is.
                 if (1 === preg_match('/\b(?:button|btn|border|fill|hover|focus|active|disabled|pressed|custom)\b/', $words)) continue;
