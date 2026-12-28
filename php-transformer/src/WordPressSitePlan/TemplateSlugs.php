@@ -127,7 +127,9 @@ final class TemplateSlugs
      * Pages whose terminal slugs collide get a readable route-qualified
      * template (`page-north-about`), as an editor would name it; a short
      * route hash disambiguates only when the readable key is itself taken.
-     * The front page is never qualified.
+     * The front page is never qualified, and neither is a parent page that only
+     * gives its children an address: it has no layout of its own, so it renders
+     * through the generic page template.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<int,array<string,mixed>>
@@ -139,7 +141,7 @@ final class TemplateSlugs
         $claimedTemplates = $templateOwners;
         foreach ($pages as &$page) {
             $key = self::forPage($page);
-            if (empty($page['entrypoint']) && 1 < count($templateOwners[$key] ?? array())) {
+            if (empty($page['entrypoint']) && empty($page['synthetic']) && 1 < count($templateOwners[$key] ?? array())) {
                 $prefix = 'page' === ($page['post_type'] ?? null) ? 'page-' : 'single-' . $page['post_type'] . '-';
                 $routeSlug = trim((string) preg_replace('/[^a-z0-9]+/', '-', RouteSlug::identityPath((string) $page['route']['path'])), '-');
                 $template = $prefix . ('' === $routeSlug ? RouteSlug::identitySegment($page['slug']) : $routeSlug);
