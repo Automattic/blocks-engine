@@ -80,6 +80,43 @@ final class CssSelectorListCompactor
         });
     }
 
+    /** A support rule folded from several carriers, with their shared text written once. */
+    public static function nativeParts(string $prelude): string
+    {
+        return self::compact(self::mergeWhereLists($prelude, true));
+    }
+
+    /**
+     * Final spelling of a list pairing every carrier with every native part:
+     * `:is(.a.m1,.a.m2,.b.m1,.b.m2)` as `:is(.a,.b):is(.m1,.m2)`, and
+     * `:is(.a.m1,.a.m2)` as `.a:is(.m1,.m2)`. Matched elements and
+     * specificity are unchanged.
+     */
+    public static function factorClassPairs(string $css): string
+    {
+        $class = '\.-?[a-zA-Z_][a-zA-Z0-9_-]*';
+
+        return (string) preg_replace_callback(
+            '/:is\((' . $class . $class . '(?:,' . $class . $class . ')+)\)/',
+            static function (array $list): string {
+                $first = $second = $pairs = array();
+                foreach ( explode(',', $list[1]) as $pair ) {
+                    [, $left, $right] = explode('.', $pair);
+                    $first[ '.' . $left ] = $second[ '.' . $right ] = $pairs[ $pair ] = true;
+                }
+                // Every listed pair is in the product, so equal counts prove
+                // that the product adds none.
+                if ( count($pairs) !== count($first) * count($second) ) {
+                    return $list[0];
+                }
+                $spell = static fn (array $classes): string => 1 === count($classes) ? (string) key($classes) : ':is(' . implode(',', array_keys($classes)) . ')';
+
+                return $spell($first) . $spell($second);
+            },
+            $css
+        );
+    }
+
     /** One arm with the shared tails of its compound-leading `:is()` lists spelled once. */
     private static function withSharedTails(string $arm): string
     {

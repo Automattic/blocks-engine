@@ -35,7 +35,8 @@ final class SvgDisclosureIndicator
      *
      * `closed`/`open` style the slot. An icon whose artwork is the same in
      * both states also comes as `svg`, which the frontend renders into the
-     * slot, with `vector_closed`/`vector_open`. `image` marks an SVG slot,
+     * slot, with `vector_closed`/`vector_open`; `artwork` paints it where
+     * nothing renders it. `image` marks an SVG slot,
      * `elements` are the source elements it paints, `lost` the visible SVGs it
      * does not, and `unpainted` marks an indicator that could not be painted.
      *
@@ -84,7 +85,8 @@ final class SvgDisclosureIndicator
         $motion = self::motionIndex($closed[ $from ], $open[ $to ]);
 
         return $report + array(
-            'closed' => $this->slotCss($closed[ $from ], $motion),
+            'closed' => $this->slotCss($closed[ $from ], $motion, false),
+            'artwork' => self::artworkCss($closed[ $from ]),
             'open' => $open[ $to ]['motion'][ $motion ],
             'vector_closed' => 'display:block;width:100%;height:100%;' . $closed[ $from ]['motion'][ $motion ],
             'vector_open' => $open[ $to ]['motion'][ $motion ],
@@ -152,12 +154,18 @@ final class SvgDisclosureIndicator
     }
 
     /** @param array<string, mixed> $icon */
-    private function slotCss(array $icon, int $motion): string
+    private function slotCss(array $icon, int $motion, bool $painted = true): string
     {
         return $icon['size']
             . ';display:inline-block;flex-shrink:0;font-size:0;line-height:0;transform:none;rotate:none'
-            . ';background-image:url("data:image/svg+xml,' . rawurlencode($icon['markup']) . '");background-repeat:no-repeat;background-position:center;background-size:contain;'
+            . ';' . ( $painted ? self::artworkCss($icon) : '' )
             . $icon['motion'][ $motion ];
+    }
+
+    /** @param array<string, mixed> $icon */
+    private static function artworkCss(array $icon): string
+    {
+        return 'background-image:url("data:image/svg+xml,' . rawurlencode($icon['markup']) . '");background-repeat:no-repeat;background-position:center;background-size:contain;';
     }
 
     /**

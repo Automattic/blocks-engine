@@ -805,10 +805,12 @@ final class CssStylesheetTransformer
                 continue;
             }
             [$lead, $prelude, $body] = $parts;
-            // Support rules also own structural roots and native descendants.
-            // Only independent class carriers may share a declaration body;
-            // keep those structural rules standalone for later consumers.
-            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)) {
+            // Support rules also own structural roots. Only independent class
+            // carriers, and the saved parts of a carrier's native block, may
+            // share a declaration body; keep structural rules standalone for
+            // later consumers.
+            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)
+                && 1 !== preg_match('/^(?!:root)(?=[.:])[^\s#]*\.wp-block-[^\s#]*$/D', $prelude)) {
                 continue;
             }
             $key = implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($body) . "\0" . implode(',', self::uncommonPseudoNames($prelude));
@@ -823,7 +825,8 @@ final class CssStylesheetTransformer
                     }
                     $families[ $between ] ??= $units[ $between ]['dedupable'] || str_contains($units[ $between ]['text'], '{') ? self::cascadePropertyFamilies(self::splitLeadingComments($units[ $between ]['text'])[1]) : array( '*' => true );
                     $blocked = self::cascadeFamiliesOverlap($own, $families[ $between ])
-                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects) );
+                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects)
+                            && ! ( $classCarriersOnly && self::selectDistinctButtonParts($prelude, $this->styleRulePrelude($units[ $between ])) ) );
                 }
                 if ( ! $blocked ) {
                     // The anchor and each appended list already passed the
@@ -1180,6 +1183,33 @@ final class CssStylesheetTransformer
             }
         }
         return true;
+    }
+
+    /**
+     * Whether every arm of each list selects a part of core's saved button
+     * markup, and no part is in both. Core saves the group, the button and
+     * its link as three elements, so a rule for one never styles another.
+     * Only true of markup the engine emitted, not of author stylesheets.
+     */
+    private static function selectDistinctButtonParts(string $first, ?string $second): bool
+    {
+        $parts = array();
+        foreach ( array( $first, $second ?? '' ) as $list ) {
+            $found = array();
+            foreach ( self::splitSelectorList($list) ?? array( '' ) as $arm ) {
+                $tokens = CssSelectorTokenizer::tokenize(trim($arm));
+                $subject = (string) preg_replace('/:(?:not|has)\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\]/', '', $tokens['supported'] ? $tokens['rightmost_compound'] : '');
+                // Every alternative of an `:is()` list has to name its part.
+                foreach ( explode(',', $subject) as $alternative ) {
+                    if ( ! preg_match_all('/\.(wp-block-button(?:s|__link)?)(?![\w-])/', $alternative, $matches) ) {
+                        return false;
+                    }
+                    $found += array_flip($matches[1]);
+                }
+            }
+            $parts[] = $found;
+        }
+        return array() === array_intersect_key($parts[0], $parts[1]);
     }
 
     /**

@@ -459,7 +459,7 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$classes = \$block['attrs']['metadata']['blocksEngineLinkClass'] ?? ''; if ( ! is_string( \$classes ) || '' === \$classes ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) foreach ( preg_split( '/\\s+/', \$classes ) ?: array() as \$class ) \$tag->add_class( \$class ); return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'post_title_link_class');
-        if (self::markupContains($documents, 'blocksEngineIcon')) {
+        if (self::rendersAccordionIcons($documents)) {
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
@@ -1154,6 +1154,12 @@ PHP, array(
         $report = array();
         foreach ($hooks[1] as $hook) $report[] = array('hook' => $hook, 'feature' => $feature);
         $units[] = array('source' => $source . "\n", 'report' => $report);
+    }
+
+    /** @param array<int,array<string,mixed>> ...$documents Templates, parts and pages. */
+    public static function rendersAccordionIcons(array ...$documents): bool
+    {
+        return self::markupContains(array_merge(...$documents), 'blocksEngineIcon');
     }
 
     /** @param list<array<string,mixed>> $documents */
