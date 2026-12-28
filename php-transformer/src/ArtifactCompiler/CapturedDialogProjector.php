@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedNavigati
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -1500,7 +1501,7 @@ final class CapturedDialogProjector
             // Keep both observed states editable. CSS selects the closed copy
             // again after replay instead of leaving the opened content behind.
             $openedContent = $document->createElement('div');
-            $openedContent->setAttribute('class', 'captured-dialog-open-content');
+            $openedContent->setAttribute('class', RenderMetadataVocabulary::DIALOG_OPEN_CONTENT);
             $opened = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true);
             if (is_string($opened['html'] ?? null)) {
                 $fragment = $this->safeDialogFragment('<div>' . $opened['html'] . '</div>');
@@ -1512,7 +1513,7 @@ final class CapturedDialogProjector
                 while ($copy->firstChild) $openedContent->appendChild($copy->firstChild);
             }
             $closedContent = $document->createElement('div');
-            $closedContent->setAttribute('class', 'captured-dialog-closed-content');
+            $closedContent->setAttribute('class', RenderMetadataVocabulary::DIALOG_CLOSED_CONTENT);
             $fragment = $this->safeDialogFragment('<div>' . $closedHtml . '</div>');
             if (null !== $fragment) {
                 foreach ($fragment['nodes'] as $child) {
@@ -1632,7 +1633,7 @@ final class CapturedDialogProjector
     private function openedContent(DOMElement $dialog): DOMElement
     {
         foreach ($dialog->childNodes as $child) {
-            if ($child instanceof DOMElement && 'captured-dialog-open-content' === $child->getAttribute('class')) return $child;
+            if ($child instanceof DOMElement && RenderMetadataVocabulary::DIALOG_OPEN_CONTENT === $child->getAttribute('class')) return $child;
         }
 
         return $dialog;

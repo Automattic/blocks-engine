@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Front-end native shell for editable core Group dialog content. */
 final class CapturedDialogRuntime
@@ -16,6 +17,10 @@ final class CapturedDialogRuntime
         $style = var_export($definition['assets']['style.css'], true);
         $filter = <<<'PHP'
 add_filter( 'render_block_core/group', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
+    $state_wrapper = $block['attrs']['metadata']['__STATE_WRAPPER__']['class'] ?? null;
+    if ( is_string( $state_wrapper ) && '' !== trim( $content ) ) {
+        return '<div class="' . esc_attr( $state_wrapper ) . '">' . $content . '</div>';
+    }
     $shell = $block['attrs']['metadata']['blocksEngineDialog'] ?? null;
     if ( ! is_array( $shell ) || ! is_array( $shell['attributes'] ?? null ) ) return $content;
     $bindings = array( 'id', __ANCESTOR_UNVERIFIED__, 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-triggers', 'data-blocks-engine-dialog-fragment', 'data-blocks-engine-dialog-anchor', 'data-blocks-engine-closers', 'data-blocks-engine-gallery-selection', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state' );
@@ -49,7 +54,11 @@ add_filter( 'render_block_core/group', static function ( string $content, array 
     return $opening . $match[1] . '</' . $tag . '>';
 }, 20, 2 );
 PHP;
-        return str_replace('__ANCESTOR_UNVERIFIED__', var_export(CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, true), $filter)
+        return str_replace(
+            array('__ANCESTOR_UNVERIFIED__', '__STATE_WRAPPER__'),
+            array(var_export(CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, true), RenderMetadataVocabulary::DIALOG_STATE_WRAPPER),
+            $filter
+        )
             . "\nadd_action( 'wp_enqueue_scripts', static function (): void {\n"
             . "wp_register_script( 'blocks-engine-dialog', false, array(), null, true );\nwp_enqueue_script( 'blocks-engine-dialog' );\nwp_add_inline_script( 'blocks-engine-dialog', {$script} );\n"
             . "wp_register_style( 'blocks-engine-dialog', false );\nwp_enqueue_style( 'blocks-engine-dialog' );\nwp_add_inline_style( 'blocks-engine-dialog', {$style} );\n} );";
