@@ -104,8 +104,9 @@ $thumbsCheck = static function (array $plan, array $expect, string $case, array 
     }
     if ($expect['carousel'] && !str_contains($template, '<!-- wp:custom/authored-carousel')) $failures[] = $case . ': preserves carousel wrapper';
     // #6289: only template-owned related queries need both listing handoffs.
+    // The front page lists every post, so that list is a query of its own.
     foreach ($plan['pages'] as $page) {
-        if (str_contains($page['canonical_block_markup'], '<!-- wp:query')) $failures[] = $case . ': no page-owned query on ' . $page['source_path'];
+        if ('index.html' !== $page['source_path'] && str_contains($page['canonical_block_markup'], '<!-- wp:query')) $failures[] = $case . ': no page-owned query on ' . $page['source_path'];
     }
     $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'] ?? '';
     if (!str_contains($bootstrap, "wp_enqueue_style( 'blocks-engine-listing-query' )") || !str_contains($bootstrap, ThemeBootstrap::LISTING_QUERY_CSS)) $failures[] = $case . ': enqueues listing query transport CSS';

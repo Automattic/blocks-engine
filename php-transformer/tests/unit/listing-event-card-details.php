@@ -21,10 +21,14 @@ foreach (array('list rows' => array('ul', 'li'), 'paragraph rows' => array('div'
     }
     $files['events/index.html'] = "<title>Events</title><main><div class=\"list\">$cards</div></main>";
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
-    $markup = array_column($result['source_reports']['wordpress_site_plan']['pages'], null, 'source_path')['events/index.html']['canonical_block_markup'];
+    $pages = array_column($result['source_reports']['wordpress_site_plan']['pages'], null, 'source_path');
+    $markup = $pages['events/index.html']['canonical_block_markup'];
+    // A looped card prints the time its own post keeps.
+    $bound = str_contains($markup, '"key":"blocks_engine_listing_labels_');
     if (str_contains($markup, 'wp:post-content')) $failures[] = $variant . ': a card prints its whole post';
-    foreach (array('14:00 to 14:30', '13:00 to 13:30', '12:00 to 12:30') as $time) {
-        if (!str_contains($markup, $time)) $failures[] = $variant . ': a card lost its time ' . $time;
+    foreach (array('14' => '14:00 to 14:30', '13' => '13:00 to 13:30', '12' => '12:00 to 12:30') as $day => $time) {
+        $kept = $bound ? implode("\n", $pages["events/nov-$day/index.html"]['metadata']['post_meta'] ?? array()) : $markup;
+        if (!str_contains($kept, $time)) $failures[] = $variant . ': a card lost its time ' . $time;
     }
 }
 if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));

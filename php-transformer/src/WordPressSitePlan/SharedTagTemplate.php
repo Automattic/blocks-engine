@@ -304,21 +304,40 @@ final class SharedTagTemplate
         // The title is outside the listing. Never replace a matching card title
         // or the term's name in a menu, sidebar or footer.
         preg_match_all('/<!-- wp:query \{[^\n]*? -->/', $markup, $queries, PREG_OFFSET_CAPTURE);
-        $listing = null;
+        // A capture with a list per device holds the main query once for each.
+        $listings = array();
         foreach ($queries[0] as [$opening, $offset]) {
             $attrs = PostBlocks::sourceAttributes($opening);
-            if (true !== ($attrs['query']['inherit'] ?? null) || !in_array(WordPressSitePlan::LISTING_QUERY_CLASS, explode(' ', $attrs['className'] ?? ''), true)) continue;
-            if (null !== $listing) return null;
-            $listing = array($opening, $offset, $attrs);
+            if (true === ($attrs['query']['inherit'] ?? null) && in_array(WordPressSitePlan::LISTING_QUERY_CLASS, explode(' ', $attrs['className'] ?? ''), true)) $listings[] = array($opening, $offset, $attrs);
         }
-        if (null === $listing) return null;
-        [$opening, $offset, $attrs] = $listing;
-        $title = self::title(substr($markup, 0, $offset), $name);
+        if (array() === $listings) return null;
+        $title = self::title(substr($markup, 0, $listings[0][1]), $name);
         if (null === $title) return null;
-        $attrs['query']['perPage'] = 10; // Main-query sizes live on the captured members, not this editor preview.
-        $after = substr($markup, $offset + strlen($opening));
-        $end = strpos($after, '<!-- /wp:post-template -->');
-        if (false === $end) return null;
+        $postPaths = array_fill_keys(array_map(static fn(string $path): string => rtrim($path, '/'), $postRoutes), true);
+        $body = '';
+        foreach ($listings as $position => [$opening, $offset, $attrs]) {
+            $attrs['query']['perPage'] = 10; // Main-query sizes live on the captured members, not this editor preview.
+            $start = $offset + strlen($opening);
+            $after = substr($markup, $start, isset($listings[$position + 1]) ? $listings[$position + 1][1] - $start : null);
+            $end = strpos($after, '<!-- /wp:post-template -->');
+            if (false === $end) return null;
+            $body .= '<!-- wp:query ' . BlockAttributes::encode($attrs) . ' -->' . self::designCard(substr($after, 0, $end), $postPaths) . substr($after, $end);
+        }
+        // Match only a button that points back to this archive, not tag links
+        // in navigation or the sidebar's term list.
+        $body = preg_replace_callback('~<!-- wp:button(?: \{.*?\})? -->.*?<!-- /wp:button -->~s', static function (array $button) use ($route): string {
+            return str_replace('href="' . $route . '"', 'href="#blocks-engine-archive-term"', $button[0]);
+        }, $body);
+        return $title . $body;
+    }
+
+    /**
+     * A listing's card without what only its captured sample shows.
+     *
+     * @param array<string,true> $postPaths
+     */
+    private static function designCard(string $card, array $postPaths): string
+    {
         $card = preg_replace_callback('/<!-- wp:([a-z-]+) \{.*?\} (\/)?-->/s', static function (array $match): string {
             $attrs = PostBlocks::sourceAttributes($match[0]);
             if (isset($attrs['metadata']['name'])) {
@@ -330,17 +349,10 @@ final class SharedTagTemplate
                 unset($attrs['excerptLength']);
             }
             return '<!-- wp:' . $match[1] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . ' ' . ($match[2] ?? '') . '-->';
-        }, substr($after, 0, $end));
-        $postPaths = array_fill_keys(array_map(static fn(string $path): string => rtrim($path, '/'), $postRoutes), true);
-        $card = preg_replace_callback('~(<a\b[^<>]*?\bhref=")(/[^"?#]+)#comments(")~', static function (array $link) use ($postPaths): string {
+        }, $card);
+        return (string) preg_replace_callback('~(<a\b[^<>]*?\bhref=")(/[^"?#]+)#comments(")~', static function (array $link) use ($postPaths): string {
             return isset($postPaths[rtrim($link[2], '/')]) ? $link[1] . '#blocks-engine-archive-post-comments' . $link[3] : $link[0];
         }, (string) $card);
-        // Match only a button that points back to this archive, not tag links
-        // in navigation or the sidebar's term list.
-        $body = preg_replace_callback('~<!-- wp:button(?: \{.*?\})? -->.*?<!-- /wp:button -->~s', static function (array $button) use ($route): string {
-            return str_replace('href="' . $route . '"', 'href="#blocks-engine-archive-term"', $button[0]);
-        }, $card . substr($after, $end));
-        return $title . '<!-- wp:query ' . BlockAttributes::encode($attrs) . ' -->' . $body;
     }
 
     /**

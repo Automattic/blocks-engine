@@ -31,6 +31,9 @@ final class ListingQueryLoops
     /** @var list<string> */
     private array $queryContainers = array();
 
+    /** Where stylesheets place each card; none known until the shells are settled. */
+    private ?ListingCardPlacement $cardPlacement = null;
+
     /** @var array<string,string> Authored card excerpts by post source path. */
     private array $authoredExcerpts = array();
     /** @var array<string,string> Card excerpts of posts shown only on numbered pages, by post source path. */
@@ -69,6 +72,11 @@ final class ListingQueryLoops
     public function useClassBackgrounds(array $classBackgrounds): void
     {
         $this->classBackgrounds = $classBackgrounds;
+    }
+
+    public function useCardPlacement(ListingCardPlacement $cardPlacement): void
+    {
+        $this->cardPlacement = $cardPlacement;
     }
 
     /**
@@ -146,9 +154,9 @@ final class ListingQueryLoops
             $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
             // A listing can page through posts that live in another folder
             // (`/journal/` listing `/notes/...`). It lists every post when it
-            // and its numbered captures show each post exactly once.
-            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
-                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
+            // and its numbered captures, if any, show each post exactly once.
+            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null)) {
+                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']] ?? array(), array_merge(...array_values($postsByParent)));
             }
             $isArchive = isset($postsByArchive[$page['source_path']]);
             $minimumCards = $isArchive ? 1 : 2;
@@ -184,13 +192,16 @@ final class ListingQueryLoops
                 }
             }
             $consumedMenus = array();
+            $showsAll = null === $sectionRoute && '/' !== $page['route']['path'];
             $failure = null;
             $foldedCards = null === $matchedCards || null !== $sectionRoute ? array() : $this->foldedCards($listingIndex, $matchedCards, $posts, $foldedListingMarkup[$page['source_path']] ?? array());
-            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure, foldedCards: $foldedCards);
+            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure, foldedCards: $foldedCards, showsAll: $showsAll);
             // A page can list the same posts again (a "most recent" scroller
             // beside the main list); each further list becomes its own loop.
+            $listedTexts = array();
+            foreach ($matchedCards ?? array() as $card) $listedTexts[$card['route']] = self::leafTextSet(substr($sourceListingMarkup, $card['offset'], $card['length']));
             for ($next = $replaced; null !== $next && null === $sectionRoute;) {
-                $next = $this->replaceMarkup($next, $posts, $fields, $isArchive, null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, true);
+                $next = $this->replaceMarkup($next, $posts, $fields, $isArchive, null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, true, listed: $listedTexts, showsAll: $showsAll);
                 if (null !== $next && $next !== $replaced) $replaced = $next; else break;
             }
             if (null === $replaced || $replaced === $sourceListingMarkup) {
@@ -530,6 +541,20 @@ final class ListingQueryLoops
     }
 
     /**
+     * What identifies a box holding one image and nothing else, linked
+     * elsewhere than to the card's post (an author's photo): its image and
+     * link. Null for anything else.
+     */
+    private function linkedPicture(string $slice, string $route): ?string
+    {
+        if (1 !== substr_count($slice, '<!-- wp:image ') || preg_match('/<!-- wp:(?!image |group )/', $slice) || '' !== ListingExcerptProjection::text($slice)) return null;
+        $image = PostBlocks::leadImage($slice);
+        $links = array_values(array_unique(array_column($this->anchors($slice), 'href')));
+        if (null === $image || 1 !== count($links) || in_array($route, self::routeKeys($links[0]), true)) return null;
+        return serialize(array($image['asset_token'] ?? $image['source_url'] ?? '', $links[0]));
+    }
+
+    /**
      * Every post renders its own image in the card box the source reserved.
      * When every card image states the same box ratio, the template's
      * featured image keeps that box and covers it; otherwise it is unchanged.
@@ -589,13 +614,14 @@ final class ListingQueryLoops
     }
 
     /** @param array<int,array<string,mixed>> $posts */
-    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array(), bool $furtherList = false, ?string &$failure = null, array &$foldedCards = array()): ?string
+    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array(), bool $furtherList = false, ?string &$failure = null, array &$foldedCards = array(), array $listed = array(), bool $showsAll = false): ?string
     {
         $documentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
         // A further list repeats several of the listed posts; one remaining
-        // post link (a sidebar archive entry) is not a list.
-        $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery && !$furtherList ? 1 : 2);
-        if (null === $cards) {
+        // post link (a sidebar archive entry) is not a list. A lone card that
+        // shows what the listed card shows is that list again, for another device.
+        $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery ? 1 : 2);
+        if (null === $cards || ($furtherList && 1 === count($cards) && !self::repeatsTexts($listed[$cards[0]['route']] ?? array(), self::leafTextSet(substr($markup, $cards[0]['offset'], $cards[0]['length']))))) {
             return $this->replaceArchives($markup, $posts);
         }
         // Nothing bounds a single card but its links, so it can include the
@@ -612,8 +638,11 @@ final class ListingQueryLoops
         $start = $cards[0]['offset'];
         $end = $cards[count($cards) - 1]['offset'] + $cards[count($cards) - 1]['length'];
         $pager = $this->sourcePagination($documentIndex, $foldedRoutes, $start, $end);
+        // A list that shows every post without a pager would push its oldest
+        // post off when one is added. The pager renders nothing until then.
+        if ($showsAll && !$inheritQuery && '' === $pager['markup'] && count($cards) === count($posts) && (!$furtherList || self::repeatsTexts($listed[$cards[0]['route']] ?? array(), self::leafTextSet(substr($markup, $cards[0]['offset'], $cards[0]['length']))))) $pager['markup'] = PostBlocks::PAGINATION;
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards));
+        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards), grid: $this->cardPlacement?->grid($documentIndex, array_values($cards)));
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
@@ -624,6 +653,53 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /** @var array<string,array<string,true>> metadataRowTexts() by post markup. */
+    private array $metadataRows = array();
+
+    /**
+     * The texts beside the post's own date, in groups that hold only short
+     * lines: its author, its reading time.
+     *
+     * @param array<string,mixed> $post
+     * @return array<string,true>
+     */
+    private function metadataRowTexts(BlockMarkupIndex $index, array $post): array
+    {
+        $key = hash('sha256', $index->markup);
+        if (isset($this->metadataRows[$key])) return $this->metadataRows[$key];
+        $texts = array();
+        foreach ($index->ranges() as $range) {
+            if (array() === $index->children($range)) continue;
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (str_contains($slice, '<!-- wp:heading') || mb_strlen(ListingExcerptProjection::text($slice)) > 160) continue;
+            $row = self::leafTextSet($slice);
+            foreach (array_keys($row) as $text) if (null !== PublicationDate::ownFormat((string) $text, $post)) { $texts += $row; break; }
+        }
+        return $this->metadataRows[$key] = $texts;
+    }
+
+    /** @return array<string,true> The visible texts of a card's leaf blocks. */
+    private static function leafTextSet(string $markup): array
+    {
+        $index = new BlockMarkupIndex($markup);
+        $texts = array();
+        foreach ($index->ranges() as $range) if (array() === $index->children($range)) $texts[ListingExcerptProjection::text(substr($markup, $range['offset'], $range['length']))] = true;
+        unset($texts['']);
+        return $texts;
+    }
+
+    /**
+     * Whether one card shows everything the other does, and more than a title
+     * and a date. Device copies of a card can order it differently.
+     *
+     * @param array<string,true> $one
+     * @param array<string,true> $other
+     */
+    private static function repeatsTexts(array $one, array $other): bool
+    {
+        return count(array_intersect_key($one, $other)) === min(count($one), count($other)) && min(count($one), count($other)) > 2;
     }
 
     /**
@@ -1096,6 +1172,7 @@ final class ListingQueryLoops
         $rows = array();
         $trees = array();
         $slotted = array();
+        $linkedPictures = array();
         foreach (array_merge($cards, $foldedCards) as $card) {
             $row = array();
             $slice = substr($markup, $card['offset'], $card['length']);
@@ -1120,6 +1197,14 @@ final class ListingQueryLoops
                 }
                 $leaf = substr($slice, $range['offset'], $range['length']);
                 $children = $sliceIndex->children($range);
+                // An author's photo can be drawn differently from the next
+                // author's (an upload or a placeholder): only its place corresponds.
+                $picture = $this->linkedPicture($leaf, $card['route']);
+                if (null !== $picture) {
+                    $linkedPictures[$leaf] = $picture;
+                    $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => array(), 'name' => 'linked-picture', 'short' => false);
+                    continue;
+                }
                 // HTML lowering represents an empty source div as a group,
                 // but its text-bearing counterpart as a synthetic paragraph.
                 $attrs = PostBlocks::sourceAttributes($leaf);
@@ -1216,6 +1301,19 @@ final class ListingQueryLoops
                 $bound[$first['offset']] = $first['markup'];
                 continue;
             }
+            if ('linked-picture' === $first['name']) {
+                $variants = array();
+                $shown = array();
+                foreach ($rows as $cardIndex => $row) $shown[$cards[$cardIndex]['post']['source_path']] = $row[$index]['markup'];
+                foreach ($foldedCards as $card) if (null !== $card['leaves'][$first['offset']]) $shown[$card['post']['source_path']] = $card['leaves'][$first['offset']];
+                foreach ($shown as $picture) $variants[$linkedPictures[$picture]] ??= $picture;
+                if (count($variants) < 2) continue;
+                $key = 'blocks_engine_listing_picture_' . substr(hash('sha256', $first['markup'] . ':' . $index), 0, 12);
+                $bound[$first['offset']] = '';
+                foreach ($variants as $identity => $picture) $bound[$first['offset']] .= ListingFieldProjection::variant($picture, $key, substr(hash('sha256', $identity), 0, 12));
+                foreach ($shown as $source => $picture) $fields[$source][$key] = substr(hash('sha256', $linkedPictures[$picture]), 0, 12);
+                continue;
+            }
             if ('featured-image' === $first['name']) {
                 $bound[$first['offset']] = $first['image'];
                 if ($optional) {
@@ -1250,11 +1348,13 @@ final class ListingQueryLoops
                     continue 2;
                 }
                 $metadataLine = str_contains($match[2], '<');
-                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, $this->leafTexts($postIndex))) {
+                // Its reading time, alone in the line, is told by standing beside the post's date.
+                $text = ListingExcerptProjection::text($leaf);
+                $ownRow = !preg_match('/<(?:a|img|svg|video|audio|iframe|input|button|select|textarea)\b/i', $match[2]) && isset($this->metadataRowTexts($postIndex, $cards[$cardIndex]['post'])[$text]);
+                if ($metadataLine && !$ownRow && !ListingFieldProjection::isPostMetadataLine($leaf, $this->leafTexts($postIndex))) {
                     if ($optional) return null;
                     continue 2;
                 }
-                $text = ListingExcerptProjection::text($leaf);
                 if (mb_strlen($text) > 160 || ListingExcerptProjection::matches($leaf, $cards[$cardIndex]['post'])
                     || ListingExcerptProjection::isFlattenedBodyPrefix($text, $bodyTexts[$cardIndex] ??= self::bodyTexts($postIndex, $cards[$cardIndex]['post']))) {
                     if ($optional) return null;
@@ -1268,7 +1368,8 @@ final class ListingQueryLoops
                 // Do not turn an actual article paragraph into listing metadata.
                 // When the article is already slotted, matching text outside
                 // it can be chrome, even if the post document repeats that line.
-                foreach ($slotted[$cardIndex] ? array() : $postIndex->ranges() as $bodyRange) {
+                // So can a line of the post's own metadata row (its reading time).
+                foreach ($slotted[$cardIndex] || $ownRow ? array() : $postIndex->ranges() as $bodyRange) {
                     // A metadata line may repeat the post's metadata row as a whole.
                     if ($metadataLine && array() !== $postIndex->children($bodyRange)) continue;
                     $body = substr($postIndex->markup, $bodyRange['offset'], $bodyRange['length']);
@@ -1528,7 +1629,7 @@ final class ListingQueryLoops
                 if (!in_array(PostBlocks::sourceBlockName($leaf), self::SUMMARY_BLOCKS, true)) continue;
                 $cut = ListingExcerptProjection::matches($leaf, $card['post']) || (array() === $anchors && (ListingExcerptProjection::isFlattenedBodyPrefix($text, $paragraphs)
                     || ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs)));
-                $listed = array() === $anchors && isset($this->listedSummaries[$card['post']['source_path']][$text]);
+                $listed = array() === $anchors && isset($this->listedSummaries[$card['post']['source_path']][$text]) && !isset($this->metadataRowTexts($postIndex, $card['post'])[$text]);
                 // The prose is the link itself, not text under a linked wrapper.
                 if (!$cut && !$listed && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
                 $parent = $index->parent($range);
@@ -1575,6 +1676,7 @@ final class ListingQueryLoops
             $paragraph = substr($slice, $range['offset'], $range['length']);
             if ('paragraph' !== PostBlocks::sourceBlockName($paragraph)) continue;
             if (ListingExcerptProjection::matches($paragraph, $card['post'])) { $description = true; continue; }
+            if (isset($this->metadataRowTexts($postIndex, $card['post'])[ListingExcerptProjection::text($paragraph)])) continue;
             if ('' !== ListingExcerptProjection::text($paragraph) && !$this->isInlineMedia($paragraph) && 'body' === $this->classifyCardBlock($paragraph, $card['post'], $card['route'], $postIndex, $sharedText) && !ListingFieldProjection::isLinkedMetadata($paragraph)) return false;
         }
         return $description;

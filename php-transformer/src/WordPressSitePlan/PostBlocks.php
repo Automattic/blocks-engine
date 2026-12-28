@@ -18,6 +18,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
  */
 final class PostBlocks
 {
+    /** Previous and next links; core renders none while one page holds every post. */
+    public const PAGINATION = '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
+
     public static function title(string $slice): string
     {
         // The title links to its post only where the source title is a link:
@@ -352,8 +355,9 @@ final class PostBlocks
      *        ListingQueryLoops::relatedTermScopes().
      * @param 'asc'|'desc' $order The date order the source listed its posts in.
      * @param bool $excludeCurrent Whether the list leaves out the post it is shown on.
+     * @param array<string,mixed>|null $grid Layout attributes of the post template.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false, ?array $grid = null): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -380,12 +384,12 @@ final class PostBlocks
         if (null !== $relatedTerm || $excludeCurrent) $attrs['query']['excludeCurrent'] = true;
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
-            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
+            ? self::PAGINATION
             : '');
         // An inherited archive query can match no posts; core renders this
         // block only then, whichever pagination the loop carries.
         if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
-        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
+        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '"><!-- wp:post-template ' . (null === $grid ? '' : BlockAttributes::encode($grid) . ' ') . '-->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
     }
 
     public static function defaultQueryLoop(bool $inherit, bool $preserveParagraphMargin = false): string

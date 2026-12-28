@@ -94,7 +94,8 @@ PHP);
      */
     public static function isCutSummary(string $text, array $post, array $paragraphs): bool
     {
-        $compact = static fn(string $value): string => preg_replace('/\s+/u', '', $value) ?? $value;
+        // An empty line of the article can hold a zero-width space that the summary drops.
+        $compact = static fn(string $value): string => preg_replace('/[\s\x{200B}\x{FEFF}]+/u', '', $value) ?? $value;
         $summary = $compact(preg_replace('/(?:…|\.\.\.)$/u', '', $text) ?? $text);
         $short = mb_strlen($summary) < 80;
         if ('' === $summary) return false;

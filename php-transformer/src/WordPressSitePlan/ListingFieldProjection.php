@@ -127,6 +127,28 @@ final class ListingFieldProjection
         }, $markup) ?? $markup;
     }
 
+    /** One of several markups a card slot can hold: rendered only for a post whose field has this value. */
+    public static function variant(string $markup, string $key, string $value): string
+    {
+        return preg_replace_callback('/^<!-- wp:([^ ]+) (\{.*?\} )?(\/?)-->/s', static function (array $match) use ($key, $value): string {
+            $attrs = '' === $match[2] ? array() : BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . rtrim($match[2]));
+            $attrs['metadata']['blocksEngineListingVariant'] = array('key' => $key, 'value' => $value);
+            return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $match[3] . '-->';
+        }, $markup) ?? $markup;
+    }
+
+    public static function variantBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block', static function ( string $html, array $block, WP_Block $instance ): string {
+    $variant = $block['attrs']['metadata']['blocksEngineListingVariant'] ?? null;
+    if ( ! is_array( $variant ) || ! is_string( $variant['key'] ?? null ) ) return $html;
+    // core/group does not request postId; the post template sets the global post.
+    return ( $variant['value'] ?? null ) === get_post_meta( (int) ( $instance->context['postId'] ?? get_the_ID() ), $variant['key'], true ) ? $html : '';
+}, 10, 3 );
+PHP;
+    }
+
     public static function optionalBootstrap(): string
     {
         return <<<'PHP'

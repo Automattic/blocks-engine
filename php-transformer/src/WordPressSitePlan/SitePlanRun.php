@@ -559,6 +559,8 @@ final class SitePlanRun
         $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
+        $cardPlacement = new ListingCardPlacement($assets);
+        $this->listings->useCardPlacement($cardPlacement);
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         // A post whose article frame becomes its own route template still
@@ -648,6 +650,7 @@ final class SitePlanRun
         unset($page);
         // Related-section queries are registered while article chrome is factored.
         $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers(), $runtimeDeclarations, $runtimeEntityRecords);
+        $assets = $cardPlacement->project($assets);
         $pages = TemplateSlugs::assignUnicodeOverrides($pages, $templates);
         $taxonomyProjection = TaxonomyProjection::withArchivePresentation($taxonomyProjection, $templates);
         $this->enterStage('asset_writes');
