@@ -994,9 +994,8 @@ final class ThemeTemplates
     public static function worthSharing(string $markup, string $slug = 'article-chrome', int $copies = 2): bool
     {
         $referenceBytes = strlen(self::partReference($slug));
-        // Store one copy plus a reference at every original location. Require
-        // at least one reference's worth of savings after that cost.
-        return ($copies - 1) * strlen($markup) >= ($copies + 1) * $referenceBytes;
+        // Store one copy plus a reference at every original location.
+        return ($copies - 1) * strlen($markup) > $copies * $referenceBytes;
     }
 
     private static function partReference(string $slug): string
