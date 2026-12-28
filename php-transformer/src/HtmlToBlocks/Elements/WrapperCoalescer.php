@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityReport;
@@ -126,7 +127,7 @@ final class WrapperCoalescer
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    private function compressGroupChains(array $blocks, int $depth): array
+    private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -143,15 +144,16 @@ final class WrapperCoalescer
         // sibling can come within the budget too, so siblings share the
         // height of the tallest of them at its most compressed.
         $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block), $blocks)) : null;
-        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight), $blocks));
+        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight, $insideDialog), $blocks));
     }
 
     /**
      * @param array<string, mixed> $block
      * @param ?int $siblingHeight The compressed height of the block's tallest sibling, itself included.
+     * @param bool $insideDialog Whether this block is a direct child of a captured dialog Group.
      * @return array<string, mixed>
      */
-    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null): array
+    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null, bool $insideDialog = false): array
     {
         $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block);
         // Spend shared ancestry once before charging its depth to each branch.
@@ -223,7 +225,8 @@ final class WrapperCoalescer
             // Decide the parent's saved shape before normalizing descendants.
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
-            $folded = $this->foldWrapperChain($chain, $terminal);
+            $folded = ($insideDialog && !$withinDepthBudget && 'core/freeform' === $terminalName ? $this->foldCapturedDialogState($chain) : null)
+                ?? $this->foldWrapperChain($chain, $terminal);
             $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
@@ -235,8 +238,41 @@ final class WrapperCoalescer
         }
         // Freeform is a conversion fragment, not a saved block level. Its
         // children serialize in place, just as nativeBlockHeight accounts for.
-        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
+        if (is_array($block['innerBlocks'] ?? null)) {
+            $block['innerBlocks'] = $this->compressGroupChains(
+                $block['innerBlocks'],
+                $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1),
+                isset($block['attrs']['metadata']['blocksEngineDialog'])
+            );
+        }
         return $block;
+    }
+
+    /**
+     * A dialog state's class-only envelope is synthetic: it switches which
+     * snapshot renders, but has no content or settings of its own. Carry that
+     * envelope on the snapshot's Group rather than trading the Group for a
+     * generated block (or spending a second editor level on the envelope).
+     *
+     * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
+     * @return array<string,mixed>|null
+     */
+    private function foldCapturedDialogState(array $chain): ?array
+    {
+        if (2 !== count($chain)) return null;
+        $outer = $chain[0]['descriptor'];
+        $inner = $chain[1]['descriptor'];
+        if ('div' !== $outer['tagName'] || 'div' !== $inner['tagName'] || array('class') !== array_keys($outer['attributes'])) return null;
+        $outerAttrs = ArrayField::array($chain[0]['block'], 'attrs');
+        if (array() !== array_diff_key($outerAttrs, array('className' => true, 'tagName' => true))) return null;
+        $classes = $outer['attributes']['class'];
+        if (array() === array_intersect(RenderMetadataVocabulary::DIALOG_STATE_CLASSES, SourceDom::tokens($classes))) return null;
+        $group = $chain[1]['block'];
+        $group['attrs']['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER] = array('class' => $classes);
+        $sourceIds = array($chain[0]['block']['_source_provenance_id'] ?? null, $group['_source_provenance_id'] ?? null);
+        $group['_source_provenance_ids'] = array_values(array_filter($sourceIds, 'is_int'));
+
+        return $group;
     }
 
     /**
@@ -417,6 +453,7 @@ final class WrapperCoalescer
         return $this->isCapturedControlBox($block)
             || !empty($attrs['metadata']['blocksEngineRuntimeAttributes'])
             || isset($attrs['metadata']['blocksEngineDialog'])
+            || isset($attrs['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER])
             || isset($attrs['metadata']['blocksEngineChoiceGroup'])
             || !empty($block['_editability_runtime_owned'])
             || !empty($block['_editability_visual_owned'])

@@ -25,4 +25,12 @@ final class RenderMetadataVocabulary
 
     /** Tab list metadata listing, per tab, the attributes its button gets: core saves the buttons bare, so the theme publishes them there. */
     public const TAB_ATTRIBUTES = 'blocksEngineTabAttributes';
+
+    /** The two synthetic content envelopes emitted for a captured dialog's distinct states. */
+    public const DIALOG_CLOSED_CONTENT = 'captured-dialog-closed-content';
+    public const DIALOG_OPEN_CONTENT = 'captured-dialog-open-content';
+    public const DIALOG_STATE_CLASSES = array(self::DIALOG_CLOSED_CONTENT, self::DIALOG_OPEN_CONTENT);
+
+    /** Group metadata holding the class list of a dialog state envelope rendered around it. */
+    public const DIALOG_STATE_WRAPPER = 'blocksEngineDialogStateWrapper';
 }
