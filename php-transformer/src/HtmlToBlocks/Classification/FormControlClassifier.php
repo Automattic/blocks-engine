@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormBuildScope;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -315,6 +316,15 @@ final class FormControlClassifier
      * @return array<int, DOMElement>
      */
     public static function controlElements(DOMElement $form, array $additionalControls = array()): array
+    {
+        return FormBuildScope::remember($form, 'control_elements', $additionalControls, static fn (): array => self::scanControlElements($form, $additionalControls));
+    }
+
+    /**
+     * @param list<DOMElement> $additionalControls
+     * @return array<int, DOMElement>
+     */
+    private static function scanControlElements(DOMElement $form, array $additionalControls): array
     {
         $controls = array();
         $renderedForms = new \SplObjectStorage();

@@ -22,6 +22,22 @@ final class ScopedAnchorSelectorProjection
      */
     public static function identities(AuthorStyleAnalysis $source, array $released = array()): array
     {
+        /** @var \WeakMap<AuthorStyleAnalysis, array{released: array<string,true>, ids: array<string,true>}>|null $read */
+        static $read = null;
+        // Every stylesheet of a page asks about the same source document.
+        $read ??= new \WeakMap();
+        if (!isset($read[$source]) || $read[$source]['released'] !== $released) {
+            $read[$source] = array('released' => $released, 'ids' => self::readIdentities($source, $released));
+        }
+        return $read[$source]['ids'];
+    }
+
+    /**
+     * @param array<string,true> $released
+     * @return array<string,true>
+     */
+    private static function readIdentities(AuthorStyleAnalysis $source, array $released): array
+    {
         $ids = $released;
         foreach ($source->sourceElementIds() as $id) {
             $id = (string) $id;

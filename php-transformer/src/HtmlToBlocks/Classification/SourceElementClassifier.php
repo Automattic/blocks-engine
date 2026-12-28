@@ -1192,18 +1192,30 @@ final class SourceElementClassifier
             }
         }
 
-        $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
-            $element->tagName,
-            SourceDom::authorIdentityAttribute($element, 'id'),
-            SourceDom::authorIdentityAttribute($element, 'class'),
-        ))));
-
-        return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)
-            // A slider host tag alone does not prove its children form a track.
-            || 1 === preg_match('/(?:^|[^a-z0-9])slider(?:[^a-z0-9]|$)/', substr($identity, strlen($element->tagName)))
+        return self::namesTrack($element)
             || $this->isHomogeneousMediaSlideList($element)
             // The responsive testimonial fixture has an unmarked list wrapper.
             || 'slidesWrapper' === SourceDom::attr($element, 'data-testid');
+    }
+
+    /** Whether the element's tag, id or class names a slider's track. */
+    private static function namesTrack(DOMElement $element): bool
+    {
+        $names = implode(' ', array(
+            $element->tagName,
+            SourceDom::authorIdentityAttribute($element, 'id'),
+            SourceDom::authorIdentityAttribute($element, 'class'),
+        ));
+        // Few elements name one, and this is asked of every descendant of
+        // every container, so split the names into words only for those.
+        if ( 1 !== preg_match('/track|rail|scroll|slide/i', $names) ) {
+            return false;
+        }
+        $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), $names));
+
+        return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)
+            // A slider host tag alone does not prove its children form a track.
+            || 1 === preg_match('/(?:^|[^a-z0-9])slider(?:[^a-z0-9]|$)/', substr($identity, strlen($element->tagName)));
     }
 
     /** A bounded collection of same-kind, image- or native-video-bearing slide children. */
