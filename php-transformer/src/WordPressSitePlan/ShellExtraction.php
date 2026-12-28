@@ -2052,7 +2052,7 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @param array<int,string> $archiveSources Source paths of native archives.
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,main?:array{opening:string,closing:string}}>,generic_source:?string}
      */
     public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
@@ -2282,13 +2282,16 @@ final class ShellExtraction
      * Wrap the existing frame's content gap in a page-wide main. Choose the
      * opening independently for each page template, after the shell layout
      * is settled, so page mains never become the fallback for posts or archives.
+     * The main stays beside the frame's own markup: later passes that move the
+     * frame's chrome into parts then edit one copy, which the templates of
+     * captured pages (inside the main) and of new pages (without it) share.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,string> $archiveSources
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,main?:array{opening:string,closing:string}}>,generic_source:?string}
      */
     private function hoistPageMainFrames(array $pages, array $frames, ?string $genericSource, array $parts, array $declarations, array $archiveSources): array
     {
@@ -2328,9 +2331,8 @@ final class ShellExtraction
                 $wrapper = $wrappers[$index];
                 $frames[$target] = $base;
                 if (null === $wrapper) continue;
-                $frames[$target]['without_main'] = $base;
-                $frames[$target]['opening'] .= $wrapper['opening'];
-                $frames[$target]['closing'] = $wrapper['closing'] . $base['closing'];
+                $main = array('opening' => $wrapper['opening'], 'closing' => $wrapper['closing']);
+                $frames[$target]['main'] = $main;
                 $content = $wrapper['content'];
                 $pages[$index]['canonical_block_markup'] = $content;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($content);
@@ -2339,9 +2341,7 @@ final class ShellExtraction
                 // lend its main to pages authored after the import.
                 if ('front-page' === $target && !isset($groups['page']) && !ShellCandidateDiscovery::containsMainLandmark($frames['page']['opening'] ?? '')) {
                     $frames['page'] ??= $plain;
-                    $frames['page']['without_main'] = $frames['page'];
-                    $frames['page']['opening'] .= $wrapper['opening'];
-                    $frames['page']['closing'] = $wrapper['closing'] . $frames['page']['closing'];
+                    $frames['page']['main'] = $main;
                     $genericSource = (string) $pages[$index]['source_path'];
                 }
             }

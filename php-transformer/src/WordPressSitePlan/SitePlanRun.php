@@ -1309,7 +1309,8 @@ final class SitePlanRun
         $parts = RouteFrameIdentities::withSharedBoxes($folded['parts'], $sharedBoxes);
         // The generic page template is shared by routes that did not author it,
         // so the rules aimed at its markers are site-wide chrome rules.
-        $frameParts = isset($shellFrames['frames']['page']) ? array(array('slug' => 'page-frame', 'placement' => array('kind' => 'shared_shell'), 'canonical_block_markup' => $shellFrames['frames']['page']['opening'] . '<!-- wp:post-content /-->' . $shellFrames['frames']['page']['closing'])) : array();
+        $pageFrame = $shellFrames['frames']['page'] ?? null;
+        $frameParts = null !== $pageFrame ? array(array('slug' => 'page-frame', 'placement' => array('kind' => 'shared_shell'), 'canonical_block_markup' => $pageFrame['opening'] . ($pageFrame['main']['opening'] ?? '') . '<!-- wp:post-content /-->' . ($pageFrame['main']['closing'] ?? '') . $pageFrame['closing'])) : array();
         foreach ($documentChrome['chrome'] as $chrome) $frameParts[] = array('slug' => 'document-chrome', 'placement' => array('kind' => 'shared_shell', 'template_slugs' => array('single')), 'canonical_block_markup' => $chrome);
         foreach ($manifestIndexes as $declarationIndex) {
             $payload = $shells['runtime_declarations'][$declarationIndex]['payload'];
