@@ -32,6 +32,7 @@ final class WordPressSitePlan
     /** Marks the post-content block of a template that holds a page's hoisted layout frame. */
     public const FRAME_CONTENT_CLASS = 'blocks-engine-frame-content';
     public const LISTING_QUERY_CLASS = 'blocks-engine-listing-query';
+    public const UNCAPTURED_LISTING_CLASS = 'blocks-engine-uncaptured-listing';
     public const MAX_UNRESOLVED_NAVIGATION_DIAGNOSTICS = 50;
 
     /**
