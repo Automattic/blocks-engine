@@ -1386,7 +1386,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
-            QuirksModeSource::normalize($body, $authorDeclares);
+            QuirksModeSource::normalize($body, $this->styleResolver->authorDeclaredPropertyValues(...));
         }
         Support\PageLayoutBlockquote::normalize($body, $authorDeclares);
 
