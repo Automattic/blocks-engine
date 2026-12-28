@@ -1272,9 +1272,10 @@ final class SourceElementClassifier
      * at capture time. Thumbnail-pager images complete the set. Identities are
      * deduped (orig vs thumb filename variants) and returned in source order.
      *
+     * @param (callable(DOMElement, DOMElement): bool)|null $scrolls See stageImagesFromSlideshowRoot().
      * @return list<DOMElement>
      */
-    public function imageSlideshowStageImages(DOMElement $element): array
+    public function imageSlideshowStageImages(DOMElement $element, ?callable $scrolls = null): array
     {
         // A proved directional stage is a behavior owner, including below a
         // thin host. A static media collection cannot flatten that boundary.
@@ -1284,12 +1285,13 @@ final class SourceElementClassifier
         }
         $root = $this->slideshowCollectionRoot($element);
 
-        return $root instanceof DOMElement ? $this->stageImagesFromSlideshowRoot($root) : array();
+        return $root instanceof DOMElement ? $this->stageImagesFromSlideshowRoot($root, $scrolls) : array();
     }
 
-    public function isImageOnlySlideshowCollection(DOMElement $element): bool
+    /** @param (callable(DOMElement, DOMElement): bool)|null $scrolls See stageImagesFromSlideshowRoot(). */
+    public function isImageOnlySlideshowCollection(DOMElement $element, ?callable $scrolls = null): bool
     {
-        return 2 <= count($this->imageSlideshowStageImages($element));
+        return 2 <= count($this->imageSlideshowStageImages($element, $scrolls));
     }
 
     /**
@@ -1475,9 +1477,10 @@ final class SourceElementClassifier
     }
 
     /**
+     * @param (callable(DOMElement, DOMElement): bool)|null $scrolls Whether the row around an image scrolls sideways within a root.
      * @return list<DOMElement>
      */
-    private function stageImagesFromSlideshowRoot(DOMElement $root): array
+    private function stageImagesFromSlideshowRoot(DOMElement $root, ?callable $scrolls): array
     {
         $list = null;
         $items = array();
@@ -1500,7 +1503,11 @@ final class SourceElementClassifier
         // Core Gallery cannot step through a track. A collection that ships
         // its own stepping pair is a carousel; flattening it into a gallery
         // would drop both controls and the slide geometry they step through.
-        if ( $this->hasSteppingControlPair($root, $list, count($items)) ) {
+        // A lone arrow beside a row the visitor can scroll is the exception:
+        // the gallery keeps that row scrolling, so every slide stays in reach.
+        $controls = $this->steppingControlCount($root, $list, count($items));
+        $firstImage = $items[0]->getElementsByTagName('img')->item(0);
+        if ( 1 < $controls || ( 1 === $controls && ! ( null !== $scrolls && $firstImage instanceof DOMElement && $scrolls($firstImage, $root) ) ) ) {
             return array();
         }
 
@@ -1569,12 +1576,13 @@ final class SourceElementClassifier
      * slides the pair is ambiguous. Several pairs, each joined in its own
      * container, are breakpoint copies of the pair. A thumbnail control
      * shows the slide it selects; a collection with thumbnails keeps the gallery path. The signal is structural: it does not depend
-     * on the controls' wording.
+     * on the controls' wording. Returns 2 for a pair, 1 for a lone arrow named
+     * for the way it steps, and 0 otherwise.
      */
-    private function hasSteppingControlPair(DOMElement $root, DOMElement $list, int $slideCount): bool
+    private function steppingControlCount(DOMElement $root, DOMElement $list, int $slideCount): int
     {
         if ( $slideCount <= 2 ) {
-            return false;
+            return 0;
         }
         $slideImages = array();
         foreach ( $list->getElementsByTagName('img') as $image ) {
@@ -1597,7 +1605,7 @@ final class SourceElementClassifier
             }
             foreach ( $candidate->getElementsByTagName('img') as $image ) {
                 if ( $image instanceof DOMElement && isset($slideImages[$this->imageIdentityKey($image)]) ) {
-                    return false;
+                    return 0;
                 }
             }
             // A numbered or indexed control selects one slide: it is a pager
@@ -1612,11 +1620,11 @@ final class SourceElementClassifier
             }
             $controls[] = $candidate;
         }
-        if ( 2 === count($controls) || ( 1 === count($controls) && $this->namesSteppingDirection($controls[0]) ) ) {
-            return true;
+        if ( 1 === count($controls) ) {
+            return $this->namesSteppingDirection($controls[0]) ? 1 : 0;
         }
 
-        return $this->isBreakpointControlPairSet($controls, $slideCount);
+        return 2 === count($controls) || $this->isBreakpointControlPairSet($controls, $slideCount) ? 2 : 0;
     }
 
     /** A slider that does not loop leaves out the arrow it cannot use: at its first slide only "Next" exists. */
