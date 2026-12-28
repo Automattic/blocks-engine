@@ -424,6 +424,12 @@ final class DisclosureControlPresentation
             if ( $this->shrinksToContent($control) ) {
                 // The carrier is a span: as a block it would fill the summary.
                 $carrierCss .= ';width:fit-content';
+            } elseif ( 'space-between' === CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'justify-content') ) {
+                // The carrier is the summary's flex item. Unless it takes the
+                // free space, an indicator it generates stays beside the label.
+                // Other alignments keep the label's size: an indicator that the
+                // summary itself generates has to stay next to it.
+                $carrierCss = 'flex-grow:1;min-width:0;' . $carrierCss;
             }
             // The carrier's parent is core's summary, a list item. The source
             // control inherited its display from the box it sat in.
