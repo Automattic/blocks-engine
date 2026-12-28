@@ -1085,7 +1085,7 @@ final class CapturedDialogProjector
                     $groups[$key][] = $trigger;
                 }
             }
-            if (count($groups) > self::MAX_STATES_PER_PAGE) continue;
+            if (count($groups) > self::MAX_DIALOG_STATES_PER_PAGE) continue;
             foreach ($groups as $key => $triggers) {
                 if (count($triggers) > self::MAX_STATES_PER_PAGE) continue;
                 $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
@@ -1351,7 +1351,7 @@ final class CapturedDialogProjector
         }
         $xpath = new DOMXPath($document);
         $triggers = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope);
-        if (!$triggers || $triggers->length > self::MAX_STATES_PER_PAGE) return false;
+        if (!$triggers || $triggers->length > self::MAX_DIALOG_STATES_PER_PAGE) return false;
         $snapshots = array();
         foreach ($triggers as $trigger) {
             if (!$trigger instanceof DOMElement) return false;
@@ -1374,6 +1374,8 @@ final class CapturedDialogProjector
             foreach (array_merge(array($trigger, $panel), iterator_to_array($panel->getElementsByTagName('*'))) as $node) {
                 if (array() !== SourceDom::eventMetadata($node) || $node->hasAttribute('jsaction')) return false;
             }
+            // A source panel opens from its own snapshot, whatever each trigger saw.
+            if ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL)) continue;
             $snapshot = $trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
             if (isset($snapshots[$key]) && $snapshots[$key] !== $snapshot) return false;
             $snapshots[$key] = $snapshot;
