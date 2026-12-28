@@ -470,11 +470,12 @@ final class RouteStylesheetDeliveries
 
     /**
      * Runtime declarations split into what every route can render and the
-     * entities a single document owns: an entity whose source path and every
-     * binding's source path name one canonical document is rendered at those
-     * bindings only, inside that document's blocks. Entities owned by a part,
-     * a template or no known document stay shared, as does everything else
-     * in their declarations.
+     * entities documents own: an entity whose source path and every
+     * binding's source path name canonical documents is rendered at those
+     * bindings only, inside those documents' blocks. A product with a card on
+     * one page and a form on another belongs to both. Entities owned by a
+     * part, a template or no known document stay shared, as does everything
+     * else in their declarations.
      *
      * @param list<array<string,mixed>> $declarations
      * @param array<string,array<string,mixed>> $documentsBySource
@@ -489,15 +490,13 @@ final class RouteStylesheetDeliveries
             foreach ($declaration['payload']['entities'] as $key => $entity) {
                 $source = is_array($entity) ? ($entity['source_path'] ?? null) : null;
                 $bindings = is_array($entity) ? ($entity['bindings'] ?? null) : null;
-                $own = is_string($source) && isset($documentsBySource[$source]) && is_array($bindings) && array() !== $bindings;
-                foreach ($own ? $bindings : array() as $binding) {
-                    if (!is_array($binding) || ($binding['source_path'] ?? null) !== $source) $own = false;
-                }
-                if (!$own) {
+                $owners = is_string($source) && is_array($bindings) && array() !== $bindings ? array($source => true) : array();
+                foreach (array() === $owners ? array() : $bindings as $binding) $owners[is_array($binding) ? (string) ($binding['source_path'] ?? '') : ''] = true;
+                if (array() === $owners || array() !== array_diff_key($owners, $documentsBySource)) {
                     $kept[$key] = $entity;
                     continue;
                 }
-                $owned[$source][] = $entity;
+                foreach ($owners as $owner => $_) $owned[$owner][] = $entity;
             }
             $declaration['payload']['entities'] = array_is_list($declaration['payload']['entities']) ? array_values($kept) : $kept;
         }
