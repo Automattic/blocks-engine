@@ -796,7 +796,7 @@ final class ListingQueryLoops
     {
         $path = $this->assetPaths[$image['asset_token'] ?? ''] ?? null;
         if (null === $path) return null;
-        $name = (string) preg_replace('/(?:[-~]mv2)?(?:-\d+)*\.[a-z0-9]+$/i', '', basename($path));
+        $name = (string) preg_replace('/(?:[-~]mv2)?(?:-\d+)*\.[a-z0-9]+$/i', '', substr((string) strrchr('/' . $path, '/'), 1));
         return 1 === preg_match('/[0-9a-f]{20,}/i', $name) ? $name : null;
     }
 

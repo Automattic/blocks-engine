@@ -24,11 +24,13 @@ $files = array(
 $cards = '';
 foreach (array_keys($posts) as $position => $slug) {
     [$published, $date, $height] = $posts[$slug];
-    $files[$slug . '.png'] = array('content_base64' => $photo, 'mime_type' => 'image/png');
+    // The card shows a crop of the picture the article shows whole.
+    $file = '1f7af0babb2141728b115d450c37a8' . $position . '0-mv2';
+    foreach (array('', '-2') as $size) $files[$file . $size . '.png'] = array('content_base64' => $photo, 'mime_type' => 'image/png');
     $title = 'Entry ' . $slug;
-    $picture = '<img src="/' . $slug . '.png" alt="" width="320" height="' . $height . '" style="width:320px;height:' . $height . 'px">';
-    $cards .= '<article class="card' . (0 === $position ? '' : ' spaced') . '" aria-label="' . $title . '"><a href="/notes/' . $slug . '/">' . $picture . '</a><div class="box' . (3 === $position ? '' : ' spaced') . '"><h2><a href="/notes/' . $slug . '/">' . $title . '</a></h2><p><span class="date">' . $date . '</span></p></div></article>';
-    $files['notes/' . $slug . '/index.html'] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $published . 'T09:00:00Z"></head><body><main><article><h1>' . $title . '</h1><p><span class="date">' . $date . '</span></p>' . $picture . '<p>The body of ' . $title . ' has enough words to be an article of its own.</p></article></main></body></html>';
+    $picture = static fn(string $size): string => '<img src="/' . $file . $size . '.png" alt="" width="320" height="' . $height . '" style="width:320px;height:' . $height . 'px">';
+    $cards .= '<article class="card' . (0 === $position ? '' : ' spaced') . '" aria-label="' . $title . '"><a href="/notes/' . $slug . '/">' . $picture('-2') . '</a><div class="box' . (3 === $position ? '' : ' spaced') . '"><h2><a href="/notes/' . $slug . '/">' . $title . '</a></h2><p><span class="date">' . $date . '</span></p></div></article>';
+    $files['notes/' . $slug . '/index.html'] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $published . 'T09:00:00Z"></head><body><main><article><h1>' . $title . '</h1><p><span class="date">' . $date . '</span></p>' . $picture('') . '<p>The body of ' . $title . ' has enough words to be an article of its own.</p></article></main></body></html>';
 }
 $files['journal/index.html'] = '<html><head><title>Journal</title><link rel="stylesheet" href="/site.css"></head><body><main><h1>Journal</h1><section class="list">' . $cards . '</section></main></body></html>';
 $plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray());
@@ -46,4 +48,5 @@ $assert(!str_contains($listing, 'Entry '), 'no block is named after one post');
 $assert(1 === preg_match('/"blocksEngineListingImageRatio":"([^"]+)"/', $listing, $ratio) && !str_contains($listing, '"height":"200'), 'the picture has no fixed height');
 foreach ($posts as $slug => [, , $height]) $assert('320/' . $height === ($pages['notes/' . $slug . '/index.html']['metadata']['post_meta'][$ratio[1]] ?? null), 'post ' . $slug . ' keeps the shape of its picture');
 foreach (array('blocksEngineEarlierYear', 'blocksEngineEdgeCardClasses', 'blocksEngineListingImageRatio') as $field) $assert(str_contains($bootstrap, "['metadata']['" . $field . "']"), 'the theme reads ' . $field);
+foreach (array_keys($posts) as $slug) $assert(str_ends_with((string) ($pages['notes/' . $slug . '/index.html']['metadata']['featured_image']['target_path'] ?? ''), '-mv2.png'), 'post ' . $slug . ' is represented by its whole picture');
 echo "listing cards by place and post: ok\n";
