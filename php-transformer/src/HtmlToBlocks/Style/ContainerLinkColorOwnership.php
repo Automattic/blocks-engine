@@ -112,6 +112,28 @@ final class ContainerLinkColorOwnership
     }
 
     /**
+     * Records and returns the rest colour a list item whose only content is
+     * one link owns as its link colour control; '' when it owns none.
+     *
+     * Like a paragraph made from a link, the item's text is the link, so the
+     * rule that paints it (`.muted{color:#4b5563}`) is what the control
+     * stands for ({@see self::claimCarriedLink()}).
+     */
+    public function claimItemLink(DOMElement $item): string
+    {
+        $link = null;
+        foreach ( $item->childNodes as $child ) {
+            if ( $child instanceof DOMElement && null === $link && 'a' === strtolower($child->tagName) ) {
+                $link = $child;
+            } elseif ( $child instanceof DOMElement || ( XML_TEXT_NODE === $child->nodeType && '' !== trim((string) $child->textContent) ) ) {
+                return '';
+            }
+        }
+
+        return null === $link ? '' : $this->claimCarriedLink($link);
+    }
+
+    /**
      * Records and returns the link control of a heading or paragraph for the
      * links in its text (`.card .title a{color:#333}`), as the value of
      * `style.elements.link`; empty when it owns none.
