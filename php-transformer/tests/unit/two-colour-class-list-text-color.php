@@ -9,7 +9,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
  * A class painted in two colours (`.label` beside `.hero .label`) has no one
  * colour for the site plan to bind. Each paragraph, heading and list item must
  * still name the preset of the colour it renders itself, unless a state or
- * media rule changes that colour, which a preset class would mask.
+ * media rule changes that colour, which a preset class would mask. A list
+ * coloured by a context rule (`.card ul`) names it once, for all its items.
  */
 $failures = array();
 $pages = static function (string $css, array $bodies): array {
@@ -28,6 +29,17 @@ $color = static function (array $compiled, string $text) use (&$failures): strin
     $attributes = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
     if (isset($attributes['style']['color']['text'])) return 'inline ' . $attributes['style']['color']['text'];
     return isset($attributes['textColor']) ? strtolower($palette[$attributes['textColor']] ?? 'unknown') : '';
+};
+/** The palette colour of the list whose first item has this content; '' when it names none. */
+$listColor = static function (array $compiled, string $text) use (&$failures): string {
+    [$markup, $palette] = $compiled;
+    if (1 !== preg_match('~<!-- wp:list (?:(\{[^>]*\}) )?--><[uo]l[^>]*>\s*<!-- wp:list-item (?:\{[^>]*\} )?--><li[^>]*>' . $text . '\b~', $markup, $match)) {
+        $failures[] = "No list starting with $text: $markup";
+        return '';
+    }
+    $attributes = '' === ($match[1] ?? '') ? array() : json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $slug = $attributes['textColor'] ?? str_replace('var:preset|color|', '', $attributes['style']['color']['text'] ?? '');
+    return '' === $slug ? '' : strtolower($palette[$slug] ?? 'unknown');
 };
 
 $css = '.label{color:#755421}.hero .label{color:#d2ad6d}';
@@ -61,6 +73,23 @@ foreach ($cases as $name => [$styles, $bodies, $expected]) {
         $actual = $color($compiled, $text);
         if ($value !== $actual) $failures[] = "$name: $text must name '$value', got '$actual'.";
     }
+}
+
+$cards = '<section class="card"><ul><li>One</li><li>Two</li></ul></section><section class="card"><ol><li>Three</li><li>Four</li></ol></section>';
+$context = ':root{--soft:#755421}body{color:#1b2c3d}.card ul,.card ol{color:var(--soft)}';
+$listCases = array(
+    'lists a context rule colours' => array($context, '#755421'),
+    'lists a context rule gives the colour they inherit' => array('body{color:#1b2c3d}.card ul,.card ol{color:#1b2c3d}', '#1b2c3d'),
+    'lists whose colour changes on hover' => array($context . '.card ul:hover,.card ol:hover{color:#0000ff}', ''),
+    'lists whose colour changes with the width' => array($context . '@media(max-width:600px){.card ul,.card ol{color:#0000ff}}', ''),
+);
+foreach ($listCases as $name => [$styles, $value]) {
+    $compiled = $pages($styles, array('index.html' => $cards));
+    foreach (array('One', 'Three') as $text) {
+        $actual = $listColor($compiled, $text);
+        if ($value !== $actual) $failures[] = "$name: the list of $text must name '$value', got '$actual'.";
+    }
+    if (1 === preg_match('~<!-- wp:list-item \{[^>]*(?:textColor|"color")~', $compiled[0])) $failures[] = "$name: its items must not repeat the colour.";
 }
 
 if (array() !== $failures) {
