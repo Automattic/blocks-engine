@@ -174,13 +174,18 @@ final class GalleryPattern implements PatternRecognizerInterface
             $images[] = $createBlock('core/image', array_merge($attrs, $strip['images'][$index] ?? array()), array(), null);
         }
 
-        $layout = $strip['gallery'] ?? array_merge($classifier->imageSlideshowGalleryLayout($element), array( 'className' => 'blocks-engine-slideshow-gallery' ));
-        // The gallery takes the slideshow's place, so it keeps the identity
-        // the page's own layout rules place that box by.
-        $host = $presentationAttributes($element);
-        $layout['className'] = trim((string) ( $host['className'] ?? '' ) . ' ' . $layout['className']);
+        if ( null !== $strip ) {
+            // The strip takes the slideshow's place, so it keeps the identity
+            // the page's own layout rules place that box by.
+            $host = $presentationAttributes($element);
+            $strip['gallery']['className'] = trim((string) ( $host['className'] ?? '' ) . ' ' . $strip['gallery']['className']);
 
-        return $createBlock('core/gallery', array_merge($host, $layout), $images, $element);
+            return $createBlock('core/gallery', array_merge($host, $strip['gallery']), $images, $element);
+        }
+        $layout = $classifier->imageSlideshowGalleryLayout($element);
+        $layout['className'] = 'blocks-engine-slideshow-gallery';
+
+        return $createBlock('core/gallery', $layout, $images, null);
     }
 
 }
