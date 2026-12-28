@@ -722,18 +722,18 @@ final class ThemeTemplates
      * layer that wraps a shell part reference (a pinned layer around the
      * header) is chrome like any other: the shared part keeps the reference,
      * which WordPress renders where the template referenced the layer. Any
-     * other template part reference stays in the template.
+     * other template part reference stays in the template. A copy in post
+     * content stays there; frame ownership is checked per template, so that
+     * copy does not prevent the templates from sharing theirs.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
      * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
      * @param array<string,mixed> $theme
      * @param array<string,true> $droppedClasses
-     * @param list<array<string,mixed>> $pages
      */
-    public static function shareFrameChrome(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses, array $pages = array()): void
+    public static function shareFrameChrome(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses): void
     {
-        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
@@ -781,8 +781,7 @@ final class ThemeTemplates
                 });
             }
             $owners = array_filter($owners);
-            // Markup a page also carries is that page's content, not frame chrome.
-            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
+            if (count($owners) < 2) continue;
             $decoration = 1 === preg_match('~^<!-- wp:group \{[^>]*blocks-engine-empty-visual-group[^>]*--><div\b[^<>]*></div><!-- /wp:group -->$~D', $markup);
             $base = $decoration ? 'frame-decoration' : 'frame-chrome';
             $title = $decoration ? 'Frame decoration' : 'Frame chrome';
