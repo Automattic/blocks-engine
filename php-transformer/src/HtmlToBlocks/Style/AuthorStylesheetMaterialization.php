@@ -231,7 +231,7 @@ final class AuthorStylesheetMaterialization
         $bodyDeclarations = preg_match('/<(?:html|body)\b/i', $html)
             ? $this->styleResolver->authorStructuralDeclarations($sourceBody)
             : null;
-        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody)));
+        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody), EditorCanvasBodyBackground::marginHints($html)));
         // Engine support CSS may join an author cascade layer, and naming a
         // layer registers it. The editor injects author CSS after the enqueued
         // editor styles, so that registration would otherwise arrive first and

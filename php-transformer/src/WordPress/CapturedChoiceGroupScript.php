@@ -57,6 +57,26 @@ final class CapturedChoiceGroupScript
         var choice = ( data.choices || [] )[ state.selectedIndex ] || {};
         element.setAttribute( 'data-blocks-engine-choice-selection', JSON.stringify( { observed_choice_key: choice.observed_choice_key || ( 'choice-' + state.selectedIndex ), source_value: Object.prototype.hasOwnProperty.call( choice, 'source_value' ) ? choice.source_value : null, selected_index: state.selectedIndex } ) );
     }
+    // Each viewport's copy of a group has its own container: take the nearest.
+    function scrollerOf( element, data ) {
+        if ( ! data.scroller || ! Array.isArray( data.scroller.children ) ) return null;
+        for ( var scope = element.parentElement; scope; scope = scope.parentElement ) {
+            var scroller = scope.querySelector( '[data-blocks-engine-choice-scroller="' + data.scroller.key + '"]' );
+            if ( scroller ) return scroller;
+        }
+        return null;
+    }
+    // Where each child rests, measured now: widths change with the viewport.
+    function childOffsets( scroller ) {
+        var boxes = Array.prototype.map.call( scroller.children, function( child ) { return child.getBoundingClientRect(); } );
+        function reach( offset, range ) { return ( offset < 0 ? -1 : 1 ) * Math.min( Math.abs( offset ), range ); }
+        return boxes.map( function( box ) {
+            return {
+                left: reach( box.left - boxes[ 0 ].left, scroller.scrollWidth - scroller.clientWidth ),
+                top: reach( box.top - boxes[ 0 ].top, scroller.scrollHeight - scroller.clientHeight )
+            };
+        } );
+    }
     function mount( element ) {
         if ( element.dataset.blocksEngineChoiceMounted ) return;
         var data = config( element );
@@ -65,9 +85,12 @@ final class CapturedChoiceGroupScript
         var states = {};
         data.states.forEach( function( state ) { states[ String( state.selectedIndex ) ] = state; } );
         var current = null;
-        function apply( index, focus ) {
+        var scroller = scrollerOf( element, data );
+        function apply( index, focus, scrolled ) {
             var state = states[ String( index ) ];
             if ( ! state ) return;
+            var offset = scroller && ! scrolled ? childOffsets( scroller )[ data.scroller.children[ index ] ] : null;
+            if ( offset ) scroller.scrollTo( { left: offset.left, top: offset.top, behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth' } );
             applyBindings( element, state );
             // Bindings set attributes (default state); the captured selection
             // owns each native checkable's current state.
@@ -83,6 +106,22 @@ final class CapturedChoiceGroupScript
             }
         }
         setSelection( element, current, data );
+        // The container's position is the state, at rest and once a reader swipes it.
+        function follow() {
+            var distances = childOffsets( scroller ).map( function( offset ) { return Math.hypot( scroller.scrollLeft - offset.left, scroller.scrollTop - offset.top ); } );
+            var nearest = Math.min.apply( null, distances );
+            function rests( index ) { return distances[ data.scroller.children[ index ] ] <= nearest + 1; }
+            if ( current && rests( current.selectedIndex ) ) return;
+            for ( var index = 0; index < data.scroller.children.length; index++ ) if ( rests( index ) ) return apply( index, false, true );
+        }
+        if ( scroller ) {
+            var settling = null;
+            scroller.addEventListener( 'scroll', function() {
+                clearTimeout( settling );
+                settling = setTimeout( follow, 100 );
+            }, { passive: true } );
+            follow();
+        }
         element.addEventListener( 'click', function( event ) {
             var node = event.target && event.target.closest ? event.target.closest( '[data-blocks-engine-choice-index]' ) : null;
             if ( node && element.contains( node ) ) {

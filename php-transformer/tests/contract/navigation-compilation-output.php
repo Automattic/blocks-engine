@@ -45,8 +45,9 @@ $hash   = hash('sha256', serialize($output));
 // Links without a decoration rule keep the browser's underline (#9810).
 // Block style variations enqueue after Global Styles: one functions.php line (#6053).
 // Generated navigation rules no longer state what a later rule always overrides.
+// A class its compound already requires leaves the `:where()` beside it (selectors only).
 // Rules for the saved parts of native blocks fold in the support stylesheet.
-if ('d5f7f75d30e15b7d112d62b2508a58b31a926ac33981d90024401c357c4f9827' !== $hash) {
+if ('f47033a07444545a6ee3b1e684457e2b94c5b61be80227a57b29c49a7e88ab34' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

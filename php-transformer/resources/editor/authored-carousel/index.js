@@ -37,7 +37,7 @@
         var initial = Math.min( Math.max( 0, Math.round( Number( attributes.initialSlide ) || 0 ) ), Math.max( 0, normalizedCount( attributes.slideCount ) - 1 ) );
         var aspect = attributes.viewportHeight > 0 ? '' : normalizedAspect( attributes.stageAspectRatio );
         var style = { position: 'relative' };
-        if ( attributes.viewportHeight > 0 ) { style[ '--blocks-engine-carousel-height' ] = Math.round( attributes.viewportHeight ) + 'px'; style[ '--blocks-engine-carousel-transition' ] = Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms'; }
+        if ( attributes.viewportHeight > 0 ) { if ( true !== attributes.stageFillsRoot ) style[ '--blocks-engine-carousel-height' ] = Math.round( attributes.viewportHeight ) + 'px'; style[ '--blocks-engine-carousel-transition' ] = Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms'; }
         if ( aspect ) {
             style = { position: 'relative', '--blocks-engine-carousel-stage-aspect': aspect, '--blocks-engine-carousel-transition': Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms' };
             var stageWidth = Math.max( 0, Math.round( Number( attributes.stageMaxWidth ) || 0 ) );

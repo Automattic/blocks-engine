@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ScrollStripPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDisclosureState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
@@ -175,6 +176,20 @@ final class PatternContext
     public function codeWindowContext(): ?CodeWindowPatternContext { return $this->codeWindowContext; }
     public function logoContext(): ?LogoPatternContext { return $this->logoContext; }
     public function images(): ?ImageLowering { return $this->images; }
+
+    /**
+     * Presentation of a slideshow whose source is a horizontally scrolling row.
+     *
+     * @param list<DOMElement> $images
+     * @param list<array<string, mixed>> $converted
+     * @return array{gallery: array<string, mixed>, images: list<array<string, mixed>>}|null
+     */
+    public function scrollStrip(DOMElement $root, array $images, array $converted): ?array
+    {
+        return null === $this->styles || null === $this->session ? null
+            : (new ScrollStripPresentation($this->styles, $this->session->layoutGeometryState()))->resolve($root, $images, $converted);
+    }
+
     public function sourceElementStartsHidden(DOMElement $element): bool
     {
         if ( null !== $this->visibility ) {

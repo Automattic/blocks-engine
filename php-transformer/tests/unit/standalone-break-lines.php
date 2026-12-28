@@ -23,6 +23,8 @@ $cases = array(
     // A break run at a container edge still forms one line box per break.
     'leading break' => array('<br>' . $address . $phone, '', 1, null),
     'trailing break' => array($address . $phone . '<br>', '', 1, null),
+    'text on the next line' => array($address . '<br>Tel: 555', '', 1, null),
+    'two breaks before inline content' => array($address . '<br><br><b>Tel: 555</b>', '', 2, null),
     'inline paragraph break' => array($address . $phone, '', 0, null),
     'adjacent inline content' => array('<span>Before</span><br><span>After</span>', '', 0, null),
 );

@@ -419,8 +419,13 @@ final class InlineStyleResolver
             // no author rule, so the element's own inline value still stands.
             if ( isset($captureOnly[ trim((string) ( $rule['selector'] ?? '' )) ]) ) continue;
             foreach ( $rule['declarations'] as $property => $value ) {
-                if ( CssValueInspector::isImportant((string) $value) ) {
-                    $overridden[ strtolower((string) $property) ] = true;
+                $property = strtolower((string) $property);
+                // A rule repeating the inline value hides nothing. It may sit in
+                // a sheet only one captured device loads, where the inline value
+                // is all the other devices have.
+                if ( CssValueInspector::isImportant((string) $value)
+                    && CssValueInspector::comparable((string) $value) !== CssValueInspector::declared($inline, $property) ) {
+                    $overridden[ $property ] = true;
                 }
             }
         }

@@ -1408,6 +1408,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // conversion and keeps every downstream pass — style matching, selector
         // projection, rich-text materialization — from ever observing it.
         NonRenderedMetadata::prune($body);
+        // Before author selectors are prepared: a marker recorded for a
+        // redundant hide would outlive the class.
+        SourceDom::dropNestedDeviceIslandClasses($body);
         // Prune before selector/layout analysis so neither frames nor emptied
         // checkout wrappers can contribute a block or captured box geometry.
         $paymentWidgetFindings = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\PaymentProcessorWidgetPruner::prune($body);
