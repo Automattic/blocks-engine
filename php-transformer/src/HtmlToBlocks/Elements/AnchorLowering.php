@@ -256,14 +256,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
 
     private function isTransparentAtRest(DOMElement $element): bool
     {
-        $opacity = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'opacity');
-        foreach ( array( $opacity->base(), ...array_values($opacity->conditional()) ) as $value ) {
-            if ( '' === trim($value) || CssValueInspector::isNonZero($value) ) {
-                return false;
-            }
-        }
+        $opacity = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'opacity' ))['opacity'] ?? array();
 
-        return true;
+        return array() !== $opacity && array() === array_filter($opacity, CssValueInspector::isNonZero(...));
     }
 
     /** @return array<string, mixed>|null */

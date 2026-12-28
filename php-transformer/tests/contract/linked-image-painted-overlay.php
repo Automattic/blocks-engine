@@ -39,7 +39,7 @@ foreach (array(
 foreach (array(
     'an unstyled element' => '',
     'a positioned element without paint' => '.play span{position:absolute;inset:0}',
-    'a tint shown on hover only' => '.play span{position:absolute;inset:0;background:#f00;opacity:0}.play:hover span{opacity:.5}',
+    'a tint shown on hover only' => '.play span{display:flex;position:absolute;width:100%;height:100%;background:#f00;opacity:0}.play:hover span{opacity:1}',
     'a hidden element' => '.play span{display:none;width:68px;height:48px;background:#f00}',
 ) as $case => $css) {
     [$markup] = $transform('<div>' . $link('<span></span>') . '</div>', $css);
