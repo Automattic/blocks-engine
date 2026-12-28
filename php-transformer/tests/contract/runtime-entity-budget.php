@@ -63,7 +63,7 @@ WordPressSitePlan::assertValid($catalogPlan);
 // own record, so the product keeps its entity. The grid around it carries the
 // card in its item template and in its anchor, so the grid entity is over the
 // limit: it is dropped with a finding and its block stays static.
-$grid = $card('Huge Item', '10.00', 'data:image/png;base64,' . str_repeat('A', intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 2) + 100000)) . $card('Small Item', '11.00', 'https://cdn.example.test/s.jpg') . $card('Tiny Item', '12.00', 'https://cdn.example.test/t.jpg') . $card('Wee Item', '13.00', 'https://cdn.example.test/w.jpg');
+$grid = $card('Huge Item', '10.00', 'data:image/png;base64,' . str_repeat('A', intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 2))) . $card('Small Item', '11.00', 'https://cdn.example.test/s.jpg') . $card('Tiny Item', '12.00', 'https://cdn.example.test/t.jpg') . $card('Wee Item', '13.00', 'https://cdn.example.test/w.jpg');
 $oversized = $compile(array('index.html' => '<a href="/cart/">Cart</a><main><h1>Shop</h1><div class="grid">' . $grid . '</div></main>'));
 $oversizedPlan = $oversized['source_reports']['wordpress_site_plan'] ?? null;
 $assert('success_with_warnings' === $oversized['status'] && is_array($oversizedPlan), 'One oversized grid entity no longer fails the site: ' . json_encode(array_column($findings($oversized['diagnostics'], 'wordpress_site_plan_not_self_contained'), 'message')));
@@ -124,11 +124,18 @@ $assert(1 === count($collection['diagnostics']) && 'runtime_entity_dropped' === 
 
 // A collection whose record manifest is itself over the per-declaration
 // payload limit is dropped as one declaration, without its dependency.
+$reference = array('content_hash' => str_repeat('0', 64));
+$manifestOverhead = strlen(RuntimeDeclarations::canonicalJson(array('schema' => RuntimeEntityManifest::SCHEMA, 'entity_schema' => 'example/widgets/v1', 'entities' => array())));
+$referenceBytes = strlen(RuntimeDeclarations::canonicalJson($reference));
+// N references add N * referenceBytes and N - 1 commas to the empty manifest.
+$entityCount = 1 + intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES - $manifestOverhead + 1, $referenceBytes + 1);
 $many = array();
-for ($index = 0; $index < 65000; ++$index) $many[] = array('id' => sprintf('widget-%06d', $index), 'label' => str_repeat('w', 64));
+// Each inline entity is larger than its reference, so this cannot fit inline.
+$label = str_repeat('w', $referenceBytes);
+for ($index = 0; $index < $entityCount; ++$index) $many[] = array('id' => $index, 'label' => $label);
 $unbounded = RuntimeEntityManifest::declareCollection(array(), 'widgets', 'example/widgets/v1', $many, 'index.html', 'widget');
 $assert(null === $unbounded['payload'] && array() === $unbounded['records'], 'A collection over its manifest limit is not declared.');
-$assert(1 === count($unbounded['diagnostics']) && 'runtime_declaration_dropped' === $unbounded['diagnostics'][0]['code'] && 'declaration' === $unbounded['diagnostics'][0]['unit'] && 'entity_collection:widgets' === $unbounded['diagnostics'][0]['declaration_key'] && 65000 === $unbounded['diagnostics'][0]['metrics']['entity_count'], 'The dropped declaration is named: ' . json_encode($unbounded['diagnostics']));
+$assert(1 === count($unbounded['diagnostics']) && 'runtime_declaration_dropped' === $unbounded['diagnostics'][0]['code'] && 'declaration' === $unbounded['diagnostics'][0]['unit'] && 'entity_collection:widgets' === $unbounded['diagnostics'][0]['declaration_key'] && $entityCount === $unbounded['diagnostics'][0]['metrics']['entity_count'], 'The dropped declaration is named: ' . json_encode($unbounded['diagnostics']));
 
 // The aggregate bound over every declaration stays fail-closed.
 $probe = RuntimeDeclarations::normalizeList(array(array('kind' => 'entity_collection', 'type' => 'notes', 'source_path' => 'index.html', 'payload' => array('schema' => 'example/notes/v1', 'entities' => array(array('text' => ''))))))[0];
@@ -260,10 +267,18 @@ $listingInput = $listingSite;
 unset($listingInput['source_reports']['conversion_report'], $listingInput['source_reports']['wordpress_site_plan']);
 // A configuration that fits alone, beside which the inline list exceeds the
 // aggregate limit but its entity manifest does not.
-$catalogProbe = RuntimeDeclarations::normalizeForComposition(array($blob('catalog', 0)))[0];
-unset($catalogProbe['reconciliation_identity'], $catalogProbe['payload_hash'], $catalogProbe['content_hash']);
+$unhashedBytes = static function (array $declarations): int {
+    $bytes = 0;
+    foreach ($declarations as $row) {
+        unset($row['payload_hash'], $row['content_hash']);
+        $bytes += strlen(RuntimeDeclarations::canonicalJson($row));
+    }
+    return $bytes;
+};
+$catalogBudget = RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES - $unhashedBytes(RuntimeDeclarations::normalizeForComposition(array($blob('catalog', 0))));
+$inlineBytes = $unhashedBytes($listingSite['source_reports']['wordpress_site_plan']['runtime_declarations']);
 $listingDeclarations = $listingInput['source_reports']['compiled_site']['runtime_declarations'];
-$listingDeclarations[] = $blob('catalog', RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES - strlen(RuntimeDeclarations::canonicalJson($catalogProbe)) - 1024);
+$listingDeclarations[] = $blob('catalog', $catalogBudget - $inlineBytes + 16);
 $listingInput['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeForComposition($listingDeclarations);
 $listingPlan = (new WordPressSitePlan())->fromCompilerResult($listingInput);
 $listing = $declaration($listingPlan, 'products');
@@ -280,28 +295,19 @@ $resolvedBinding = $resolution['entities'][0]['bindings'][0] ?? array();
 $resolvedPage = $resolvedListing['pages'][0]['resolved_block_markup'];
 $assert(is_string($resolvedBinding['search_block_markup'] ?? null) && !str_contains($resolvedBinding['search_block_markup'], WordPressSitePlan::TOKEN_PREFIX) && BindingAnchors::positionMatches($resolvedBinding['position'] ?? null, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($resolvedPage), $resolvedBinding['search_block_markup']), 'Resolution anchors the factored binding on the resolved page: ' . json_encode($resolvedBinding['position'] ?? null));
 
-// A canonical inline collection fits, even when destination URLs push its resolved projection over the limit.
-// Include the strut-figure marker in the byte budget: 16 cards with long
-// names (each card's name is repeated across the grid's bindings) leave the
-// canonical payload near but below the limit (~4.9 MB) while resolved
-// destination URLs under a 400-character theme path exceed it (~5.8 MB).
-$grid = ''; $files = array();
-for ($item = 0; $item < 16; ++$item) {
-    $images = '';
-    for ($image = 0; $image < 6; ++$image) {
-        $path = 'img/p' . $item . '-' . $image . '.png';
-        $files[$path] = array('path' => $path, 'content_base64' => $png, 'mime_type' => 'image/png');
-        if ($image > 0) $images .= '<img src="' . $path . '">';
-    }
-    $grid .= str_replace('<h3>', $images . '<h3>', $card('Product ' . str_repeat('x', 6600) . $item, '10.00', 'img/p' . $item . '-0.png'));
-}
-$files['index.html'] = '<a href="/cart/">Cart</a><div class="grid">' . $grid . '</div>';
-$plan = $compile($files)['source_reports']['wordpress_site_plan'];
+// Give the same token-bearing listing enough room to stay inline, but not
+// enough room for the destination URL.
+$inlineInput = $listingInput;
+$inlineInput['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeForComposition(array_merge(
+    $listingSite['source_reports']['compiled_site']['runtime_declarations'],
+    array($blob('catalog', $catalogBudget - $inlineBytes - 16))
+));
+$plan = (new WordPressSitePlan())->fromCompilerResult($inlineInput);
 $assert('generic/products/v1' === ($declaration($plan, 'products')['payload']['schema'] ?? null), 'The near-limit products are declared inline.');
-$canonicalBytes = strlen(RuntimeDeclarations::canonicalJson($plan['runtime_declarations']));
+$canonicalBytes = $unhashedBytes($plan['runtime_declarations']);
 $assert($canonicalBytes < RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES, 'Canonical declarations fit the byte limit.');
 $resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://example.wordpress.com/wp-content/themes/' . str_repeat('a', 400)));
-$resolvedBytes = strlen(RuntimeDeclarations::canonicalJson($resolved['runtime_declarations']));
+$resolvedBytes = $unhashedBytes($resolved['runtime_declarations']);
 $assert($resolvedBytes > $canonicalBytes && $resolvedBytes > RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES, 'Resolution can grow declarations beyond the canonical byte limit.');
 
 echo "runtime entity budget contract passed\n";
