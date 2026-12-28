@@ -529,6 +529,11 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $slotDeclarations[] = $property . ':' . $value . '!important';
             }
         }
+        if ( array() !== $placement ) {
+            // An absolutely placed toggle has no box in the row. Its margins
+            // move only the open button, which carries them already.
+            $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! preg_match('/^(?:margin|float)/', $declaration)));
+        }
         $wrapperSlot = $always ? null : $this->nativeNavigationToggleWrapperSlot($toggle, $navigation);
         if ( null !== $wrapperSlot ) {
             $slotDeclarations = array_merge($slotDeclarations, $wrapperSlot['host']);
