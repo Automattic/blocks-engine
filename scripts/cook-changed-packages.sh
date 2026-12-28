@@ -22,7 +22,8 @@ figma_package=false
 acceptance=false
 solved=false
 
-if changed php-transformer .github/workflows/php-transformer.yml; then php_package=true; fi
+php_untracked=$(git ls-files --others --exclude-standard -- php-transformer)
+if [ -n "$php_untracked" ] || changed php-transformer .github/workflows/php-transformer.yml; then php_package=true; fi
 if changed packages/blocks-engine .github/workflows/js.yml; then js_package=true; fi
 if changed figma-transformer .github/workflows/figma-transformer.yml; then figma_package=true; fi
 if "$php_package" || changed scripts/production-acceptance-matrix.php \
@@ -42,7 +43,24 @@ if "$php_package"; then
     (
         cd php-transformer
         composer validate --strict
-        composer lint
+        if changed phpcs.xml.dist composer.json composer.lock; then
+            composer lint:php
+        else
+            paths=$(mktemp)
+            trap 'rm -f "$paths"' EXIT
+            set -- ':(glob)src/**/*.php' ':(glob)dev/**/*.php' ':(glob)tests/**/*.php' \
+                ':(glob)tools/**/*.php' php-transformer.php
+            git diff --name-only -z --no-renames --relative --diff-filter=d "$base" -- "$@" > "$paths"
+            git ls-files -z --others --exclude-standard -- "$@" >> "$paths"
+            xargs -0 sh -ec '
+                for file do
+                    shift
+                    [ ! -f "$file" ] || set -- "$@" "./$file"
+                done
+                [ "$#" -eq 0 ] || composer lint:php -- "$@"
+            ' sh < "$paths"
+        fi
+        composer lint:types
         composer test:lint
         BLOCKS_ENGINE_TEST_JOBS="${BLOCKS_ENGINE_TEST_JOBS:-4}" composer test
     )
