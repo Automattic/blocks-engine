@@ -2058,16 +2058,26 @@ final class NavigationPatternContext
 
     /**
      * Give the editor the typography `$source` has at every screen condition.
-     * For an element inside the anchor, only the values it does not take from
-     * the anchor, on the label.
+     * For an element inside the anchor, only the resting values it does not
+     * take from the anchor, on the label: current paint follows the served page.
      */
     private function registerEditorTypography(DOMElement $anchor, DOMElement $source): void
     {
         $resolver = $this->styleResolver->typography();
         $inLabel = !$source->isSameNode($anchor);
+        $properties = array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align');
+        if ($inLabel) {
+            $properties = array_filter($properties, function (string $property) use ($resolver, $anchor, $source): bool {
+                $resting = '';
+                for ($box = $source; '' === $resting && $box instanceof DOMElement && !$box->isSameNode($anchor); $box = $box->parentNode) {
+                    $resting = $this->restingDeclaration($box, $property);
+                }
+                return '' !== $resting && CssValueInspector::comparable($resting) === CssValueInspector::comparable($resolver->authoredInheritedPropertyWinner($source, $property, true, array()));
+            });
+        }
         foreach (array_merge(array(array()), $resolver->navigationEditorTypographyConditions($source)) as $conditions) {
             $typography = array();
-            foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
+            foreach ($properties as $property) {
                 $value = $resolver->authoredInheritedPropertyWinner($source, $property, true, $conditions);
                 if ('' === $value || ($inLabel && $value === $resolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions))) continue;
                 $typography[$property] = $value;
