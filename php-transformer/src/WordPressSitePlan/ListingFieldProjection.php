@@ -144,7 +144,14 @@ add_filter( 'render_block', static function ( string $html, array $block, WP_Blo
     $variant = $block['attrs']['metadata']['blocksEngineListingVariant'] ?? null;
     if ( ! is_array( $variant ) || ! is_string( $variant['key'] ?? null ) ) return $html;
     // core/group does not request postId; the post template sets the global post.
-    return ( $variant['value'] ?? null ) === get_post_meta( (int) ( $instance->context['postId'] ?? get_the_ID() ), $variant['key'], true ) ? $html : '';
+    $post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+    $value = get_post_meta( $post_id, $variant['key'], true );
+    if ( '' === $value ) {
+        // A post written after the import shows what its author's other posts show.
+        $others = get_posts( array( 'post_type' => (string) get_post_type( $post_id ), 'author' => (int) get_post_field( 'post_author', $post_id ), 'meta_key' => $variant['key'], 'numberposts' => 1, 'fields' => 'ids' ) );
+        $value = $others ? get_post_meta( $others[0], $variant['key'], true ) : '';
+    }
+    return ( $variant['value'] ?? null ) === $value ? $html : '';
 }, 10, 3 );
 PHP;
     }
