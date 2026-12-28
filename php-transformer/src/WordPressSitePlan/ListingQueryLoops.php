@@ -601,7 +601,7 @@ final class ListingQueryLoops
         // Nothing bounds a single card but its links, so it can include the
         // page's own controls. The loop drops ids, and a dialog outside it
         // finds its button by id.
-        if (1 === count($cards) && self::opensOutsideDialog($documentIndex, $cards[0])) {
+        if (1 === count($cards) && $this->opensOutsideDialog($documentIndex, $cards[0])) {
             $failure ??= 'page_dialog_control';
             return $this->replaceArchives($markup, $posts);
         }
@@ -626,13 +626,45 @@ final class ListingQueryLoops
         return $this->replaceArchives($replaced, $posts);
     }
 
-    /** @param array{offset:int,length:int} $card */
-    private static function opensOutsideDialog(BlockMarkupIndex $index, array $card): bool
+    /**
+     * Whether a single card holds a button of the page: one that opens a
+     * dialog outside the card and stands beside a block with all the links to
+     * the post. A button among those links, or in a row with the post's own
+     * date or author, is the post's ("more actions") and repeats with it.
+     *
+     * @param array{offset:int,length:int,route:string,post:array<string,mixed>} $card
+     */
+    private function opensOutsideDialog(BlockMarkupIndex $index, array $card): bool
     {
+        $end = $card['offset'] + $card['length'];
         $ids = self::instanceIds(substr($index->markup, $card['offset'], $card['length']));
-        foreach (array() === $ids ? array() : $index->ranges() as $range) {
-            if ($range['offset'] >= $card['offset'] && $range['offset'] < $card['offset'] + $card['length']) continue;
-            if (array() !== array_intersect($ids, ShellCandidateDiscovery::dialogTriggerIds(substr($index->markup, $range['offset'], $range['length'])))) return true;
+        if (array() === $ids) return false;
+        $within = $leaves = $opened = array();
+        foreach ($index->ranges() as $range) {
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if ($range['offset'] < $card['offset'] || $range['offset'] >= $end) $opened = array_merge($opened, array_intersect($ids, ShellCandidateDiscovery::dialogTriggerIds($slice)));
+            elseif ($range['length'] < $card['length']) {
+                $within[] = $slice;
+                if (array() === $index->children($range)) $leaves[] = $slice;
+            }
+        }
+        if (array() === $opened) return false;
+        $links = fn(string $markup): int => count(array_filter($this->anchors($markup), static fn(array $anchor): bool => in_array($card['route'], self::routeKeys($anchor['href']), true)));
+        $all = $links(substr($index->markup, $card['offset'], $card['length']));
+        $author = $this->authors[$card['post']['source_path'] ?? ''] ?? '';
+        $names = static function (string $leaf) use ($card, $author): bool {
+            $text = ListingExcerptProjection::text($leaf);
+            return null !== PublicationDate::ownFormat($text, $card['post']) || ('' !== $author && str_contains($text, $author));
+        };
+        $facts = array_values(array_filter($leaves, $names));
+        foreach (array_unique($opened) as $id) {
+            $beside = $own = false;
+            foreach ($within as $slice) {
+                $linked = $links($slice);
+                if (!in_array($id, self::instanceIds($slice), true)) $beside = $beside || $linked === $all;
+                elseif (0 === $linked) foreach ($facts as $fact) $own = $own || str_contains($slice, $fact);
+            }
+            if ($beside && !$own) return true;
         }
         return false;
     }
