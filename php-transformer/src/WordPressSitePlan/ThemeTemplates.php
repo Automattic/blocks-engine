@@ -291,8 +291,9 @@ final class ThemeTemplates
      * Whether a page authored later renders its native post title: the
      * captured entry page (else the first captured page) shows its own title
      * as a heading, or at least half of the other captured pages, the siblings
-     * a new page joins, each show theirs. When several pages share the column
-     * a new page renders in, those are the siblings it joins.
+     * a new page joins, each show theirs. A lone column donor can establish
+     * that a new page should show its title, but its lack of a title is not
+     * enough to override the broader pattern.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param list<string> $joined Source paths of the pages that share the column.
@@ -304,7 +305,9 @@ final class ThemeTemplates
         $entry = array_key_first(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint']))) ?? 0;
         if (self::showsOwnTitle($captured[$entry])) return true;
         $siblings = array_diff_key($captured, array($entry => true));
-        if (count($joined) > 1) $siblings = array_filter($siblings, static fn(array $page): bool => in_array($page['source_path'] ?? null, $joined, true));
+        $donors = array_filter($siblings, static fn(array $page): bool => in_array($page['source_path'] ?? null, $joined, true));
+        if (count($joined) > 1) $siblings = $donors;
+        elseif (array() !== array_filter($donors, self::showsOwnTitle(...))) return true;
         return array() !== $siblings && 2 * count(array_filter($siblings, self::showsOwnTitle(...))) >= count($siblings);
     }
 
