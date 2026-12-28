@@ -5,7 +5,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -23,7 +22,7 @@ final class PostBlocks
      * On the captured copy left beside a dynamic block, which keeps no class
      * of its own: tells it from a paragraph an owner adds.
      */
-    public const SPLIT_COPY_CLASS = SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS;
+    public const SPLIT_COPY_CLASS = 'blocks-engine-source-box-paragraph';
 
     public static function title(string $slice): string
     {
