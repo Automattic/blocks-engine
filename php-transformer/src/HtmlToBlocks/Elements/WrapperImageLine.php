@@ -54,7 +54,10 @@ final class WrapperImageLine
             implode(' ', array_diff($classes, $boxless)),
             SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
             '' === $this->declaredAlignment($wrapper) ? $this->ruleClass('.%s{text-align:' . $alignment . '}') : '',
-            $this->widthClass($wrapper, $image)
+            $this->widthClass($wrapper, $image),
+            // As on a box-less figure, core's cap is not the source's, and it
+            // stops the image from widening a shrink-to-fit column.
+            in_array(SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS, $classes, true) ? '' : $this->ruleClass(':root .wp-block-image.%s img{max-width:none}')
         );
 
         return $attrs;
