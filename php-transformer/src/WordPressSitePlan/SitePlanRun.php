@@ -1356,7 +1356,7 @@ final class SitePlanRun
         unset($shellFrames['pages']);
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
-        $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations'], $stylesheets);
+        $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations'], $stylesheets, $assets);
         $sharedBoxes = $shellFrames['shared_boxes'] ?? array();
         $shellFrames['frames'] = RouteFrameIdentities::withSharedBoxes($folded['frames'], $sharedBoxes);
         $parts = RouteFrameIdentities::withSharedBoxes($folded['parts'], $sharedBoxes);
