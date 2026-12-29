@@ -947,7 +947,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->authoredFormControlBlockConverter,
                 $formControlMetadataBuilder,
                 $this->styleResolver,
-                $this
+                $this,
+                $this->runtimeIslands
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
