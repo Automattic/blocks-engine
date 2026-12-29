@@ -129,7 +129,7 @@ final class ListingQueryLoops
         // Native archives inherit their own query or stay as captured; they
         // are never a section's fixed listing.
         $archiveSources = array();
-        $this->authors = array();
+        $this->authors = $this->archiveMembers = array();
         foreach ($taxonomyEntities as $entity) {
             if ('author' === $entity['kind']) $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
             $source = $entity['archive']['source_path'] ?? null;
@@ -140,6 +140,8 @@ final class ListingQueryLoops
             } else {
                 foreach ($entity['membership_source_paths'] as $sourcePath) if (isset($pagesBySource[$sourcePath])) $postsByArchive[$source][] = $pagesBySource[$sourcePath];
             }
+            $path = $pagesBySource[$source]['route']['path'] ?? null;
+            if (is_string($path)) $this->archiveMembers[$path] = array_fill_keys(array_column($postsByArchive[$source] ?? array(), 'source_path'), true);
         }
         $candidates = array();
         foreach ($pages as $index => $page) {
@@ -742,7 +744,8 @@ final class ListingQueryLoops
     {
         $hasQuery = static fn(string $slice): bool => str_contains($slice, '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '">');
         if (!$hasQuery($index->markup)) return null;
-        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== $this->anchors($slice);
+        $routes = array_flip(array_column(array_column($posts, 'route'), 'path'));
+        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== array_filter($this->anchors($slice), static fn(array $anchor): bool => array() !== array_intersect_key($routes, array_flip(self::routeKeys($anchor['href']))));
         foreach (array(PostDeviceDocuments::roots($index), PostDeviceDocuments::articleCopies($index, $holds)) as $copies) {
             $rendered = false;
             foreach ($copies as $copy) $rendered = $rendered || $hasQuery(substr($index->markup, $copy['offset'], $copy['length']));
@@ -874,6 +877,22 @@ final class ListingQueryLoops
         return array('markup' => $markup . '<!-- /wp:query-pagination -->', 'replacements' => $replacements);
     }
 
+    /** @var array<string,array<string,true>> Member sources of each captured archive, by its path. */
+    private array $archiveMembers = array();
+
+    /** @param list<array<string,mixed>> $anchors @param array<string,mixed> $post */
+    private function linksOtherArchive(array $anchors, array $post): bool
+    {
+        $others = array();
+        foreach ($this->archiveMembers as $path => $members) {
+            if (!isset($members[$post['source_path']])) $others[$path] = true;
+            // The listing its archives sit under: a menu's "all posts" entry.
+            else $others += array_fill_keys(PageRoute::ancestors($path), true);
+        }
+        foreach ($anchors as $anchor) if (array() !== array_intersect_key($others, array_flip(self::routeKeys($anchor['href'])))) return true;
+        return false;
+    }
+
     /**
      * @param array<int,array<string,mixed>> $posts
      * @return array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}>|null
@@ -913,6 +932,10 @@ final class ListingQueryLoops
             // beside the card. A page without <main> has no other bound, and
             // that range would carry the sidebar beside it too.
             if (1 === count($routes) && array() !== array_filter($anchors, fn(array $anchor): bool => $this->linksHome($anchor['href']))) continue;
+            // Nor is a range that links to an archive the post is not in, or
+            // to the listing above its archives: the page's list of categories
+            // stands beside its only card.
+            if (1 === count($routes) && $this->linksOtherArchive($anchors, reset($routes))) continue;
             // A materialized query loop, and everything in it, is not a card
             // of a further listing.
             if (str_contains($slice, '<!-- wp:query ') || array_filter($queryRanges, static fn(array $query): bool => $range['offset'] >= $query['offset'] && $range['offset'] < $query['offset'] + $query['length'])) continue;
