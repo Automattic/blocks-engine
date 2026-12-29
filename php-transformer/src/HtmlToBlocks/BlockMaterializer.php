@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
@@ -23,7 +24,7 @@ final class BlockMaterializer
     public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
 
     /** Capture presentation hooks every native block root restores on render. */
-    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE);
+    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE, CapturedPanelClassProjector::ATTRIBUTE);
 
     public function __construct(
         private readonly BlockFactory $blockFactory,
@@ -82,7 +83,7 @@ final class BlockMaterializer
             // targeting. The render filter restores them on native block roots.
             foreach (self::RESTORED_CAPTURE_ATTRIBUTES as $evidenceAttribute) {
                 if ($sourceFacts->sourceElement->hasAttribute($evidenceAttribute)
-                    && !(CaptureEvidence::VIEWPORT_ENTRANCE === $evidenceAttribute && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
+                    && !(in_array($evidenceAttribute, array(CaptureEvidence::VIEWPORT_ENTRANCE, CapturedPanelClassProjector::ATTRIBUTE), true) && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
                 }
             }
