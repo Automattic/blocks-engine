@@ -107,6 +107,20 @@ final class ListingCardFlow
     }
 
     /**
+     * Whether a captured coordinate places the box.
+     *
+     * @param array{offset:int,length:int} $range
+     * @param array<string,array<string,string>> $geometry
+     */
+    public static function isPlaced(BlockMarkupIndex $index, array $range, array $geometry): bool
+    {
+        foreach (self::states(self::slice($index, $range), $geometry) as $state) {
+            if ('absolute' === ($state['position'] ?? '') && null !== self::origin($state)[1]) return true;
+        }
+        return false;
+    }
+
+    /**
      * The card without the coordinates and sizes of the one it was taken
      * from: its boxes fill their column, and its picture keeps the shape of
      * the box the source reserved.

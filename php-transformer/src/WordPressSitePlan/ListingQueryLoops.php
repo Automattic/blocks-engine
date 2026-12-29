@@ -129,7 +129,8 @@ final class ListingQueryLoops
         // Native archives inherit their own query or stay as captured; they
         // are never a section's fixed listing.
         $archiveSources = array();
-        $this->authors = $this->archiveMembers = array();
+        $this->authors = $this->archiveMembers = $this->fullArchives = array();
+        $this->cardDepths = null;
         foreach ($taxonomyEntities as $entity) {
             if ('author' === $entity['kind']) $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
             $source = $entity['archive']['source_path'] ?? null;
@@ -140,6 +141,8 @@ final class ListingQueryLoops
             } else {
                 foreach ($entity['membership_source_paths'] as $sourcePath) if (isset($pagesBySource[$sourcePath])) $postsByArchive[$source][] = $pagesBySource[$sourcePath];
             }
+            $archiveMarkup = $pagesBySource[$source]['canonical_block_markup'] ?? null;
+            if (is_string($archiveMarkup) && count($postsByArchive[$source] ?? array()) > 1) $this->fullArchives[$source] = array('markup' => $archiveMarkup, 'posts' => $postsByArchive[$source]);
             $path = $pagesBySource[$source]['route']['path'] ?? null;
             if (is_string($path)) $this->archiveMembers[$path] = array_fill_keys(array_column($postsByArchive[$source] ?? array(), 'source_path'), true);
         }
@@ -699,6 +702,7 @@ final class ListingQueryLoops
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
+        if (1 === count($cards) && $inheritQuery) $cards[0] = $this->withoutListBoxes($documentIndex, $cards[0]);
         // Nothing bounds a single card but its links, so it can include the
         // page's own controls. The loop drops ids, and a dialog outside it
         // finds its button by id.
@@ -875,6 +879,80 @@ final class ListingQueryLoops
         $markup = '<!-- wp:query-pagination ' . BlockAttributes::encode($presentation) . ' -->';
         foreach (array('previous', 'numbers', 'next') as $part) if (isset($parts[$part])) $markup .= '<!-- wp:query-pagination-' . $part . (isset($labels[$part]) ? ' ' . BlockAttributes::encode(array('label' => $labels[$part])) : '') . ' /-->';
         return array('markup' => $markup . '<!-- /wp:query-pagination -->', 'replacements' => $replacements);
+    }
+
+    /** @var array<string,array{markup:string,posts:array<int,array<string,mixed>>}> Captured archives with several posts, by source path. */
+    private array $fullArchives = array();
+
+    /** @var array<string,int>|null Boxes each kind of card has around its content, from the archives that repeat it. */
+    private ?array $cardDepths = null;
+
+    /**
+     * The only card of a list without the list's own boxes. Its links bound a
+     * lone card from outside only, so the range found includes every box that
+     * holds nothing else. Repeating those would repeat the list per post. The
+     * site's archives with several posts show how many boxes belong to a card
+     * of this kind; without one, the card is the box its content stands in.
+     *
+     * @param array{offset:int,length:int,route:string,post:array<string,mixed>} $card
+     * @return array{offset:int,length:int,route:string,post:array<string,mixed>}
+     */
+    private function withoutListBoxes(BlockMarkupIndex $index, array $card): array
+    {
+        $boxes = self::nestedBoxes($index, $card);
+        if (count($boxes) < 2) return $card;
+        if (null === $this->cardDepths) {
+            $this->cardDepths = array();
+            foreach ($this->fullArchives as $archive) {
+                $archiveIndex = new BlockMarkupIndex($archive['markup']);
+                $copies = array(array('offset' => 0, 'length' => strlen($archive['markup'])), ...PostDeviceDocuments::roots($archiveIndex));
+                foreach ($copies as $copy) {
+                    $copyIndex = new BlockMarkupIndex(substr($archive['markup'], $copy['offset'], $copy['length']));
+                    foreach ($this->cardRanges($copyIndex, $archive['posts']) ?? array() as $known) {
+                        $nested = self::nestedBoxes($copyIndex, $known);
+                        if (array() !== $nested) $this->cardDepths[self::cardKind($copyIndex, end($nested))] ??= count($nested);
+                    }
+                }
+            }
+        }
+        $depth = $this->cardDepths[self::cardKind($index, end($boxes))] ?? 1;
+        $box = $boxes[max(0, count($boxes) - $depth)];
+        // Coordinates place a card in its list, so the placed box is the card.
+        foreach ($boxes as $candidate) if (ListingCardFlow::isPlaced($index, $candidate, $this->cardGeometry)) $box = $candidate;
+        return array_merge($card, array('offset' => $box['offset'], 'length' => $box['length']));
+    }
+
+    /**
+     * The groups around a card's content, outermost first: each holds only the
+     * next, and the last holds the content. Empty when no group holds several blocks.
+     *
+     * @param array{offset:int,length:int} $range
+     * @return list<array{offset:int,length:int}>
+     */
+    private static function nestedBoxes(BlockMarkupIndex $index, array $range): array
+    {
+        $boxes = array();
+        foreach ($index->ranges() as $own) if ($own['offset'] === $range['offset'] && $own['length'] === $range['length']) $range = $own;
+        while ('group' === PostBlocks::sourceBlockName(substr($index->markup, $range['offset'], $range['length']))) {
+            $boxes[] = $range;
+            // An empty box beside the list, such as a loading marker, is not content.
+            $children = array_values(array_filter($index->children($range), static function (array $child) use ($index): bool {
+                $slice = substr($index->markup, $child['offset'], $child['length']);
+                return 'group' !== PostBlocks::sourceBlockName($slice) || array() !== $index->children($child) || '' !== trim(strip_tags($slice));
+            }));
+            if (count($children) > 1) return $boxes;
+            if (array() === $children) break;
+            $range = $children[0];
+        }
+        return array();
+    }
+
+    /** @param array{offset:int,length:int} $box */
+    private static function cardKind(BlockMarkupIndex $index, array $box): string
+    {
+        $classes = array_filter(self::blockClasses(substr($index->markup, $box['offset'], $box['length'])), static fn(string $class): bool => 1 !== preg_match('/^(?:$|blocks-engine-|be-|has-|is-)/', $class));
+        sort($classes);
+        return implode(' ', $classes);
     }
 
     /** @var array<string,array<string,true>> Member sources of each captured archive, by its path. */

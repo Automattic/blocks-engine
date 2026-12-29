@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 /**
  * An archive with one post: the page's list of categories stands beside the
- * only card and must not repeat with every post added later. Each device's
+ * only card and must not repeat with every post added later, nor must the box
+ * around the list. Each device's
  * copy of the list shows those posts, whatever else the page varies by device.
  */
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
@@ -11,11 +12,11 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/tools/shared-chrome-corpus/content-index.php';
 
-$page = static fn (string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title></head><body>' . $body . '</body></html>';
+$page = static fn (string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title><style>.list{padding:40px;border:2px solid #333}.card{margin:12px;padding:8px;background:#eee}</style></head><body>' . $body . '</body></html>';
 $only = static fn (string $device, string $html): string => '<div data-blocks-engine-capture-device-only="' . $device . '">' . $html . '</div>';
 $others = static fn (string $html): string => '<div data-blocks-engine-capture-device-hide="mobile">' . $html . '</div>';
 $topics = '<div class="topics"><p><a href="/journal/">All</a></p><p><a href="/journal/topics/woods/">Woods</a></p><p><a href="/journal/topics/rivers/">Rivers</a></p></div>';
-$card = static fn (string $class): string => '<div class="list ' . $class . '"><div class="card"><h2><a href="/journal/river/">River</a></h2><p>The water rose.</p></div></div>';
+$card = static fn (string $class): string => '<div class="list ' . $class . '"><div class="card"><h2><a href="/journal/river/">River</a></h2><p>The water rose.</p></div><div class="end"></div></div>';
 $files = array(
     array('path' => 'website/index.html', 'content' => $page('Home', '<main><h1>Field journal</h1></main>')),
     array('path' => 'website/journal/index.html', 'content' => $page('Journal', '<main><h1>Journal</h1></main>')),
@@ -38,6 +39,7 @@ preg_match_all('/<!-- wp:post-template.*?<!-- \/wp:post-template -->/s', $templa
 foreach (array(
     'both device copies list the posts' => 2 === count($cards[0]),
     'the topics stay on the page' => 2 === substr_count($template, '>Woods<'),
+    'the list box does not repeat per post' => !preg_match('/class="[^"]*(?<![\w-])(?:narrow|wide)(?![\w-])/', implode('', $cards[0])),
     'the topics do not repeat per post' => !str_contains(implode('', $cards[0]), 'Woods'),
 ) as $rule => $holds) {
     if (!$holds) throw new RuntimeException($rule . "\n" . $template . json_encode(array_column($plan['templates'], 'slug')));
