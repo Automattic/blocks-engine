@@ -1601,6 +1601,13 @@ final class SourceDom
         if ( ! str_contains($html, '<') ) {
             return $trim ? trim($html) : $html;
         }
+        // Wrapper provenance and chain matching often sanitize the very same
+        // fragment. Key on the actual serialization (including external maps
+        // and markers), not DOM identity: lowering can mutate the source.
+        static $cache = array();
+        static $bytes = 0;
+        $key = (string) ((int) $trim | ((int) $richText << 1) | ((int) $stripComments << 2)) . $html;
+        if (isset($cache[$key])) return $cache[$key];
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $changed = false;
         self::cleanSourceMarkup($document, $changed, $richText, $stripComments);
@@ -1617,7 +1624,17 @@ final class SourceDom
 
         // WordPress recognizes delimiters even inside attributes and raw text.
         $output = preg_replace('/<(?=!--\s*\/?wp:|\?)/i', '&lt;', $output) ?? '';
-        return $trim ? trim($output) : $output;
+        $output = $trim ? trim($output) : $output;
+        $size = strlen($key) + strlen($output);
+        if ($size <= 1024 * 1024) {
+            if ($bytes + $size > 16 * 1024 * 1024 || count($cache) >= 4096) {
+                $cache = array();
+                $bytes = 0;
+            }
+            $cache[$key] = $output;
+            $bytes += $size;
+        }
+        return $output;
     }
 
     private static function cleanSourceMarkup(DOMNode $parent, bool &$changed, bool $richText, bool $stripComments): void
@@ -1716,9 +1733,13 @@ final class SourceDom
             || CaptureEvidence::CURRENT_SOURCE === $name || CaptureEvidence::NATIVE_LOSSES === $name || BoxTree::isEvidenceAttribute($name) ) {
             return null;
         }
+        $srcset = 'srcset' === $name || 'imagesrcset' === $name;
+        if ( ! $srcset && ! self::isFallbackUrlAttribute($name) ) {
+            return $value;
+        }
         $tag = strtolower($element->tagName);
         $picture = self::isInsidePicture($element);
-        if ( in_array($name, array( 'srcset', 'imagesrcset' ), true) ) {
+        if ( $srcset ) {
             foreach ( SrcsetParser::parse($value) as $candidate ) {
                 if ( ! self::safeFallbackUrl($candidate['url'], 'srcset', $tag, $picture) ) {
                     $safe = self::safeFallbackSrcset($value, $tag, $picture);
@@ -1727,7 +1748,7 @@ final class SourceDom
             }
             return $value;
         }
-        return self::isFallbackUrlAttribute($name) && ! self::safeFallbackUrl($value, $name, $tag, $picture) ? null : $value;
+        return self::safeFallbackUrl($value, $name, $tag, $picture) ? $value : null;
     }
 
     public static function isFallbackUrlAttribute(string $attribute): bool

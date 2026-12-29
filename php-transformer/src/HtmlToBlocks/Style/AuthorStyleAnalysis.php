@@ -67,13 +67,15 @@ final class AuthorStyleAnalysis
     /** @var array<string, mixed>|null */
     private ?array $styleRuleCandidateIndex = null;
     /** @var array<string, mixed>|null */
-    private ?array $subjectRuleCandidateIndex = null;
-    private ?string $subjectRuleCandidateCollection = null;
+    /** @var array<int, array<string, mixed>> */
+    private array $subjectRuleCandidateIndexes = array();
+    /** @var array<int, string> */
+    private array $subjectRuleCandidateCollections = array();
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
     /** @var list<string>|null */
     private ?array $captureDevices = null;
-    /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
+    /** @var array<string, list<array{parsed: array<string, mixed>, weight: list<int>}>>|null */
     private ?array $typeSubjectSelectors = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
     private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
@@ -257,8 +259,8 @@ final class AuthorStyleAnalysis
         $this->dataAttributeSelectorCompoundsByName = null;
         $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
-        $this->subjectRuleCandidateIndex = null;
-        $this->subjectRuleCandidateCollection = null;
+        $this->subjectRuleCandidateIndexes = array();
+        $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
@@ -585,20 +587,23 @@ final class AuthorStyleAnalysis
     /**
      * Whole author rules in source order whose subjects could name the element.
      * Unlike the projection index, retain all conditions and unsupported selectors.
+     * Use value keys only when the caller matches the selectors as authored.
      *
      * @return list<array<string, mixed>>
      */
-    public function subjectRuleCandidates(DOMElement $element): array
+    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false): array
     {
-        $this->subjectRuleCandidateIndex ??= CssSubjectIndex::buildForSelectorLists(
+        $mode = (int) $attributeValues;
+        $index = $this->subjectRuleCandidateIndexes[$mode] ??= CssSubjectIndex::buildForSelectorLists(
             $this->styleRules,
             static fn (array $rule): array => array_map(
                 static fn (array $selector): array => $selector['parsed'] ?? array(),
                 $rule['selectors']
-            )
+            ),
+            $attributeValues
         );
-        $this->subjectRuleCandidateCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
-        return $this->selectorMatchCache()->styleRuleCandidates($element, $this->subjectRuleCandidateCollection, $this->subjectRuleCandidateIndex);
+        $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
+        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
     }
 
     /**
@@ -607,23 +612,24 @@ final class AuthorStyleAnalysis
      *
      * @return list<array{parsed: array<string, mixed>, weight: list<int>}>
      */
-    public function typeSubjectSelectors(): array
+    public function typeSubjectSelectors(string $tag): array
     {
-        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors;
+        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors[$tag] ?? array();
         $selectors = array();
         foreach ( $this->styleRules as $rule ) {
             foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
                 $parsed = $candidate['parsed'] ?? array();
                 if ( ! ( $parsed['supported'] ?? false ) || str_contains((string) ( $candidate['selector'] ?? '' ), '::')
-                    || null === ( CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
+                    || null === ( $type = CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
                 ) {
                     continue;
                 }
                 $weight = CssSelectorMatcher::specificityCounts($parsed);
-                $selectors[] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
+                $selectors[strtolower($type)][] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
             }
         }
-        return $this->typeSubjectSelectors = $selectors;
+        $this->typeSubjectSelectors = $selectors;
+        return $selectors[$tag] ?? array();
     }
 
     /**
@@ -1682,10 +1688,31 @@ final class AuthorStyleAnalysis
     /** @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int} */
     public function styleRuleCandidateIndex(): array
     {
-        if ( null !== $this->styleRuleCandidateIndex ) {
-            return $this->styleRuleCandidateIndex;
+        return $this->styleRuleCandidateIndex ??= $this->buildStyleRuleCandidateIndex();
+    }
+
+    /**
+     * Value keys are safe only for selectors whose attribute predicates the
+     * caller matches unchanged. Other selectors retain name-based buckets.
+     *
+     * @param (callable(string): bool)|null $canIndexAttributeValues
+     * @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int}
+     */
+    public function buildStyleRuleCandidateIndex(?callable $canIndexAttributeValues = null): array
+    {
+        $index = CssSubjectIndex::build(array());
+        foreach ($this->styleRuleCandidateEntries() as $entry) {
+            $selector = $entry['rule'];
+            $buckets = CssSubjectIndex::buckets($selector['parsed'], true, null !== $canIndexAttributeValues && $canIndexAttributeValues($selector['selector']));
+            CssSubjectIndex::insert($index, $buckets, $entry);
+            ++$index['total'];
         }
-        $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => 0);
+        return $index;
+    }
+
+    /** @return iterable<array{order: int, sequence: int, rule: array<string, mixed>}> */
+    public function styleRuleCandidateEntries(): iterable
+    {
         $sequence = 0;
         foreach ( $this->styleRules as $rule ) {
             if ( ! self::rendersOnScreen($rule['conditions'] ?? array()) ) {
@@ -1699,17 +1726,13 @@ final class AuthorStyleAnalysis
                 if ( ! ($parsed['supported'] ?? false) && ! ($selector['direct_child_parsed']['supported'] ?? false) ) {
                     continue;
                 }
-                $buckets = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::buckets($parsed, true);
-                $entry = array(
+                yield array(
                     'order' => $rule['order'],
                     'sequence' => $sequence++,
                     'rule' => array_merge($selector, array('declarations' => $rule['declarations'], 'rule_order' => $rule['order'], 'key' => $rule['order'] . ':' . $selectorIndex, 'source_path' => $rule['source_path'] ?? '', 'source_hash' => $rule['source_hash'] ?? '')),
                 );
-                \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::insert($index, $buckets, $entry);
-                ++$index['total'];
             }
         }
-        return $this->styleRuleCandidateIndex = $index;
     }
 
     /**

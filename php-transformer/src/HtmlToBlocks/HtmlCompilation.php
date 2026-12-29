@@ -2319,7 +2319,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return null;
         }
         $this->session->authorSelectorProjectionState()->markRetainedSourcePath($button->getNodePath() ?? '');
-        return $this->authoredFormControlBlockConverter->button($button, true, true);
+        return $this->authoredFormControlBlockConverter->button($button, true);
     }
 
     /** Keep containing-block-relative sizes on the original, editable control. */
