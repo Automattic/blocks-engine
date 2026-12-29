@@ -1223,6 +1223,12 @@ final class StyleResolver implements ElementPresentationResolver
         return false;
     }
 
+    /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        return $this->session->authorStyleAnalysis()->mayTakeOtherTextColor($element, $color);
+    }
+
     /**
      * Every family an interaction-state rule matching the element declares,
      * found once per element through the state rules' resting-selector index.
@@ -2081,7 +2087,7 @@ final class StyleResolver implements ElementPresentationResolver
         $key = $selectorCache->elementKey($element);
         if ( ! isset($this->authorStructuralRules[$key]) ) {
             $declarations = array();
-            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex()) as $rule ) {
                 if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
                     $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
                 }

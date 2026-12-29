@@ -44,23 +44,25 @@ $assert(isset($shims['be-c-0'], $shims['be-t-0']), 'Fixture must exercise both c
 $unrelated = '';
 for ($i = 0; $i < 5000; ++$i) $unrelated .= '.site-' . $i . ' :is(.a,.b) > p{margin:' . $i . 'px}';
 $sheets = array($unrelated . '.be-a{color:red}.be-b{outline:0}');
+$eligible = array('be-a' => 0, 'be-b' => 1);
 
 $folds = new ReflectionMethod(ClassPublisher::class, 'folds');
 $assert(
-    array('be-a' => 'be-a', 'be-b' => 'be-a') === $folds->invoke(null, array('be-a' => array(0, 1), 'be-b' => array(0, 1)), array('be-a' => 0, 'be-b' => 1), $sheets),
+    array('be-a' => 'be-a', 'be-b' => 'be-a') === $folds->invoke(null, array('be-a' => array(0, 1), 'be-b' => array(0, 1)), $eligible, $sheets),
     'An equal-carrier pair amid unrelated selectors still folds.'
 );
 
 $cascadeIndex = new ReflectionMethod(ClassPublisher::class, 'cascadeIndex');
-$index = $cascadeIndex->invoke(null, $sheets);
+$index = $cascadeIndex->invoke(null, $sheets, $eligible);
 $assert(5002 === count($index['selectors']), 'Every selector is read once: ' . count($index['selectors']));
+$assert(array('be-a' => array(5000), 'be-b' => array(5001)) === $index['tokens'], 'Only eligible classes have token postings.');
 $proof = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
 $assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'A weight-preserving fold is proven.');
 $weighed = array_keys($index['weights']);
 $assert(array(5000, 5001) === $weighed, 'Only the selectors naming folded classes are weighed: ' . count($weighed));
 
 // A specificity-changing fold still compares against every selector.
-$index = $cascadeIndex->invoke(null, array($unrelated . '.be-a.be-b{color:red}'));
+$index = $cascadeIndex->invoke(null, array($unrelated . '.be-a.be-b{color:red}'), $eligible);
 $assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'An uncontested compound can fold.');
 $assert(count($index['selectors']) === count($index['weights']), 'A weight-changing fold keeps the full pairwise proof.');
 

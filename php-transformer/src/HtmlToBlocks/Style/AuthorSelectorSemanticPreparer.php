@@ -112,7 +112,7 @@ final class AuthorSelectorSemanticPreparer
                 $stateStyleRules[] = $rule;
             }
         }
-        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules));
+        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules), $authorStyles->rulesColoringOtherStates($authorStyleRules));
         $sourceStyles->retainMatchableRules(static function (array $rule) use ($sourceStyles, $authorStyles): bool {
             $parsed = $sourceStyles->parsedSelector((string) ($rule['selector'] ?? ''));
             return null === $parsed || ! ($parsed['supported'] ?? false) || $authorStyles->selectorCanMatch($parsed)
@@ -476,11 +476,12 @@ final class AuthorSelectorSemanticPreparer
                 foreach ( $ancestryMatches as $element ) {
                     // Id-carrying subjects share one marker, gated or not. A
                     // lone one, or one whose lowering splits its id from its
-                    // classes, keeps its id; the editor needs its anchor class.
+                    // classes, keeps its id unless other elements repeat it;
+                    // the editor needs its anchor class.
                     if ( self::hasSafeAnchor($element->getAttribute('id')) ) {
                         $path = $element->getNodePath() ?? '';
                         $projections->bindByOwnId($path);
-                        if ( $sharesMarker && '' !== $path && ! self::chromeContextVaries($element, $parsed) ) {
+                        if ( ($sharesMarker || $authorStyles->idNamesOthers($element, $ancestryMatches)) && '' !== $path && ! self::chromeContextVaries($element, $parsed) ) {
                             $projections->ensureIdSubjectMarker($path, $selector);
                         }
                     }

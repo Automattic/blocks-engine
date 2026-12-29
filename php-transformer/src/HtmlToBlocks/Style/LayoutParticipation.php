@@ -97,13 +97,13 @@ final class LayoutParticipation
         } elseif ( 'inline' === $sourceDisplay || (
             in_array(strtolower($element->tagName), array( 'a', 'button', 'input' ), true)
             && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true)
-            && ( $authoredDisplay === $sourceDisplay || self::sharesLineWithText($element, $styleResolver) )
+            && ( $authoredDisplay === $sourceDisplay || self::sharesLine($element, $styleResolver) )
             && ! self::cannotShareLine($element, $styleResolver)
         ) ) {
             // An authored inline-level box shares line boxes with its
             // siblings in block flow; a block-level wrapper would put each
             // control on its own line. So does a native control that keeps its
-            // browser display beside text. Source presentation wrappers (for
+            // browser display beside text or another control. Source presentation wrappers (for
             // example a div[role=button] around a link) retain their canonical
             // carrier and spacing rather than transferring their box to the link.
             $context = self::INLINE;
@@ -377,10 +377,10 @@ final class LayoutParticipation
     }
 
     /**
-     * What {@see self::sharesLineWithText()} can read of a native control's
+     * What {@see self::sharesLine()} can read of a native control's
      * siblings. Equal controls with different siblings can participate
      * differently, so they must not share one projected rule arm. Empty when
-     * no sibling is loose text or a phrasing element holding text.
+     * no sibling is loose text, a control or a phrasing element holding text.
      */
     public static function lineSiblingIdentity(DOMElement $element): string
     {
@@ -388,30 +388,36 @@ final class LayoutParticipation
             return '';
         }
         $siblings = array();
-        $text = false;
+        $shared = false;
         foreach ( $element->parentNode?->childNodes ?? array() as $node ) {
             $hasText = '' !== trim($node->textContent);
             if ( $node === $element ) {
                 $siblings[] = '';
             } elseif ( $node instanceof DOMElement ) {
                 $siblings[] = $node->ownerDocument->saveHTML($node->cloneNode(false)) . (int) $hasText;
-                $text = $text || ( $hasText && in_array(strtolower($node->tagName), self::PHRASING_UA_INLINE, true) );
+                $shared = $shared || self::holdsLineContent($node);
             } elseif ( $node instanceof DOMText && $hasText ) {
                 $siblings[] = 'text';
-                $text = true;
+                $shared = true;
             }
         }
 
-        return $text ? "\0" . implode("\0", $siblings) : '';
+        return $shared ? "\0" . implode("\0", $siblings) : '';
     }
 
     /**
-     * Whether the run of in-flow inline siblings around an element holds text,
-     * so that the text and the element stand on the same line. A line break
+     * Whether the run of in-flow inline siblings around an element holds text
+     * or another control, so that the two stand on the same line. A line break
      * or a block-level sibling ends the run.
      */
-    private static function sharesLineWithText(DOMElement $element, StyleResolver $styleResolver): bool
+    private static function sharesLine(DOMElement $element, StyleResolver $styleResolver): bool
     {
+        // Markup the engine saved: a wrapper without a box hides the siblings
+        // the control stands beside.
+        if ( $element->parentNode instanceof DOMElement
+            && SourceDom::hasClass($element->parentNode, SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS) ) {
+            return true;
+        }
         foreach ( array( 'previousSibling', 'nextSibling' ) as $direction ) {
             for ( $node = $element->$direction; null !== $node; $node = $node->$direction ) {
                 if ( $node instanceof DOMText && '' !== trim($node->data) ) {
@@ -432,13 +438,22 @@ final class LayoutParticipation
                 if ( ! $inline || self::cannotShareLine($node, $styleResolver) ) {
                     break;
                 }
-                if ( $phrasing && '' !== trim($node->textContent) ) {
+                if ( self::holdsLineContent($node) ) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /** An inline sibling that puts something on the line: a control, or text. */
+    private static function holdsLineContent(DOMElement $node): bool
+    {
+        $tag = strtolower($node->tagName);
+
+        return in_array($tag, self::UA_INLINE_BLOCK, true)
+            || ( in_array($tag, self::PHRASING_UA_INLINE, true) && '' !== trim($node->textContent) );
     }
 
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string

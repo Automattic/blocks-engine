@@ -902,6 +902,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             patternContext: $this->patternContext,
             visualTextWrapperBlock: $inlineTextWrappers->visualTextWrapperBlockFromElement(...),
             coalescedSingleGroupWrapper: $this->wrapperCoalescer->coalescedSingleGroupWrapper(...),
+            withImageLine: $this->wrapperCoalescer->withImageLine(...),
             wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...),
             wrapperRetentionRefusals: $this->emptyVisualRetention->wrapperRetentionRefusals(...)
         ),
@@ -1245,6 +1246,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         [$html, $options] = self::withFlatNestedStyleRules($html, $options);
         [$html, $options, $this->ruleMatchClasses, $this->ruleMatchSources] = Style\RuleMatchSelectorCompilation::applyWithSources($html, $options);
         return $this->transformTimed($html, $options, new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('transform.source_preparation'));
+    }
+
+    /**
+     * Drop what only this document's conversion reads. The compilation is
+     * cyclic, so the collector would otherwise trace every remembered match
+     * and rule before it could free them.
+     */
+    public function release(): void
+    {
+        $this->wrapperCoalescer->release();
+        $this->session->release();
     }
 
     /**
@@ -1657,6 +1669,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $reusableComponentRecognition = $classIdentity->rewrite($reusableComponentRecognition, $classReplacements);
         $projectedSelectorBindings = $classIdentity->rewrite($authorStylesheets->projectedSelectorBindings(), $classReplacements);
         $this->session->assetMaterializationState()->restore($classIdentity->rewrite($assets, $classReplacements));
+        // Projection has finished its broad selector scans. Validation and
+        // design usage can rebuild candidates on demand, while keeping the
+        // already matched rules and cumulative conversion counters.
+        $selectorCache->releaseCandidateLists();
+        $this->session->authorStyleAnalysis()->selectorMatchCache()->releaseCandidateLists();
         $validation = $this->validation->validate($timer, $body, $blocks, $serializedBlocks, $sourceProvenance, $shellArtifacts, $fallbacks, $html, $staticCss, $validationEvidence, $projectedSelectorBindings, $this->session->sourcePath());
         $validationOutcome = $validation->outcome;
         $diagnostics = $validation->diagnostics;
@@ -2319,7 +2336,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return null;
         }
         $this->session->authorSelectorProjectionState()->markRetainedSourcePath($button->getNodePath() ?? '');
-        return $this->authoredFormControlBlockConverter->button($button, true, true);
+        return $this->authoredFormControlBlockConverter->button($button, true);
     }
 
     /** Keep containing-block-relative sizes on the original, editable control. */

@@ -43,6 +43,21 @@ final class SourceTargetProjectionState
         if (array() !== $conditions) $this->correspondences[$key]['conditions'] = $conditions;
     }
 
+    /** Take over another state's records, with a provisional target class replaced by its final name. */
+    public function recordRenamed(self $recorded, string $provisional, string $name): void
+    {
+        foreach ($recorded->rules as $rule) {
+            $rule = str_replace($provisional, $name, $rule);
+            $this->rules[$rule] = $rule;
+        }
+        foreach ($recorded->correspondences as $key => $correspondence) {
+            $key = str_replace($provisional, $name, $key);
+            if (isset($this->correspondences[$key]) || self::MAX_CORRESPONDENCES <= count($this->correspondences)) continue;
+            $correspondence['target_selector'] = str_replace($provisional, $name, $correspondence['target_selector']);
+            $this->correspondences[$key] = $correspondence;
+        }
+    }
+
     /** @return list<string> */
     public function rules(): array
     {

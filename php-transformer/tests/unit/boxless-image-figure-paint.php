@@ -138,11 +138,11 @@ if ( '' !== $chrome && function_exists('imagecreatefrompng') ) {
     $render = static function (string $name, string $html) use ($chrome, $directory, $probe, &$written): array {
         $file = $written[] = $directory . '/' . $name . '.html';
         file_put_contents($file, str_replace('</body>', $probe . '</body>', $html));
-        $run = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,900 --virtual-time-budget=1000 ';
-        $output = shell_exec($run . '--dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $flags = ' --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,900 --virtual-time-budget=1000 ';
+        $output = shell_exec(HeadlessChrome::command($chrome) . $flags . '--dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-paint="([^"]+)"/', (string) $output, $match);
         $png = $written[] = $directory . '/' . $name . '.png';
-        shell_exec($run . '--screenshot=' . escapeshellarg($png) . ' ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        shell_exec(HeadlessChrome::command($chrome) . $flags . '--screenshot=' . escapeshellarg($png) . ' ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         $measured = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         return array( is_array($measured) ? $measured : array(), is_file($png) ? imagecreatefrompng($png) : false );
     };

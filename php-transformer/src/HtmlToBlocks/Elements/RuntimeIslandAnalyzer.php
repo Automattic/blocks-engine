@@ -664,13 +664,11 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     {
         $attributes = array();
         $sourceAttributes = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::staticAttributes(SourceDom::htmlAttributes($element));
-        $dataNames = array_values(array_filter(array_keys($sourceAttributes), static fn (string $name): bool => str_starts_with($name, 'data-')));
-        if (array() === $dataNames) return array();
+        if (array() === array_filter(array_keys($sourceAttributes), static fn (string $name): bool => str_starts_with($name, 'data-'))) return array();
         $author = $this->session->authorStyleAnalysis();
-        foreach ($author->dataAttributeSelectorCompoundsReading($dataNames) as $selector) {
+        foreach ($author->dataAttributeSelectorCompoundCandidates($element) as $selector) {
             $carried = array_intersect_key($sourceAttributes, array_flip($selector['names']));
-            $parsed = $selector['parsed'];
-            if (!($parsed['supported'] ?? false) || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
+            if (array() === $carried || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $selector['parsed'])['matches']) continue;
             $marker = $this->session->authorSelectorProjectionState()->attributeMarker($element->getNodePath() ?? '', $selector['selector']);
             if ('' !== $marker) continue;
             foreach ($carried as $name => $value) {

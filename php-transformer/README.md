@@ -228,6 +228,8 @@ Run the package contract, parity fixtures, and clean package-install proof with 
 
 Browser contracts look for an executable `CHROME_PATH` override, then for Chrome or Chromium on `PATH`, then for a standard macOS app bundle. Playwright contracts can also use their installed bundled Chromium as a last resort. If no browser is found, required contracts fail with the setup hint; contracts with PHP-only assertions report that the browser checks were skipped.
 
+Use `HeadlessChrome` for direct Chrome launches. It creates a fresh profile under its temp directory for each command and removes it at PHP shutdown (`domWhenPresent()` removes it when finished). If PHP itself is killed before shutdown, the profile stays in the temp directory, not in the user's Chrome data. Playwright manages its own temporary profiles.
+
 Run the real WordPress materialization integration against a standard WordPress test-suite runtime with `REQUIRE_WP_TESTS=1 WP_TESTS_DIR=/path/to/wordpress-develop/tests/phpunit composer test:wordpress-integration`. Without `REQUIRE_WP_TESTS=1`, the command reports an explicit local skip when that runtime is unavailable. CI provisions WordPress `7.0.4`, MySQL `8.0.36`, and runs the required form of this command in `.github/workflows/php-transformer.yml`.
 
 ## Release Consumption

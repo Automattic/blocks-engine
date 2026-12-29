@@ -460,7 +460,12 @@ final class PresetThemeStyles
                 if (!preg_match('/^@(?:media|supports|container)(?![\w-])/i', $ancestor)) return $prelude;
                 $conditional = true;
             }
-            if ($conditional) return $this->yieldConditionalRootFont($prelude, $body, $value);
+            if ($conditional) {
+                // A lone shorthand yields its family like the longhand here too.
+                $family = null === $value ? self::shorthandFamily($body) : null;
+                if (null !== $family && $this->rendersDefaultFont('body', $family)) return $this->yieldConditionalRootFont($prelude, $this->expandDefaultFontShorthand('body', $body), $family);
+                return $this->yieldConditionalRootFont($prelude, $body, $value);
+            }
             // A lone `font` shorthand restating the root font or a heading
             // element font yields its family like the longhand, from its
             // expanded longhands.

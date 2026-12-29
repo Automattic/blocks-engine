@@ -93,10 +93,10 @@ $assert('display:none' === $r['closed'] && str_contains($r['open'], 'M416 208H32
 // Content artwork beside the indicator: same in both states, no state rule.
 $star = '<svg class="star" viewBox="0 0 24 24"><path d="M12 2l3 7z"/></svg>';
 $r = $convert($pairCss, $star . 'NAME' . $pair);
-$assert(2 === $r['lost'], 'content artwork the title cannot keep is reported for each row', (string) $r['lost']);
+$assert(0 === $r['lost'] && str_contains($r['titles'], '<img'), 'content artwork stays in the title', $r['titles']);
 $assert(str_contains($r['closed'], 'M416 208H272V64z') && ! str_contains($r['closed'], 'M12 2l3 7z'), 'content artwork is not taken for the indicator', $r['closed']);
 $r = $convert('', $star . 'NAME' . str_replace('star', 'heart', $star));
-$assert(4 === $r['lost'], 'two unchanging SVGs are both reported', (string) $r['lost']);
+$assert(0 === $r['lost'] && str_contains($r['titles'], '<img') && str_contains($r['closed'], 'M12 2l3 7z'), 'of two unchanging SVGs the one after the label is the indicator', $r['titles'] . "\n" . $r['closed']);
 
 // Core's `+` is hidden only for a painted indicator or a row that had none.
 $r = $convert($pairCss . '.icon svg{width:50%;height:auto}', 'NAME' . $pair);

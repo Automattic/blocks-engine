@@ -887,7 +887,7 @@ final class HiddenStateResolver
         $cache = $authorStyles->selectorMatchCache();
         $focused = array();
         $hasFocusRule = false;
-        foreach ( $cache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+        foreach ( $cache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex()) as $rule ) {
             $selector = (string) ($rule['selector'] ?? '');
             // A negated focus rule matches at rest, not in the focused set.
             // Test it without ignoring pseudo states (which negates the match).

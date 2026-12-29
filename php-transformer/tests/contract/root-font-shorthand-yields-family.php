@@ -30,7 +30,8 @@ $css = 'body{margin:0;font-family:Georgia,serif;color:#222}'
     . '.badge{padding:4px 8px;font:800 10px Georgia;letter-spacing:.2em}'
     . '.actions{display:flex;gap:12px}'
     . '.cta{display:inline-block;border:0;padding:16px 24px;font:900 clamp(17px,1.7vw,23px)/1.08 Georgia,serif;color:#fff;cursor:pointer}'
-    . '.red{background:#a60808}.blue{background:#030ba6}';
+    . '.red{background:#a60808}.blue{background:#030ba6}'
+    . '@media(min-width:800px){.lead{font:900 21px/1.7 Georgia,serif}}';
 $body = '<main><section><h2 class="title">Make room</h2><p class="lead">A short <span class="accent">lead</span> line.</p><p>Body text.</p>'
     . '<div class="badge"><p>Badge copy</p></div>'
     . '<div class="actions"><button class="cta red" type="button">One</button><button class="cta blue" type="button">Two</button></div></section></main>';
@@ -59,6 +60,10 @@ foreach (array(
     $assert(!str_contains($declarations, 'font-family') && 1 !== preg_match('/(?:^|;)font:/', $declarations), $selector . ' yields the root family to Global Styles: ' . $declarations);
     $assert(str_contains($declarations, 'font-weight:900') && str_contains($declarations, 'font-size:' . $size) && str_contains($declarations, 'line-height:' . $lineHeight), $selector . ' keeps its authored weight, size and line height: ' . $declarations);
 }
+// Set again at a breakpoint, the shorthand yields there too: the class would
+// otherwise keep the family over a Global Styles edit on wide screens (#10339).
+$assert(1 === preg_match('/@media\s*\(min-width:800px\)\s*\{\s*\.lead\{([^{}]*)\}/', $stylesheet, $match), 'the breakpoint rule stays: ' . $stylesheet);
+$assert(!str_contains($match[1], 'Georgia') && !str_contains($match[1], 'font-family') && str_contains($match[1], '21px') && str_contains($match[1], 'line-height:1.7'), 'the breakpoint rule yields only the family: ' . $match[1]);
 // The family stays only on elements that would render another font
 // without it, never on headings (their element font is the root font) or
 // on core's buttons.

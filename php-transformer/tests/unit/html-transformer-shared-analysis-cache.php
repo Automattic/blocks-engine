@@ -182,6 +182,21 @@ $candidateResult = (new HtmlTransformer(analysisCache: $candidateCache))->transf
 $assert('blue' === ($candidateResult['blocks'][0]['attrs']['style']['color']['text'] ?? ''), 'Rightmost class candidates preserve duplicate matching-key cascade order.');
 $assert(2 === $candidateCache->sourceStyleCandidateRuleChecks && 4 === $candidateCache->sourceStyleCandidateRulesSkipped, 'Indexed collection checks two relevant rule candidates, and the rules whose classes are absent from the source never enter the index.');
 
+// A generated sheet can scope every rule by container. A rule whose container is
+// not above an element is answered without matching it, so compiling 40 scoped
+// rows takes a few matches per row, not one per rule and row.
+$scopedHtml = '<main>';
+$scopedCss = '';
+for ($index = 0; $index < 40; ++$index) {
+    $scopedHtml .= '<section id="shelf-' . $index . '" class="row-' . $index . '"><p class="loaf">Loaf ' . $index . '</p></section>';
+    $scopedCss .= '.row-' . $index . ' p{margin-top:' . $index . 'px}#shelf-' . $index . ' > p{padding-left:' . $index . 'px}';
+}
+$scopedCache = new HtmlTransformerAnalysisCache();
+$scopedMarkup = (string) (new HtmlTransformer(analysisCache: $scopedCache))->transform($scopedHtml . '</main>', array('static_css' => $scopedCss))->toArray()['serialized_blocks'];
+$assert(40 === substr_count($scopedMarkup, 'Loaf '), 'All container-scoped rows survive compilation.');
+$executions = $scopedCache->sourceSelectorMatchExecutions;
+$assert($executions <= 400, "Rules scoped to another container are not matched against 40 rows (got {$executions}).");
+
 $hiddenStateCache = new HtmlTransformerAnalysisCache();
 $hiddenStateNoise = array();
 for ( $index = 0; $index < 2; ++$index ) {
@@ -194,6 +209,20 @@ $hiddenStateResult = (new HtmlTransformer(analysisCache: $hiddenStateCache))->tr
 $hiddenStateFindings = $hiddenStateResult['source_reports']['html']['frozen_hidden_state'] ?? array();
 $assert(array() !== $hiddenStateFindings && in_array('opacity:0', $hiddenStateFindings[0]['declarations'] ?? array(), true), 'Indexed hidden-state collection preserves canonical frozen-state findings.');
 $assert(5 === $hiddenStateCache->sourceStyleCandidateRulesSkipped && 1 === $hiddenStateCache->sourceSelectorMatchExecutions, 'Hidden-state collection skips irrelevant rightmost-selector candidates, and rules whose classes are absent from the source never enter the index.');
+
+// A generated sheet can key many elements with a shared class and distinct
+// attribute values. Compiling it must not match every rule against every card.
+$keyedHtml = '<main>';
+$keyedCss = '';
+for ($index = 0; $index < 40; ++$index) {
+    $keyedHtml .= '<section class="card" data-key="item-' . $index . '">Card ' . $index . '</section>';
+    $keyedCss .= '.card[data-key="item-' . $index . '"]{color:' . (0 === $index % 2 ? 'blue' : 'red') . '}';
+}
+$keyedResult = (new HtmlTransformer())->transform($keyedHtml . '</main>', array('static_css' => $keyedCss))->toArray();
+$keyedMarkup = (string) $keyedResult['serialized_blocks'];
+$assert(40 === substr_count($keyedMarkup, '>Card '), 'All attribute-keyed cards survive compilation.');
+$reads = $keyedResult['metrics']['selector_match_cache_hits'] + $keyedResult['metrics']['selector_match_cache_misses'];
+$assert($reads <= 240, "Exact attribute values bound selector reads for 40 cards (got {$reads}).");
 
 // Equal-signature elements exercise repeated resolution, without requiring
 // thousands of DOM nodes: those nodes all shared the same cache key anyway.

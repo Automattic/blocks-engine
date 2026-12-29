@@ -89,6 +89,14 @@ final class HtmlTransformerSession
         $this->authorSelectorProjectionState->installAuthorStyles($analysis);
     }
 
+    /** Forget the document's style analysis and matches once it is converted. */
+    public function release(): void
+    {
+        $this->sourceStyleResolutionState->invalidateSelectorMatches();
+        $this->authorStyleAnalysis = null;
+        $this->authorSelectorProjectionState->releaseAuthorStyles();
+    }
+
     public function authorStyleAnalysis(): AuthorStyleAnalysis
     {
         return $this->authorStyleAnalysis
@@ -100,6 +108,16 @@ final class HtmlTransformerSession
         $index = $this->authorStyleAnalysis()->styleRuleCandidateIndex();
         $selectorCache ??= $this->sourceStyleResolutionState()->selectorMatchCache;
         return $selectorCache->styleRuleCandidates($element, 'author-rules', $index);
+    }
+
+    /** Candidates for callers that match the original selector, without rewriting its subject. */
+    public function authorStyleMatchCandidates(DOMElement $element): array
+    {
+        return $this->sourceStyleResolutionState()->selectorMatchCache->styleRuleCandidates(
+            $element,
+            'author-structural',
+            $this->authorStyleAnalysis()->styleRuleMatchIndex()
+        );
     }
 
     public function installLayoutGeometryState(LayoutGeometryState $state): void

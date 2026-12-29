@@ -298,8 +298,10 @@ final class BoxTreeWrapperEvidence
             if (null !== $paint) return self::answer(self::LOAD_BEARING, 'paint:' . $paint);
             // A float that fills its parent's content box, as its child
             // fills it, places nothing beside or after it differently.
-            if ('none' !== self::style($styles, 'float') && ! $this->fillsParentContentBox($wrapper, $box, $viewport)) return self::answer(self::LOAD_BEARING, 'float');
-            if ('auto' !== self::style($styles, 'z-index')) return self::answer(self::LOAD_BEARING, 'z_index');
+            if ('none' !== self::style($styles, 'float') && ! $this->fillsParentContentBox($wrapper, $box, $viewport)
+                && (! $restate || ! $this->floatTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'float');
+            // The stacking order moves with the position, onto the same box.
+            if ('auto' !== self::style($styles, 'z-index') && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'z_index');
             $animation = $styles['animation-name'] ?? 'none';
             if (! is_string($animation) || 'none' !== self::comparable($animation)) return self::answer(self::LOAD_BEARING, 'animation');
             $position = self::style($styles, 'position');
@@ -467,6 +469,8 @@ final class BoxTreeWrapperEvidence
             $styles = $observation['used_styles'];
             if ('none' === self::style($styles, 'display')) continue;
             if (($box['width'] > 0.0 && $box['height'] > 0.0) || null !== self::paintReason($styles)) return false;
+            // A line break has no width, but the line it ends has a height.
+            if ('br' === strtolower($element->tagName) && $box['height'] > 0.0) return false;
         }
         return true;
     }
@@ -794,7 +798,11 @@ final class BoxTreeWrapperEvidence
      *   inside it out as a block of its own, or a block that spans the
      *   content box of a block container;
      * - the child is an in-flow block-level box as tall as the wrapper, whose
-     *   side margins alone account for the rest: together they fill it.
+     *   side margins alone account for the rest: together they fill it, or
+     *   the child has the wrapper's box and its margins overflow it. Or the
+     *   child floats and a block wrapper around it has no height: it holds
+     *   nothing in flow, so margins collapse through it and the float starts
+     *   where it would without it.
      *
      * An inline wrapper has no containing block of its own; a block one hands
      * the child its parent's. What the wrapper's rules do on the child, and at
@@ -820,8 +828,9 @@ final class BoxTreeWrapperEvidence
             $display = self::style($styles, 'display');
             if (('static' !== self::style($styles, 'position') && ! ($containsNothing ??= $this->positionContainsNothing($wrapper, $child))) || 'none' !== self::style($styles, 'float')
                 || ! in_array(self::style($childStyles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
-                || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true)
-                || 'none' !== self::style($childStyles, 'float')) return false;
+                || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true)) return false;
+            $floats = 'none' !== self::style($childStyles, 'float');
+            if ($floats && ('block' !== $display || $outer['border_box']['height'] > 0.0)) return false;
             foreach (array('top', 'right', 'bottom', 'left') as $side) {
                 if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
             }
@@ -831,6 +840,7 @@ final class BoxTreeWrapperEvidence
             } elseif ('inline' !== $display) {
                 return false;
             }
+            if ($floats || ('block' === $display && self::sameBox($inner['border_box'], $outer['border_box']))) continue;
             $left = self::pixels(self::style($childStyles, 'margin-left'));
             $right = self::pixels(self::style($childStyles, 'margin-right'));
             if (null === $left || null === $right) return false;
@@ -1142,6 +1152,30 @@ final class BoxTreeWrapperEvidence
             if (null !== $this->usedValues($descendant, 'position')) continue;
             foreach ($this->viewports as $viewport) {
                 if (! $this->enclosedByPositioned($descendant, $child, $viewport)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a float moves onto a child with the wrapper's own box: the child
+     * is an in-flow block, which the wrapper's rules float in its place, or
+     * floats to the same side itself. Neither has a margin at any captured
+     * viewport, so the child starts at the edge the wrapper started at.
+     */
+    public function floatTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $styles = $inner['used_styles'];
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+                || ! in_array(self::style($styles, 'float'), array('none', self::style($outer['used_styles'], 'float')), true)) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side)) || ! self::zeroLength(self::style($outer['used_styles'], 'margin-' . $side))) return false;
             }
         }
         return true;

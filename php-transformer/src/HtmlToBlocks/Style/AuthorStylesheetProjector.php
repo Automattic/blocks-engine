@@ -1688,13 +1688,22 @@ final class AuthorStylesheetProjector
         return $overrides;
     }
 
+    private ?string $shellMarkup = null;
+
+    private bool $shellMarkupHasEditorLayer = false;
+
     /**
      * Restate only child steps crossing a known third-party editor layer in
      * the emitted markup. Layout shells need no editor selector projection.
      */
     private function editorShellChildCombinatorVariants(string $css, string $markup): string
     {
-        if ( ! str_contains($css, '>') || ! str_contains($markup, '<!-- wp:jetpack/contact-form') ) {
+        // Asked per rule about one document's whole markup: read it once.
+        if ( $markup !== $this->shellMarkup ) {
+            $this->shellMarkup = $markup;
+            $this->shellMarkupHasEditorLayer = str_contains($markup, '<!-- wp:jetpack/contact-form');
+        }
+        if ( ! $this->shellMarkupHasEditorLayer || ! str_contains($css, '>') ) {
             return '';
         }
         return ( new CssStylesheetTransformer() )->transformStyleRules(

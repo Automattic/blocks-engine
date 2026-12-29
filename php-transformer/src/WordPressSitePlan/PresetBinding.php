@@ -595,7 +595,8 @@ final class PresetBinding
      *
      * The format is skipped when an element has attributes other than `class`,
      * `style` and `role="none"`, when its colour is not an opaque token,
-     * when an `!important`, state or style-text rule could reach it, or,
+     * when an `!important`, state or style-text rule could reach it, when a
+     * rule paints its background, which the format would hide, or,
      * for a `<span>`, when an author rule selects `mark` elements. Matching
      * literals on retained elements can still bind in place (bindInlineLiterals()).
      */
@@ -717,6 +718,9 @@ final class PresetBinding
             $reason = 'breakpoint_variant';
             return null;
         }
+        // The format saves a transparent background, which would hide a class's own.
+        if (null === PresetValues::declared($declarations, 'background-color') && null === PresetValues::declared($declarations, 'background')
+            && $this->cascade->paintsBackground($this->cascade->tagTokens('<' . $name . '>', implode(' ', $classes)))) return null;
         $added = null === $slug ? array() : array('has-inline-color', 'has-' . $slug . '-color');
         if (null === $slug || !$this->cascade->safe('color', $tokens, $added, false, false, $reason)) return null;
         $kept = array_values(array_filter($declarations, static fn(array $declaration): bool => !in_array($declaration[0], array('color', 'background-color'), true)));

@@ -126,12 +126,12 @@ if ( '' !== $chrome && function_exists('imagecreatefrompng') ) {
         foreach ( $pages as $side => [$html, $selector] ) {
             $file = $written[] = $directory . '/page-' . $side . '.html';
             file_put_contents($file, str_replace('</body>', $probe($selector) . '</body>', $html));
-            $chromeRun = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,900 --virtual-time-budget=1000 ';
-            $output = shell_exec($chromeRun . '--dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $flags = ' --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,900 --virtual-time-budget=1000 ';
+            $output = shell_exec(HeadlessChrome::command($chrome) . $flags . '--dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
             $boxes[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             $png = $written[] = $directory . '/page-' . $side . '.png';
-            shell_exec($chromeRun . '--screenshot=' . escapeshellarg($png) . ' ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            shell_exec(HeadlessChrome::command($chrome) . $flags . '--screenshot=' . escapeshellarg($png) . ' ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             $images[] = is_file($png) ? imagecreatefrompng($png) : false;
         }
         $assert(is_array($boxes[0]) && is_array($boxes[1]) && 8 === count($boxes[0]) && 8 === count($boxes[1]), 'Chrome measures the source and compiled artwork: ' . json_encode($boxes));

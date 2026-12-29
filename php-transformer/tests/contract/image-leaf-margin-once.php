@@ -23,7 +23,6 @@ try {
         . '<script>document.body.dataset.margins=["h2","figure","img"].map(s=>getComputedStyle(document.querySelector(s)).marginBottom).join(",")</script>');
     foreach (array(390 => '16px,16px,0px', 1200 => '0px,0px,0px') as $width => $expected) {
         $output = shell_exec(HeadlessChrome::command($chrome)
-            . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (!str_contains((string) $output, 'data-margins="' . $expected . '"')) {

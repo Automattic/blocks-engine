@@ -366,7 +366,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $keys += $index[$run] ?? array();
         }
 
-        return array_intersect_key($rules, $keys);
+        // The index keys are positions in the source rule list. Read only
+        // those positions instead of scanning the entire list for each element.
+        ksort($keys, SORT_NUMERIC);
+        $candidates = array();
+        foreach ($keys as $key => $_) $candidates[$key] = $rules[$key];
+        return $candidates;
     }
 
     /**
@@ -475,15 +480,21 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * transforms and logical margins. Values stay conditional when the source
      * control is replaced by a native control with different markup.
      * @param list<string> $properties
+     * @param bool $typeRulesOnly Keep only what unlayered rules without a class or id decide.
      * @return array<string, array<string, string>> Empty key is the base rule.
      */
-    public function authoredControlPresentation(DOMElement $element, array $properties): array
+    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false): array
     {
         $groups = array('' => array());
         $requested = array_flip($properties);
         $author = $this->session->authorStyleAnalysis();
         $order = 0;
-        foreach ($author->styleRules() as $rule) {
+        foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+            $key = self::conditionKey($rule['conditions'] ?? array());
+            $declarations = array_intersect_key($rule['declarations'] ?? array(), $requested);
+            // A matching rule can establish the order of a condition even
+            // when only a later rule in that condition declares these properties.
+            if (array() === $declarations && isset($groups[$key])) continue;
             $specificity = null;
             foreach ($rule['selectors'] ?? array() as $record) {
                 $selector = (string) ($record['selector'] ?? '');
@@ -494,10 +505,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
-            $key = self::conditionKey($rule['conditions'] ?? array());
             $groups[$key] ??= array();
-            foreach ($rule['declarations'] ?? array() as $property => $value) {
-                if (!isset($requested[$property])) continue;
+            foreach ($declarations as $property => $value) {
                 CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $rule['layer'] ?? null, 'order' => $order++, 'inline' => false));
             }
         }
@@ -508,6 +517,9 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         foreach ($groups as $condition => $facts) {
             foreach ($facts as $property => $fact) {
                 if ('' !== $condition && isset($groups[''][$property]) && !CssCascade::wins($fact, $groups[''][$property])) unset($facts[$property]);
+            }
+            if ($typeRulesOnly) {
+                $facts = array_filter($facts, static fn(array $fact): bool => !$fact['inline'] && null === $fact['layer'] && 0 === $fact['specificity'][0] && 0 === $fact['specificity'][1]);
             }
             // A conditional group stating nothing, or behind a style query
             // no ancestor can satisfy, carries no presentation.
@@ -1394,10 +1406,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $wanted = null === $properties ? null : array_fill_keys(array_map('strtolower', $properties), true);
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
-        $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex());
+        $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex());
         $declarationSets = array();
-        foreach ( $rules as $rule ) {
-            if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array())['matches'] ) {
+        foreach ( $selectorCache->matchingCandidates($element, 'author-structural', $rules) as $rule ) {
+            if ( null === ($rule['parsed']['pseudo_state_suffix_span'] ?? null) ) {
                 $declarationSets[] = $rule['declarations'] ?? array();
             }
         }

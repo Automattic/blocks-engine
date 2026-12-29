@@ -85,7 +85,7 @@ const result = {
 document.body.innerHTML = "<pre id=measurement>" + JSON.stringify(result) + "</pre>";
 </script></body></html>';
         file_put_contents($directory . '/fixture.html', $document);
-        $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+        $command = HeadlessChrome::command($chrome) . ' --no-proxy-server'
             . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
         exec($command, $lines, $exitCode);
         $dom = implode("\n", $lines);

@@ -42,7 +42,7 @@ JS;
     $file .= '.html';
     try {
         file_put_contents($file, $page);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         if (!preg_match('/<pre id="measurement">(.*?)<\/pre>/s', (string) $output, $match)) throw new RuntimeException('Browser did not report geometry.');
         $box = json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
         if ('block' !== $box['display'] || 48 !== $box['height']) throw new RuntimeException('Native inner author precedence failed: ' . $match[1]);

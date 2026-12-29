@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -523,12 +524,24 @@ final class RuleMatchSelectorCompilation
      */
     public static function canonical(string $selector): string
     {
+        return CssRuleTreeCache::memo('journal-selector-canonical', $selector, static fn (): array => array(self::canonicalUncached($selector)))[0];
+    }
+
+    private static function canonicalUncached(string $selector): string
+    {
         $text = trim(CssSyntaxScanner::withoutComments($selector));
         if ('' === $text) return '';
         $out = '';
         $quote = '';
         $length = strlen($text);
         for ($index = 0; $index < $length; ++$index) {
+            // Bytes no rule below reads are copied as one run.
+            $run = strcspn($text, '' === $quote ? "\\\"' \t\n\r\f\v>+~,)]=" : '\\' . $quote, $index);
+            if ($run > 0) {
+                $out .= substr($text, $index, $run);
+                $index += $run;
+                if ($index >= $length) break;
+            }
             $char = $text[$index];
             if ('\\' === $char) {
                 $out .= $char . ($text[$index + 1] ?? '');

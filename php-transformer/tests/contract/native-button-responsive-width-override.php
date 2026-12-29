@@ -62,15 +62,13 @@ if ( '' !== $chrome ) {
 <script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll('body>iframe')].map(f=>{const d=f.contentDocument,w=f.contentWindow;const b=d.querySelector('.btn-donate')||d.querySelector('.wp-block-button__link');const h=d.querySelector('header');return [Math.round(b.getBoundingClientRect().width),Math.round(h.getBoundingClientRect().height)]}))}</script>
 JS;
         $file = tempnam(sys_get_temp_dir(), 'button-width-') . '.html';
-        $profile = sys_get_temp_dir() . '/button-width-profile-' . getmypid();
         file_put_contents($file, $html);
         try {
-            $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2500 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=2500 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-result="([^"]+)"/', (string) $output, $match);
             return json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true) ?? array();
         } finally {
             @unlink($file);
-            shell_exec('rm -rf ' . escapeshellarg($profile));
         }
     };
     foreach ( array(390, 1023, 1024, 1440) as $width ) {

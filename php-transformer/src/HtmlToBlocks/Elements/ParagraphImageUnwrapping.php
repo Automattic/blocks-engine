@@ -53,6 +53,7 @@ final class ParagraphImageUnwrapping
         $attrs = $block['attrs'];
         $attrs['className'] = SourceDom::mergeClassNames(
             (string) ( $attrs['className'] ?? '' ),
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), array( 'text-align' )),
             ...$projections->semanticCarrierClasses($marker, $path)
         );
         // The figure stands in for the paragraph, a real source box with its
@@ -65,7 +66,9 @@ final class ParagraphImageUnwrapping
         if ( $onLine || $this->paragraphImageSetsLineBox($paragraph, $ignoreLineBreaks) ) {
             $attrs['className'] = SourceDom::mergeClassNames(
                 implode(' ', $onLine ? array_diff($classes, $boxless) : $classes),
-                SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS
+                SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
+                in_array('', $this->resolvedVerticalMargins($paragraph), true) ? UserAgentMarginBox::PARAGRAPH_IMAGE_CLASS : '',
+                $image instanceof DOMElement ? (new WrapperImageLine($this->session, $this->styleResolver))->widthClass($paragraph, $image) : ''
             );
         }
 

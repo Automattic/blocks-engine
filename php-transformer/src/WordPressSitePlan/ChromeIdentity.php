@@ -456,7 +456,7 @@ final class ChromeIdentity
         $markup = RequestToken::withoutMarkupValues($markup);
         $markup = self::withoutMarkerSubjectClasses($markup);
         $markup = preg_replace('/\s*' . EngineMarker::patternBody() . '/', '', $markup) ?? $markup;
-        $markup = preg_replace('/\s*(?:' . EngineMarker::specificityPatternBody('specificity-class') . '|blocks-engine-disclosure-summary-[a-f0-9]{6,}(?:-\d+)?|blocks-engine-social-source-item-[a-f0-9]{12}\b)/', '', $markup) ?? $markup;
+        $markup = preg_replace('/\s*(?:' . EngineMarker::specificityPatternBody('specificity-class') . '|blocks-engine-disclosure-summary-[a-f0-9]{6,}(?:-\d+)?)/', '', $markup) ?? $markup;
         // A captured dialog's generated id, and its triggers' ids, carry a per-document hash;
         // the capture's own panel handle (id, panel attribute, aria-controls) carries a per-document ordinal.
         $markup = preg_replace('/\b' . preg_quote(CaptureEvidence::DIALOG_CLASS, '/') . '-\d+\b/', CaptureEvidence::DIALOG_CLASS, $markup) ?? $markup;
@@ -528,7 +528,7 @@ final class ChromeIdentity
         return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
     }
 
-    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'data-blocks-engine-dialog-anchor', 'ancestorState', 'ancestorUnverified');
+    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_TRIGGER_LABEL, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'data-blocks-engine-dialog-anchor', 'ancestorState', 'ancestorUnverified');
 
     /**
      * What opening a dialog toggles outside its panel (a scroll lock on the
@@ -541,8 +541,10 @@ final class ChromeIdentity
      */
     private static function withoutDialogOpeningObservations(string $markup): string
     {
-        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified') && !str_contains($markup, 'data-blocks-engine-dialog-anchor')) return $markup;
+        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_LABEL) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified') && !str_contains($markup, 'data-blocks-engine-dialog-anchor')) return $markup;
         $walk = static function (array $attrs) use (&$walk): array {
+            // The name kept beside a swapped label; the saved title still compares.
+            if (isset($attrs[CaptureEvidence::DIALOG_TRIGGER_LABEL])) unset($attrs['aria-label']);
             foreach (self::DIALOG_OPENING_OBSERVATIONS as $name) unset($attrs[$name]);
             // A control keeps its source attributes as a list of name/value rows.
             $list = array_is_list($attrs);
@@ -673,7 +675,9 @@ final class ChromeIdentity
             if (!is_array($attrs)) return $match[0];
             unset($attrs['config'], $attrs['metadata']['blocksEngineScrollState'], $attrs['metadata']['blocksEngineNavigationOpener'], $attrs['metadata'][AlternateLanguageLinks::LINKS_KEY]);
             if (isset($attrs['metadata']) && array() === $attrs['metadata']) unset($attrs['metadata']);
-            if (in_array($attrs['metadata']['name'] ?? null, array('Header', 'Footer'), true) && 1 === count($attrs['metadata'])) unset($attrs['metadata']);
+            // The List View name a landmark gets by default repeats its tag, and a
+            // landmark that shares its wrapper with another element has none.
+            if (in_array($attrs['metadata']['name'] ?? null, ShellLandmarkPolicy::LANDMARK_LABELS, true) && 1 === count($attrs['metadata'])) unset($attrs['metadata']);
             if (array('typography' => array('lineHeight' => '1')) === ($attrs['style'] ?? null)) unset($attrs['style']);
             foreach (array('margin', 'padding') as $box) {
                 if (!is_array($attrs['style']['spacing'][$box] ?? null)) continue;

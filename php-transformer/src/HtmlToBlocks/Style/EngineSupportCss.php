@@ -344,6 +344,12 @@ final class EngineSupportCss
             $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
                 . $layer . ' .block-list-appender{pointer-events:auto}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS) ) {
+            // The published control is the box itself. In the canvas its label
+            // sits in core's shrink-to-fit button wrapper, so both fill the box.
+            $label = ':root .editor-styles-wrapper .' . SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS . '.wp-block-button';
+            $parts[] = $label . ',' . $label . '>.wp-block-button__link{display:block;width:100%}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
             // Core's canvas puts most fixed layers in flow with
             // `position:relative`, where the bottom offset lifts the layer over
@@ -521,10 +527,15 @@ final class EngineSupportCss
             // The figure stands in for the paragraph that wrapped this image.
             // Keep the image on the figure's line, as it sat on the paragraph's,
             // so its vertical margins size the line box instead of collapsing.
-            // The baseline only undoes core's `vertical-align:bottom`; at the
-            // author image bridge's weight, so a source alignment still wins.
+            // The figure carries an inline alignment, so an unlinked image
+            // inherits it, or the baseline, instead of core's
+            // `vertical-align:bottom`. At the author image bridge's weight, a
+            // source rule still wins.
             $parts[] = ':root .wp-block-image.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ' img{display:inline}'
-                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}';
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:inherit}'
+                // Its box is the paragraph's, not the image's: a size the
+                // image declared stays on the image.
+                . ':root .wp-block-image.' . SourceBlockAttributeProjector::LINE_WIDTH_IMAGE_FIGURE_CLASS . '{width:auto!important;max-width:none!important}';
         }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // The source painted this image as a background, where the element's
@@ -984,7 +995,7 @@ final class EngineSupportCss
             if ( ! str_contains($serializedBlocks, $marker) ) {
                 continue;
             }
-            // The div stands for a source <p>, <figure> or <dl>, whose
+            // The box stands for a source <p>, <figure> or <dl>, whose
             // user-agent margins it lacks. Same weight as the flow resets
             // above, below author rules.
             $parts[] = ':root :where(.' . $marker . '){' . $margins . '}';

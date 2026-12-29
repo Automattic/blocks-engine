@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runHeadlessChrome } from '../Support/headless-chrome.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'link-color-'));
 try {
@@ -22,10 +23,7 @@ try {
                 return [getComputedStyle(a.querySelector('mark') || a).color, getComputedStyle(a).textDecorationLine];
             }));
     </script>`;
-    const chrome = (args) => execFileSync(process.env.CHROME_PATH || 'google-chrome', [
-        '--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-        `--user-data-dir=${join(dir, 'profile')}`, ...args, `file://${file}`,
-    ], { encoding: 'utf8', env: { ...process.env, TMPDIR: '/tmp' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const chrome = (args) => runHeadlessChrome(['--hide-scrollbars', ...args, `file://${file}`]);
     const measure = (markup) => {
         writeFileSync(file, markup + probe);
         const output = chrome(['--dump-dom']);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
@@ -105,6 +106,8 @@ final class InlineContentElementConverter implements ElementConverter
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+            } else {
+                $children = $this->withContainerLineHeight($element, $children);
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
         }
@@ -268,7 +271,12 @@ final class InlineContentElementConverter implements ElementConverter
                 return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {
-                return ConversionOutcome::handled($this->group($element, $children));
+                $attrs = $this->styleResolver->presentationAttributes($element);
+                $line = $this->higherContainerLineHeight($element);
+                if ( null !== $line ) {
+                    $attrs['style']['typography']['lineHeight'] = $line;
+                }
+                return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
             }
             $fragmentId = SourceDom::namedFragmentTargetId($element);
             if ( '' !== $fragmentId
@@ -291,7 +299,7 @@ final class InlineContentElementConverter implements ElementConverter
             return ConversionOutcome::handled(null);
         }
 
-        return ConversionOutcome::handled($this->sourceElementParagraph($element, $content));
+        return ConversionOutcome::handled($this->sourceElementParagraph($element, $this->richTextMaterializer->keptTagMarkup($element)));
     }
 
     private function isSoleContentOfParent(DOMElement $element): bool
@@ -406,6 +414,51 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         return true;
+    }
+
+    /**
+     * The container's line height, when an inline wrapper states a lower one.
+     * The wrapper's content sits on a line of its container, which is at least
+     * that high. Once the wrapper is a box, its own line height would set the
+     * line instead.
+     */
+    private function higherContainerLineHeight(DOMElement $element): ?string
+    {
+        $container = $element;
+        while ( $container instanceof DOMElement && LayoutParticipation::resolve($container, $this->styleResolver)->isInline() ) {
+            $container = $container->parentNode;
+        }
+        if ( $container === $element || ! $container instanceof DOMElement ) {
+            return null;
+        }
+        $typography = $this->styleResolver->typography();
+        $line = $typography->authoredInheritedPropertyWinner($container, 'line-height');
+        $linePx = CssLength::toPx($line);
+        $ownPx = CssLength::toPx($typography->authoredInheritedPropertyWinner($element, 'line-height'));
+
+        return null !== $linePx && null !== $ownPx && $linePx > $ownPx ? $line : null;
+    }
+
+    /**
+     * Loose text beside a block states the container's line height itself:
+     * the block inherits the wrapper's in the source too.
+     *
+     * @param array<int, array<string, mixed>> $children
+     * @return array<int, array<string, mixed>>
+     */
+    private function withContainerLineHeight(DOMElement $element, array $children): array
+    {
+        $line = $this->higherContainerLineHeight($element);
+        foreach ( null === $line ? array() : $children as $index => $child ) {
+            if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
+                continue;
+            }
+            $attrs = $child['attrs'];
+            $attrs['style']['typography']['lineHeight'] = $line;
+            $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
+        }
+
+        return $children;
     }
 
     /**

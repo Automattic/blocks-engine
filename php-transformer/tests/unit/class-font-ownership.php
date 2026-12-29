@@ -48,4 +48,16 @@ foreach ($plan['pages'] as $page) {
         }
     }
 }
+// A group's geometry class states its box, not its text style: the group still
+// binds the colour and font its authored class renders.
+$sized = '<!doctype html><html><head><style>body{font:400 18px/2 Lora,serif}.box{font-family:Arial}.story{font:400 16px Georgia,serif;color:#334455}</style></head><body><main><h1>Soup</h1><p>Intro</p><div class="box"><p>Boxed</p><p>Two</p></div><div class="story" style="width:300px;position:relative"><p>First.</p><p>Second.</p></div></main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html', 'files' => array('index.html' => $sized),
+))->toWordPressSitePlanView()['wordpress_site_plan'];
+$markup = $plan['pages'][0]['canonical_block_markup'];
+preg_match_all('/<!-- wp:group (\{.*?\}) -->/', $markup, $groups);
+$sizedGroups = array_values(array_filter(array_map(static fn(string $json): array => json_decode($json, true, 512, JSON_THROW_ON_ERROR), $groups[1]), static fn(array $attributes): bool => 1 === preg_match('/\bstory be-inline-geometry-/', $attributes['className'] ?? '')));
+if (1 !== count($sizedGroups)) throw new RuntimeException('Expected one group with a geometry class: ' . $markup);
+$attributes = $sizedGroups[0];
+if (!isset($attributes['textColor'], $attributes['fontFamily'])) throw new RuntimeException('A group with a geometry class must bind its class colour and font: ' . json_encode($attributes));
 echo "PASS: body utility fonts bind without overriding responsive heading defaults\n";

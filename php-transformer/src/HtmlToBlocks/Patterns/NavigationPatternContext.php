@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ProjectedNaviga
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
@@ -752,9 +753,18 @@ final class NavigationPatternContext
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
         $content = array();
         $paddingSides = array();
-        $background = trim((string) ($declarations['background-color'] ?? ''));
+        $background = trim((string) ($declarations['background-color'] ?? $this->solidFill($declarations)));
         if ( $this->safeNavigationBoxValue('background-color', $background) ) {
             $content[] = 'background-color:' . $background;
+            // The corners belong to the fill.
+            $radius = trim((string) ($declarations['border-radius'] ?? ''));
+            if ( CssValueInspector::isNonZero($radius) && $this->safeNavigationBoxValue('border-radius', $radius) ) {
+                $content[] = 'border-radius:' . $radius;
+            }
+            // So does the space around the label.
+            if ( isset($declarations['padding']) ) {
+                $declarations += array_combine(array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ), CssValueInspector::expandBoxShorthand($declarations['padding']));
+            }
         }
         foreach ( array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ) as $side ) {
             $value = trim((string) ($declarations[$side] ?? ''));
@@ -1592,7 +1602,7 @@ final class NavigationPatternContext
             $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
             sort($classes);
             $role = SourceDom::role($node);
-            $identity[] = array($tag, $node->getAttribute('id'), $classes, $role);
+            $identity[] = array($tag, LandmarkNavigationIdentity::authorId($node), $classes, $role);
             if (in_array($tag, array('header', 'footer'), true) || in_array($role, array('banner', 'contentinfo'), true)) break;
         }
         return (string) json_encode($identity);
@@ -1776,6 +1786,56 @@ final class NavigationPatternContext
         $topLevel = str_contains($item, '.wp-block-navigation__container>') && !str_contains($item, 'submenu-container');
         $owner = $topLevel ? '' : $item . ' ';
         return $content . ':not(:where(' . $owner . '.wp-block-navigation__submenu-container *))';
+    }
+
+    /**
+     * Marker for a link directly in its menu whose filled box is stated with
+     * shorthands. Core's item clears the colour at a weight that beats the
+     * link's own class, so the link has to be a subject of its own to keep its
+     * whole rule, its states and its viewport variants.
+     * Automatic margins place the item in the menu, and stay on it. A gradient
+     * already paints on the item: Core clears the colour alone.
+     */
+    public function filledLinkSubjectMarker(DOMElement $anchor): string
+    {
+        // A fill the link has only as the current item is not its own.
+        $style = SourceDeclarations::parse($this->restingStyle($anchor));
+        $color = (string) ($style['background-color'] ?? '');
+        if ( '' === $this->solidFill($style) && ( ! isset($style['padding']) || ! $this->safeNavigationBoxValue('background-color', $color) ) ) return '';
+        // Captured rules decide for themselves which box they belong on.
+        if ( str_contains(' ' . $anchor->getAttribute('class'), ' ' . RuleMatchSelectorCompilation::CLASS_PREFIX) ) return '';
+        $placement = array();
+        foreach ( $style as $property => $value ) {
+            if ( 'margin' === $property ) {
+                foreach ( array_combine(array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ), CssValueInspector::expandBoxShorthand($value)) as $side => $width ) $placement[$side] = $width;
+            } elseif ( str_starts_with($property, 'margin-') ) {
+                $placement[$property] = $value;
+            }
+        }
+        $placement = array_filter($placement, static fn (string $value): bool => 'auto' === CssValueInspector::comparable($value));
+        // One that changes with the viewport stays with the author's own rule.
+        if ( $placement !== $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($anchor, $placement) ) return '';
+        $marker = $this->navigationAnchorSubjectMarker($anchor, $anchor, true);
+        if ( '' !== $marker && array() !== $placement ) {
+            $this->sourceTargetProjection?->record(
+                SourceDom::elementSelector($anchor),
+                '.wp-block-navigation .wp-block-navigation-item.' . $marker,
+                implode(';', array_map(static fn (string $side): string => $side . ':auto', array_keys($placement)))
+            );
+        }
+        return $marker;
+    }
+
+    /**
+     * The colour a `background` shorthand states, when it states nothing else.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function solidFill(array $declarations): string
+    {
+        $fill = trim((string) ($declarations['background'] ?? ''));
+        return $this->safeNavigationBoxValue('background-color', $fill) && 0 === preg_match('/gradient\(|image-set\(/i', $fill)
+            && 1 === count(CssValueSplitter::splitTopLevelWhitespace($fill)) ? $fill : '';
     }
 
     /** The source anchor remains a distinct CSS subject inside Core's item. */

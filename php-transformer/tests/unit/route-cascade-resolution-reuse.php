@@ -57,12 +57,12 @@ $assert(1 === count(array_unique($large['delta'])) && $large['delta']['route-0']
 
 // Distinct routes share one shell: shell elements are matched once for
 // selectors that read only ancestors, wherever the shell lands. Only each
-// added route's own few elements cost new executions.
+// added route's own four elements cost new executions.
 $distinct = static fn (int $r): string => '<section class="s-' . $r . '"><div class="card route-delta">Body</div><div class="card"></div></section>';
 $small = $run(4, $distinct);
 $large = $run(8, $distinct);
 $assert($large['resolutions'] > $small['resolutions'], 'Distinct routes are resolved separately');
-$assert(10 * ($large['executions'] - $small['executions']) < $small['executions'], 'Shared-shell matches must not scale with route count: ' . json_encode(array($small['executions'], $large['executions'])));
+$assert($large['executions'] - $small['executions'] <= 4 * 4, 'Shared-shell matches must not scale with route count: ' . json_encode(array($small['executions'], $large['executions'])));
 
 // Shared results equal an index that sees each route alone.
 $routes = array(

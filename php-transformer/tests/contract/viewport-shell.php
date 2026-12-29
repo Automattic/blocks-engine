@@ -85,14 +85,12 @@ $measure = static function (string $html, int $width) use ($assert, $browser): a
     unlink($file);
     $file .= '.html';
     file_put_contents($file, $html);
-    $profile = sys_get_temp_dir() . '/viewport-shell-browser-' . bin2hex(random_bytes(8));
     try {
-        exec(HeadlessChrome::command($browser) . ' --user-data-dir=' . escapeshellarg($profile) . ' --window-size=' . $width . ',743 --force-device-scale-factor=1 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
+        exec(HeadlessChrome::command($browser) . ' --window-size=' . $width . ',743 --force-device-scale-factor=1 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
         $assert(0 === $status && preg_match('/data-geometry="([^"]+)"/', implode("\n", $output), $match), 'Browser reports geometry.');
         return json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
     } finally {
         unlink($file);
-        exec('rm -rf ' . escapeshellarg($profile));
     }
 };
 foreach ($plan['pages'] as $page) {

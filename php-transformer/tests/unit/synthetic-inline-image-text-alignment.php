@@ -47,6 +47,66 @@ foreach (array('center', 'right', 'left') as $alignment) {
     }
 }
 
+// An image-only paragraph becomes the image block, so the figure takes over
+// the alignment the paragraph states on its line.
+foreach (array('<img src="a.jpg" alt="">', '<a href="a.jpg"><img src="a.jpg" alt=""></a>') as $content) {
+    $result = (new HtmlTransformer())->transform('<p style="text-align:center">' . $content . '</p>')->toArray();
+    $css = implode('', array_column($result['assets'] ?? array(), 'content'));
+    $aligned = array_filter(
+        explode(' ', $result['blocks'][0]['attrs']['className'] ?? ''),
+        static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\{text-align:center\}/', $css)
+    );
+    if ('core/image' !== ($result['blocks'][0]['blockName'] ?? '') || array() === $aligned) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image block keeps its paragraph alignment: ' . $content . PHP_EOL);
+    }
+}
+
+// So does a wrapper that folds into its only image, however it states the alignment.
+foreach (array(
+    '<div style="text-align:center"><img src="a.jpg" alt=""></div>' => 'center',
+    '<div style="text-align:right"><a href="b.html"><img src="a.jpg" alt=""></a></div>' => 'right',
+    '<style>.c{text-align:center}</style><div class="c"><div><img src="a.jpg" alt=""></div></div>' => 'center',
+    '<center><img src="a.jpg" alt=""></center>' => 'center',
+    '<div align="right"><img src="a.jpg" alt=""></div>' => 'right',
+    '<div><img src="a.jpg" alt=""></div>' => '',
+) as $html => $alignment) {
+    $result = (new HtmlTransformer())->transform($html)->toArray();
+    $css = implode('', array_column($result['assets'] ?? array(), 'content'));
+    $classes = explode(' ', $result['blocks'][0]['attrs']['className'] ?? '');
+    $aligned = array_filter($classes, static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\{text-align:' . $alignment . '\b/', $css));
+    $boxless = array_filter($classes, static fn (string $class): bool => 1 === preg_match('/^blocks-engine-synthetic-image-figure-(?:inline|strut)$/', $class));
+    if ('core/image' !== ($result['blocks'][0]['blockName'] ?? '') || ('' === $alignment ? array() === $boxless : (array() === $aligned || array() !== $boxless))) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image keeps the line its wrapper aligned: ' . $html . PHP_EOL);
+    }
+}
+
+// The figure spans that line, so a size the image states inline stays on the
+// image. A size from author rules sizes the figure, which is then placed.
+foreach (array(
+    '<p style="text-align:center"><img src="a.jpg" alt="" style="width:100px"></p>' => '/\.%s\{width:auto!important/',
+    '<div style="text-align:center"><img src="a.jpg" alt="" style="width:50%"></div>' => '/\.%s\{width:auto!important/',
+    '<style>.w{width:60%}</style><div style="text-align:center"><img class="w" src="a.jpg" alt=""></div>' => '/figure\.%s\{margin-left:auto;margin-right:auto\}/',
+) as $html => $rule) {
+    $result = (new HtmlTransformer())->transform($html)->toArray();
+    $css = implode('', array_column($result['assets'] ?? array(), 'content'));
+    $placed = array_filter(explode(' ', $result['blocks'][0]['attrs']['className'] ?? ''), static fn (string $class): bool => 1 === preg_match(sprintf($rule, preg_quote($class, '/')), $css));
+    if (array() === $placed) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: sized image keeps its place on the line: ' . $html . PHP_EOL);
+    }
+}
+
+// An unlinked image inherits its alignment from the box-less figure. A link
+// between them does not pass it on, so the image states it.
+$result = (new HtmlTransformer())->transform('<div><a href="b.html"><img src="a.jpg" alt="" style="vertical-align:middle"></a></div>')->toArray();
+$css = implode('', array_column($result['assets'] ?? array(), 'content'));
+if (1 !== preg_match('/ > a > img[^{}]*\{[^}]*vertical-align:middle/', $css)) {
+    ++$failures;
+    fwrite(STDERR, 'FAIL: linked image keeps its vertical alignment' . PHP_EOL);
+}
+
 if (0 < $failures) {
     exit(1);
 }

@@ -85,7 +85,7 @@ try {
     foreach ($pages as $page => $content) {
         file_put_contents($directory . '/' . $page . '.html', '<!doctype html><meta charset="utf-8"><body>' . $content . $measure);
         $lines = array();
-        exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $page . '.html') . ' 2>/dev/null', $lines);
+        exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $page . '.html') . ' 2>/dev/null', $lines);
         if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
             throw new RuntimeException('The browser must measure the ' . $page . ' page.');
         }

@@ -96,6 +96,13 @@ final class CarriedAsset
             && (bool) preg_match('~^data:image/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$~iD', trim($value));
     }
 
+    /** An animation that can only move the element it sits in, as SvgSanitizer allows. */
+    private static function animatesOwnTransform(DOMElement $node): bool
+    {
+        return 'animateTransform' === $node->localName && 'transform' === $node->getAttribute('attributeName')
+            && !$node->hasAttribute('href') && !$node->hasAttributeNS('http://www.w3.org/1999/xlink', 'href');
+    }
+
     /** Check standalone SVG in its own XML context, not as an HTML fragment. */
     public static function passiveSvg(string $content): bool
     {
@@ -112,7 +119,7 @@ final class CarriedAsset
             }
             if ($node instanceof DOMElement) {
                 if (!in_array($node->namespaceURI, array(null, 'http://www.w3.org/2000/svg'), true)
-                    || preg_match('/^(?:script|foreignObject|animate.*|set|discard|handler|listener)$/i', $node->localName)) {
+                    || (preg_match('/^(?:script|foreignObject|animate.*|set|discard|handler|listener)$/i', $node->localName) && !self::animatesOwnTransform($node))) {
                     return false;
                 }
                 foreach ($node->attributes as $attribute) {

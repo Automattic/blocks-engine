@@ -46,6 +46,18 @@ try {
             await page.getByText('First paragraph.').click({ position: { x: side === 'left' && width > 600 ? 420 : 20, y: 10 }, timeout: 2000 });
         }
     }
+    // The link around an image can be what floats, beside bare text, and a
+    // wrapper that holds only the float leaves the text after it beside it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const linked = '<a href="/portrait.svg" style="float:right;margin-left:1em"><img src="/portrait.svg" alt="" width="400" height="300"></a>';
+    const words = 'Words that wrap beside the portrait. '.repeat(40);
+    const nested = convert(`<div class="bio"><div class="separator">${linked}</div>${words}<br><br>${linked}${words}<br></div>`);
+    await show(nested.css + editorBlocks, `<div class="editor-styles-wrapper">${nested.markup}</div>`);
+    const uncovered = await page.locator('figure.wp-block-image').evaluateAll(nodes => nodes.map(node => {
+        const r = node.getBoundingClientRect();
+        return [0.1, 0.5, 0.9].flatMap(x => [0.1, 0.5, 0.9].map(y => [x, y])).filter(([x, y]) => node.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))).length;
+    }));
+    assert.deepEqual(uncovered, [9, 9], 'floated links receive clicks over their whole image in the editor');
     // A layer the author put over the float keeps its own clicks.
     await page.setViewportSize({ width: 1440, height: 900 });
     const { markup, css } = convert(`<div class="bio badged">${portrait('right')}<p>Beside the portrait.</p><p class="badge">New</p></div>`);

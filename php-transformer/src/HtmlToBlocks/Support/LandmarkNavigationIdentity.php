@@ -39,7 +39,7 @@ final class LandmarkNavigationIdentity
             ));
             sort($classes);
             $role = SourceDom::role($node);
-            $identity[] = array($tag, $node->getAttribute('id'), $classes, $role);
+            $identity[] = array($tag, self::authorId($node), $classes, $role);
             if (in_array($tag, array('header', 'footer'), true) || in_array($role, array('banner', 'contentinfo'), true)) {
                 $links = array();
                 if ('a' === strtolower($source->tagName)) $links[] = array($source->getAttribute('href'), trim($source->textContent));
@@ -55,5 +55,15 @@ final class LandmarkNavigationIdentity
             $position[] = $index;
         }
         return null;
+    }
+
+    /**
+     * The element's own id. An unnamed captured dialog is named by a hash of
+     * its contents, so the current link inside it renames it.
+     */
+    public static function authorId(DOMElement $node): string
+    {
+        $id = $node->getAttribute('id');
+        return str_starts_with($id, 'blocks-engine-') ? '' : $id;
     }
 }

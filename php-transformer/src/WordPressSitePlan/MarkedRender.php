@@ -22,7 +22,11 @@ use DOMElement;
 final class MarkedRender
 {
     public const MARKER = 'data-blocks-engine-flow-proof';
+    /** Stands for a state that something inside the element, not its own markup, gives it. */
+    public const PROBE = 'data-blocks-engine-state-proof';
     private const STATES = '/:(?:hover|focus(?:-visible|-within)?|active|visited|target|popover-open)(?![\w-])/i';
+
+    private const STATE = ':(?:hover|active|focus|focus-within|focus-visible|visited|target|popover-open|disabled|enabled|checked|indeterminate|required|optional|valid|invalid|read-only|read-write|placeholder-shown|autofill|-(?:moz|ms|webkit)-[a-z-]+)(?![\w(-])';
 
     /** The template part markup in place of each reference, as the source rendered it. */
     public static function withParts(string $markup, array $parts): string
@@ -80,10 +84,15 @@ final class MarkedRender
      * `$states` the rules behind an interaction state or an open popover are
      * read that way too instead of dropped.
      *
+     * With `$probed` a state an element takes from its content (any state
+     * inside `:has()`, and `:hover`, `:active` and `:focus-within`) is read as
+     * the {@see self::PROBE} attribute, so a caller can compare the matches
+     * for each place the state can hold.
+     *
      * @param array<int,array<string,mixed>> $assets
      * @return list<array<string,mixed>>|null
      */
-    public static function rules(array $assets, ?string $properties = null, bool $states = false): ?array
+    public static function rules(array $assets, ?string $properties = null, bool $states = false, bool $probed = false): ?array
     {
         $sheets = array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? null)));
         $declaresOne = null === $properties ? null : static fn(array $declarations): bool => array() !== preg_grep($properties, array_map('strtolower', array_column($declarations, 'name')));
@@ -100,12 +109,16 @@ final class MarkedRender
             }
             if (1 === preg_match('/^:host\b/i', $selector)) continue;
             $parsed = $rule['parsed_selector'];
+            if ($probed && $selector !== ($probe = self::probed($selector))) {
+                $selector = $probe;
+                $parsed = array('supported' => false);
+                $rule['condition'] = array('kind' => 'state');
+            }
             if (!$element || !($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null)) {
                 if (!$states && self::outsideArguments($selector, self::STATES)) continue;
                 $parsed = CssSelectorMatcher::parse((string) preg_replace(array('/:only-child(?![\w-])/i', '/:only-of-type(?![\w-])/i', '/:not\(\s*:popover-open\s*\)/i'), array(':first-child:last-child', ':first-of-type:last-of-type', ':not([' . self::MARKER . '-popover-open])'), $selector));
                 if (null !== $properties && (!($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null))) {
-                    $state = ':(?:hover|active|focus|focus-within|focus-visible|visited|target|popover-open|disabled|enabled|checked|indeterminate|required|optional|valid|invalid|read-only|read-write|placeholder-shown|autofill|-(?:moz|ms|webkit)-[a-z-]+)(?![\w(-])';
-                    $selector = (string) preg_replace(array('/:not\(\s*' . $state . '\s*\)/i', '/' . $state . '/i'), '', $selector, -1, $dropped);
+                    $selector = (string) preg_replace(array('/:not\(\s*' . self::STATE . '\s*\)/i', '/' . self::STATE . '/i'), '', $selector, -1, $dropped);
                     if (0 === $dropped) return null;
                     $parsed = CssSelectorMatcher::parse(1 === preg_match('/(?:^|[\s>+~])$/', $selector) ? $selector . '*' : $selector);
                     $rule['condition'] = array('kind' => 'state');
@@ -115,6 +128,14 @@ final class MarkedRender
             $rules[] = array('parsed_selector' => $parsed, 'element' => $element) + $rule;
         }
         return $rules;
+    }
+
+    /** The selector with each state an element takes from its content read as the probe attribute. */
+    private static function probed(string $selector): string
+    {
+        $probe = '[' . self::PROBE . ']';
+        $selector = (string) preg_replace_callback('/:has(\((?:[^()]++|(?1))*\))/i', static fn(array $has): string => ':has' . preg_replace('/' . self::STATE . '/i', $probe, $has[1]), $selector);
+        return (string) preg_replace('/(?<!:not\():(?:hover|active|focus-within)(?![\w(-])/i', ':is(' . $probe . ',:has(' . $probe . '))', $selector);
     }
 
     /** Whether a pattern occurs outside any parenthesised argument, where it constrains the subject chain itself. */

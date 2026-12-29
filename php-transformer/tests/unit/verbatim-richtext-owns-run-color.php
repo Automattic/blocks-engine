@@ -34,6 +34,7 @@ a{color:inherit;text-decoration:none}:root{--cue:#a87980}
 .brand .name{font-weight:700}.brand .name b{color:#a87980}
 .lively:hover span{color:#165525}
 @media(max-width:600px){.fluid span{color:#165525}}
+#notes .who{color:#ab2911}#notes .same{color:#131310}#notes .tag{color:#165525}#notes time:hover{color:#165525}#notes time{color:#534d42}
 .bare{color:#493c3d}.bare span{margin-left:6px}
 </style></head><body><main>
 <section><h2>Stories</h2><div class="kicker"><strong>Kicker run</strong><span>Dakar</span></div>
@@ -50,6 +51,8 @@ a{color:inherit;text-decoration:none}:root{--cue:#a87980}
 <div><a class="more lively" href="#three">Hover link <span aria-hidden="true">↗</span></a></div>
 <div><a class="more fluid" href="#four">Fluid link <span aria-hidden="true">↗</span></a></div>
 <div><a class="bare" href="#five">Bare link <span aria-hidden="true">↗</span></a></div></section>
+<section id="notes"><h2>Notes</h2><div><cite class="who">Mina</cite> <span class="tag">New</span> wrote</div>
+<p>Reply by <cite class="same">Olav</cite> <span class="tag">Old</span></p><p>Seen <time>today</time> by <cite>Ines</cite></p></section>
 </main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
@@ -87,4 +90,13 @@ if (!preg_match('#<mark\b[^>]*font-weight:700[^>]*>Brand <b>#', $markup)) throw 
 foreach (array('Hover link', 'Fluid link', 'Bare link') as $text) {
     if (!preg_match('#' . $text . ' (<span\b[^>]*>)↗</span></a></p>#', $markup, $match) || preg_match('/(?<![-\w])color:/', $match[1])) throw new RuntimeException('A span colour a state or breakpoint varies, or no rule paints, stays with the stylesheet: ' . $text);
 }
+// RichText keeps `<cite>` with its class, so the rule colour would hide one set
+// on the block: the text-colour format states it, where the editor can change
+// it, equal to the inherited colour or not.
+foreach (array('who' => '#ab2911', 'same' => '#131310') as $class => $expected) {
+    if (!preg_match('#<cite class="' . $class . '"><mark\b([^>]*)>#', $markup, $match) || !str_contains($match[1], 'has-inline-color')) throw new RuntimeException('A rule-painted cite must hold the text-colour format: ' . $class);
+    $actual = preg_match('/\bhas-([a-z0-9-]+)-color\b(?<!has-inline-color)/', $match[1], $slug) ? ($palette[$slug[1]] ?? '') : (preg_match('/(?<![-\w])color:([^;"]+)/', $match[1], $literal) ? $literal[1] : '');
+    if ($expected !== strtolower($actual)) throw new RuntimeException('The format must state the rule colour: ' . $class . ' ' . $actual);
+}
+if (!str_contains($markup, 'Seen <time>today</time> by <cite>Ines</cite>')) throw new RuntimeException('A kept tag whose colour a state varies, or no rule paints, stays with the stylesheet.');
 echo "Verbatim RichText run colour ownership passed.\n";

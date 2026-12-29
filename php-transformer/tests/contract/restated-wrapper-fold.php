@@ -142,12 +142,14 @@ $replaced = $compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}', $neutr
 rwf_assert($folded($replaced['markup']) && str_contains($replaced['markup'], '"anchor":"a"'), 'a referenced wrapper id should replace an unreferenced child id: ' . $replaced['markup']);
 rwf_assert($wrapperKept($compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}#b{color:blue}', $neutral)['markup']), 'a wrapper whose id cannot move should be kept');
 
-// 10. A float that fills its parent's content box, as its child does, is neutral.
+// 10. A float that fills its parent's content box, as its child does, is neutral;
+//     any other float lands on a child with its box (24), not on one with a margin.
 $floatPage = str_replace('<main>', '<main data-blocks-engine-node-id="m">', $html);
 $floating = array_replace($neutral, array('m' => array('box' => $box), 'w' => array('box' => $box, 'styles' => array('float' => 'left'))));
 rwf_assert($folded($compile($floatPage, '.col{float:left}.col .inner{padding:1px}', $floating)['markup']), 'a full-width float should fold');
 $narrowParent = array_replace($floating, array('m' => array('box' => array(8, 120, 1424, 400))));
-rwf_assert($wrapperKept($compile($floatPage, '.col{float:left}.col .inner{padding:1px}', $narrowParent)['markup']), 'a float that does not fill its parent should be kept');
+$narrowParent['c'] = array('box' => $box, 'styles' => array('margin-left' => '4px'));
+rwf_assert($wrapperKept($compile($floatPage, '.col{float:left}.col .inner{padding:1px;margin-left:4px}', $narrowParent)['markup']), 'a float that does not fill its parent should be kept around a child with a margin');
 
 // 11. A universal pseudo-element rule that already reached the child does not keep the wrapper.
 rwf_assert($folded($compile($html, '*::selection{background:yellow}' . $css, $neutral)['markup']), 'a universal ::selection rule should not keep the wrapper');
@@ -651,21 +653,27 @@ foreach (array(
 //     against an arm for one fold is not checked again for the next. Rules
 //     that can name neither the wrapper nor its child add no reads, and one
 //     that names the wrapper is not read for an element it cannot style.
-$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}'): int {
+$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}', bool $keyedSubjects = false, bool $projectAttribute = false): int {
     $body = '';
     $nodes = array();
     for ($i = 0; $i < $peers; $i++) {
-        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '">'
+        $key = $keyedSubjects ? ' data-card="card-' . $i . '"' : '';
+        $tone = $projectAttribute ? ' data-tone="warm"' : '';
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"' . $tone . '><div class="inner" data-blocks-engine-node-id="c' . $i . '"' . $key . '>'
             . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
         $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
     }
     $css = '.col{margin:0}.col .inner{padding:1px}.col .inner .item{color:red}';
-    for ($i = 0; $i < $unrelatedRules; $i++) $css .= $unrelatedRule;
+    if ($projectAttribute) $css .= '[data-tone="warm"]{margin:0}';
+    for ($i = 0; $i < $unrelatedRules; $i++) {
+        $css .= $keyedSubjects ? '@media (max-width:640px){:is(#card-hook-' . $i . ',[data-card="card-' . $i . '"]){padding:1px}}' : $unrelatedRule;
+    }
     $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
     $options = array('source' => 'peer-reads', 'static_css' => $css);
     if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
     $result = (new HtmlTransformer())->transform($html, $options)->toArray();
-    rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded when there is evidence: ' . $result['serialized_blocks']);
+    $projection = $withEvidence && $projectAttribute ? '(?=[^"]*\bblocks-engine-attribute-)' : '';
+    rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . $projection . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded and carrying the projected attribute when requested: ' . $result['serialized_blocks']);
     return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
 };
 $proofCost = static fn (int $peers, int $unrelatedRules, string ...$rule): int => $peerReads($peers, $unrelatedRules, true, ...$rule) - $peerReads($peers, $unrelatedRules, false, ...$rule);
@@ -677,6 +685,21 @@ rwf_assert($unrelated <= $tenPeers, "rules naming neither the wrapper nor its ch
 // Per fold and rule: the wrapper and its child are read, the six items are not.
 $otherSubject = $proofCost(10, 50, '.col .inner main{color:blue}') - $tenPeers;
 rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not be read for each descendant it cannot style ({$otherSubject} more reads for 50 rules and 10 folds)");
+
+// Each child shares the attribute name but matches only its own generated
+// media rule. Doubling both folds and rules must not quadruple proof reads.
+$keyedCost = static fn (int $peers): int => $peerReads($peers, $peers, true, keyedSubjects: true) - $peerReads($peers, $peers, false, keyedSubjects: true);
+$keyedSmall = $keyedCost(20);
+$keyedLarge = $keyedCost(40);
+rwf_assert($keyedLarge <= 2.6 * max(1, $keyedSmall), "value-keyed media rules should scale with the folds ({$keyedSmall} reads for 20, {$keyedLarge} for 40)");
+
+// Projecting a wrapper attribute must not broaden the candidates for all
+// the unrelated media rules that address the children by exact value.
+$projectedCost = static fn (int $peers): int => $peerReads($peers, $peers, true, keyedSubjects: true, projectAttribute: true)
+    - $peerReads($peers, $peers, false, keyedSubjects: true, projectAttribute: true);
+$projectedSmall = $projectedCost(20);
+$projectedLarge = $projectedCost(40);
+rwf_assert($projectedSmall > 0 && $projectedLarge <= 2.6 * $projectedSmall, "an attribute projection should not widen unrelated media rules ({$projectedSmall} reads for 20, {$projectedLarge} for 40)");
 
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,
@@ -751,5 +774,69 @@ $contestedReads = static function (int $items, bool $withEvidence): int {
 $fewInside = $contestedReads(2, true) - $contestedReads(2, false);
 $manyInside = $contestedReads(20, true) - $contestedReads(20, false);
 rwf_assert($manyInside <= $fewInside + 50, "a contested wrapper should not read the rules for what is inside it ({$fewInside} reads with 2 items, {$manyInside} with 20)");
+
+// 22. A parent-only rule for the child cannot change the matches of deeper
+//     descendants. Keep checking the immediate children and preserve the fold.
+$parentOnlyReads = static function (int $items, bool $withEvidence, bool $withRule) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c"><p>Direct</p><section>'
+        . str_repeat('<p>Nested</p>', $items) . '</section></div></div></main></body></html>';
+    $options = array('source' => 'parent-only-proof', 'static_css' => '.col{margin:0}.col .inner{padding:1px}' . ($withRule ? '.inner > p{color:navy}' : ''));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the parent-only rule should not prevent the fold');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$parentOnlyCost = static fn (int $items): int => $parentOnlyReads($items, true, true) - $parentOnlyReads($items, true, false)
+    - ($parentOnlyReads($items, false, true) - $parentOnlyReads($items, false, false));
+$shortParentProof = $parentOnlyCost(2);
+$longParentProof = $parentOnlyCost(40);
+rwf_assert($longParentProof <= $shortParentProof + 4, "a parent-only rule should not be checked against deeper descendants ({$shortParentProof} reads with 2, {$longParentProof} with 40)");
+
+// 23. A chain of child combinators has a finite reach as well. Keep its
+//     depth-two match and don't recheck it for every deeper paragraph.
+$boundedChainReads = static function (int $items, bool $withEvidence, bool $withRule) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c"><section><p>Within reach</p><article>'
+        . str_repeat('<p>Beyond reach</p>', $items) . '</article></section></div></div></main></body></html>';
+    $options = array('source' => 'bounded-child-chain', 'static_css' => '.col{margin:0}.col .inner{padding:1px}' . ($withRule ? '.inner > section > p{color:navy}' : ''));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the bounded child chain should not prevent the fold');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$boundedChainCost = static fn (int $items): int => $boundedChainReads($items, true, true) - $boundedChainReads($items, true, false)
+    - ($boundedChainReads($items, false, true) - $boundedChainReads($items, false, false));
+$shortChainProof = $boundedChainCost(2);
+$longChainProof = $boundedChainCost(40);
+rwf_assert($longChainProof <= $shortChainProof + 4, "a bounded child chain should not be checked beyond its reach ({$shortChainProof} reads with 2, {$longChainProof} with 40)");
+
+// 24. A listing card: a flat wrapper around a floated card, and a float or a
+//     stacking order that lands on a child with the wrapper's own box. Each
+//     stays when the child would be placed or ordered differently.
+$card = array(8, 120, 385, 350);
+$flat = array('w' => array('box' => array(8, 120, 1424, 0)), 'c' => array('box' => $card, 'styles' => array('float' => 'left', 'margin-right' => '15px', 'margin-bottom' => '15px')), 'p1' => array(), 'p2' => array());
+$flatCss = '.col{border:0;padding-bottom:0}.inner{float:left;width:385px;margin:0 15px 15px 0;border-radius:0}';
+$float = array('w' => array('box' => $card, 'styles' => array('float' => 'left')), 'c' => array('box' => $card), 'p1' => array(), 'p2' => array());
+$order = array('w' => array('box' => $box, 'styles' => array('position' => 'relative', 'z-index' => '3')), 'c' => array('box' => $box), 'p1' => array(), 'p2' => array());
+$with = static fn (array $nodes, string $id, array $edit): array => array_replace($nodes, array($id => array_replace_recursive($nodes[$id], $edit)));
+foreach (array(
+    'a flat wrapper around a float' => array($flatCss, $flat, true),
+    'a wrapper with a height around a float' => array($flatCss, $with($flat, 'w', array('box' => array(8, 120, 1424, 40))), false),
+    'a wrapper that clears around a float' => array($flatCss . '.col{clear:both}', $with($flat, 'w', array('styles' => array('clear' => 'both'))), false),
+    'a float around a block with its box' => array('.col{float:left}', $float, true),
+    'a float around a child with a margin' => array('.col{float:left}.inner{margin-left:10px}', $with($float, 'c', array('styles' => array('margin-left' => '10px'))), false),
+    'a shrunk float around a child sized by it' => array('.col{float:left}.inner{width:100%}', $float, false),
+    'a float around a float to the other side' => array('.col{float:left}.inner{float:right}', $with($float, 'c', array('styles' => array('float' => 'right'))), false),
+    'a float around a child that clears' => array('.col{float:left}.inner{clear:both}', $float, false),
+    'a float around a child floated to the other side at another width' => array('.col{float:left}@media(max-width:300px){.inner{float:right}}', $float, false),
+    'a shrunk float around a child limited by it at another width' => array('.col{float:left}@media(max-width:300px){.inner{max-width:50%}}', $float, false),
+    'a stacking order on the child\'s box' => array('.col{position:relative;z-index:3}', $order, true),
+    'a stacking order around another one' => array('.col{position:relative;z-index:3}.inner{position:relative;z-index:1}', $with($order, 'c', array('styles' => array('position' => 'relative', 'z-index' => '1'))), false),
+    'a stacking order around a lower one' => array('.col{position:relative;z-index:3}.inner{background:#eee}.inner p{position:relative;z-index:-1}', $order, false),
+    'a stacking order around a lower generated box' => array('.col{position:relative;z-index:3}.inner{background:#eee}.inner::before{content:"";position:absolute;z-index:-1}', $order, false),
+    'a border the child also declares' => array('.col{border:0}.inner{border:2px solid red}', $neutral, false),
+) as $case => [$caseCss, $caseNodes, $folds]) {
+    $markup = $compile($floatPage, $caseCss . '.col .inner{color:navy}', $caseNodes + array('m' => array('box' => array(8, 0, 1424, 900))))['markup'];
+    rwf_assert($folds ? $folded($markup) : $wrapperKept($markup), "{$case} should " . ($folds ? 'fold' : 'stay') . ": {$markup}");
+}
 
 echo "restated-wrapper-fold: ok\n";

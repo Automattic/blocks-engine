@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -1024,6 +1025,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         self::serve($lines, $served, $units, 'scroll_state');
         if (self::markupContains($documents, 'blocksEngineChoiceGroup')) {
             $lines[] = CapturedChoiceGroupRuntime::bootstrap();
+            if (self::markupContains($documents, CapturedChoiceGroupProjector::RESTS_HIDDEN_CLASS)) $lines[] = CapturedChoiceGroupRuntime::restingHidden();
         }
         self::serve($lines, $served, $units, 'choice_groups');
         if (self::markupContains($documents, 'blocksEngineDialog')) {
@@ -1126,6 +1128,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
                 $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
             }
             $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
+            // Core's title sheet resets a title link's font, spacing and
+            // underline at class weight, over the source's own `a` rules.
+            $lines[] = "add_action( 'init', static function (): void { \$style = wp_styles()->query( 'wp-block-post-title' ); if ( \$style ) \$style->src = false; }, 20 );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
         }
         if (self::markupContains($documents, WordPressSitePlan::UNCAPTURED_LISTING_CLASS)) {

@@ -475,7 +475,8 @@ final class CapturedDialogProjector
      * that attribute rather than by label language, and Escape closes the modal
      * dialog natively. A capture panel nested in the popover and hidden only
      * because no trigger of its own exists is part of the popover's open
-     * content, so it is shown whenever the popover is.
+     * content, so it is shown whenever the popover is. The author's rules for
+     * the open popover then reach the open dialog.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>, projected_count:int}
@@ -497,11 +498,25 @@ final class CapturedDialogProjector
             if (0 === $count) continue;
             $html = HtmlSerialization::documentHtml($document);
             if (! is_string($html)) continue;
+            $html = (string) preg_replace_callback('~<style\b[^>]*>.*?</style>~is', static fn (array $style): string => self::withOpenDialogState($style[0]), $html);
             $files[$index] = ArtifactNormalizer::withTextPayload($files[$index], $html);
             $projected += $count;
         }
+        if (0 === $projected) return array('files' => $files, 'projected_count' => 0);
+        foreach ($files as $index => $file) {
+            $css = $file['content'] ?? null;
+            if (! is_string($css) || 1 !== preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) continue;
+            $open = self::withOpenDialogState($css);
+            if ($open !== $css) $files[$index] = ArtifactNormalizer::withTextPayload($file, $open);
+        }
 
         return array('files' => $files, 'projected_count' => $projected);
+    }
+
+    /** A dialog never matches `:popover-open`. The added arm matches it while open, at the same specificity. */
+    private static function withOpenDialogState(string $css): string
+    {
+        return (string) preg_replace('/:popover-open(?![\w-])/i', ':is(:popover-open,[open])', $css);
     }
 
     private function adoptSourcePopover(DOMDocument $document, DOMElement $popover): bool
@@ -1104,6 +1119,7 @@ final class CapturedDialogProjector
                     ++$count;
                     continue;
                 }
+                $this->dropAnchoredPosition($panel);
                 // Sanitize the panel envelope, retaining its content wrapper:
                 // that wrapper can own a menu's hierarchy and presentation.
                 $html = (string) $document->saveHTML($panel);
@@ -1441,6 +1457,27 @@ final class CapturedDialogProjector
         }
 
         return false;
+    }
+
+    /**
+     * A panel with a recorded offset from its trigger opens at that offset.
+     * The inline `left` and `top` its script measured hold only for the page
+     * they were captured on, so they would make the same panel differ between
+     * routes. Zero keeps the panel out of flow at its full available width.
+     */
+    private function dropAnchoredPosition(DOMElement $panel): void
+    {
+        $anchor = json_decode($panel->getAttribute(CaptureEvidence::DIALOG_ANCHOR), true);
+        $snapshot = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true);
+        $style = is_array($snapshot) ? ($snapshot['opened']['style'] ?? null) : null;
+        if (! is_int($anchor['x'] ?? null) || ! is_int($anchor['y'] ?? null) || ! is_string($style)) return;
+        foreach (array('left' => 'right', 'top' => 'bottom') as $side => $opposite) {
+            // Two opposite offsets also size the box.
+            if (1 === preg_match('/(?<![\w-])' . $opposite . '\s*:/i', $style)) continue;
+            $style = preg_replace('/(?<![\w-])(' . $side . '\s*:\s*)-?[\d.]+px/i', '${1}0px', $style) ?? $style;
+        }
+        $snapshot['opened']['style'] = $style;
+        $panel->setAttribute(CaptureEvidence::EXISTING_PANEL, json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**

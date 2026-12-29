@@ -100,7 +100,7 @@ final class WordPressSitePlan
      */
     public function fromCompilerInput(array $data, WordPressSitePlanInput $input): array
     {
-        return (new SitePlanRun($data, $input, $this->strictMissingMedia, $this->timer))->plan();
+        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer);
     }
 
     /**
@@ -131,7 +131,7 @@ final class WordPressSitePlan
         // Hash the actual content, including identity and resolution, so a mutated
         // plan cannot reuse a previous success by retaining its declared identity.
         static $validated = array();
-        $contentHash = self::contentHash(serialize($plan));
+        $contentHash = self::validationFingerprint($plan);
         if (isset($validated[$contentHash])) return;
         if ( self::SCHEMA !== ($plan['schema'] ?? null) ) {
             throw new InvalidArgumentException('WordPress site plan has an unsupported schema.');
@@ -318,6 +318,26 @@ final class WordPressSitePlan
     // injected script, a `src` it sets, a URL it constructs. Inserting a node
     // (`appendChild`, `insertBefore`) names no URL: a copy button's scratch
     // textarea or a rendered list item references nothing the write must hold.
+
+    /** Hash one row at a time so duplicate markup and payloads never form one large string. */
+    private static function validationFingerprint(array $plan): string
+    {
+        $hash = hash_init('sha256');
+        foreach ($plan as $key => $value) {
+            hash_update($hash, serialize($key));
+            if (!is_array($value)) {
+                hash_update($hash, serialize($value));
+                continue;
+            }
+            hash_update($hash, 'a:' . count($value) . ':{');
+            foreach ($value as $rowKey => $row) {
+                hash_update($hash, serialize($rowKey));
+                hash_update($hash, serialize($row));
+            }
+            hash_update($hash, '}');
+        }
+        return hash_final($hash);
+    }
 
     /** @param array<string,string> $tokens */
     public static function assertTokens(string $content, array $tokens): void { if (preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $content, $matches)) foreach ($matches[1] as $token) if (!isset($tokens[$token])) throw new InvalidArgumentException('WordPress site plan contains an undeclared reference token.'); }

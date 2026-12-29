@@ -1862,10 +1862,10 @@ final class AuthorSelectorProjector
                 $elements[] = $element;
             }
             $cache = new CssSelectorMatchCache();
-            $index = $cache->subjectElementIndex($elements);
+            $index = $cache->subjectElementIndex($elements, attributeValues: true);
             $answers = array();
         }
-        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
+        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector, false), false);
     }
 
     /**
@@ -2220,15 +2220,21 @@ final class AuthorSelectorProjector
     {
         $selector = trim($selector);
         $selectorMarkers = $context->selectorProjections->runtimeAttributeSelectorMarkers();
-        uksort($selectorMarkers, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
-        foreach ( $selectorMarkers as $runtimeSelector => $markers ) {
-            if ( ! str_starts_with($selector, $runtimeSelector) ) {
+        if ( array() === $selectorMarkers ) {
+            return null;
+        }
+        // Only the full selector and prefixes followed by a class or pseudo
+        // can project. Check the longest eligible prefix first.
+        for ( $end = strlen($selector); $end >= 0; --$end ) {
+            if ( isset($selector[$end]) && '.' !== $selector[$end] && ':' !== $selector[$end] ) {
                 continue;
             }
-            $suffix = substr($selector, strlen($runtimeSelector));
-            if ( '' !== $suffix && ! in_array($suffix[0], array('.', ':'), true) ) {
+            $runtimeSelector = substr($selector, 0, $end);
+            if ( ! isset($selectorMarkers[$runtimeSelector]) ) {
                 continue;
             }
+            $markers = $selectorMarkers[$runtimeSelector];
+            $suffix = substr($selector, $end);
             $parsed = $context->sourceStyles->parsedSelector($runtimeSelector);
             if ( ! $parsed['supported'] ) {
                 continue;
@@ -2442,9 +2448,12 @@ final class AuthorSelectorProjector
                     static fn (DOMElement $other): bool => ! in_array($other, $matches, true)
                 ));
             }
+            if ( isset($hook['id']) ) {
+                $hook['repeated'] = $context->authorStyles->idNamesOthers($element, $matches);
+            }
             $hooks[$key] = $hook;
         }
-        return count($hooks) < 2 ? array() : $this->idSubjectMarkers->conditions($shared, $hooks);
+        return count($hooks) < 2 && array() === array_filter(array_column($hooks, 'repeated')) ? array() : $this->idSubjectMarkers->conditions($shared, $hooks);
     }
 
     /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */
@@ -4080,7 +4089,7 @@ final class AuthorSelectorProjector
     private function typedItemRuleOutranks(DOMElement $element, array $parsed, AuthorStylesheetProjectionContext $context): bool
     {
         $own = array_values(CssSelectorMatcher::specificityCounts($parsed));
-        foreach ($context->authorStyles->typeSubjectSelectors() as $typed) {
+        foreach ($context->authorStyles->typeSubjectSelectors(strtolower($element->tagName)) as $typed) {
             if ($typed['weight'] >= $own && CssSelectorMatcher::matches($element, $typed['parsed'])['matches']) {
                 return true;
             }
