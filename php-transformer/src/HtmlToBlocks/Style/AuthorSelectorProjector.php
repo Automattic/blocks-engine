@@ -3516,9 +3516,9 @@ final class AuthorSelectorProjector
      * shim, as for every other projected type), so the projected rule selects
      * the same links with the authored specificity. The `>` it introduces is a
      * relationship inside one block, which the editor shell variants skip for a
-     * `:where(.wp-block-…)` child. A negated class (`nav a:not(.btn)`) moves
-     * for the same reason: no rendered anchor carries the class, so the rule
-     * would reach the very link it leaves out.
+     * `:where(.wp-block-…)` child. A class (`nav a.btn`, `nav a:not(.btn)`) moves
+     * for the same reason: no rendered anchor carries it, so the rule would
+     * miss its link, or reach the very link it leaves out.
      *
      * @param array<string, mixed> $parsed
      */
@@ -3552,7 +3552,7 @@ final class AuthorSelectorProjector
             }
         }
         $split = $this->splitNavigationItemCompound(substr($selector, $start, $bodyEnd - $start));
-        if ( null === $split || ( '' === $split['structural'] && ! str_contains($split['item'], ':not(') ) ) {
+        if ( null === $split || ( '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) ) {
             return null;
         }
         // Core renders a link's classes on its item, but a link that is a
