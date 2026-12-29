@@ -288,16 +288,6 @@ final class MediaTextPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // core/media-text sizes its panes as grid tracks: a percentage media
-        // track and the remainder for text. A flex row whose text pane alone
-        // grows into the free space beside a fixed-size media pane has no
-        // such split, and nesting the text item inside the content pane
-        // drops its flex sizing (a `flex: 1 0 0; width: 1px` column collapses
-        // to 1px). Keep the authored row through native group lowering.
-        if ( 'flex' === $displayType && $this->textPaneAloneGrows($childStyles[ $textIndex ], $childStyles[ $mediaIndex ]) ) {
-            return null;
-        }
-
         // A flex row whose items are all content-sized (none grows, and the
         // media declares no percentage width) leaves free space that the
         // author distributes with `justify-content` -- a brand/logo link and
@@ -310,30 +300,20 @@ final class MediaTextPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // A share of the row as an item's own width (`img{width:43%}` beside
-        // `div{width:49%}`) still applies inside the pane, where it is a share
-        // of the pane: the photo ends at 43% of its 43% column.
+        // Items that divide the row themselves (`width:43%`, `flex:1`) lose
+        // that in core/media-text: the photo's own box is replaced, and a share
+        // left on the photo or text becomes a share of its pane. The row's
+        // authored `display:flex` also outranks core's grid, so the panes size
+        // to their content instead.
         if ( 'flex' === $displayType
-            && ( $this->takesShareOfRow($childStyles[ $textIndex ])
-                || ( $resolution['media']->isSameNode($elementChildren[ $mediaIndex ]) && $this->takesShareOfRow($childStyles[ $mediaIndex ]) ) )
+            && ( $this->takesShareOfRow($childStyles[ $textIndex ]) || $this->takesShareOfRow($childStyles[ $mediaIndex ]) )
         ) {
             return null;
         }
 
-        // Media & Text replaces flex items with percentage grid tracks and
-        // adds its own content padding. A gap, bounded column, or unequal
-        // growing columns therefore cannot keep its authored geometry. Nor
-        // can its generated figure retain a decorated visual wrapper.
+        // Core's panes have no bounds of their own, so a bounded column cannot
+        // keep its authored geometry.
         if ( 'flex' === $displayType ) {
-            $textGrow = $this->flexGrow($childStyles[$textIndex]);
-            $mediaGrow = $this->flexGrow($childStyles[$mediaIndex]);
-            $containerDeclarations = $this->styleDeclarations($containerStyle);
-            foreach ( 0.0 < $textGrow || 0.0 < $mediaGrow ? array( 'gap', 'column-gap' ) : array() as $property ) {
-                $value = $this->normalizedCssValue((string) ($containerDeclarations[$property] ?? ''));
-                if ( '' !== $value && ! in_array($value, array( '0', '0px', 'normal' ), true) ) {
-                    return null;
-                }
-            }
             foreach ( $childStyles as $childStyle ) {
                 $declarations = $this->styleDeclarations($childStyle);
                 foreach ( array( 'min-width', 'max-width' ) as $property ) {
@@ -342,9 +322,6 @@ final class MediaTextPattern implements PatternRecognizerInterface
                         return null;
                     }
                 }
-            }
-            if ( 0.0 < $textGrow && 0.0 < $mediaGrow && $textGrow !== $mediaGrow ) {
-                return null;
             }
         }
 
@@ -1040,16 +1017,7 @@ final class MediaTextPattern implements PatternRecognizerInterface
 
     private function takesShareOfRow(string $style): bool
     {
-        $width = $this->normalizedCssValue((string) ($this->styleDeclarations($style)['width'] ?? ''));
-
-        return str_ends_with($width, '%') && 100.0 > (float) $width;
-    }
-
-    private function textPaneAloneGrows(string $textStyle, string $mediaStyle): bool
-    {
-        return 0.0 < $this->flexGrow($textStyle)
-            && 0.0 >= $this->flexGrow($mediaStyle)
-            && null === $this->mediaWidthFromMediaStyle($mediaStyle);
+        return 0.0 < $this->flexGrow($style) || 100 > ( $this->mediaWidthFromMediaStyle($style) ?? 100 );
     }
 
     private function distributesFreeSpaceBetweenContentSizedPanes(string $containerStyle, string $textStyle, string $mediaStyle): bool
