@@ -36,13 +36,13 @@ final class CssSubjectIndex
      * @param list<array<string, mixed>> $rules
      * @param callable(array<string, mixed>): list<array<string, mixed>> $parsedSelectors The rule's parsed selectors.
      */
-    public static function buildForSelectorLists(array $rules, callable $parsedSelectors): array
+    public static function buildForSelectorLists(array $rules, callable $parsedSelectors, bool $attributeValues = false): array
     {
         $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => count($rules));
         foreach ($rules as $order => $rule) {
             $buckets = array();
             foreach ($parsedSelectors($rule) as $parsed) {
-                foreach (self::buckets($parsed) as $bucket) {
+                foreach (self::buckets($parsed, false, $attributeValues) as $bucket) {
                     if ('universal' === $bucket[0]) {
                         $buckets = array(array('universal', ''));
                         break 2;
