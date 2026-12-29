@@ -2,8 +2,9 @@
 declare(strict_types=1);
 
 /**
- * A native button beside inline text stays on the text's line, whatever block
- * container holds them, and stays an editable core/button (#10251).
+ * A native button beside inline text or another button stays on that line,
+ * whatever block container holds them, and stays an editable core/button
+ * (#10251, #10398).
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -46,7 +47,13 @@ $assert(1 === preg_match($spaced, $tail) && str_contains($tail, '<!-- /wp:button
 $tight = $markup('<div>Value' . $button . '</div>');
 $assert(1 === preg_match($inline, $tight) && 1 !== preg_match($spaced, $tight), 'text that touches the button gains no space', $tight);
 
+foreach ( array( 'touching' => '', 'spaced' => ' ' ) as $case => $space ) {
+    $pair = $markup('<div>' . $button . $space . $button . '</div>');
+    $assert(2 === preg_match_all($inline, $pair) && 2 === substr_count($pair, '<!-- wp:button '), $case . ' buttons share one line', $pair);
+}
+
 foreach ( array(
+    'authored block buttons' => '<div class="stack">' . $button . ' ' . $button . '</div>',
     'authored block button' => '<div class="stack"><span>Value</span> ' . $button . '</div>',
     'block sibling'         => '<div><p>Value</p> ' . $button . '</div>',
     'line break'            => '<div>Value<br>' . $button . '</div>',
