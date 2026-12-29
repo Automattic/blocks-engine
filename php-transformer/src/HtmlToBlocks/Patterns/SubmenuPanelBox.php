@@ -39,12 +39,13 @@ final class SubmenuPanelBox
         }
 
         $css = $placedAboveItem ? '' : $this->offsets($panel);
-        $css .= 'margin:0;' . $this->lengths($panel, self::sides('margin'));
+        $css .= self::reset('margin', $this->lengths($panel, self::sides('margin')));
         $padded = $this->firstWith($boxes, 'padding');
-        $css .= 'padding:0;' . ( null === $padded ? '' : $this->lengths($boxes[$padded], self::sides('padding')) );
+        $css .= self::reset('padding', null === $padded ? '' : $this->lengths($boxes[$padded], self::sides('padding')));
         $framed = $this->firstWith($boxes, 'border');
-        $css .= 'border:0;';
-        foreach ( null === $framed ? array() : $this->values($boxes[$framed], array_merge(self::sides('border'), array( 'border-width', 'border-style', 'border-color' ))) as $property => $value ) $css .= self::declaration($property, $value);
+        $border = '';
+        foreach ( null === $framed ? array() : $this->values($boxes[$framed], array_merge(self::sides('border'), array( 'border-width', 'border-style', 'border-color' ))) as $property => $value ) $border .= self::declaration($property, $value);
+        $css .= self::reset('border', $border);
 
         $sized = null;
         foreach ( $boxes as $index => $box ) {
@@ -118,6 +119,12 @@ final class SubmenuPanelBox
         }
 
         return $css;
+    }
+
+    /** Core's own space goes unless the source's shorthand, first in cascade order, already replaces it. */
+    private static function reset(string $space, string $css): string
+    {
+        return ( str_starts_with($css, $space . ':') ? '' : $space . ':0;' ) . $css;
     }
 
     private static function declaration(string $property, string $value): string
