@@ -93,6 +93,29 @@ Two audiences read this vocabulary:
 | `blocks-engine-capture-width-gated` | query token on font `src` URLs | ignored | Marks a device variant of a linked stylesheet (for example a font service's mobile response). A `<style>` placed right after the default response's `<link>` gates it in with `@import url(variant) (<width condition>);` and the device's root font declarations. Which faces render belongs to the stylesheet URL, not the route, so a document the capture left without the gate receives the gate every other document links that stylesheet with, when they all agree. |
 | `data-blocks-engine-capture-compat-mode` | attribute on `<html>` | `BackCompat` | The source rendered in quirks mode. A block whose text is one sized `<font>` run takes the run's size, so its standards-mode lines keep the source's tight line boxes. |
 
+### Embedded documents
+
+| Name | Where | Value | Meaning |
+| --- | --- | --- | --- |
+| `data-blocks-engine-capture-embedded-document` | attribute on `<iframe>` | presence | `src` names an opaque captured document, not a page route. |
+
+Capture stores the original response bytes, including scripts, at
+`website/embedded-documents/<sha256 of the bytes>.html` (lowercase hex, up to
+10 MiB). Identical documents share one file. The frame uses
+`src="/embedded-documents/<sha256>.html"` and
+`sandbox="allow-scripts allow-forms allow-popups allow-downloads"`, retaining
+its other source attributes. Never set `allow-same-origin`. The file has no
+route in `capture-receipt.json` and is not included in page lists.
+
+The reserved directory is excluded from page intake before HTML parsing.
+Blocks Engine writes the referenced bytes unchanged to
+`assets/embedded-documents/<sha256>.txt` in the theme: a plain text file, so
+opening it runs nothing on the site's origin. The theme serves the document at
+`/?blocks-engine-document=<sha256>` as HTML with a `Content-Security-Policy:
+sandbox` header, which isolates it inside and outside the frame. The frame
+becomes a `core/embed` with a theme asset reference and no capture marker. Missing files
+and noncanonical frame paths are reported and do not produce a frame.
+
 ### Dialogs and dropdowns
 
 | Name | Kind | Value | Meaning |
@@ -439,7 +462,12 @@ Automattic/data-liberation-agent#1039.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`) | Captured non-native disclosure binding. |
+| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`), or `clipped-<n>` | Captured non-native disclosure binding. |
+
+`clipped-<n>` marks a button that expands a visible, clipped panel in place. Several
+copies share a value: its panel is the only element with the id in `aria-controls`
+within their nearest shared ancestor. It stays a native button, and the theme replays
+the class change on that panel.
 
 Its presence identifies a bounded disclosure, not
 an application-shell runtime target. A single-item native accordion additionally
