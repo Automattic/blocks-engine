@@ -39,13 +39,34 @@ final class IframeEmbedRuntime
 
         // Resolve declared theme assets on the current host, not at plan time.
         $embeddedSetup = array() === $embedded ? '' : "\n" . strtr(<<<'PHP'
-$blocks_engine_embedded_urls = array();
+$blocks_engine_embedded_urls = $blocks_engine_embedded_files = array();
 foreach ( __EMBEDDED_PATHS__ as $token => $path ) {
     $url = get_theme_file_uri( $path );
-    $blocks_engine_embedded_urls[$url] = $blocks_engine_embedded_urls[$token] = $url;
+    $document = basename( $path, '.txt' );
+    $blocks_engine_embedded_files[$document] = $path;
+    $blocks_engine_embedded_urls[$url] = $blocks_engine_embedded_urls[$token] = home_url( '/?__QUERY_VAR__=' . $document );
     $frames[$url] = $frames[$token];
 }
-PHP, array('__EMBEDDED_PATHS__' => var_export($embedded, true)));
+// The framed documents carry their own scripts. The theme stores them as plain
+// text and serves them only under a sandbox policy, so they get an origin of
+// their own even when their address is opened outside the frame.
+add_action( 'init', static function () use ( $blocks_engine_embedded_files ): void {
+    $document = $_GET['__QUERY_VAR__'] ?? null;
+    if ( ! is_string( $document ) || ! isset( $blocks_engine_embedded_files[$document] ) ) return;
+    $file = get_theme_file_path( $blocks_engine_embedded_files[$document] );
+    if ( ! is_readable( $file ) ) return;
+    // PHP would otherwise add a charset that overrides the document's own.
+    ini_set( 'default_charset', '' );
+    header( 'Content-Type: text/html' );
+    header( 'Content-Security-Policy: sandbox __SANDBOX__' );
+    header( 'X-Content-Type-Options: nosniff' );
+    header( 'X-Robots-Tag: noindex' );
+    header( 'Cache-Control: public, max-age=31536000, immutable' );
+    while ( ob_get_level() > 0 && ob_end_clean() );
+    readfile( $file );
+    exit;
+}, 0 );
+PHP, array('__EMBEDDED_PATHS__' => var_export($embedded, true), '__QUERY_VAR__' => EmbeddedDocument::QUERY_VAR, '__SANDBOX__' => implode(' ', EmbeddedDocument::SANDBOX_PERMISSIONS)));
         $renderEmbedded = array() === $embedded ? '' : <<<'PHP'
     if ( is_array( $marker ) && is_string( $url ) && isset( $blocks_engine_embedded_urls[$url] ) ) {
         $sandbox = is_string( $marker['sandbox'] ?? null ) ? $marker['sandbox'] : '';

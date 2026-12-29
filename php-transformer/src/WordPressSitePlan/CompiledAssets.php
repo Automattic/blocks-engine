@@ -199,7 +199,7 @@ final class CompiledAssets
             $source = $asset['source_path'] ?? $asset['path'] ?? null;
             return null !== $hash && $source === EmbeddedDocument::SOURCE_DIRECTORY . $hash . '.html'
                 && $hash === ($asset['raw_sha256'] ?? null) && ($asset['bytes'] ?? PHP_INT_MAX) <= EmbeddedDocument::MAX_BYTES
-                && EmbeddedDocument::ROLE === ($asset['role'] ?? null) && 'text/html' === $mime
+                && EmbeddedDocument::ROLE === ($asset['role'] ?? null) && EmbeddedDocument::TARGET_MIME === $mime
                 && !empty($asset['binary']) && !isset($asset['content']);
         }
         if (!str_starts_with($target, 'assets/') || !CarriedAsset::allows($target, $mime, allowVariantDirectory: true)) {

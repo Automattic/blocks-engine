@@ -883,7 +883,7 @@ final class ArtifactAssets
                 'source'           => $file['source'] ?? 'artifact',
                 'path'             => $file['path'],
                 'target_path'      => EmbeddedDocument::ROLE === $file['role'] && EmbeddedDocument::isSourcePath($file['path'])
-                    ? substr($file['path'], strlen('website/')) : ($portableTargets[$file['path']] ?? $file['path']),
+                    ? EmbeddedDocument::assetPath($file['path']) : ($portableTargets[$file['path']] ?? $file['path']),
                 'kind'             => $file['kind'],
                 'bytes'            => $file['bytes'],
                 'media_type'       => $file['mime_type'],

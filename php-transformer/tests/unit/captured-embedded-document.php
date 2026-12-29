@@ -19,7 +19,7 @@ $document = "<!doctype html>\r\n<!--#include invalid -->\r\n<script>const sample
 $hash = hash('sha256', $document);
 $src = '/embedded-documents/' . $hash . '.html';
 $path = 'website' . $src;
-$target = 'assets' . $src;
+$target = 'assets/embedded-documents/' . $hash . '.txt';
 $marker = CaptureEvidence::EMBEDDED_DOCUMENT;
 $sandbox = 'allow-scripts allow-forms allow-popups allow-downloads';
 $frame = static fn(string $url, string $attrs = ''): string => '<iframe ' . $marker . ' src="' . $url . '" ' . $attrs . '></iframe>';
@@ -49,10 +49,26 @@ $assert(!str_contains($markup, $marker) && !str_contains($markup, 'allow-same-or
 $resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://destination.test/theme'));
 $uri = 'https://destination.test/theme/' . $target;
 $assert(str_contains($resolved['pages'][0]['resolved_block_markup'], '"url":"' . $uri . '"'), 'The asset token resolves to the installed theme URL.');
+$served = 'https://destination.test/?blocks-engine-document=' . $hash;
 $rendered = IframeEmbedRendererFixture::render($markup, $plan['reference_tokens']);
-$assert(2 === substr_count($rendered, 'src="' . $uri . '"') && str_contains($rendered, 'title="Figure A" width="420" height="300" allow="fullscreen" loading="lazy"') && str_contains($rendered, 'title="Figure B" width="320" height="200"'), 'The theme renders both occurrences with their own attributes.');
+$assert(2 === substr_count($rendered, 'src="' . $served . '"') && str_contains($rendered, 'title="Figure A" width="420" height="300" allow="fullscreen" loading="lazy"') && str_contains($rendered, 'title="Figure B" width="320" height="200"'), 'The theme renders both occurrences with their own attributes.');
 $assert(2 === substr_count($rendered, 'sandbox="' . $sandbox . '"') && str_contains($rendered, 'class="figure-a"') && str_contains($rendered, 'src="https://player.example.test/frame"'), 'The sandbox, class and unrelated external frame survive rendering.');
-$assert(str_contains(IframeEmbedRendererFixture::handlerHtml($uri) ?? '', 'src="' . $uri . '"'), 'The registered handler previews the theme asset.');
+$assert(str_contains(IframeEmbedRendererFixture::handlerHtml($uri) ?? '', 'src="' . $served . '"'), 'The registered handler previews the served document.');
+$assert('text/plain' === array_column($plan['assets'], 'mime_type', 'target_path')[$target], 'The stored file is inert plain text when opened directly.');
+
+// The theme serves exactly the declared documents, always sandboxed.
+$serve = static function (mixed $requested) use ($markup, $plan): array {
+    IframeEmbedRendererFixture::load($markup, $plan['reference_tokens']);
+    IframeEmbedRendererFixture::$headers = array();
+    $_GET = array('blocks-engine-document' => $requested);
+    ob_start();
+    foreach (IframeEmbedRendererFixture::$actions as $action) $action();
+    unset($_GET['blocks-engine-document']);
+    return array((string) ob_get_clean(), IframeEmbedRendererFixture::$headers);
+};
+[$body, $headers] = $serve($hash);
+$assert($hash === $body && in_array('Content-Security-Policy: sandbox ' . $sandbox, $headers, true) && in_array('Content-Type: text/html', $headers, true), 'A declared document is served under the sandbox policy.');
+foreach (array(str_repeat('0', 64), '../../functions.php', array($hash)) as $other) $assert(array('', array()) === $serve($other), 'Nothing else is served.');
 
 // Portable payloads stay closed throughout staged compilation.
 $reference = array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'embedded', 'sha256' => $hash, 'bytes' => strlen($document));

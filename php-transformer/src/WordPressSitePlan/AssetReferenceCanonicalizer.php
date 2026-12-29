@@ -39,8 +39,7 @@ final class AssetReferenceCanonicalizer
     public function reference(string $reference, string $origin): ?string
     {
         // Captured frame URLs are relative to the capture's fixed website root.
-        $embedded = EmbeddedDocument::sourcePath($reference);
-        if (null !== $embedded && isset($this->tokensBySource[$embedded])) return $this->tokensBySource[$embedded];
+        if (isset($this->tokensBySource['website' . $reference]) && null !== EmbeddedDocument::sourcePath($reference)) return $this->tokensBySource['website' . $reference];
         if ('' === trim($reference) || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|#|\?)~i', $reference)) {
             return null;
         }
@@ -133,7 +132,7 @@ final class AssetReferenceCanonicalizer
             }, $content);
         }
         // The embed save shape repeats its URL as text for WordPress autoembed.
-        if (str_contains($content, EmbeddedDocument::URL_DIRECTORY)) {
+        if (str_contains($content, '/embedded-documents/')) {
             $content = self::replaceRegex('~(class="wp-block-embed__wrapper">\s*)([^\s<]+)(\s*</div>)~', static fn(array $match): string => null === EmbeddedDocument::sourcePath($match[2]) ? $match[0] : $match[1] . $replace($match[2]) . $match[3], $content);
         }
         // Block comments are the supported serialized JSON transport. Restricting

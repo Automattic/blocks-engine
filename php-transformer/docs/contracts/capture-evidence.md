@@ -109,8 +109,11 @@ route in `capture-receipt.json` and is not included in page lists.
 
 The reserved directory is excluded from page intake before HTML parsing.
 Blocks Engine writes the referenced bytes unchanged to
-`assets/embedded-documents/<sha256>.html` in the theme. The frame becomes a
-`core/embed` with a theme asset reference and no capture marker. Missing files
+`assets/embedded-documents/<sha256>.txt` in the theme: a plain text file, so
+opening it runs nothing on the site's origin. The theme serves the document at
+`/?blocks-engine-document=<sha256>` as HTML with a `Content-Security-Policy:
+sandbox` header, which isolates it inside and outside the frame. The frame
+becomes a `core/embed` with a theme asset reference and no capture marker. Missing files
 and noncanonical frame paths are reported and do not produce a frame.
 
 ### Dialogs and dropdowns
