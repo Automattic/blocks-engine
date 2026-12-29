@@ -49,7 +49,8 @@ final class LayoutParticipation
         public readonly bool $sourceIsNativeControl = false,
         public readonly bool $sourceWrappersAreNative = false,
         public readonly bool $intrinsicRatioItem = false,
-        public readonly bool $ownsAlignedLine = false
+        public readonly bool $ownsAlignedLine = false,
+        public readonly bool $blockCarriesInlineLevelBox = false
     ) {}
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
@@ -117,7 +118,8 @@ final class LayoutParticipation
             in_array(strtolower($element->tagName), array( 'button', 'input' ), true),
             self::hasNativeButtonSaveWrappers($element),
             self::isIntrinsicRatioColumnItem($element, $styleResolver, $context),
-            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
+            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element),
+            self::BLOCK === $context && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true) && ! self::isBlockified($element, $styleResolver)
         );
     }
 
@@ -355,18 +357,23 @@ final class LayoutParticipation
     }
 
     /**
-     * An authored inline-level box still cannot share a line when it is a
-     * float or out of flow, which makes it block-level (CSS 2.1 section 9.7),
-     * or when it is authored to fill the whole line (`width: 100%`).
+     * An authored inline-level box still cannot share a line when it is
+     * blockified or when it is authored to fill the whole line (`width: 100%`).
      */
     private static function cannotShareLine(DOMElement $element, StyleResolver $styleResolver): bool
     {
-        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
-        $float = CssValueInspector::declared($declarations, 'float');
-        $position = CssValueInspector::declared($declarations, 'position');
         $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element))['width'] ?? ''));
 
-        return ( '' !== $float && 'none' !== $float ) || in_array($position, array( 'absolute', 'fixed' ), true) || 100 === self::widthPreset('width:' . $width);
+        return self::isBlockified($element, $styleResolver) || 100 === self::widthPreset('width:' . $width);
+    }
+
+    /** A float or out-of-flow box is block-level whatever its display (CSS 2.1 section 9.7). */
+    private static function isBlockified(DOMElement $element, StyleResolver $styleResolver): bool
+    {
+        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
+        $float = CssValueInspector::declared($declarations, 'float');
+
+        return ( '' !== $float && 'none' !== $float ) || in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true);
     }
 
     /**

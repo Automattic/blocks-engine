@@ -86,7 +86,15 @@ final class ListItemLowering
 
         $children = $this->tree->children($child, $fallbacks, true);
         if ( array() === $children ) {
-            return array();
+            // An item holding only line breaks still takes its line.
+            $content = $this->listItemContentWithoutNestedLists($child);
+            if ( 0 === $child->getElementsByTagName('br')->length || ! $this->runtime->hasVisibleText($content) ) {
+                return array();
+            }
+            $children = array( $this->blocks->createBlock('core/paragraph', array(
+                'content' => $content,
+                'className' => 'blocks-engine-synthetic-paragraph',
+            )) );
         }
         if ( null === WrapperDecision::singleChildCandidate($children) ) {
             $coalesced = $this->wrapperCoalescer->coalescedSingleGroupWrapper($child, $children[0]);

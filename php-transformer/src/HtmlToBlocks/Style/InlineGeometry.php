@@ -1415,7 +1415,7 @@ final class InlineGeometry
     private function isNormalFlowViewportWidthGeometry(DOMElement $element, array $geometry): bool
     {
         $width = strtolower(trim((string) preg_replace('/\s+/', '', (string) ($geometry['width'] ?? ''))));
-        if ( '100vw' !== $width ) {
+        if ( '100vw' !== $width || $this->isCappedToContainer($element) ) {
             return false;
         }
 
@@ -1426,6 +1426,14 @@ final class InlineGeometry
         )));
 
         return '' === $position || 'static' === $position;
+    }
+
+    /** A percentage max-width keeps a `100vw` box inside its container. */
+    private function isCappedToContainer(DOMElement $element): bool
+    {
+        $maxWidth = CssValueInspector::declared(($this->structuralPresentationDeclarations)($element), 'max-width');
+
+        return 1 === preg_match('/^(\d+|\d*\.\d+)%$/', $maxWidth, $match) && 100.0 >= (float) $match[1];
     }
 
     private function hasOwnStyleHook(DOMElement $element): bool

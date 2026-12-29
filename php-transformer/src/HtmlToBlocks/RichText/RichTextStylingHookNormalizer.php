@@ -729,10 +729,13 @@ final class RichTextStylingHookNormalizer
                         }
                     }
                 }
-                // A size on the content overrides the host's size in the source
-                // cascade too, even when the host carries a reset such as 100%.
-                if ( isset($mapped['typography']['fontSize']) ) {
-                    $attrs['style']['typography']['fontSize'] = $mapped['typography']['fontSize'];
+                // The host's inherited text values only reach the text through
+                // the span, so the span's own values win over them too.
+                // A line height stays the host's: it still sets the line box.
+                foreach ( array( array( 'color', 'text' ), array( 'typography', 'fontSize' ), array( 'typography', 'fontFamily' ), array( 'typography', 'fontStyle' ), array( 'typography', 'fontWeight' ), array( 'typography', 'letterSpacing' ), array( 'typography', 'textTransform' ) ) as [$group, $property] ) {
+                    if ( isset($mapped[$group][$property]) ) {
+                        $attrs['style'][$group][$property] = $mapped[$group][$property];
+                    }
                 }
             }
         }

@@ -119,6 +119,8 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             return null;
         }
 
+        if ($this->isTextRow($anchors, $context)) return null;
+
         // Core's filled service glyph cannot reproduce arbitrary source artwork.
         // Keep SVG live (rather than freezing currentColor) and images intact
         // unless monochrome glyph evidence and a known service permit replacement.
@@ -243,6 +245,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         $links = array();
         foreach ( $social as $index => [$sourceElement, $socialAttrs] ) {
             $linkAttrs = $context->presentationAttributes($sourceElement);
+            if ('' !== $this->visibleText($linkAnchors[$index], $context)) $linkAttrs[SocialSourceStyleProjector::VISIBLE_LABEL] = true;
             if (isset($imageSizes[$index])) {
                 $linkAttrs[SocialSourceStyleProjector::IMAGE_SIZE] = $imageSizes[$index];
             }
@@ -800,6 +803,21 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             if ($this->isFontGlyph($glyph)) return true;
         }
         return '' === trim((string) $anchor->textContent) && 0 < $anchor->getElementsByTagName('span')->length;
+    }
+
+    /**
+     * Every link shows its name as text and draws no icon: a row of ordinary
+     * links, whatever its class says. core/social-link always adds its service
+     * glyph and shrinks the label beside it.
+     *
+     * @param array<int,DOMElement> $anchors
+     */
+    private function isTextRow(array $anchors, PatternContext $context): bool
+    {
+        foreach ($anchors as $anchor) {
+            if ('' === $this->visibleText($anchor, $context) || $this->hasIcon($anchor) || $this->hasIconHook($anchor) || $context->paintsCssIcon($anchor)) return false;
+        }
+        return true;
     }
 
     /** An empty element named as an icon, painted by CSS (`.icon-facebook::before`). */
