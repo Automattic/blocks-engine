@@ -1530,7 +1530,7 @@ final class SourceBlockAttributeProjector
                         $this->generatedStyleProjector->registerDirectFlexButton($controlMarker, $logicalControl, $context->generatedStyles);
                     }
                     if ( ! $childOwnedOffsets ) {
-                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper(), $participation instanceof LayoutParticipation && $participation->needsDirectFlexRepair());
+                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation);
                     }
                 }
             }
@@ -1562,7 +1562,7 @@ final class SourceBlockAttributeProjector
                 : 'blocks-engine-native-button-alignment-' . $nativeButtonTextAlignment;
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $nativeButtonMarker);
             $this->generatedStyleProjector->registerNativeButtonStyleRule($nativeButtonMarker, $hasNativeButtonColor ? $attrs : array(), $context->generatedStyles, $nativeButtonTextAlignment);
-            $this->registerButtonWidth($attrs, $nativeButtonMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper());
+            $this->registerButtonWidth($attrs, $nativeButtonMarker, $logicalControl, $context, $participation);
         }
         if ( 'core/button' === $name
             && (
@@ -1688,7 +1688,7 @@ final class SourceBlockAttributeProjector
      *
      * @param array<string, mixed> $attrs
      */
-    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, bool $wrappersNeutralized, bool $layoutItem = false): void
+    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, ?LayoutParticipation $participation): void
     {
         $buttonWidth = (int) ($attrs['width'] ?? 0);
         if ( ! in_array($buttonWidth, array( 25, 50, 75, 100 ), true) ) {
@@ -1701,7 +1701,7 @@ final class SourceBlockAttributeProjector
                 }
             }
         }
-        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $wrappersNeutralized, $layoutItem);
+        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $participation);
     }
 
     /** @param array<int, array<string, mixed>> $innerBlocks */

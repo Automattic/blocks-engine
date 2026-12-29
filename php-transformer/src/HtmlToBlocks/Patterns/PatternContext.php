@@ -318,6 +318,33 @@ final class PatternContext
         return false;
     }
 
+    /**
+     * Whether the author styles paint an icon on the element or inside it: an
+     * image file, or an icon font's private-use glyph in generated content.
+     */
+    public function paintsCssIcon(DOMElement $element): bool
+    {
+        if ( null === $this->styles ) {
+            return false;
+        }
+        foreach ( array( $element, ...$element->getElementsByTagName('*') ) as $box ) {
+            $layers = array( $this->styles->resolvedPresentationDeclarations($box) );
+            foreach ( array( 'before', 'after' ) as $pseudo ) {
+                $layers[] = $this->styles->pseudoElementDeclarations($box, $pseudo);
+            }
+            foreach ( $layers as $declarations ) {
+                foreach ( array( 'background', 'background-image', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image', 'content' ) as $property ) {
+                    $value = $this->styles->customProperties->resolve($declarations[$property] ?? '', $box);
+                    if ( 1 === preg_match('/url\(/i', $value)
+                        || ('content' === $property && 1 === preg_match('/[\x{E000}-\x{F8FF}]|\\\\0{0,2}(?:e[0-9a-f]|f[0-8])[0-9a-f]{2}(?![0-9a-f])/iu', $value)) ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public function authoredIconColor(DOMElement $element): string
     {
         return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';

@@ -398,6 +398,24 @@ final class ImageBoxResolver
     }
 
     /**
+     * Whether every author rule for this property, conditioned or not, states
+     * a value the callback accepts.
+     *
+     * @param callable(string): bool $accepts Receives the comparable value.
+     */
+    public function everyStatedValue(DOMElement $image, string $property, callable $accepts): bool
+    {
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '')
+                && ! $accepts(CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $rule['value'])))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * A layer, a known-true `@supports` or a media-type-only query holds at
      * every viewport, so it does not condition the axis.
      *

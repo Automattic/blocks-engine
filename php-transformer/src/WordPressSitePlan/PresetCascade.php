@@ -52,7 +52,7 @@ final class PresetCascade
     private array $styleReaderMemo = array();
     /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button family (`border-radius`, `padding`, `color`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
-    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family. */
+    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,values:list<string>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family, with the values they declare. */
     private array $stateTokens = array();
     /** @var array<string,array<string,string>> Authored class list => property => the one observation every element agreed on, or `!`. */
     public readonly array $classStyles;
@@ -374,7 +374,7 @@ final class PresetCascade
                     $parts = explode(':', $declaration, 2);
                     if (2 !== count($parts)) continue;
                     foreach (self::families(strtolower(trim($parts[0]))) as $family) {
-                        $declared[$family] = true;
+                        $declared[$family][] = PresetValues::withoutImportant($parts[1]);
                         if (PresetValues::isImportant($parts[1])) $important[$family][] = PresetValues::withoutImportant($parts[1]);
                     }
                 }
@@ -407,7 +407,7 @@ final class PresetCascade
                 }
             }
             if (1 === preg_match(self::STATE_PSEUDO, $selector)) {
-                foreach ($declared as $family => $_) $this->indexState($selector, $family);
+                foreach ($declared as $family => $values) $this->indexState($selector, $family, $values);
                 continue;
             }
             if (array() === $important) continue;
@@ -433,6 +433,26 @@ final class PresetCascade
             if (self::stateSubjectApplies($subject, $tokens)) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether every state rule that can match an element with these tokens
+     * declares only values `$same` accepts. Such a rule repeats the resting
+     * value (`.cta{color:#fff}.cta:hover{color:#fff}`), so no state changes it.
+     *
+     * @param array<string,true> $tokens
+     * @param \Closure(string): bool $same
+     */
+    public function statesRepeat(string $property, array $tokens, \Closure $same): bool
+    {
+        foreach (self::families($property) as $family) {
+            foreach ($this->subjectCandidates('state', $family, $this->stateTokens[$family] ?? array(), $tokens) as $subject) {
+                if (!self::stateSubjectApplies($subject, $tokens)) continue;
+                if (array() === $subject['values']) return false;
+                foreach ($subject['values'] as $value) if (!$same($value)) return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -533,7 +553,8 @@ final class PresetCascade
         return null;
     }
 
-    private function indexState(string $prelude, string $family): void
+    /** @param list<string> $values The values the rule declares; none when they are not known (a nested state). */
+    private function indexState(string $prelude, string $family, array $values = array()): void
     {
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
             $resting = (string) preg_replace(self::STATE_PSEUDO, '', $selector);
@@ -563,7 +584,7 @@ final class PresetCascade
                     }
                 }
             }
-            $this->stateTokens[$family][] = $subject + array('attributes' => self::subjectAttributes($selector));
+            $this->stateTokens[$family][] = $subject + array('attributes' => self::subjectAttributes($selector), 'values' => $values);
         }
     }
 

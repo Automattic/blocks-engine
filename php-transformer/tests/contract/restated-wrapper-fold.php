@@ -683,11 +683,11 @@ rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not b
 //     whether it would start to match (`+`) or stop (`:only-child`), and the
 //     refusal names it. Rules that read the same before and after do not, nor
 //     do rules that match nothing because they put a box before the root.
-foreach (array('.inner + p', 'p + .inner', '.inner:only-child', '.inner:last-child', 'main > .inner ~ p', '.inner:has(+ p)') as $selector) {
+foreach (array('.inner + p', 'p + .inner', '.inner:only-child', '.inner:last-child', 'main > .inner ~ p', 'main .inner + p', 'main .inner + .inner', '.inner:has(+ p)') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($wrapperKept($markup), "a rule reading the child's neighbours ({$selector}) should keep the wrapper: {$markup}");
 }
-foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p', '*:first-child+html .other', '* ~ :root .other') as $selector) {
+foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p', '.other .inner + .inner', '.other > .inner ~ .inner + .inner', '*:first-child+html .other', '* ~ :root .other') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($folded($markup), "a sibling rule the fold cannot change ({$selector}) should not keep the wrapper: {$markup}");
 }

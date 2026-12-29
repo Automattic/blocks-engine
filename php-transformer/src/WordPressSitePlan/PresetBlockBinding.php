@@ -257,7 +257,11 @@ final class PresetBlockBinding
                 $this->tally->refuse($reason);
                 continue;
             }
-            if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
+            // A state rule that declares this same token repeats the resting
+            // colour. The block can then state it (below) and masks nothing.
+            $repeated = !$safe && 'state_variant' === $reason && null !== $slug && is_string($literal)
+                && $this->cascade->statesRepeat($property, $tokens, fn(string $value): bool => $this->values->matchValuePresetSlug('color', $this->values->resolve($value)) === $slug);
+            if (!$safe && !$repeated && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
                 // element or author class renders this value with its state, so the
                 // literal only duplicated it.
