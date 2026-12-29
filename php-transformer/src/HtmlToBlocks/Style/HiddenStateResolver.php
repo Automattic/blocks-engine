@@ -887,7 +887,7 @@ final class HiddenStateResolver
         $cache = $authorStyles->selectorMatchCache();
         $focused = array();
         $hasFocusRule = false;
-        foreach ( $cache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+        foreach ( $cache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex()) as $rule ) {
             $selector = (string) ($rule['selector'] ?? '');
             // A negated focus rule matches at rest, not in the focused set.
             // Test it without ignoring pseudo states (which negates the match).
@@ -903,16 +903,18 @@ final class HiddenStateResolver
         return $hasFocusRule && ! self::visuallyHidden($focused);
     }
 
+    public const VISUAL_HIDING_PROPERTIES = array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path', 'transform');
+
     /** Whether the source paints nothing for this element at rest: not displayed, transparent, off-screen, translated out of its own box, or clipped away. */
     public function isVisuallyHiddenAtRest(DOMElement $element): bool
     {
         return self::visuallyHidden(array_map(static fn (array $values): string => (string) end($values), ($this->conditionalStyle)()->authorDeclaredValuesAtAnyViewport(
-            $element, array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path', 'transform')
+            $element, self::VISUAL_HIDING_PROPERTIES
         )));
     }
 
     /** @param array<string, string> $declarations */
-    private static function visuallyHidden(array $declarations): bool
+    public static function visuallyHidden(array $declarations): bool
     {
         $value = static fn (string $property): string => CssValueInspector::comparable($declarations[$property] ?? '');
         if ( 'none' === $value('display') || in_array($value('visibility'), array('hidden', 'collapse'), true) || '0' === $value('opacity') ) return true;

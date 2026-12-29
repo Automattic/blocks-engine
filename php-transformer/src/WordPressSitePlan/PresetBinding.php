@@ -204,6 +204,12 @@ final class PresetBinding
         $this->theme->readThemeDefaults($theme);
     }
 
+    /** @param array<int,array<string,mixed>> $assets Every stylesheet of the site, before any is bound. */
+    public function indexBodyBackgrounds(array $assets): void
+    {
+        $this->theme->indexBodyBackgrounds($assets);
+    }
+
     /** Number of values bound to presets so far. */
     public function boundCount(): int
     {

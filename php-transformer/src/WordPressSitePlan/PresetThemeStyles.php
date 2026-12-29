@@ -19,6 +19,17 @@ final class PresetThemeStyles
     /** Properties that paint the page canvas from `html` or `body`. */
     private const CANVAS_PAINT = array('background', 'background-color', 'background-image');
 
+    /** Longhands a `background` shorthand that only states a colour resets, with their initial values. */
+    private const BACKGROUND_RESETS = array(
+        'background-image' => 'none',
+        'background-position' => '0% 0%',
+        'background-size' => 'auto',
+        'background-repeat' => 'repeat',
+        'background-attachment' => 'scroll',
+        'background-origin' => 'padding-box',
+        'background-clip' => 'border-box',
+    );
+
     /** Elements whose user-agent style sets their own font-family instead of inheriting it. */
     private const FONT_RESET_TAGS = array('button', 'input', 'select', 'textarea', 'code', 'kbd', 'samp', 'pre');
 
@@ -85,6 +96,9 @@ final class PresetThemeStyles
 
     /** Whether a rule may paint `html` or `body` in a way yieldCanvas() cannot drop. */
     private bool $scopedCanvasPaint = false;
+
+    /** Rules that set more than a colour of the `body` background, with the documents that load them (empty when unknown). @var list<array{selector:string,layered:bool,image:bool,placement:bool,sources:list<string>}> */
+    private array $bodyBackgrounds = array();
 
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
@@ -271,6 +285,85 @@ final class PresetThemeStyles
     }
 
     /**
+     * Records the rules that set more than a colour of the `body` background:
+     * a `background` shorthand that wins over them resets that, even where its
+     * own colour only restates Global Styles.
+     *
+     * @param array<int,array<string,mixed>> $assets Every stylesheet of the site, with its instances.
+     */
+    public function indexBodyBackgrounds(array $assets): void
+    {
+        $this->bodyBackgrounds = array();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || false === stripos($asset['content'], 'background')) continue;
+            $sources = array_column($asset['stylesheet_instances'] ?? array(), 'source_path');
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors) use ($sources): void {
+                foreach ($this->bodyBackgroundArms($prelude, $body, $ancestors) as $background) $this->bodyBackgrounds[] = $background + array('sources' => $sources);
+            });
+        }
+    }
+
+    /**
+     * The arms of a rule that set more than a colour of the `body` background:
+     * whether it paints an image, and whether it states where one goes.
+     *
+     * @param list<string> $ancestors
+     * @return list<array{selector:string,layered:bool,image:bool,placement:bool}>
+     */
+    private function bodyBackgroundArms(string $prelude, string $body, array $ancestors): array
+    {
+        if (false === stripos($body, 'background') || PresetCascade::offScreen($ancestors)) return array();
+        $image = $placement = false;
+        foreach (PresetValues::declarationPairs($body) as [$property, $value]) {
+            // An image, or a variable that may still resolve to one.
+            $paints = in_array($property, array('background', 'background-image'), true) && 1 === preg_match('/(?:url|gradient|image|image-set|cross-fade|element|paint|var)\(/i', $this->values->resolve($value));
+            $image = $image || $paints;
+            $placement = $placement || ('background-image' !== $property && ($paints || isset(self::BACKGROUND_RESETS[$property])));
+        }
+        if (!$image && !$placement) return array();
+        $arms = array();
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            $subject = PresetCascade::subjectCompound(trim($selector));
+            if (CssStylesheetTransformer::namesPseudoElement($subject)) continue;
+            foreach (self::subjectArms($subject) as $arm) {
+                if (preg_match(PresetCascade::TYPE_SELECTOR, $arm, $type) ? 'body' !== strtolower($type[1]) : self::selectsDocumentRoot($arm)) continue;
+                if (array() !== array_diff_key(array_flip(self::requiredSubjectClasses($arm)), $this->bodyClasses + array('editor-styles-wrapper' => true))) continue;
+                $arms[] = array('selector' => trim($selector), 'layered' => array() !== preg_grep('/^@layer(?![\w-])/i', $ancestors), 'image' => $image, 'placement' => $placement);
+                break;
+            }
+        }
+        return $arms;
+    }
+
+    /**
+     * What is left of a `background` shorthand once Global Styles own its
+     * colour: the longhands it resets where a document also loads a rule it
+     * can beat. They keep its place in the cascade, so a rule that wins over
+     * it still does. Placing no image paints nothing, so
+     * `background-image:none` is enough unless another rule states an image
+     * without placing it.
+     *
+     * @param list<string> $sources Source paths of the documents that load the stylesheet.
+     * @return list<array{0:string,1:string}>
+     */
+    private function backgroundResets(string $selector, string $value, array $sources): array
+    {
+        $important = PresetValues::isImportant($value);
+        $weight = self::weight($selector);
+        $image = $placement = $unplaced = false;
+        foreach ($this->bodyBackgrounds as $background) {
+            if (array() !== $sources && array() !== $background['sources'] && array() === array_intersect($sources, $background['sources'])) continue;
+            $unplaced = $unplaced || !$background['placement'];
+            // A heavier rule wins over the shorthand, unless it is layered or the shorthand important.
+            if (!$important && !$background['layered'] && null !== $weight && self::weight($background['selector']) > $weight) continue;
+            $image = $image || $background['image'];
+            $placement = $placement || $background['placement'];
+        }
+        $resets = $placement && $unplaced ? self::BACKGROUND_RESETS : ($image ? array('background-image' => 'none') : array());
+        return array_map(static fn(string $property, string $initial): array => array($property, $initial . ($important ? ' !important' : '')), array_keys($resets), $resets);
+    }
+
+    /**
      * Only the theme that will be written may own body paint and inherited
      * font defaults. Before projection, binding conservatively keeps them.
      *
@@ -358,7 +451,7 @@ final class PresetThemeStyles
         // non-heading targets, including class arms that AuthorStylesheetProjector
         // scoped away from engine roles. Keep that exclusion; :where preserves
         // the original specificity.
-        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised, $defaultColor): string|array {
+        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised, $defaultColor, $sources): string|array {
             if (str_contains($body, '{')) return $prelude;
             $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             $conditional = false;
@@ -367,7 +460,12 @@ final class PresetThemeStyles
                 if (!preg_match('/^@(?:media|supports|container)(?![\w-])/i', $ancestor)) return $prelude;
                 $conditional = true;
             }
-            if ($conditional) return $this->yieldConditionalRootFont($prelude, $body, $value);
+            if ($conditional) {
+                // A lone shorthand yields its family like the longhand here too.
+                $family = null === $value ? self::shorthandFamily($body) : null;
+                if (null !== $family && $this->rendersDefaultFont('body', $family)) return $this->yieldConditionalRootFont($prelude, $this->expandDefaultFontShorthand('body', $body), $family);
+                return $this->yieldConditionalRootFont($prelude, $body, $value);
+            }
             // A lone `font` shorthand restating the root font or a heading
             // element font yields its family like the longhand, from its
             // expanded longhands.
@@ -396,15 +494,15 @@ final class PresetThemeStyles
                 // Never lift route/state/conditional selectors or a shorthand reset.
                 // A `background` shorthand is that paint only when it is the
                 // rule's sole background declaration and paints one colour and
-                // no image, so dropping it cannot reset another background
-                // longhand. One that says more than the colour (`none`, a
-                // position) keeps clearing an earlier rule's image.
+                // no image. It keeps clearing another rule's image
+                // (backgroundResets()), as does one that says more than the
+                // colour (`none`, a position).
                 if ('body' === $tag) {
                     $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
                     $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
-                    $imageless = false;
-                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds, $defaultColor, &$imageless): bool {
+                    $resets = array();
+                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds, $defaultColor, $selector, $sources, &$resets): bool {
                         [$property, $literal] = $pair;
                         // A colour the default's own source rule overrides
                         // would resurface once that rule yields.
@@ -412,12 +510,14 @@ final class PresetThemeStyles
                         $expected = 'background' === $property && 1 === $backgrounds ? ($this->bodyColorDefaults['background-color'] ?? null) : ($this->bodyColorDefaults[$property] ?? null);
                         if ($hasReset || null === $expected || ('background-color' === $property && null !== PresetValues::declared($declarations, 'background'))) return true;
                         if ('background' === $property && array(array('background-image', 'none')) === ($this->backgroundWithoutColor($literal, $expected)['longhands'] ?? null)) {
-                            $imageless = true;
+                            $resets = $this->backgroundResets($selector, $literal, $sources) ?: array(array('background-image', 'none'));
                             return false;
                         }
-                        return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
+                        if (CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected)) return true;
+                        if ('background' === $property) $resets = $this->backgroundResets($selector, $literal, $sources);
+                        return false;
                     }));
-                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($imageless ? array(...$retained, array('background-image', 'none')) : $retained);
+                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText(array(...$retained, ...$resets));
                 }
                 // A bare link rule's colour is the link element default
                 // (ThemeJsonProjection states it as `elements.link`). Global
@@ -486,7 +586,7 @@ final class PresetThemeStyles
             }
             // No arm yielded the shorthand's family: leave the rule as it was.
             if ($longhands !== $body && array() === array_filter($rules, static fn(array $rule): bool => $rule['body'] !== $body)) return $prelude;
-            return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised), $rules));
+            return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised, $sources), $rules));
         });
     }
 
@@ -590,9 +690,10 @@ final class PresetThemeStyles
      * value keeps it.
      *
      * @param array<string,array<string,true>> $raised
+     * @param list<string> $sources
      * @return list<array{prelude:string,body:string}>
      */
-    private function yieldBodyRestatement(string $selector, string $body, array $raised): array
+    private function yieldBodyRestatement(string $selector, string $body, array $raised, array $sources): array
     {
         $rule = array(array('prelude' => $selector, 'body' => $body));
         $subject = PresetCascade::subjectCompound($selector);
@@ -625,6 +726,7 @@ final class PresetThemeStyles
             };
             if ($owned) $restated[] = $pair;
             else $retained[] = $pair;
+            if ($owned && 'background' === $property) array_push($retained, ...$this->backgroundResets($selector, $literal, $sources));
         }
         if (array() === $restated) return $rule;
         $rules = array() === $retained ? array() : array(array('prelude' => $selector, 'body' => PresetValues::declarationText($retained)));

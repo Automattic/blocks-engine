@@ -167,6 +167,10 @@ final class NavigationToggleRecognizer
             return NavigationToggleKind::Button;
         }
 
+        if ( $this->isLabelledToggleInsideNavigation($element) ) {
+            return NavigationToggleKind::Button;
+        }
+
         if ( '' !== $this->visibleMenuToggleLabel($element) ) {
             return null;
         }
@@ -206,6 +210,19 @@ final class NavigationToggleRecognizer
         // aria-label/title, or the text it hides visually (an off-screen
         // "Menu" behind a CSS-drawn glyph) — names a menu.
         return $this->accessibleNameNamesMenu($element) ? NavigationToggleKind::Button : null;
+    }
+
+    /**
+     * A worded "Menu" button among the links of the menu it opens. Its text
+     * alone could label a real control, but a disclosure the wide layout hides,
+     * named a menu and held by the navigation itself, opens that navigation.
+     */
+    private function isLabelledToggleInsideNavigation(DOMElement $element): bool
+    {
+        return $element->hasAttribute('aria-expanded')
+            && $this->accessibleNameNamesMenu($element)
+            && self::isStructuralNavigationTarget(self::menuToggleScope($element))
+            && ($this->isHiddenAtDefaultViewport)($element);
     }
 
     /** @var \WeakMap<DOMDocument, array<string, list<DOMElement>>>|null Document labels by trimmed `for`, during read-only scans. */

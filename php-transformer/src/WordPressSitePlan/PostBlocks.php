@@ -18,6 +18,12 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
  */
 final class PostBlocks
 {
+    /**
+     * On the captured copy left beside a dynamic block, which keeps no class
+     * of its own: tells it from a paragraph an owner adds.
+     */
+    public const SPLIT_COPY_CLASS = 'blocks-engine-source-box-paragraph';
+
     public static function title(string $slice): string
     {
         // The title links to its post only where the source title is a link:
@@ -280,7 +286,7 @@ final class PostBlocks
         $classes = self::preservedClassName(substr($slice, 0, (int) strpos($slice, '-->') + 3) . $serialize($root->cloneNode(false)), array('wp-block-paragraph'));
         if (null !== $classes) $attrs['className'] = $classes;
         $attrs['layout'] = array('type' => 'flex', 'flexWrap' => 'wrap');
-        $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph --><p>' . $html . '</p><!-- /wp:paragraph -->';
+        $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph {"className":"' . self::SPLIT_COPY_CLASS . '"} --><p class="' . self::SPLIT_COPY_CLASS . '">' . $html . '</p><!-- /wp:paragraph -->';
         $row = '';
         foreach ($parts as $position => $part) $row .= 0 === $position % 2 ? $paragraph($part) : $part;
         return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $row . '</div><!-- /wp:group -->';

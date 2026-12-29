@@ -66,4 +66,26 @@ foreach ($dom->getElementsByTagName('a') as $link) {
 $assert(str_contains($result['serialized_blocks'], '"boxes":[{"tag":"div"') && str_contains($css, '.wp-block-navigation-item>div') && str_contains($css, 'font-size:18px'), 'shared typography stays on retained label wrappers');
 $assert(array('red', 'blue') === $colors, 'different source styling retains separate per-item targets');
 $assert(str_contains($css, 'nth-child(1)') && str_contains($css, 'nth-child(2)'), 'only distinct subjects retain positional addresses');
+// Two pages place one search form at different depths, so the sheet they share
+// gains page-only arms. A list naming two vendor placeholders is dropped whole
+// by every browser, so each vendor's rule must stay apart from the others.
+$source = '.find .words input{border:0}';
+foreach (array('::-webkit-input-placeholder', '::-moz-placeholder', ':-ms-input-placeholder', '::placeholder') as $pseudo) {
+    $source .= '.find .words input' . $pseudo . '{color:white;font-style:italic}';
+}
+$form = '<div class="find"><form action="/search"><div class="words"><input aria-label="Find a note" name="q" placeholder="Find a note"></div></form></div>';
+$files = array(array('path' => 'site.css', 'kind' => 'css', 'content' => $source));
+foreach (array('index' => $form, 'about' => '<div class="top"><p>Menu</p>' . $form . '</div>') as $name => $header) {
+    $files[] = array('path' => $name . '.html', 'kind' => 'html', 'content' => '<html><head><link rel="stylesheet" href="site.css"></head><body><header>' . $header . '</header><main><p>' . $name . '</p></main></body></html>');
+}
+$result = (new ArtifactCompiler())->compile(array('files' => $files))->toArray();
+$css = array_column($result['assets'], 'content', 'path')['site.css'] ?? '';
+preg_match_all('/([^{}]+)\{[^{}]*italic[^{}]*\}/', $css, $rules);
+$standard = 0;
+foreach ($rules[1] as $selectors) {
+    preg_match_all('/::?((?:-[a-z]+-(?:input-)?)?placeholder)/', $selectors, $names);
+    $assert(1 === count(array_unique($names[1])), 'a placeholder rule names one vendor only: ' . $selectors);
+    $standard += array('placeholder') === array_values(array_unique($names[1])) ? 1 : 0;
+}
+$assert(str_contains($css, '.be-r-') && $standard > 0, 'the standard placeholder rule keeps page-only arms');
 exit($failures ? 1 : 0);

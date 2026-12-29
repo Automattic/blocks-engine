@@ -58,12 +58,12 @@ $assert(2 === count(array_filter($wrappedTree, static fn(array $block): bool => 
 $assert(!str_contains($wrappedMarkup, '<!-- wp:gallery '), 'Captured directional behavior remains native navigation rather than a static image collection');
 $wrappedCarousels = array_values(array_filter($wrappedTree, static fn(array $block): bool => str_ends_with($block['blockName'] ?? '', '/authored-carousel')));
 $assert('auto!important' === ($wrappedCarousels[0]['attrs']['sourceRootGeometry']['margin-left'] ?? null), 'Captured gallery retains the canonical source margin-priority contract');
-// Dialog and gallery budgets are independent, including at the producer's
-// combined trigger-dialog and initially-open-dialog boundary.
+// Dialog and gallery budgets are independent, including at the dialog
+// boundary.
 foreach (array(
     'mixed capture' => array(7, 2, false),
-    'producer dialog boundary' => array(16, 2, false),
-    'dialog overflow' => array(17, 0, true),
+    'dialog boundary' => array(48, 2, false),
+    'dialog overflow' => array(49, 0, true),
     'gallery boundary' => array(0, 8, false),
     'gallery overflow' => array(0, 9, true),
 ) as $label => [$dialogCount, $galleryCount, $overLimit]) {

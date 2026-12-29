@@ -97,7 +97,7 @@ final class DescriptionListElementConverter implements ElementConverter
             return null;
         }
 
-        return $this->createBlock->createBlock('core/group', $attributes, $children, $element);
+        return $this->createBlock->createBlock('core/group', UserAgentMarginBox::withClass($attributes, $element), $children, $element);
     }
 
     private function hasBlockContentDescription(DOMElement $list): bool

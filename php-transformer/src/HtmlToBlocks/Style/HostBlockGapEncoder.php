@@ -459,7 +459,7 @@ final class HostBlockGapEncoder
     {
         $tag = strtolower($element->tagName);
         $uaEm = self::UA_BLOCK_MARGIN_EM[$tag] ?? 0.0;
-        if ( in_array($tag, array( 'ul', 'ol', 'menu', 'dl' ), true) && $this->isNestedList($element) ) {
+        if ( in_array($tag, array( 'ul', 'ol', 'menu', 'dl' ), true) && self::isNestedList($element) ) {
             $uaEm = 0.0;
         }
         $top = 0.0 === $uaEm ? '0' : $uaEm . 'em';
@@ -664,7 +664,8 @@ final class HostBlockGapEncoder
         return '' !== $declared ? $declared : $this->styleResolver->defaultTagDisplay($element);
     }
 
-    private function isNestedList(DOMElement $element): bool
+    /** Whether the user agent drops a list's block margins because another list holds it. */
+    public static function isNestedList(DOMElement $element): bool
     {
         for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( in_array(strtolower($node->tagName), array( 'ul', 'ol', 'menu', 'dl', 'dir' ), true) ) {

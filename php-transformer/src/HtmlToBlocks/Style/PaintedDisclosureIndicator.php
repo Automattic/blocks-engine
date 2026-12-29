@@ -281,7 +281,7 @@ final class PaintedDisclosureIndicator
         // Two adjacent borders on a turned box, or a lone border of an empty one.
         $size = $this->size($box, $root, $em);
         if ( array(0.0, 0.0) === $size ) {
-            return 1 === count($sides) && array() !== array_filter(self::borders($box), static fn (array $side): bool => 'none' !== $side['style'] && CssValueInspector::isTransparentColor($side['color']));
+            return 1 === count($sides) && array() !== array_filter(CssValueInspector::borderSides($box), static fn (array $side): bool => 'none' !== $side['style'] && CssValueInspector::isTransparentColor($side['color']));
         }
 
         return 2 === count($sides) && 1 === array_sum($sides) % 2
@@ -332,7 +332,7 @@ final class PaintedDisclosureIndicator
     private function size(array $box, float $root, float $em): ?array
     {
         $em = CssLength::toPx($box['font-size'] ?? '', $root, $em) ?? $em;
-        $border = self::borders($box);
+        $border = CssValueInspector::borderSides($box);
         $size = array();
         foreach ( array('width' => array('left', 'right', 'inline-size'), 'height' => array('top', 'bottom', 'block-size')) as $property => [$start, $end, $logical] ) {
             $value = $box[ $property ] ?? $box[ $logical ] ?? 'auto';
@@ -381,41 +381,10 @@ final class PaintedDisclosureIndicator
      */
     private static function paintedSides(array $box): array
     {
-        $painted = array_filter(self::borders($box), static fn (array $side): bool => ! in_array($side['style'], array('', 'none', 'hidden'), true)
+        $painted = array_filter(CssValueInspector::borderSides($box), static fn (array $side): bool => ! in_array($side['style'], array('', 'none', 'hidden'), true)
             && CssValueInspector::isNonZero($side['width']) && ! CssValueInspector::isTransparentColor($side['color']));
 
         return array_keys($painted);
-    }
-
-    /**
-     * Width, style and colour of the top, right, bottom and left border.
-     *
-     * @param array<string, string> $box Declarations, weakest first.
-     * @return list<array{width: string, style: string, color: string}>
-     */
-    private static function borders(array $box): array
-    {
-        $names = array('top', 'right', 'bottom', 'left');
-        $sides = array_fill(0, 4, array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor'));
-        foreach ( $box as $property => $value ) {
-            if ( 1 !== preg_match('/^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/', $property, $match) ) continue;
-            $part = $match[2] ?? '';
-            $targets = '' === ( $match[1] ?? '' ) ? array(0, 1, 2, 3) : array((int) array_search($match[1], $names, true));
-            if ( '' !== $part ) {
-                $values = 4 === count($targets) ? CssValueInspector::expandBoxShorthand($value) : array_fill(0, 4, $value);
-                foreach ( $targets as $side ) $sides[ $side ][ $part ] = strtolower($values[ $side ]);
-                continue;
-            }
-            $border = array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor');
-            foreach ( CssValueSplitter::splitTopLevelWhitespace(strtolower($value)) as $token ) {
-                $key = 1 === preg_match('/^(?:none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/', $token) ? 'style'
-                    : ( 1 === preg_match('/^(?:[\d.+-]|calc\(|thin$|medium$|thick$)/', $token) ? 'width' : 'color' );
-                $border[ $key ] = $token;
-            }
-            foreach ( $targets as $side ) $sides[ $side ] = $border;
-        }
-
-        return $sides;
     }
 
     /**

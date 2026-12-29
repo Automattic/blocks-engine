@@ -1815,7 +1815,10 @@ final class AuthorStylesheetProjector
         // Linked author CSS precedes Gutenberg's inline flow resets, so authored margins cannot rely on source order.
         $shim = ':not(.' . $context->authorStyles->classSpecificityShim() . ')';
         $nativeFlex = $context->emitsCssOwnedFlex();
-        return array_map(static function (string $selector) use ($shim, $nativeFlex): string {
+        // A universal reset uncenters a native dialog, so it needs the type
+        // tier of the rule that restores the dialog's user agent margins.
+        $dialogReset = $context->emits(EngineSupportCss::NATIVE_DIALOG_SHELL) ? ',dialog' . $shim : '';
+        return array_map(static function (string $selector) use ($shim, $nativeFlex, $dialogReset): string {
             $selector = trim($selector);
             // Legacy single-colon pseudo-elements must remain last. Appending the
             // shim after :before/:after invalidates their entire selector list.
@@ -1824,7 +1827,7 @@ final class AuthorStylesheetProjector
                 // Core's inline reset and our UA-margin restoration. Apply
                 // it uniformly, so source specificity/order still arbitrate.
                 $flexItem = ':where(.wp-block-group.' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '.is-layout-flex>*)';
-                return $selector . $shim . ($nativeFlex ? ',' . $selector . $shim . $flexItem . $shim : '');
+                return $selector . $shim . ($nativeFlex ? ',' . $selector . $shim . $flexItem . $shim : '') . ('*' === $selector ? $dialogReset : '');
             }
             return preg_replace('/((?:::[A-Za-z_-][A-Za-z0-9_-]*|:(?:before|after|first-letter|first-line))(?:\([^)]*\))?)$/', $shim . '$1', $selector, 1) ?? $selector;
         }, $selectors);
@@ -3738,8 +3741,8 @@ final class AuthorStylesheetProjector
      * compounded fades). The leaf owns them, as it owns an `<img>`'s
      * placement: keep them off the synthetic figure, and on every other box
      * the rule matches. Fill and flex/grid SVGs have their own wrapper
-     * projection. When a width rule is shared by a layout item and a flow SVG,
-     * keep that width off the flow figure only. Rules that also reach a bare
+     * projection. When a size rule is shared by a layout item and a flow SVG,
+     * keep that size off the flow figure only. Rules that also reach a bare
      * `<img>` keep their existing figure projection.
      *
      * @param array<string, string> $declarations
@@ -3761,7 +3764,6 @@ final class AuthorStylesheetProjector
         $moves = false;
         $hasFlowSvg = false;
         $hasLayoutItem = false;
-        $hasPositionedSvg = false;
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported'] ) {
@@ -3779,21 +3781,19 @@ final class AuthorStylesheetProjector
                 }
                 if ( $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
                     $hasLayoutItem = true;
-                } elseif ( in_array(CssValueInspector::declared($this->styleResolver->structuralPresentationDeclarations($element), 'position'), array( 'absolute', 'fixed' ), true) ) {
-                    $hasPositionedSvg = true;
                 } else {
                     $hasFlowSvg = true;
                 }
             }
         }
-        if ( ! $moves || ( $hasLayoutItem && ( ! $hasFlowSvg || $hasPositionedSvg ) ) ) {
+        if ( ! $moves || ( $hasLayoutItem && ! $hasFlowSvg ) ) {
             return $unchanged;
         }
         if ( $hasLayoutItem ) {
             // A shared sizing rule can match both a flex/grid SVG item and a
-            // normal-flow icon. Keep the latter's figure full width so the
+            // normal-flow icon. Keep the size off the latter's figure so the
             // image leaf has room to resolve its own horizontal auto margins.
-            $owned = array_intersect_key($owned, array_flip(array( 'width', 'min-width', 'max-width' )));
+            $owned = array_intersect_key($owned, array_flip(array( 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height' )));
             if ( array() === $owned ) {
                 return $unchanged;
             }

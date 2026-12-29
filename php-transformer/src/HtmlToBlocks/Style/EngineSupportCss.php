@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreak
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
@@ -18,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmit
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
@@ -50,11 +52,17 @@ final class EngineSupportCss
         return ':root .' . $marker . ':has(.wp-block-navigation__responsive-container.is-menu-open){' . implode(';', $declarations) . '}';
     }
 
+    /** Serialized metadata of a Group that publishes as a native `<dialog>`. */
+    public const NATIVE_DIALOG_SHELL = '"blocksEngineDialog":{"tagName":"dialog"';
+
     private const EMPTY_FLEX_ITEM_CLASS = EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_CLASS;
 
     private const EMPTY_FLEX_ITEM_COLUMN_CLASS = EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_COLUMN_CLASS;
 
     private const LAYOUT_TABLE_COLUMNS_CLASS = LayoutTableLowering::LAYOUT_TABLE_COLUMNS_CLASS;
+
+    /** A native social row whose labels keep the source's text size, until an icon size preset is chosen. */
+    private const LABELLED_SOCIAL_ROW = ':where(.has-visible-labels.blocks-engine-social-source-cluster:not(' . SocialSourceStyleProjector::SIZE_PRESETS . '))';
 
     /** Marks text whose own alignment must outrank the author's rules. */
     public const OWN_TEXT_ALIGNMENT_CLASS = 'blocks-engine-own-text-align';
@@ -100,6 +108,8 @@ final class EngineSupportCss
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
         SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
         FormFieldFrame::PARAGRAPH_CLASS,
+        UserAgentMarginBox::FIGURE_CLASS,
+        UserAgentMarginBox::DESCRIPTION_LIST_CLASS,
     );
 
     /**
@@ -111,6 +121,13 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, FormFieldFrame::INLINE_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . FormFieldFrame::INLINE_CLASS . '){display:inline}';
+        }
+        if ( str_contains($serializedBlocks, self::NATIVE_DIALOG_SHELL) ) {
+            // The user agent's `margin:auto` centers an open dialog, but Core's
+            // `:where(.wp-site-blocks) > *` and `> :last-child` margins replace
+            // it. Outrank both by a type; authored margins follow with a class
+            // shim. Dropdown and source-placed dialogs reset their own box.
+            $parts[] = 'dialog:not([data-blocks-engine-presentation],[data-blocks-engine-placement]){margin-block:revert}';
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
@@ -144,6 +161,11 @@ final class EngineSupportCss
             // describe its open box and must not expose padding or borders while
             // Core has concealed the panel.
             $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
+        }
+        if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
+            // Labelled links inherit their text size through the row, not core's
+            // 24px icon size. Before author CSS, so a size on the row wins.
+            $parts[] = '.wp-block-social-links' . self::LABELLED_SOCIAL_ROW . '{font-size:inherit}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
             // A preset the owner chooses for icons at their files' sizes applies.
@@ -205,6 +227,10 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, RichTextMaterializer::BLOCK_WRAPPER_CLASS)) {
+            // Zero specificity: any author display (flex, none) still wins.
+            $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its
@@ -317,6 +343,12 @@ final class EngineSupportCss
             $layer = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS;
             $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
                 . $layer . ' .block-list-appender{pointer-events:auto}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS) ) {
+            // The published control is the box itself. In the canvas its label
+            // sits in core's shrink-to-fit button wrapper, so both fill the box.
+            $label = ':root .editor-styles-wrapper .' . SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS . '.wp-block-button';
+            $parts[] = $label . ',' . $label . '>.wp-block-button__link{display:block;width:100%}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
             // Core's canvas puts most fixed layers in flow with
@@ -449,9 +481,10 @@ final class EngineSupportCss
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
                 . $inlineFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
-                // image, linked or not, sits on the source baseline. At the
-                // author image bridge's weight, a source alignment still wins.
-                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}'
+                // image, linked or not, sits on the source baseline. The box-less
+                // figure carries an inline alignment, so an unlinked image inherits
+                // it. At the author image bridge's weight, a source rule still wins.
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') img{vertical-align:inherit}'
                 // A box-less figure positions nothing, so the image is the box
                 // that its source offsets (e.g. stacked icon layers pinned by
                 // `position:absolute;inset:0`) must move. Inherit them at zero
@@ -478,8 +511,10 @@ final class EngineSupportCss
                 . ':root .' . $strutFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
                 // image sits on the source baseline and keeps its line-box strut.
-                // At the author image bridge's weight, a source alignment still wins.
-                . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:baseline}';
+                // The figure carries an inline alignment, so an unlinked image
+                // inherits it. At the author image bridge's weight, a source rule
+                // still wins.
+                . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:inherit}';
         }
         $boxlessFigures = array_values(array_filter(
             array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
@@ -495,7 +530,10 @@ final class EngineSupportCss
             // The baseline only undoes core's `vertical-align:bottom`; at the
             // author image bridge's weight, so a source alignment still wins.
             $parts[] = ':root .wp-block-image.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ' img{display:inline}'
-                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}';
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}'
+                // Its box is the paragraph's, not the image's: a size the
+                // image declared stays on the image.
+                . ':root .wp-block-image.' . SourceBlockAttributeProjector::LINE_WIDTH_IMAGE_FIGURE_CLASS . '{width:auto!important;max-width:none!important}';
         }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // The source painted this image as a background, where the element's
@@ -950,12 +988,17 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
         }
-        if ( str_contains($serializedBlocks, FormFieldFrame::PARAGRAPH_CLASS) ) {
-            // The div stands for a source <p>, whose user-agent margins it
-            // lacks. Same weight as the flow resets above, below author rules.
-            $parts[] = ':root :where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+        $userAgentMargins = array( FormFieldFrame::PARAGRAPH_CLASS => 'margin-block-start:1em;margin-block-end:1em' ) + UserAgentMarginBox::MARGINS;
+        foreach ( $userAgentMargins as $marker => $margins ) {
+            if ( ! str_contains($serializedBlocks, $marker) ) {
+                continue;
+            }
+            // The div stands for a source <p>, <figure> or <dl>, whose
+            // user-agent margins it lacks. Same weight as the flow resets
+            // above, below author rules.
+            $parts[] = ':root :where(.' . $marker . '){' . $margins . '}';
             if ( AuthorLayoutOwnership::emitsCssOwnedFlex($serializedBlocks) ) {
-                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(.' . $marker . '){' . $margins . '}';
             }
         }
         // A painted source box has no padding of its own: Core's 1em cover
@@ -1354,6 +1397,13 @@ final class EngineSupportCss
                 . ':root ul.wp-block-social-links:where(.blocks-engine-social-source-cluster).is-content-justification-right{justify-content:flex-end}'
                 . ':root ul.wp-block-social-links:where(.blocks-engine-social-source-cluster).is-content-justification-space-between{justify-content:space-between}';
         }
+        if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
+            // Core prints a label at .65em of its icon size. A source label is
+            // the link's own text, at the link's own size; the margin keeps the
+            // width core gives it. An icon size preset the owner chooses brings
+            // core's proportions back.
+            $parts[] = ':root .wp-block-social-links' . self::LABELLED_SOCIAL_ROW . ' .wp-social-link .wp-block-social-link-label:not(.screen-reader-text){font-size:1em;margin-inline:.325em}';
+        }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
             $parts[] = ':root ul.wp-block-social-links.blocks-engine-social-source-row,'
                 . ':root ul.wp-block-social-links.blocks-engine-social-source-row>.wp-social-link{display:contents}';
@@ -1530,6 +1580,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, CoverPattern::SOURCE_SIZED_CLASS) ) {
             // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
+        }
+        if ( str_contains($serializedBlocks, CoverPattern::BLOCK_FLOW_CLASS) ) {
+            $parts[] = ':root .wp-block-cover.' . CoverPattern::BLOCK_FLOW_CLASS . '{display:block}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
             // A source background paints beneath the element's ::before and

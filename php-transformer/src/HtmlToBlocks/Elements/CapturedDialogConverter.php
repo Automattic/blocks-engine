@@ -201,9 +201,10 @@ final class CapturedDialogConverter implements ElementConverter
         }
         // An adopted panel's shell names no tag: it renders as the panel.
         $shell = $adopted ? array('adopt' => true, 'attributes' => $attributes) : array('tagName' => $tag, 'attributes' => $attributes, 'addCloseButton' => !empty($attrs['addCloseButton']));
-        if ( $adopted && 'core/group' === ($children[0]['blockName'] ?? null) && ! isset($children[0]['attrs']['metadata']['blocksEngineDialog']) ) {
-            // A panel that is itself a Group needs no shell around it: it is
-            // one editor level that renders the panel and holds its bindings.
+        if ( $adopted && in_array($children[0]['blockName'] ?? null, array('core/group', 'core/list'), true) && ! isset($children[0]['attrs']['metadata']['blocksEngineDialog']) ) {
+            // A panel that is itself a Group or a List needs no shell around
+            // it: it is one editor level that renders the panel and holds its
+            // bindings.
             $children[0]['attrs']['metadata']['blocksEngineDialog'] = array('adopt' => true, 'self' => true, 'attributes' => $attributes);
 
             return $children[0];

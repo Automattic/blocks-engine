@@ -188,10 +188,11 @@ final class RouteShellVariants
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
                 // Navigation-only exclusions (which item is current) remain
-                // route-owned unless layout or the menu's own presentation
+                // route-owned unless the copy (a menu with other items or
+                // another order), layout or the menu's own presentation
                 // differs. A bound control, however, must move with its shell
                 // into an editable part, even when block layout is identical.
-                if (!$anchorVariant && (!empty($attrs['anchor']) || (array() === $bindings['refs'] && str_contains($row['markup'], '<!-- wp:navigation '))) && $wrapper === $sharedWrapper
+                if (!$anchorVariant && ($copy === $partCopy || array() !== $bindings['refs']) && (!empty($attrs['anchor']) || (array() === $bindings['refs'] && str_contains($row['markup'], '<!-- wp:navigation '))) && $wrapper === $sharedWrapper
                     && self::navigationClasses($row['markup']) === $partNavigationClasses
                     && self::descendantShellLayout($row['markup']) === self::descendantShellLayout($part['canonical_block_markup'])) continue;
                 $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $row + array('template_part_markup' => $row['markup']), $area);

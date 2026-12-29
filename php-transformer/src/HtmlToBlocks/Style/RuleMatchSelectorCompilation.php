@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -522,6 +523,11 @@ final class RuleMatchSelectorCompilation
      * attribute values double-quoted. Anything else must match exactly.
      */
     public static function canonical(string $selector): string
+    {
+        return CssRuleTreeCache::memo('journal-selector-canonical', $selector, static fn (): array => array(self::canonicalUncached($selector)))[0];
+    }
+
+    private static function canonicalUncached(string $selector): string
     {
         $text = trim(CssSyntaxScanner::withoutComments($selector));
         if ('' === $text) return '';

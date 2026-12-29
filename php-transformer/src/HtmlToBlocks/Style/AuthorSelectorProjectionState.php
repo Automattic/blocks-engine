@@ -141,6 +141,8 @@ final class AuthorSelectorProjectionState
     /** @var array<string, array<string, string>> Author selector => dropped attribute condition text => state class. */
     private array $attributeStateProjectionConditions = array();
 
+    private int $nonemptyAttributeStateProjections = 0;
+
     /** @var array<string, list<string>> Source path => class-only dropped-attribute state markers. */
     private array $attributeStateProjectionMarkers = array();
 
@@ -1718,6 +1720,7 @@ final class AuthorSelectorProjectionState
     /** @param array<string, string> $conditions Condition text => state class; empty records a decision not to project. */
     public function installAttributeStateProjectionConditions(string $selector, array $conditions): void
     {
+        $this->nonemptyAttributeStateProjections += (int) (array() !== $conditions) - (int) ! empty($this->attributeStateProjectionConditions[$selector]);
         $this->attributeStateProjectionConditions[$selector] = $conditions;
     }
 
@@ -1734,12 +1737,7 @@ final class AuthorSelectorProjectionState
 
     public function hasAttributeStateProjectionConditions(): bool
     {
-        foreach ( $this->attributeStateProjectionConditions as $conditions ) {
-            if ( array() !== $conditions ) {
-                return true;
-            }
-        }
-        return false;
+        return $this->nonemptyAttributeStateProjections > 0;
     }
 
     /** Records a visit; false when `$path` was already walked for this holder key. */

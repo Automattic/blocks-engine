@@ -43,7 +43,7 @@ foreach (array(
     if (array() !== $dropped($result)) {
         throw new RuntimeException($case . ': the figure must not drop content: ' . $markup);
     }
-    if (!str_starts_with($markup, '<!-- wp:group {"className":"photo-figure"')) {
+    if (!str_starts_with($markup, '<!-- wp:group {"className":"photo-figure blocks-engine-lowered-figure"')) {
         throw new RuntimeException($case . ': the figure must lower to a group carrying its class: ' . $markup);
     }
     foreach (array('Overlay headline.', 'Second line.', 'OVERLAY LABEL', 'Sample caption', 'alt="A sample photo"') as $text) {

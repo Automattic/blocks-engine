@@ -260,7 +260,7 @@ final class AuthorStylesheetMaterialization
                 // Beat Core's unlayered default, but roll back to the author
                 // layers when they declare the property. The engine layer is
                 // the fallback only when no author layer owns it.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|static|none|inherit|thin)(?=[;}])/', 'revert-layer', $part);
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|40px|static|none|inherit|thin)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));

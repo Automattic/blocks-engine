@@ -5,7 +5,6 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteShellVariants;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellExtraction;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
@@ -59,11 +58,6 @@ $distinctTemplates = ThemeTemplates::rendered($distinct);
 $assert(1 === substr_count($distinctTemplates['page'] ?? '', '"slug":"header"') && isset($distinctTemplates['page-b']), 'The generic page template keeps the chrome even when inner pages differ.');
 
 // Frames compare without per-document marker seeds and dialog ids.
-$dialog = new ReflectionMethod(ShellExtraction::class, 'withSharedDialogId');
-$part = array(array('placement' => array('kind' => 'inline_shared_shell'), 'canonical_block_markup' => '<!-- wp:button {"anchor":"blocks-engine-dialog-trigger-0123456789abcdef-1"} -->'));
-$moved = $dialog->invoke(null, array('opening' => '<dialog id="blocks-engine-dialog-fedcba9876543210">', 'closing' => 'blocks-engine-dialog-trigger-fedcba9876543210-1', 'content' => 'x'), $part);
-$assert(str_contains($moved['opening'], 'blocks-engine-dialog-0123456789abcdef') && str_contains($moved['closing'], 'trigger-0123456789abcdef-1'), 'The frame dialog takes the id of the trigger in the shared header part.');
-
 $identity = new ReflectionMethod(RouteShellVariants::class, 'frameIdentity');
 $frame = static fn (string $seed, string $dialog): array => array('opening' => '<!-- wp:group {"className":"min-h-screen blocks-engine-source-div-' . $seed . '-4"} --><div id="blocks-engine-dialog-' . $dialog . '">', 'closing' => '</div><!-- /wp:group -->');
 $assert($identity->invoke(null, $frame('aaaaaaaaaaaa', '0123456789abcdef')) === $identity->invoke(null, $frame('bbbbbbbbbbbb', 'fedcba9876543210')), 'Per-page marker seeds and dialog ids do not make frames differ.');

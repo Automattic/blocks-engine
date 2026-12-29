@@ -79,7 +79,7 @@ final class SvgSanitizer
         $tag = $tags[strtolower($node->localName)] ?? '';
         $namespace = $node->namespaceURI;
         $foreign = ($inspect && $standalone && self::SVG !== $namespace) || ! in_array($namespace, array( null, '', self::SVG ), true) || ($node->hasAttribute('xmlns') && self::SVG !== $node->getAttribute('xmlns')) || ($htmlDom && null === $namespace && str_contains($qualified, ':'));
-        $style = $standalone && 'style' === $qualified && ! $foreign && ! str_contains($node->textContent, '\\') && self::safeCss($node->textContent);
+        $style = $standalone && 'style' === $qualified && ! $foreign && ! str_contains($node->textContent, '\\') && self::safeStylesheet($node->textContent);
         if ( $inspect && $standalone && ($foreign || 'metadata' === $qualified) ) {
             $changed = $changed || in_array($namespace, array( null, '', 'http://www.w3.org/1999/xhtml' ), true) || ! self::inertMetadata($node);
             return '';
@@ -207,6 +207,19 @@ final class SvgSanitizer
             }
         }
         return true;
+    }
+
+    /**
+     * A stylesheet may also hold comments, keyframes and conditional groups.
+     * The text is checked with and without its comments, so neither a comment
+     * nor a string that looks like one can hide a reference.
+     */
+    private static function safeStylesheet(string $css): bool
+    {
+        $plain = static fn (string $text): string => preg_replace('/@(?:(?:-(?:webkit|moz|o)-)?keyframes|media|supports)(?![-\w])/i', '', $text) ?? '@';
+        $withoutComments = preg_replace('~/\*.*?\*/~s', '', $css) ?? '@';
+
+        return self::safeCss($plain($withoutComments)) && self::safeCss($plain(str_replace(array( '/*', '*/' ), ' ', $css)));
     }
 
     private static function safeCss(string $value): bool

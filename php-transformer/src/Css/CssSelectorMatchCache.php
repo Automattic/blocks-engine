@@ -4,9 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
-use DOMDocument;
 use DOMElement;
-use DOMNode;
 use WeakMap;
 
 // Compiled to opcodes only when named: matching calls these millions of times a page.
@@ -175,9 +173,6 @@ final class CssSelectorMatchCache
     /** @var WeakMap<DOMElement, string> */
     private WeakMap $connectedElementKeys;
 
-    /** @var WeakMap<DOMDocument, int> */
-    private WeakMap $connectedDocumentKeys;
-
     /** @var list<DOMElement> Elements keyed by their position; see bindElementKeys(). */
     private array $boundElements = array();
 
@@ -186,15 +181,11 @@ final class CssSelectorMatchCache
 
     private string $boundPrefix = '';
 
-    /** @var list<DOMDocument> */
-    private array $connectedDocuments = array();
-    /** @var array<string,array{node:DOMElement,key:string}> */
-    private array $connectedPaths = array();
+    /** @var list<DOMElement> */
+    private array $connectedElements = array();
     private int $nextConnectedElementKey = 0;
 
     private int $nextDetachedElementKey = 0;
-
-    private int $nextConnectedDocumentKey = 0;
 
     public int $classTokenBuilds = 0;
 
@@ -290,7 +281,6 @@ final class CssSelectorMatchCache
         $this->childrenKeys = new WeakMap();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
     }
 
     /**
@@ -436,14 +426,15 @@ final class CssSelectorMatchCache
     /**
      * A fixed element set filed under the subject keys each element carries
      * (id, editor-anchored id, classes, tag, selector-readable attribute
-     * names), for {@see anySubjectMatches()}.
+     * names, and optionally exact values), for {@see anySubjectMatches()}.
      *
      * @param list<DOMElement> $elements
-     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>}
+     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>}
      */
-    public function subjectElementIndex(array $elements): array
+    public function subjectElementIndex(array $elements, bool $attributeValues = false): array
     {
         $index = array( 'all' => array_values($elements), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array() );
+        if ( $attributeValues ) $index['attribute_values'] = array();
         foreach ( $index['all'] as $position => $element ) {
             $keys = array( 'tags' => array( strtolower($element->tagName) => true ), 'ids' => array(), 'classes' => array(), 'attributes' => array() );
             $id = $this->attribute($element, 'id');
@@ -459,6 +450,9 @@ final class CssSelectorMatchCache
             }
             foreach ( $this->attributeNames($element) as $name ) {
                 $keys['attributes'][$name] = true;
+                if ( $attributeValues ) {
+                    $index['attribute_values'][CssSubjectIndex::attributeValueKey($name, (string) $this->attribute($element, $name))][] = $position;
+                }
             }
             foreach ( $keys as $bucket => $values ) {
                 foreach ( $values as $value => $_ ) {
@@ -478,12 +472,12 @@ final class CssSelectorMatchCache
      * so an unsupported one still reports as such.
      *
      * @param array<string, mixed> $selector
-     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>} $index
+     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>} $index
      */
     public function anySubjectMatches(array $index, string $selectorText, array $selector, bool $acceptUnsupported): bool
     {
         $positions = null;
-        foreach ( CssSubjectIndex::buckets($selector) as [$bucket, $key] ) {
+        foreach ( CssSubjectIndex::buckets($selector, attributeValues: isset($index['attribute_values'])) as [$bucket, $key] ) {
             if ( 'universal' === $bucket ) {
                 $positions = null;
                 break;
@@ -724,13 +718,10 @@ final class CssSelectorMatchCache
         $this->signatureIds = array();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
-        $this->connectedDocuments = array();
+        $this->connectedElements = array();
         $this->boundElements = array();
         $this->boundIds = array();
-        $this->connectedPaths = array();
         $this->nextConnectedElementKey = 0;
-        $this->nextConnectedDocumentKey = 0;
         $this->nextDetachedElementKey = 0;
     }
 
@@ -944,7 +935,7 @@ final class CssSelectorMatchCache
     }
 
     /**
-     * Give an element a caller-owned key instead of its node-path key. The
+     * Give an element a caller-owned key instead of its cache-assigned key. The
      * caller must keep the wrapper alive for this cache revision and never
      * mutate its document, so the key always names the same native node. A
      * deep page's node path costs about a kilobyte per element; a short id
@@ -957,11 +948,10 @@ final class CssSelectorMatchCache
 
     /**
      * Key each element by its position in a list the caller owns,
-     * `<prefix><position>`, instead of its node-path key. The caller must
+     * `<prefix><position>`, instead of its cache-assigned key. The caller must
      * never mutate these documents during this cache revision, so a key
-     * always names the same native node. A deep page's node path costs about
-     * a kilobyte per element, and a weak map entry hundreds of bytes; this
-     * costs one object-id slot. Retaining the wrappers keeps PHP from
+     * always names the same native node. This uses one object-id slot per
+     * element instead of a weak map entry. Retaining the wrappers keeps PHP from
      * reusing their object ids.
      *
      * @param list<DOMElement> $elements
@@ -987,27 +977,12 @@ final class CssSelectorMatchCache
             return $this->connectedElementKeys[$element];
         }
 
-        // PHP may return a new wrapper each time the same native DOM node is
-        // fetched, and it reuses spl_object_id() as soon as an old wrapper is
-        // released. Paths find wrappers for the same native node, but lowering
-        // can replace a node at that path. Confirm native identity before reuse.
-        for ( $ancestor = $element; $ancestor instanceof DOMNode; $ancestor = $ancestor->parentNode ) {
-            if ( $ancestor instanceof DOMDocument ) {
-                ++$this->connectedElementKeyBuilds;
-                if ( ! isset($this->connectedDocumentKeys[$ancestor]) ) {
-                    $this->connectedDocumentKeys[$ancestor] = ++$this->nextConnectedDocumentKey;
-                    // Retain the wrapper so PHP cannot recycle its object ID for
-                    // another native document during this cache revision.
-                    $this->connectedDocuments[] = $ancestor;
-                }
-                $path = 'document:' . $this->connectedDocumentKeys[$ancestor] . ':path:' . $element->getNodePath();
-                $retained = $this->connectedPaths[$path] ?? null;
-                if (null === $retained || !$retained['node']->isSameNode($element)) {
-                    $retained = array('node' => $element, 'key' => $path . ':node:' . ++$this->nextConnectedElementKey);
-                    $this->connectedPaths[$path] = $retained;
-                }
-                return $this->connectedElementKeys[$element] = $retained['key'];
-            }
+        if ( $element->isConnected ) {
+            // Retaining the DOM wrapper keeps its identity stable for this
+            // revision. No node-path walk is needed to distinguish it.
+            ++$this->connectedElementKeyBuilds;
+            $this->connectedElements[] = $element;
+            return $this->connectedElementKeys[$element] = 'connected:' . ++$this->nextConnectedElementKey;
         }
 
         // Detached nodes can share a path such as `/p`; keep their live wrapper

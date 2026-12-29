@@ -35,4 +35,25 @@ foreach (array(4, 6) as $routes) {
     $prepare($routes, false);
     $prepare($routes, true);
 }
+
+// Three pages load the header's rule on its own; the fourth holds it in a longer style.
+$shared = static function (string $fourth): array {
+    $files = array();
+    foreach (array('one', 'two', 'three', 'four') as $name) {
+        $style = '<style data-kind="panel">' . ('four' === $name ? $fourth : '#bar { --bar-height: 40px; }') . '</style>';
+        $files[] = array('path' => $name . '.html', 'content' => '<html><head>' . $style . '</head><body><header id="bar"><p>Pottery studio</p></header><main><h1>' . $name . '</h1></main></body></html>');
+    }
+    $plan = (new ArtifactCompiler())->prepareShared(array('entrypoint' => 'one.html', 'files' => $files));
+    return array_merge(...array_column($plan['shared_reduction']['inline_shell_compilation']['artifacts'], 'source_paths'));
+};
+foreach (array(
+    ".item { color: red; }\n#bar { --bar-height: 40px; }" => true,
+    "#bar { --bar-height: 40px; }\n.item { color: red; }" => true,
+    '.item { color: red; }' => false,
+    '#bar { --bar-height: 50px; }' => false,
+    '@media print { #bar { --bar-height: 40px; } }' => false,
+    '.menu #bar { --bar-height: 40px; }' => false,
+) as $fourth => $joins) {
+    if ($joins !== in_array('four.html', $shared($fourth), true)) throw new RuntimeException(($joins ? 'Must share' : 'Must not share') . ' the header: ' . $fourth);
+}
 echo "Shared shell shapes contract passed.\n";

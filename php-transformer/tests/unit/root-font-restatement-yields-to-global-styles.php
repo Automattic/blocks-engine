@@ -129,4 +129,37 @@ $assert(1 === preg_match('/\.font-sans[^{},]*:where\([^{}]*\.font-serif \*\)[^{}
 $pinned = $utility('<div style="font-family:Georgia,serif"><p class="font-sans">Set back to the body font.</p></div>');
 $assert(array() !== $pinned, 'A class set back inside a font without a class keeps its font everywhere');
 
+// The class may also beat another author font on its own elements: a stylesheet
+// only one route loads states it, and the shared one after it wins. Without the
+// class font that losing rule would paint the text, so the class keeps it.
+$route = static function (string $crewCss) use ($assert): string {
+    $page = static fn(string $sheets, string $content): string => '<!doctype html><html><head>' . $sheets . '</head><body><main>' . $content . '</main></body></html>';
+    [$base, $crew, $theme] = array_map(static fn(string $path): string => '<link rel="stylesheet" href="/' . $path . '">', array('base.css', 'crew/crew.css', 'theme.css'));
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'base.css' => 'body{margin:0;font:1rem Jost,sans-serif}button{font:inherit}.quote{font-family:Lora,serif}',
+        'crew/crew.css' => $crewCss,
+        'theme.css' => 'h1,h2,.label{font-family:Jost,sans-serif;font-weight:600}',
+        'index.html' => $page($base . $theme, '<h1>Harbour</h1><p>First paragraph of body text.</p><p class="quote">Quoted text</p><p class="label">Boats</p>'),
+        'crew/index.html' => $page($base . $crew . $theme, '<h1>Crew</h1><p>Second paragraph of body text.</p><button type="button"><span class="label">First mate</span></button>'),
+    )))->toArray()['source_reports']['wordpress_site_plan'];
+    foreach ($plan['writes'] as $write) {
+        if ('theme.json' === ($write['target_path'] ?? '')) $theme = json_decode($write['payload']['data'], true);
+    }
+    $assert('var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), 'Global Styles own the root font');
+    $css = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_ends_with((string) ($asset['target_path'] ?? ''), '/theme.css')), 'content'));
+    $assert(str_contains($css, '.label'), 'The shared stylesheet is delivered');
+    return $css;
+};
+$sharedFonts = static function (string $css): array {
+    preg_match_all('/([^{}]*\.label[^{}]*)\{[^}]*font-family:[^}]*\}/', $css, $rules);
+    return array_values(array_filter($rules[1], static fn(string $selector): bool => !str_contains($selector, ':where(h1') || str_contains($selector, ':not(:where(h1')));
+};
+foreach (array('shorthand' => '.label{font:2rem/1.05 Lora,serif}', 'longhand' => '.label{font-family:Lora,serif}', 'type selector' => 'span{font-family:Lora,serif}') as $kind => $losing) {
+    $css = $route($losing);
+    $assert(array() !== $sharedFonts($css), "A class font that beats another font ($kind) on one route stays: " . $css);
+    $assert(1 !== preg_match('/(?:^|[},])h1[^{}]*\{[^}]*font-family/', $css), "The headings beside it still yield their font ($kind): " . $css);
+}
+$css = $route('.label{letter-spacing:-.02em}');
+$assert(array() === $sharedFonts($css), 'Without a losing font the class font still yields to Global Styles: ' . $css);
+
 echo "Root font restatement yields to Global Styles passed\n";

@@ -279,6 +279,11 @@ final class ImageBoxResolver
             // offset still reaches the image, where it needs that position too.
             $placement[] = 'position';
         }
+        if ( ! $sourceFigure && isset($declarations['vertical-align']) && 'a' === strtolower($image->parentNode?->nodeName ?? '') ) {
+            // An unlinked image inherits this from its figure. The link between
+            // them does not pass it on.
+            $placement[] = 'vertical-align';
+        }
         if ( array() === $placement ) {
             return '';
         }
@@ -395,6 +400,24 @@ final class ImageBoxResolver
         }
 
         return $unconditional && 1 === count($values);
+    }
+
+    /**
+     * Whether every author rule for this property, conditioned or not, states
+     * a value the callback accepts.
+     *
+     * @param callable(string): bool $accepts Receives the comparable value.
+     */
+    public function everyStatedValue(DOMElement $image, string $property, callable $accepts): bool
+    {
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '')
+                && ! $accepts(CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $rule['value'])))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

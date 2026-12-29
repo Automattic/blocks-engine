@@ -715,6 +715,11 @@ final class RichTextStylingHookNormalizer
 
         if ( array() !== $hoistedDeclarations ) {
             $mapped = $this->styleResolver->styleAttributeMapper()->map($hoistedDeclarations)['style'];
+            // Core pads a block that has a background. A host with no source
+            // element gets no padding from its source box, so state the span's.
+            if ( null === $sourceElement && isset($mapped['color']) && array() !== array_intersect_key($mapped['color'], array( 'background' => true, 'gradient' => true )) ) {
+                $mapped['spacing']['padding'] = array_merge(array_fill_keys(array( 'top', 'right', 'bottom', 'left' ), '0'), $mapped['spacing']['padding'] ?? array());
+            }
             if ( array() !== $mapped ) {
                 $existing       = ArrayField::array($attrs, 'style');
                 $attrs['style'] = array_replace_recursive($mapped, $existing);
@@ -729,10 +734,13 @@ final class RichTextStylingHookNormalizer
                         }
                     }
                 }
-                // A size on the content overrides the host's size in the source
-                // cascade too, even when the host carries a reset such as 100%.
-                if ( isset($mapped['typography']['fontSize']) ) {
-                    $attrs['style']['typography']['fontSize'] = $mapped['typography']['fontSize'];
+                // The host's inherited text values only reach the text through
+                // the span, so the span's own values win over them too.
+                // A line height stays the host's: it still sets the line box.
+                foreach ( array( array( 'color', 'text' ), array( 'typography', 'fontSize' ), array( 'typography', 'fontFamily' ), array( 'typography', 'fontStyle' ), array( 'typography', 'fontWeight' ), array( 'typography', 'letterSpacing' ), array( 'typography', 'textTransform' ) ) as [$group, $property] ) {
+                    if ( isset($mapped[$group][$property]) ) {
+                        $attrs['style'][$group][$property] = $mapped[$group][$property];
+                    }
                 }
             }
         }

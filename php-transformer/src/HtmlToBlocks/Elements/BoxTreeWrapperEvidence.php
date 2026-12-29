@@ -1614,14 +1614,16 @@ final class BoxTreeWrapperEvidence
      * where the element is `display: none`, invisible or has no painted area
      * is left out; null when the element has no evidence.
      *
+     * @param list<string>|null $shownViewports Restrict the observations to these capture profiles.
      * @return list<array{viewport: float, left: float, width: float}>|null
      */
-    public function renderedBoxes(DOMElement $element): ?array
+    public function renderedBoxes(DOMElement $element, ?array $shownViewports = null): ?array
     {
         $node = $this->pageNode($element);
         if (null === $node) return null;
         $boxes = array();
         foreach ($this->viewports as $viewport) {
+            if (null !== $shownViewports && !in_array($viewport, $shownViewports, true)) continue;
             $observation = self::observation($node, $viewport);
             if (! isset($this->viewportWidths[$viewport]) || null === $observation) continue;
             $box = $observation['border_box'];

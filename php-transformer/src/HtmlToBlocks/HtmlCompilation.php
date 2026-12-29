@@ -160,6 +160,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeclarativeCount
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DefaultCommentAttributes;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NonRenderedMetadata;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\HeadMetadataReport;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceProvenance;
@@ -261,6 +262,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private readonly RichTextStylingHookNormalizer $richTextStylingHooks;
     private readonly Style\SourceElementVisibility $sourceVisibility;
     private readonly Elements\StandaloneBreakLowering $standaloneBreaks;
+    private readonly Elements\InlineFlowLowering $inlineFlows;
     private readonly AuthoredMarqueeRecognizer $authoredMarqueeRecognizer;
 
     private readonly NavigationToggleSuppressor $navigationToggleSuppressor;
@@ -424,7 +426,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->sourceVisibility = new Style\SourceElementVisibility($this->styleResolver);
         $this->structuralRichTextContainers = new Elements\StructuralRichTextContainerLowering($this, $this, $this->richTextMaterializer, $this->styleResolver);
         $this->richTextStylingHooks = new RichTextStylingHookNormalizer($this->styleResolver, $this->richTextMaterializer, $this->session, $this->sourceElementClassifier);
-        $inlineFlows = new Elements\InlineFlowLowering($this, $this, $this->styleResolver, $this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime);
+        $inlineFlows = $this->inlineFlows = new Elements\InlineFlowLowering($this, $this, $this->styleResolver, $this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime, $this->standaloneBreaks);
         $authoredStateButtons = new Elements\AuthoredStateButtonLowering($this->session, $this->svgMaterializer);
         $this->linkedIconTextRows = new Elements\LinkedIconTextRowLowering(
             $this,
@@ -900,6 +902,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             patternContext: $this->patternContext,
             visualTextWrapperBlock: $inlineTextWrappers->visualTextWrapperBlockFromElement(...),
             coalescedSingleGroupWrapper: $this->wrapperCoalescer->coalescedSingleGroupWrapper(...),
+            withImageLine: $this->wrapperCoalescer->withImageLine(...),
             wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...),
             wrapperRetentionRefusals: $this->emptyVisualRetention->wrapperRetentionRefusals(...)
         ),
@@ -1787,6 +1790,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $lineIndex = null;
         // The last node of the flex or grid item run already converted.
         $itemRunEnd = null;
+        // Each converted child with the blocks it became.
+        $converted = array();
 
         foreach ( $parent->childNodes as $child ) {
             if ( null !== $itemRunEnd ) {
@@ -1810,6 +1815,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( XML_TEXT_NODE === $child->nodeType ) {
                 $text = trim($child->textContent ?? '');
                 if ( '' !== $text ) {
+                    $converted[] = array( $child, count($blocks) );
                     $blocks = array_merge($blocks, $this->text($text));
                     $lineIndex = Elements\StandaloneBreakLowering::inlineParagraphIndex($blocks);
                 }
@@ -1819,6 +1825,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
+            $converted[] = array( $child, count($blocks) );
             if ( 'br' === strtolower($child->tagName) && null !== $lineIndex && $this->styleResolver->breakEndsInlineLine($child) ) {
                 $blocks[$lineIndex] = Elements\StandaloneBreakLowering::endLine($blocks[$lineIndex]);
                 continue;
@@ -1896,6 +1903,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                     }
                 }
             }
+        }
+
+        if ( $parent instanceof DOMElement ) {
+            $blocks = $this->inlineFlows->joinPhrasingRuns($parent, $converted, $blocks);
         }
 
         return $preserveLinkContainers ? $blocks : ($this->overlaidImageLinks?->fold($parent, $blocks) ?? $blocks);
@@ -2314,7 +2325,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return null;
         }
         $this->session->authorSelectorProjectionState()->markRetainedSourcePath($button->getNodePath() ?? '');
-        return $this->authoredFormControlBlockConverter->button($button, true, true);
+        return $this->authoredFormControlBlockConverter->button($button, true);
     }
 
     /** Keep containing-block-relative sizes on the original, editable control. */
@@ -2367,6 +2378,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             // which core's default white cover text would otherwise replace.
             if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // Core lays a cover out as a flex box, which holds the margins of
+            // the content. They collapse through a source block that only its
+            // content sizes, so that cover stays a block.
+            $layout = array_filter($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'display', 'height', 'block-size', 'min-height', 'min-block-size', 'aspect-ratio' )));
+            if ( ! isset($attrs['contentPosition']) && array() === array_diff_key($layout, array( 'display' => true ))
+                && array() === array_filter($layout['display'] ?? array(), static fn (string $value): bool => 'block' !== CssValueInspector::comparable($value)) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::BLOCK_FLOW_CLASS);
             }
             // The cover's positioned media follows the authored ::before in
             // tree order; keep it beneath the generated content, as a source

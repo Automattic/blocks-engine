@@ -74,6 +74,12 @@ final class SocialAnchorSelectorProjector
         $state = CssSyntaxScanner::state();
         $result = '';
         for ($offset = 0, $length = strlen($selector); $offset < $length;) {
+            $end = CssSyntaxScanner::inertEnd($selector, $offset, $state, ':');
+            if ($end > $offset) {
+                $result .= substr($selector, $offset, $end - $offset);
+                $offset = $end;
+                continue;
+            }
             if (CssSyntaxScanner::isTopLevel($state) && ':' === $selector[$offset]
                 && preg_match('/^:(?:hover|focus-visible|focus-within|focus|active|visited)\b/', substr($selector, $offset), $match)) {
                 $offset += strlen($match[0]);

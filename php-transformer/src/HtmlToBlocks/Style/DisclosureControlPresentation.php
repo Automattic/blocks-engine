@@ -69,19 +69,30 @@ final class DisclosureControlPresentation
      *
      * `lostIcons` are the label's SVGs that nothing in the block shows.
      *
+     * `drawings` are the label's graphics that are no indicator, such as a
+     * product picture. The label keeps them.
+     *
      * `drawsOwnIcon` is set when the toggle needs no icon slot of core's: its
      * label draws the indicator, or its own `::before`/`::after` do.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawsOwnIcon: bool}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, drawsOwnIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
         $toggle = $this->disclosureControlPresentation($control, 'blocks-engine-accordion-toggle-', $row);
-        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row, $toggle['iconElements'][0] ?? null);
+        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row, $toggle['iconElements'][0] ?? null, $toggle['drawings']);
         $drawsOwnIcon = $toggle['generatedIcon'] || ( array() === $toggle['iconElements'] && '' === $toggle['iconSvg'] && $this->labelDrawsIcon($control) );
         unset($toggle['generatedIcon']);
 
         return $toggle + array('drawsOwnIcon' => $drawsOwnIcon);
+    }
+
+    /** A drawing as the image the label's rich text can hold, or null when it cannot. */
+    public function drawingMarkup(DOMElement $svg): ?string
+    {
+        $markup = $this->svg->inlineSvgRichTextImageMarkup($svg, false);
+
+        return '' === $markup ? null : $markup;
     }
 
     /**
@@ -110,8 +121,10 @@ final class DisclosureControlPresentation
      * two branch apart: a flex row orders them by `order` and DOM position,
      * reversed by `row-reverse`; inline content orders them by DOM position.
      * Returns `left` only when the icon is proven to precede the label.
+     *
+     * @param list<DOMElement> $drawings Graphics of the label that are no icon.
      */
-    private function accordionIconPosition(DOMElement $control, ?DOMElement $row, ?DOMElement $painted): string
+    private function accordionIconPosition(DOMElement $control, ?DOMElement $row, ?DOMElement $painted, array $drawings): string
     {
         $glyph = self::GLYPH_PATTERN;
         foreach ( array( $control, $row ) as $scope ) {
@@ -143,6 +156,7 @@ final class DisclosureControlPresentation
             foreach ( null === $icon ? $scope->getElementsByTagName('*') : array() as $candidate ) {
                 if ( ! $candidate instanceof DOMElement
                     || self::nodeContains($candidate, $label)
+                    || array() !== array_filter($drawings, static fn (DOMElement $drawing): bool => $candidate->isSameNode($drawing) || self::nodeContains($candidate, $drawing))
                     || 1 !== preg_match($glyph, $candidate->textContent)
                     || CssValueInspector::hidesBox($this->styles->resolvedPresentationDeclarations($candidate))
                 ) {
@@ -342,7 +356,7 @@ final class DisclosureControlPresentation
      * condition — flattening that to the reference viewport's value would show
      * a small-screen control on every screen.
      *
-     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, generatedIcon: bool}
+     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, generatedIcon: bool}
      */
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
@@ -367,6 +381,7 @@ final class DisclosureControlPresentation
         $iconSource = null;
         $iconElements = array();
         $lostIcons = array();
+        $drawings = array();
         $unpainted = false;
         $summaryHasMarker = null;
         $summaryDeclarations = null;
@@ -379,8 +394,15 @@ final class DisclosureControlPresentation
             $iconElements = $icon['elements'] ?? array();
             $iconSource = isset($icon['image']) ? $iconElements[0] : null;
             $lostIcons = $icon['lost'] ?? array();
+            $drawings = $icon['drawings'] ?? array();
+            $indicator = new SvgDisclosureIndicator($this->styles, $this->svg);
+            foreach ( $control->getElementsByTagName('img') as $image ) {
+                if ( array() === array_filter($iconElements, static fn (DOMElement $element): bool => SourceDom::elementContains($element, $image)) && $indicator->leadsAsDrawing($image, $control) ) {
+                    $drawings[] = $image;
+                }
+            }
             $unpainted = isset($icon['unpainted']);
-            unset($icon['elements'], $icon['image'], $icon['lost'], $icon['unpainted']);
+            unset($icon['elements'], $icon['image'], $icon['lost'], $icon['drawings'], $icon['unpainted']);
             if ( array() === $icon && ! $unpainted && ! self::isCoreToggle($control) && ! $this->labelDrawsIcon($control) ) {
                 $generated = ( new PaintedDisclosureIndicator($this->styles) )->generatedByControl($control, $row ?? $control);
             }
@@ -474,7 +496,7 @@ final class DisclosureControlPresentation
             }
         }
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss ) {
-            return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons, 'generatedIcon' => false);
+            return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => false);
         }
 
         // Core's own `+` stands in for a source indicator that cannot be painted.
@@ -516,7 +538,7 @@ final class DisclosureControlPresentation
             $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, $showsSlot);
         }
 
-        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements, 'lostIcons' => $lostIcons, 'generatedIcon' => null !== $generated);
+        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements, 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => null !== $generated);
     }
 
     /**
@@ -784,10 +806,11 @@ final class DisclosureControlPresentation
      *
      * Core lays the toggle out as a flex row (title, then icon) and pads it
      * through the destination theme's `spacing-20` preset. The source header's
-     * own padding is therefore always stated — `0` when the source has none —
-     * so row height never depends on the destination spacing scale. A summary
-     * keeps its authored layout; only a list-item summary needs block flow on
-     * the button (with any visible marker recovered on the title separately).
+     * own padding is therefore always stated — `0` on every side the source
+     * leaves out — so row height never depends on the destination spacing
+     * scale. A summary keeps its authored layout; only a list-item summary
+     * needs block flow on the button (with any visible marker recovered on the
+     * title separately).
      * Other controls keep core's flex row and the carried icon's gap/alignment.
      *
      * @param array<string, string>|null $summaryDeclarations
@@ -811,13 +834,12 @@ final class DisclosureControlPresentation
             foreach ( $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($row)) as $property => $value ) {
                 if ( $isPadding($property) ) {
                     $carried[$property] = $value;
-                    $hasPadding = true;
                 }
             }
         }
         // Core's own saved toggle (re-reading engine or editor output) already
         // has core's padding as its source padding; zeroing it would change it.
-        $box = $hasPadding || self::isCoreToggle($control) ? array() : array('padding' => '0');
+        $box = isset($carried['padding']) || self::isCoreToggle($control) ? array() : array('padding' => '0');
         if ( $iconSource instanceof DOMElement ) {
             $iconLayout = $this->accordionIconRowLayout($iconSource);
             if ( null !== $summaryDeclarations && isset($carried['gap']) ) {

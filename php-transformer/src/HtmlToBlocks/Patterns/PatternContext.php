@@ -89,11 +89,17 @@ final class PatternContext
      * icon slot, and `left` as iconPosition when the source renders that icon
      * before the label.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawsOwnIcon: bool}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, drawsOwnIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
-        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawsOwnIcon' => false);
+        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawings' => array(), 'drawsOwnIcon' => false);
+    }
+
+    /** An SVG of an accordion's label as the image that label can hold, or null when it cannot. */
+    public function labelDrawingMarkup(DOMElement $svg): ?string
+    {
+        return $this->disclosure?->drawingMarkup($svg);
     }
 
     /**
@@ -313,6 +319,33 @@ final class PatternContext
                 && $sourceStyles->selectorMatchCache->matches($element, $rule['selector'], $parsed, true)['matches']
             ) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the author styles paint an icon on the element or inside it: an
+     * image file, or an icon font's private-use glyph in generated content.
+     */
+    public function paintsCssIcon(DOMElement $element): bool
+    {
+        if ( null === $this->styles ) {
+            return false;
+        }
+        foreach ( array( $element, ...$element->getElementsByTagName('*') ) as $box ) {
+            $layers = array( $this->styles->resolvedPresentationDeclarations($box) );
+            foreach ( array( 'before', 'after' ) as $pseudo ) {
+                $layers[] = $this->styles->pseudoElementDeclarations($box, $pseudo);
+            }
+            foreach ( $layers as $declarations ) {
+                foreach ( array( 'background', 'background-image', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image', 'content' ) as $property ) {
+                    $value = $this->styles->customProperties->resolve($declarations[$property] ?? '', $box);
+                    if ( 1 === preg_match('/url\(/i', $value)
+                        || ('content' === $property && 1 === preg_match('/[\x{E000}-\x{F8FF}]|\\\\0{0,2}(?:e[0-9a-f]|f[0-8])[0-9a-f]{2}(?![0-9a-f])/iu', $value)) ) {
+                        return true;
+                    }
+                }
             }
         }
         return false;

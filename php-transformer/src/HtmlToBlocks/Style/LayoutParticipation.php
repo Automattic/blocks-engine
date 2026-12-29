@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
+use DOMText;
 
 /**
  * How a source element participates in its parent's formatting context, and
@@ -48,7 +49,8 @@ final class LayoutParticipation
         public readonly bool $sourceIsNativeControl = false,
         public readonly bool $sourceWrappersAreNative = false,
         public readonly bool $intrinsicRatioItem = false,
-        public readonly bool $ownsAlignedLine = false
+        public readonly bool $ownsAlignedLine = false,
+        public readonly bool $blockCarriesInlineLevelBox = false
     ) {}
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
@@ -93,14 +95,15 @@ final class LayoutParticipation
         } elseif ( array_intersect($parentDisplays, array( 'grid', 'inline-grid' )) ) {
             $context = self::GRID_ITEM;
         } elseif ( 'inline' === $sourceDisplay || (
-            $authoredDisplay === $sourceDisplay
-            && in_array(strtolower($element->tagName), array( 'a', 'button', 'input' ), true)
+            in_array(strtolower($element->tagName), array( 'a', 'button', 'input' ), true)
             && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true)
+            && ( $authoredDisplay === $sourceDisplay || self::sharesLineWithText($element, $styleResolver) )
             && ! self::cannotShareLine($element, $styleResolver)
         ) ) {
             // An authored inline-level box shares line boxes with its
             // siblings in block flow; a block-level wrapper would put each
-            // control on its own line. Source presentation wrappers (for
+            // control on its own line. So does a native control that keeps its
+            // browser display beside text. Source presentation wrappers (for
             // example a div[role=button] around a link) retain their canonical
             // carrier and spacing rather than transferring their box to the link.
             $context = self::INLINE;
@@ -115,7 +118,8 @@ final class LayoutParticipation
             in_array(strtolower($element->tagName), array( 'button', 'input' ), true),
             self::hasNativeButtonSaveWrappers($element),
             self::isIntrinsicRatioColumnItem($element, $styleResolver, $context),
-            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
+            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element),
+            self::BLOCK === $context && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true) && ! self::isBlockified($element, $styleResolver)
         );
     }
 
@@ -353,18 +357,88 @@ final class LayoutParticipation
     }
 
     /**
-     * An authored inline-level box still cannot share a line when it is a
-     * float or out of flow, which makes it block-level (CSS 2.1 section 9.7),
-     * or when it is authored to fill the whole line (`width: 100%`).
+     * An authored inline-level box still cannot share a line when it is
+     * blockified or when it is authored to fill the whole line (`width: 100%`).
      */
     private static function cannotShareLine(DOMElement $element, StyleResolver $styleResolver): bool
     {
-        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
-        $float = CssValueInspector::declared($declarations, 'float');
-        $position = CssValueInspector::declared($declarations, 'position');
         $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element))['width'] ?? ''));
 
-        return ( '' !== $float && 'none' !== $float ) || in_array($position, array( 'absolute', 'fixed' ), true) || 100 === self::widthPreset('width:' . $width);
+        return self::isBlockified($element, $styleResolver) || 100 === self::widthPreset('width:' . $width);
+    }
+
+    /** A float or out-of-flow box is block-level whatever its display (CSS 2.1 section 9.7). */
+    private static function isBlockified(DOMElement $element, StyleResolver $styleResolver): bool
+    {
+        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
+        $float = CssValueInspector::declared($declarations, 'float');
+
+        return ( '' !== $float && 'none' !== $float ) || in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true);
+    }
+
+    /**
+     * What {@see self::sharesLineWithText()} can read of a native control's
+     * siblings. Equal controls with different siblings can participate
+     * differently, so they must not share one projected rule arm. Empty when
+     * no sibling is loose text or a phrasing element holding text.
+     */
+    public static function lineSiblingIdentity(DOMElement $element): string
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'button', 'input' ), true) ) {
+            return '';
+        }
+        $siblings = array();
+        $text = false;
+        foreach ( $element->parentNode?->childNodes ?? array() as $node ) {
+            $hasText = '' !== trim($node->textContent);
+            if ( $node === $element ) {
+                $siblings[] = '';
+            } elseif ( $node instanceof DOMElement ) {
+                $siblings[] = $node->ownerDocument->saveHTML($node->cloneNode(false)) . (int) $hasText;
+                $text = $text || ( $hasText && in_array(strtolower($node->tagName), self::PHRASING_UA_INLINE, true) );
+            } elseif ( $node instanceof DOMText && $hasText ) {
+                $siblings[] = 'text';
+                $text = true;
+            }
+        }
+
+        return $text ? "\0" . implode("\0", $siblings) : '';
+    }
+
+    /**
+     * Whether the run of in-flow inline siblings around an element holds text,
+     * so that the text and the element stand on the same line. A line break
+     * or a block-level sibling ends the run.
+     */
+    private static function sharesLineWithText(DOMElement $element, StyleResolver $styleResolver): bool
+    {
+        foreach ( array( 'previousSibling', 'nextSibling' ) as $direction ) {
+            for ( $node = $element->$direction; null !== $node; $node = $node->$direction ) {
+                if ( $node instanceof DOMText && '' !== trim($node->data) ) {
+                    return true;
+                }
+                if ( ! $node instanceof DOMElement ) {
+                    continue;
+                }
+                $tag = strtolower($node->tagName);
+                $phrasing = in_array($tag, self::PHRASING_UA_INLINE, true);
+                $display = self::resolvedDisplay($node, $styleResolver);
+                if ( 'none' === $display ) {
+                    continue;
+                }
+                $inline = '' === $display
+                    ? $phrasing || in_array($tag, self::UA_INLINE_BLOCK, true)
+                    : 'inline' === $display || in_array($display, self::AUTHORED_INLINE_LEVEL, true);
+                if ( ! $inline || self::cannotShareLine($node, $styleResolver) ) {
+                    break;
+                }
+                if ( $phrasing && '' !== trim($node->textContent) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string

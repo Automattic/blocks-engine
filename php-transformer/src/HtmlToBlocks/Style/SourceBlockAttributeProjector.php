@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
@@ -86,6 +87,8 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_TEXT_GAP_CLASS = 'blocks-engine-synthetic-text-gap';
     /** An image unwrapped from a paragraph whose line box it sized in the source. */
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
+    /** A line-box figure whose source wrapper filled its container, whatever size the image on its line has. */
+    public const LINE_WIDTH_IMAGE_FIGURE_CLASS = 'blocks-engine-line-width-image';
     public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
     /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
     public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
@@ -112,6 +115,8 @@ final class SourceBlockAttributeProjector
     public const IMAGE_OVERLAY_PANEL_CLASS = 'blocks-engine-image-overlay-panel';
     /** A layer the source pins to the viewport's bottom edge, which the canvas shows in flow. */
     public const BOTTOM_PINNED_LAYER_CLASS = 'blocks-engine-bottom-pinned-layer';
+    /** The editable label of a native control whose source width fills its containing block. */
+    public const FULL_WIDTH_CONTROL_LABEL_CLASS = 'blocks-engine-full-width-control-label';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
     public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
@@ -154,7 +159,7 @@ final class SourceBlockAttributeProjector
      * engine class is re-derived from structure, never carried.
      */
     private const SELF_DESCRIBING_MARKERS = array(
-        'core/group'     => array('blocks-engine-stretched-link'),
+        'core/group'     => array('blocks-engine-stretched-link', UserAgentMarginBox::FIGURE_CLASS, UserAgentMarginBox::DESCRIPTION_LIST_CLASS),
         'core/paragraph' => array(
             self::SYNTHETIC_PARAGRAPH_CLASS,
             self::SOURCE_BOX_PARAGRAPH_CLASS,
@@ -200,6 +205,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_IMAGE_GAP_CLASS,
             self::SYNTHETIC_TEXT_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
+            self::LINE_WIDTH_IMAGE_FIGURE_CLASS,
         ),
     );
 
@@ -1109,8 +1115,9 @@ final class SourceBlockAttributeProjector
      * lines only shorten around it. Core positions every canvas block, so in
      * the editor those boxes paint over the image and take its clicks. Mark
      * the image so the editor stacks it above them, as core does for its own
-     * aligned blocks. A layer the source positions over the image, or an
-     * order the author gave the image, is left alone.
+     * aligned blocks. The link around an image can be what floats. A layer the
+     * source positions over the image, or an order the author gave the image,
+     * is left alone.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -1120,26 +1127,56 @@ final class SourceBlockAttributeProjector
         if ( 'core/image' !== $name ) {
             return $attrs;
         }
-        $image = $this->styleResolver->authorViewport->atViewport($sourceElement, array( 'float', 'position', 'z-index' ), StyleResolver::DESKTOP_REFERENCE_WIDTH);
-        if ( ! in_array(CssValueInspector::declared($image, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true)
-            || ! in_array(CssValueInspector::declared($image, 'position'), array( '', 'static', 'relative' ), true)
-            || ! in_array(CssValueInspector::declared($image, 'z-index'), array( '', 'auto' ), true) ) {
-            return $attrs;
-        }
-        $beside = false;
-        for ( $sibling = $sourceElement->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
-            if ( ! $sibling instanceof DOMElement ) {
-                continue;
-            }
-            if ( in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true) ) {
+        $box = $sourceElement;
+        while ( ! $this->floatsInSourceOrder($box) ) {
+            $parent = $box->parentNode;
+            if ( ! $parent instanceof DOMElement || 'a' !== strtolower($parent->tagName) || ! $this->isOnlyContent($box) ) {
                 return $attrs;
             }
-            $beside = $beside || 'none' !== $this->declaredStructuralValue($sibling, 'display');
+            $box = $parent;
         }
-        if ( $beside ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS);
+        while ( ! $this->hasContentBeside($box, $layered) ) {
+            // A wrapper that holds only the float has no height of its own, so
+            // the content after the wrapper is what sits beside the image.
+            if ( $layered || ! $this->isOnlyContent($box) || ! $box->parentNode instanceof DOMElement ) {
+                return $attrs;
+            }
+            $box = $box->parentNode;
         }
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS);
         return $attrs;
+    }
+
+    /** Whether the element floats on desktop, with no position or order of its own. */
+    private function floatsInSourceOrder(DOMElement $element): bool
+    {
+        $box = $this->styleResolver->authorViewport->atViewport($element, array( 'float', 'position', 'z-index' ), StyleResolver::DESKTOP_REFERENCE_WIDTH);
+        return in_array(CssValueInspector::declared($box, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true)
+            && in_array(CssValueInspector::declared($box, 'position'), array( '', 'static', 'relative' ), true)
+            && in_array(CssValueInspector::declared($box, 'z-index'), array( '', 'auto' ), true);
+    }
+
+    /** Whether in-flow content follows the element; $layered when a positioned layer does. */
+    private function hasContentBeside(DOMElement $element, ?bool &$layered): bool
+    {
+        $layered = $beside = false;
+        for ( $sibling = $element->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( ! $sibling instanceof DOMElement ) {
+                $beside = $beside || ( $sibling instanceof \DOMText && '' !== trim($sibling->data) );
+            } elseif ( in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true) ) {
+                $layered = true;
+                return false;
+            } else {
+                $beside = $beside || 'none' !== $this->declaredStructuralValue($sibling, 'display');
+            }
+        }
+        return $beside;
+    }
+
+    private function isOnlyContent(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        return $parent instanceof DOMElement && 1 === $parent->childElementCount && trim($parent->textContent) === trim($element->textContent);
     }
 
     private function declaredPosition(DOMElement $element): string
@@ -1315,6 +1352,13 @@ final class SourceBlockAttributeProjector
         // rests inline, as the source does outside that condition.
         if ( '' === $display && array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) {
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-display';
+        } elseif ( '' === $display ) {
+            // A native control beside text keeps the browser's own display. The
+            // editor draws the control as a div, so it has to be stated.
+            $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+            if ( $participation->isInline() && 'inline-block' === $participation->sourceDisplay ) {
+                $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-display-inline-block';
+            }
         }
         // `inline-size`/`block-size` size the same axes in horizontal writing.
         // Resting presentation does not resolve them, so their own rule sizes
@@ -1522,7 +1566,7 @@ final class SourceBlockAttributeProjector
                         $this->generatedStyleProjector->registerDirectFlexButton($controlMarker, $logicalControl, $context->generatedStyles);
                     }
                     if ( ! $childOwnedOffsets ) {
-                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper(), $participation instanceof LayoutParticipation && $participation->needsDirectFlexRepair());
+                        $this->registerButtonWidth($attrs, $controlMarker, $logicalControl, $context, $participation);
                     }
                 }
             }
@@ -1554,7 +1598,7 @@ final class SourceBlockAttributeProjector
                 : 'blocks-engine-native-button-alignment-' . $nativeButtonTextAlignment;
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $nativeButtonMarker);
             $this->generatedStyleProjector->registerNativeButtonStyleRule($nativeButtonMarker, $hasNativeButtonColor ? $attrs : array(), $context->generatedStyles, $nativeButtonTextAlignment);
-            $this->registerButtonWidth($attrs, $nativeButtonMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper());
+            $this->registerButtonWidth($attrs, $nativeButtonMarker, $logicalControl, $context, $participation);
         }
         if ( 'core/button' === $name
             && (
@@ -1680,7 +1724,7 @@ final class SourceBlockAttributeProjector
      *
      * @param array<string, mixed> $attrs
      */
-    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, bool $wrappersNeutralized, bool $layoutItem = false): void
+    private function registerButtonWidth(array $attrs, string $marker, DOMElement $sourceControl, SourceBlockAttributeProjectionContext $context, ?LayoutParticipation $participation): void
     {
         $buttonWidth = (int) ($attrs['width'] ?? 0);
         if ( ! in_array($buttonWidth, array( 25, 50, 75, 100 ), true) ) {
@@ -1693,7 +1737,7 @@ final class SourceBlockAttributeProjector
                 }
             }
         }
-        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $wrappersNeutralized, $layoutItem);
+        $this->generatedStyleProjector->registerButtonWidth($marker, $buttonWidth, $context->generatedStyles, $participation);
     }
 
     /** @param array<int, array<string, mixed>> $innerBlocks */

@@ -38,8 +38,8 @@ final class CapturedDialogProjector
 
     private const TRIGGER_COPY_DEVICES = array('mobile', 'tablet');
     private const MAX_STATES_PER_PAGE = 8;
-    // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
-    private const MAX_DIALOG_STATES_PER_PAGE = 16;
+    // Bounds a page's work. A listing page has one share menu for each of its cards.
+    private const MAX_DIALOG_STATES_PER_PAGE = 48;
     private const MAX_GALLERY_STATES_PER_PAGE = 8;
     // Data Liberation keeps up to this much of a captured dialog.
     private const MAX_DIALOG_BYTES = 512 * 1024;
@@ -475,7 +475,8 @@ final class CapturedDialogProjector
      * that attribute rather than by label language, and Escape closes the modal
      * dialog natively. A capture panel nested in the popover and hidden only
      * because no trigger of its own exists is part of the popover's open
-     * content, so it is shown whenever the popover is.
+     * content, so it is shown whenever the popover is. The author's rules for
+     * the open popover then reach the open dialog.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>, projected_count:int}
@@ -497,11 +498,25 @@ final class CapturedDialogProjector
             if (0 === $count) continue;
             $html = HtmlSerialization::documentHtml($document);
             if (! is_string($html)) continue;
+            $html = (string) preg_replace_callback('~<style\b[^>]*>.*?</style>~is', static fn (array $style): string => self::withOpenDialogState($style[0]), $html);
             $files[$index] = ArtifactNormalizer::withTextPayload($files[$index], $html);
             $projected += $count;
         }
+        if (0 === $projected) return array('files' => $files, 'projected_count' => 0);
+        foreach ($files as $index => $file) {
+            $css = $file['content'] ?? null;
+            if (! is_string($css) || 1 !== preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) continue;
+            $open = self::withOpenDialogState($css);
+            if ($open !== $css) $files[$index] = ArtifactNormalizer::withTextPayload($file, $open);
+        }
 
         return array('files' => $files, 'projected_count' => $projected);
+    }
+
+    /** A dialog never matches `:popover-open`. The added arm matches it while open, at the same specificity. */
+    private static function withOpenDialogState(string $css): string
+    {
+        return (string) preg_replace('/:popover-open(?![\w-])/i', ':is(:popover-open,[open])', $css);
     }
 
     private function adoptSourcePopover(DOMDocument $document, DOMElement $popover): bool
@@ -857,6 +872,8 @@ final class CapturedDialogProjector
     private static function identityHtml(string $html): string
     {
         $html = preg_replace('/(<a\b[^>]*?)\s+aria-current\s*=\s*(["\'])page\2/i', '$1', $html) ?? $html;
+        // The capture numbers each route's nodes in that document's own order.
+        $html = preg_replace('/\s' . BoxTree::NODE_ATTRIBUTE . '\s*=\s*(["\']).*?\1/i', '', $html) ?? $html;
         return preg_replace_callback('/\bclass\s*=\s*(["\'])(.*?)\1/s', static function (array $match): string {
             $classes = SourceDom::tokens($match[2]);
             $classes = array_values(array_filter($classes, static fn(string $class): bool => !preg_match('/^blocks-engine-(?:current-navigation-(?:item|underline)|navigation-current-color-[a-f0-9]{64})$/', $class)));
@@ -875,7 +892,8 @@ final class CapturedDialogProjector
         $dialogId = 'blocks-engine-dialog-' . $identity;
         // A modal takes its source id back unless an element that stays in the
         // document holds it, so links that name the modal keep their target.
-        $ownsModalId = '' !== $modalId && ! $this->documentHoldsId($document, $modalId, $envelope);
+        // Where several buttons open it, the first button's copy takes the id.
+        $ownsModalId = '' !== $modalId && ! $this->documentHoldsId($document, $modalId, $envelope, true);
         if ($ownsModalId) $dialogId = $modalId;
         // The overlay is not the source dialog's box. With the dialog's id it
         // would also take the size and offset author rules give that id.
@@ -919,6 +937,7 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-captured-dialog', 'true');
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
+        if ('' !== $fragment['custom_properties']) $dialogElement->setAttribute('style', $fragment['custom_properties'] . $dialogElement->getAttribute('style'));
         if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
         // A panel only its triggers can open shows on the devices that show
         // them. Say so, or a sheet the capture loaded on those devices alone
@@ -2482,6 +2501,7 @@ final class CapturedDialogProjector
             'aria_label' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-label')) : '',
             'aria_labelledby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-labelledby')) : '',
             'aria_describedby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-describedby')) : '',
+            'custom_properties' => $sourceRoot instanceof DOMElement ? self::inlineCustomProperties($sourceRoot) : '',
             'has_close_control' => $hasCloseControl,
             'native' => $sourceRoot instanceof DOMElement && 'dialog' === strtolower($sourceRoot->tagName),
             'self_positioned' => $sourceRoot instanceof DOMElement && (
@@ -2489,6 +2509,16 @@ final class CapturedDialogProjector
                 || in_array(CssValueInspector::declared(SourceDeclarations::inline($sourceRoot), 'position'), array( 'absolute', 'fixed', 'sticky' ), true)
             ),
         );
+    }
+
+    /** The custom properties a panel sets on itself, which its author rules and content read. */
+    private static function inlineCustomProperties(DOMElement $element): string
+    {
+        $style = '';
+        foreach (SourceDeclarations::inline($element) as $property => $value) {
+            if (str_starts_with($property, '--')) $style .= $property . ':' . $value . ';';
+        }
+        return $style;
     }
 
     /** @return array<string, string> Source attributes, besides id and class, that a selector can read as state. */
@@ -2507,15 +2537,28 @@ final class CapturedDialogProjector
      * Whether a source element still holds the id. The capture's own panel
      * envelope does not count: its id is the wiring key, not the source
      * panel's identity, and no author rule names it. Neither does anything in
-     * the envelope the caller is about to replace.
+     * the envelope the caller is about to replace, nor, for a modal's own id,
+     * a copy that still waits in another button's envelope.
      */
-    private function documentHoldsId(DOMDocument $document, string $id, ?DOMElement $replaced = null): bool
+    private function documentHoldsId(DOMDocument $document, string $id, ?DOMElement $replaced = null, bool $skipWaitingCopies = false): bool
     {
         foreach ((new DOMXPath($document))->query('//*[@id=' . $this->xpathLiteral($id) . '][not(@' . CaptureEvidence::DIALOG_PANEL . ')]') ?: array() as $holder) {
-            if (! $replaced instanceof DOMElement || ! $holder instanceof DOMElement || ! SourceDom::elementContains($replaced, $holder)) return true;
+            if ($replaced instanceof DOMElement && $holder instanceof DOMElement && SourceDom::elementContains($replaced, $holder)) continue;
+            if ($skipWaitingCopies && $holder instanceof DOMElement && $this->isWaitingCopy($holder)) continue;
+            return true;
         }
 
         return false;
+    }
+
+    /** Whether the element is the source `<dialog>` in the modal envelope of a wired button. */
+    private function isWaitingCopy(DOMElement $holder): bool
+    {
+        $envelope = $holder->parentNode;
+        if ('dialog' !== strtolower($holder->tagName) || ! $envelope instanceof DOMElement || ! SourceDom::hasClass($envelope, CaptureEvidence::DIALOG_CLASS) || $holder !== $this->soleElementChild($envelope)) return false;
+        $key = $envelope->getAttribute(CaptureEvidence::DIALOG_PANEL);
+
+        return '' !== $key && 0 < ((new DOMXPath($holder->ownerDocument))->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . '=' . $this->xpathLiteral($key) . ']')?->length ?? 0);
     }
 
     /** @param array<int, array<string, mixed>> $files @return array<string, mixed>|null */

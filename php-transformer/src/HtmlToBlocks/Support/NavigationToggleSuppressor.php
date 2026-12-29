@@ -1821,11 +1821,13 @@ final class NavigationToggleSuppressor
                 || $this->isInsideAdoptedRestingPanel($candidate)
                 || SourceDom::elementContains($navigationRoot, $candidate)
                 || SourceDom::elementContains($candidate, $navigationRoot)
-                || ! $this->isEquivalentNavigationVariantCandidate($candidate)
             ) {
                 continue;
             }
+            // Only a menu with the same links can be a counterpart. Check
+            // that before resolving visibility styles on an unrelated node.
             if ( $signature === $this->sourceNavigationSignature($candidate)
+                && $this->isEquivalentNavigationVariantCandidate($candidate)
                 && ! $this->neverShowTogether($navigationRoot, $candidate)
                 && ($this->hasMobileNavigationSignal($navigationRoot)
                     || ($this->hasMobileNavigationSignal($candidate) && ! $this->isContentNavigationBesideChromeVariant($navigationRoot, $candidate)))

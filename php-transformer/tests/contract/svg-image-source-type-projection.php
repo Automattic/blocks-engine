@@ -30,7 +30,7 @@ $rules = array();
     $rules[] = array($prelude, SourceDeclarations::parse($body));
     return $prelude . '{' . $body . '}';
 });
-$cascaded = static function (DOMElement $element, string $property) use ($rules): ?string {
+$cascaded = static function (DOMElement $element, string $property) use (&$rules): ?string {
     $winner = null;
     $weight = -1;
     foreach ($rules as [$prelude, $declarations]) {
@@ -58,5 +58,38 @@ foreach ($stars as $star) {
 $photo = $xpath->query('//img[@src="photo.png"]')->item(0);
 if (! $photo instanceof DOMElement || 'block' !== $cascaded($photo, 'display')) {
     throw new RuntimeException('The carousel img rule must still apply to the source img.');
+}
+
+// The reverse: an svg rule sizes the icon it selected, not a source img in a
+// flex or grid container, whose transparent figure takes flex item rules.
+foreach (array('svg', '.row svg') as $selector) {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' =>
+        '<style>' . $selector . '{width:21px;height:21px;flex:none}img{width:100%}.row{display:grid;grid-template-columns:32% 1fr 1fr}</style>'
+        . '<main><div class="row"><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg><p>Call us</p></div>'
+        . '<div class="row"><img src="portrait.png" alt="Portrait"><p>About Ada</p><p>Her work</p></div></main>',
+    )))->toArray();
+    @$document->loadHTML('<html><body>' . $result['serialized_blocks'] . '</body></html>');
+    $xpath = new DOMXPath($document);
+    $rules = array();
+    foreach ($result['assets'] as $asset) {
+        if ('css' !== ($asset['kind'] ?? '')) continue;
+        (new CssStylesheetTransformer())->transformStyleRules((string) $asset['content'], static function (string $prelude, string $body) use (&$rules): string {
+            $rules[] = array($prelude, SourceDeclarations::parse($body));
+            return $prelude . '{' . $body . '}';
+        });
+    }
+    $photo = $xpath->query('//figure[contains(@class,"wp-block-image")]/img[@src="portrait.png"]')->item(0);
+    $icon = $xpath->query('//figure[contains(@class,"wp-block-image")]/img[contains(@src,"inline-svg-")]')->item(0);
+    if (! $photo instanceof DOMElement || ! $icon instanceof DOMElement) throw new RuntimeException('The photo and the icon must lower to core/image.');
+    foreach (array($photo, $photo->parentNode) as $box) {
+        foreach (array('width', 'height', 'flex') as $property) {
+            if (in_array($cascaded($box, $property), array('21px', 'none'), true)) {
+                throw new RuntimeException("A {$selector} rule must not set {$property} on a source img: " . $box->nodeName);
+            }
+        }
+    }
+    if ('21px' !== $cascaded($icon, 'width') || '21px' !== $cascaded($icon, 'height')) {
+        throw new RuntimeException("A {$selector} rule must still size the icon.");
+    }
 }
 echo "SVG image source type projection contract passed.\n";

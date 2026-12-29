@@ -149,6 +149,8 @@ final class CaptureEvidence
     public const DIALOG_ANCESTOR_STATE = 'data-blocks-engine-capture-dialog-ancestor-state';
     /** Class-token deltas addressed relative to the authored dialog trigger. */
     public const DIALOG_TRIGGER_STATE = 'data-blocks-engine-capture-dialog-trigger-state';
+    /** JSON {closed, opened}: the dialog trigger's own text at rest and while its panel is open, when they differ. */
+    public const DIALOG_TRIGGER_LABEL = 'data-blocks-engine-capture-dialog-trigger-label';
     /** Reason the ancestor bindings could not be verified (for example `ancestor-limit`); carried onto the native dialog. */
     public const DIALOG_ANCESTOR_UNVERIFIED = 'data-blocks-engine-capture-dialog-ancestor-unverified';
     /** JSON {x, y} on a dropdown panel: CSS-pixel offset of its top-left corner from its trigger's, when source script placed it there. */
@@ -274,6 +276,8 @@ final class CaptureEvidence
     public const CHOICE_INDEX = 'data-blocks-engine-capture-choice-index';
     /** Config key of the choice group that scrolls this container; stripped once projected. */
     public const CHOICE_SCROLLER = 'data-blocks-engine-capture-choice-scroller';
+    /** JSON `{group, hidden?, text?}` on an element outside a choice group that its choices hide, show or relabel; stripped once projected. */
+    public const CHOICE_EFFECT = 'data-blocks-engine-capture-choice-effect';
     /** Marker on the capture's choice-group runtime `<script>`. */
     public const CHOICE_RUNTIME = 'data-blocks-engine-capture-choice-runtime';
     /**

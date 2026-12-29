@@ -43,11 +43,12 @@ final class DeclarativeProseColumns
         // bare paragraph matches style it.
         $bare = $body->ownerDocument?->createElement('p') ?: null;
         $rem = $resolver->typography()->documentRootFontSize($body);
+        $titles = new \SplObjectStorage();
         foreach (array(390, 1440) as $viewport) {
             $best = $page = null;
             $first = count($candidates);
             $total = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false, bool $cell = false) use (&$visit, &$page, &$total, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false, bool $cell = false) use (&$visit, &$page, &$total, &$candidates, $body, $resolver, $viewport, $bare, $rem, $titles): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'left', 'right', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 // A length a custom property supplies (a site's max content
@@ -115,7 +116,7 @@ final class DeclarativeProseColumns
                 $width -= $pl + $pr;
                 if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => self::isListed($element), 'cell' => $cell, 'grid' => $inGrid, 'fixed' => $fixed);
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => self::isListed($element, $titles), 'cell' => $cell, 'grid' => $inGrid, 'fixed' => $fixed);
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
                 $tracks = $shares;
@@ -190,10 +191,14 @@ final class DeclarativeProseColumns
      * cards), whose entries each link their own title to a page of its own:
      * its box is the card's, not the page's column.
      */
-    public static function isListed(DOMElement $element): bool
+    public static function isListed(DOMElement $element, ?\SplObjectStorage $titles = null): bool
     {
+        $titles ??= new \SplObjectStorage();
         for ($entry = $element; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode) {
-            if (null === self::titleTarget($entry)) continue;
+            if (null === self::rememberedTitleTarget($entry, $titles)) continue;
+            // An explicitly marked post card is still a list entry when a
+            // filtered listing returns only one result.
+            if ('post-list-item' === SourceDom::attr($entry, 'data-hook')) return true;
             $tag = strtolower($entry->tagName);
             $entries = array_filter(SourceDom::elementElementChildren($entry->parentNode), static fn(DOMElement $sibling): bool => !in_array(strtolower($sibling->tagName), array('script', 'style', 'template'), true));
             // Articles may stand beside their list's heading and pagination;
@@ -202,12 +207,19 @@ final class DeclarativeProseColumns
             if (count($entries) < 2) continue;
             $targets = array();
             foreach ($entries as $sibling) {
-                if ($tag !== strtolower($sibling->tagName) || null === ($target = self::titleTarget($sibling))) continue 2;
+                if ($tag !== strtolower($sibling->tagName) || null === ($target = self::rememberedTitleTarget($sibling, $titles))) continue 2;
                 $targets[$target] = true;
             }
             if (count($targets) > 1) return true;
         }
         return false;
+    }
+
+    /** @param \SplObjectStorage<DOMElement, ?string> $titles Shared by text runs over a fixed DOM. */
+    private static function rememberedTitleTarget(DOMElement $element, \SplObjectStorage $titles): ?string
+    {
+        if (!$titles->offsetExists($element)) $titles[$element] = self::titleTarget($element);
+        return $titles[$element];
     }
 
     /** The one target an element's title links lead to: links that hold a block of text, or that a heading holds. */

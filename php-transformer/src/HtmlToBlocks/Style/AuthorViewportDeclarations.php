@@ -147,9 +147,10 @@ final class AuthorViewportDeclarations
      * @param list<string> $stateClasses
      * @param ?callable(string): bool $excludeSelector Rules whose selector it accepts do not apply.
      * @param bool $inline Whether the element's own style attribute applies.
+     * @param ?DOMElement $stateElement The element script adds `$stateClasses` to, when it is an ancestor of this one.
      * @return array<string, string>
      */
-    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true): array
+    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true, ?DOMElement $stateElement = null): array
     {
         $pseudoElement = strtolower($pseudoElement);
         $authorStyles = $this->session->authorStyleAnalysis();
@@ -162,7 +163,7 @@ final class AuthorViewportDeclarations
         $selectorCache = $authorStyles->selectorMatchCache();
         if ( array() !== $stateClasses ) {
             $selectorCache = new CssSelectorMatchCache();
-            $selectorCache->assumeClasses($element, $stateClasses);
+            $selectorCache->assumeClasses($stateElement ?? $element, $stateClasses);
         }
         // Only rules one of whose selectors' subject the element could match
         // are matched; every other rule is a supported non-match (#6752).
@@ -207,7 +208,7 @@ final class AuthorViewportDeclarations
         // look before matching every rule that does.
         $varies = false;
         $declaring = array();
-        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+        foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
             $declarations = array_intersect_key($rule['declarations'], $requested);
             if ( array() !== $declarations ) {
                 $declaring[] = array( $rule, $declarations );
@@ -488,7 +489,8 @@ final class AuthorViewportDeclarations
         return $this->rulesByViewport[ $key ]['declaring'][ $set ] = array(
             'index' => CssSubjectIndex::buildForSelectorLists(
                 $rules,
-                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors'])
+                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors']),
+                attributeValues: true
             ),
             'collection' => CssSelectorMatchCache::uniqueCandidateCollection('author-viewport'),
         );

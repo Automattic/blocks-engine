@@ -121,6 +121,31 @@ $assert(1 === substr_count($styledRender, 'style="color:red"') && 2 === substr_c
 $edited = str_replace('href="/about"', 'href="/changed"', $retainedHeader);
 $assert(!str_contains($render($edited), 'class="item item--active"'), 'Editing a menu URL does not keep a captured current marker.');
 
+// A hamburger dialog kept as raw markup holds the menu too: one header serves
+// every route, and only the served route's item shows as current.
+$key = 'data-blocks-engine-capture-dialog-1a2b3c4d5e';
+$routes = array('index.html' => '/', 'about/index.html' => '/about', 'work/index.html' => '/work');
+$rawFiles = array();
+foreach ($routes as $path => $own) {
+    $items = '';
+    foreach ($routes as $url) $items .= '<li' . ($url === $own ? ' aria-current="page"' : '') . ' class="item' . ($url === $own ? ' q7Zk' : '') . '"><div><span><a href="' . $url . '">Page ' . $url . '</a></span></div></li>';
+    $rawFiles[$path] = '<!doctype html><html><body><header><a href="/">Example</a><nav aria-label="Site"><div>'
+        . '<button type="button" aria-label="Menu" aria-expanded="false" aria-haspopup="dialog" aria-controls="' . $key . '" data-blocks-engine-capture-dialog-trigger="' . $key . '"><span>Menu</span></button>'
+        . '<div id="' . $key . '" role="dialog" aria-modal="true" data-blocks-engine-capture-dialog-panel="' . $key . '" data-blocks-engine-capture-existing-panel="{}"><section><div><img src="/leaf.png" alt="Leaf"><p>Call 555 0100</p></div>'
+        . '<div><button type="button" aria-label="Close" data-blocks-engine-capture-dialog-close="' . $key . '">Close</button></div><nav aria-label="Site"><ul>' . $items . '</ul></nav></section></div>'
+        . '</div></nav></header><main><h1>' . $path . '</h1><p>Body.</p></main></body></html>';
+}
+$rawPlan = $compile($rawFiles);
+$assert(1 === count($headers($rawPlan)), 'The current item of a raw hamburger menu does not split the header by route.');
+$assert(1 === preg_match('/<!-- wp:html .*?-->(.*?)<!-- \/wp:html -->/s', $headers($rawPlan)[0]['canonical_block_markup'], $raw), 'The menu stays one raw block.');
+$assert(!str_contains(preg_replace("/data-blocks-engine-route-state=(?:'[^']*'|\"[^\"]*\")/", '', $raw[1]), 'q7Zk'), 'The shared header freezes no current item.');
+foreach (array('/' => 1, '/about' => 1, '/work' => 1, '/new-route' => 0) as $route => $current) {
+    $GLOBALS['served'] = $route;
+    $html = $raw[1];
+    foreach ($GLOBALS['filters']['render_block'] as $filter) $html = $filter($html, array('blockName' => 'core/html', 'attrs' => array()));
+    $assert($current === substr_count($html, 'q7Zk') && (0 === $current || 1 === preg_match('~<li[^>]*q7Zk[^>]*><div><span><a href="' . $route . '"~', $html)), 'Only the served route is current in the raw menu: ' . $route . $html);
+}
+
 // Both excluded routes have the same terminal slug. The dominant header is
 // still shared, but neither excluded route can claim the other's template.
 $collision = array();

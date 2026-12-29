@@ -233,8 +233,7 @@ final class CopyToClipboardConverter implements ElementConverter
             }
             $property = 'copy' . str_replace(' ', '', ucwords(str_replace('-', ' ', $matches[1] ?? '')));
             $references[] = preg_quote($name, '/') . '(?![a-z0-9-])';
-            $references[] = 'dataset\\s*(?:\\?\\.|\\.)\\s*' . $property . '(?![A-Za-z0-9_$])';
-            $references[] = 'dataset\\s*\\[\\s*[\'"]' . $property . '[\'"]\\s*\\]';
+            $references[] = $this->datasetRead($property);
         }
         if ( array() === $references ) {
             return false;
@@ -255,6 +254,77 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         return false;
+    }
+
+    private function datasetRead(string $property): string
+    {
+        return 'dataset\\s*(?:(?:\\?\\.|\\.)\\s*' . $property . '(?![A-Za-z0-9_$])|\\[\\s*[\'"]' . $property . '[\'"]\\s*\\])';
+    }
+
+    /**
+     * The element a bare `data-copy` value names by id, or null when the value
+     * is the payload itself. A script that writes the value to the clipboard
+     * makes it literal; one that looks the value up makes it a reference. A
+     * capture can omit that script, so without either the value is a reference
+     * only when the id belongs to the content beside the control.
+     */
+    private function referencedCopyTarget(DOMElement $element, string $value): ?DOMElement
+    {
+        $target = $this->elementBySelector($element, '#' . $value);
+        if ( null === $target ) {
+            return null;
+        }
+        $scripts = DataAttributeReferences::documentScripts($this->session, $element);
+        $read = '(?:[\w$]+\s*(?:\?\.|\.)\s*)*(?:' . $this->datasetRead('copy') . '|getAttribute\s*\(\s*[\'"]data-copy[\'"]\s*\))';
+        if ( $this->scriptPassesValue($scripts, '\bwriteText\s*\(\s*', '\s*\)', $read) ) {
+            return null;
+        }
+        if ( $this->scriptPassesValue($scripts, '\bgetElementById\s*\(\s*', '\s*\)', $read)
+            || $this->scriptPassesValue($scripts, '(?:\bquerySelector(?:All)?|\$|\bjQuery)\s*\(\s*(?:[\'"]#[\'"]\s*\+\s*|`#\$\{\s*)(?:CSS\s*\.\s*escape\s*\(\s*)?', '\s*[)}]', $read) ) {
+            return $target;
+        }
+
+        return $this->isAdjacentCopyValue($element, $target) ? $target : null;
+    }
+
+    /** Whether a script passes the read value to a call, directly or through a variable assigned just before it. */
+    private function scriptPassesValue(string $scripts, string $before, string $after, string $read): bool
+    {
+        return 1 === preg_match('/' . $before . $read . $after . '/', $scripts)
+            || 1 === preg_match('/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*' . $read . '(?=\s*[;,\r\n]).{0,' . self::SCRIPT_BINDING_WINDOW . '}?' . $before . '\1' . $after . '/s', $scripts);
+    }
+
+    /**
+     * Whether the target is a value, not a heading or section whose id is a
+     * link anchor, inside the nearest ancestor of the control with content.
+     */
+    private function isAdjacentCopyValue(DOMElement $element, DOMElement $target): bool
+    {
+        if ( 1 === preg_match('/^h[1-6]$/i', $target->tagName) || $this->hasNonPhrasingContent($target) || '' === $this->targetPayload($target) ) {
+            return false;
+        }
+        for ( $scope = $element->parentNode; $scope instanceof DOMElement && ! $scope->isSameNode($target); $scope = $scope->parentNode ) {
+            for ( $node = $target->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+                if ( $node->isSameNode($scope) ) {
+                    return true;
+                }
+            }
+            if ( '' !== $this->visibleTextExcluding($scope, $element, self::CONTROL_TAGS) ) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /** The text a referenced element supplies: a form control's value verbatim, else its text. */
+    private function targetPayload(DOMElement $target): string
+    {
+        return match ( strtolower($target->tagName) ) {
+            'input' => SourceDom::attr($target, 'value'),
+            'textarea' => $target->textContent ?? '',
+            default => $this->normalizeText($target->textContent ?? ''),
+        };
     }
 
     private function hasCopyHandler(DOMElement $element): bool
@@ -285,8 +355,8 @@ final class CopyToClipboardConverter implements ElementConverter
         if ( '' !== $contract['target'] ) {
             $target = $this->elementBySelector($element, $contract['target']);
             if ( $target instanceof DOMElement ) {
-                $text = $this->normalizeText($target->textContent ?? '');
-                if ( '' !== $text ) {
+                $text = $this->targetPayload($target);
+                if ( '' !== trim($text) ) {
                     return $text;
                 }
             }
@@ -333,6 +403,10 @@ final class CopyToClipboardConverter implements ElementConverter
             }
             if ( str_starts_with($value, '#') ) {
                 $target = $value;
+                continue;
+            }
+            if ( 'data-copy' === $name && null !== $this->referencedCopyTarget($element, $value) ) {
+                $target = '#' . $value;
                 continue;
             }
             if ( in_array($suffix, array( '', 'text', 'value', 'content' ), true) ) {

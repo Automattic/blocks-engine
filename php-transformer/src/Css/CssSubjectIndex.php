@@ -36,13 +36,13 @@ final class CssSubjectIndex
      * @param list<array<string, mixed>> $rules
      * @param callable(array<string, mixed>): list<array<string, mixed>> $parsedSelectors The rule's parsed selectors.
      */
-    public static function buildForSelectorLists(array $rules, callable $parsedSelectors): array
+    public static function buildForSelectorLists(array $rules, callable $parsedSelectors, bool $attributeValues = false): array
     {
         $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => count($rules));
         foreach ($rules as $order => $rule) {
             $buckets = array();
             foreach ($parsedSelectors($rule) as $parsed) {
-                foreach (self::buckets($parsed) as $bucket) {
+                foreach (self::buckets($parsed, false, $attributeValues) as $bucket) {
                     if ('universal' === $bucket[0]) {
                         $buckets = array(array('universal', ''));
                         break 2;
@@ -84,17 +84,19 @@ final class CssSubjectIndex
     /** @return list<array{0:string,1:string}>|null */
     private static function compoundBuckets(array $subject, bool $attributeValues): ?array
     {
-        foreach (array('ids', 'classes') as $bucket) {
-            if (array() !== ($subject[$bucket] ?? array())) return array(array($bucket, (string) $subject[$bucket][0]));
+        if (array() !== ($subject['ids'] ?? array())) return array(array('ids', (string) $subject['ids'][0]));
+        if ($attributeValues) {
+            foreach ($subject['attributes'] ?? array() as $attribute) {
+                $name = (string) ($attribute['name'] ?? '');
+                if ('=' === ($attribute['operator'] ?? null) && 1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) {
+                    return array(array('attribute_values', self::attributeValueKey($name, (string) $attribute['value'])));
+                }
+            }
         }
+        if (array() !== ($subject['classes'] ?? array())) return array(array('classes', (string) $subject['classes'][0]));
         if (is_string($subject['type'] ?? null) && '' !== $subject['type']) return array(array('tags', strtolower($subject['type'])));
         $name = (string) ($subject['attributes'][0]['name'] ?? '');
-        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) {
-            if ($attributeValues && '=' === ($subject['attributes'][0]['operator'] ?? null)) {
-                return array(array('attribute_values', self::attributeValueKey($name, (string) $subject['attributes'][0]['value'])));
-            }
-            return array(array('attributes', $name));
-        }
+        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) return array(array('attributes', $name));
         foreach ($subject['any'] ?? array() as $group) {
             $buckets = array();
             foreach ($group['alternatives'] ?? array(null) as $alternative) {
@@ -113,7 +115,7 @@ final class CssSubjectIndex
      * sides, so the key holds whether the matcher compares it case-sensitively
      * or (an `i` flag, an HTML enumerated attribute) insensitively.
      */
-    private static function attributeValueKey(string $name, string $value): string
+    public static function attributeValueKey(string $name, string $value): string
     {
         return $name . "\0" . strtolower($value);
     }
@@ -133,25 +135,48 @@ final class CssSubjectIndex
         return array() === $keys ? '' : "\0" . implode("\0", $keys);
     }
 
+    /**
+     * Whether the element carries any of the name-based subject keys.
+     *
+     * @param list<array{0: string, 1: string}> $buckets From buckets() without value keys.
+     */
+    public static function carriesAnyBucket(DOMElement $element, array $buckets, CssSelectorMatchCache $cache): bool
+    {
+        foreach ($buckets as [$bucket, $key]) {
+            $carries = match ($bucket) {
+                'universal' => true,
+                'ids' => $key === $cache->attribute($element, 'id') || in_array(EngineMarker::editorAnchorClass($key), $cache->classTokens($element), true),
+                'classes' => in_array($key, $cache->classTokens($element), true),
+                'tags' => $key === strtolower($element->tagName),
+                'attributes' => in_array($key, $cache->attributeNames($element), true),
+                default => false,
+            };
+            if ($carries) return true;
+        }
+        return false;
+    }
+
     /** Ordered entries, including sequence ties used by author-style indexes. */
     public static function entries(DOMElement $element, array $index, ?CssSelectorMatchCache $cache = null): array
     {
         $candidates = $index['universal'];
         $id = null !== $cache ? $cache->attribute($element, 'id') : ($element->hasAttribute('id') ? $element->getAttribute('id') : null);
-        if (null !== $id) $candidates = array_merge($candidates, $index['ids'][$id] ?? array());
+        if (null !== $id && isset($index['ids'][$id])) $candidates = array_merge($candidates, $index['ids'][$id]);
         $classes = null !== $cache ? $cache->classTokens($element) : (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array());
         foreach ($classes as $class) {
-            $candidates = array_merge($candidates, $index['classes'][$class] ?? array());
+            if (isset($index['classes'][$class])) $candidates = array_merge($candidates, $index['classes'][$class]);
             $anchoredId = EngineMarker::editorAnchorId($class);
-            if (null !== $anchoredId && $anchoredId !== $id) $candidates = array_merge($candidates, $index['ids'][$anchoredId] ?? array());
+            if (null !== $anchoredId && $anchoredId !== $id && isset($index['ids'][$anchoredId])) $candidates = array_merge($candidates, $index['ids'][$anchoredId]);
         }
-        $candidates = array_merge($candidates, $index['tags'][strtolower($element->tagName)] ?? array());
+        $tag = strtolower($element->tagName);
+        if (isset($index['tags'][$tag])) $candidates = array_merge($candidates, $index['tags'][$tag]);
         $names = null !== $cache ? $cache->attributeNames($element) : array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes));
         foreach ($names as $name) {
-            $candidates = array_merge($candidates, $index['attributes'][$name] ?? array());
+            if (isset($index['attributes'][$name])) $candidates = array_merge($candidates, $index['attributes'][$name]);
             if (isset($index['attribute_value_names'][$name])) {
                 $value = null !== $cache ? (string) $cache->attribute($element, $name) : $element->getAttribute($name);
-                $candidates = array_merge($candidates, $index['attribute_values'][self::attributeValueKey($name, $value)] ?? array());
+                $key = self::attributeValueKey($name, $value);
+                if (isset($index['attribute_values'][$key])) $candidates = array_merge($candidates, $index['attribute_values'][$key]);
             }
         }
         // One integer per entry sorts without a callback. Entries of one index

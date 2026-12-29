@@ -130,4 +130,21 @@ foreach (array(
     if ($ownsColor !== (1 === preg_match('/\bhas-[a-z0-9-]+-color\b|--wp--preset--color--/', $tag))) throw new RuntimeException("Device-captured text colour has the wrong owner: {$case}.");
     if ($ownsFont !== (1 === preg_match('/\bhas-[a-z0-9-]+-font-family\b|--wp--preset--font-family--/', $tag))) throw new RuntimeException("Device-captured text font has the wrong owner: {$case}.");
 }
+// A lone link's paragraph does not carry the link's class, so nothing else
+// gives it the family of the link's font shorthand.
+$html = '<!doctype html><html><head><style>:root{--serif:Georgia,serif;--swap:20px Georgia,serif}body{font:16px/1.5 sans-serif}.brand{font:1.7rem var(--serif)}.swap{font:var(--swap)}.hover:hover,.hover{font:1.7rem var(--serif)}'
+    . '.hover:hover{font:1.7rem monospace}@media(max-width:600px){:root{--swap:20px Verdana,sans-serif}}</style></head><body><main><h1>Title</h1><div><a class="brand" href="/">Brand link</a></div><div><a class="swap" href="/">Swap link</a></div><div><a class="hover" href="/">Hover link</a></div></main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = implode("\n", array_column($plan['pages'], 'canonical_block_markup'));
+foreach (array('Brand link' => true, 'Swap link' => false, 'Hover link' => false) as $text => $ownsFont) {
+    if (!preg_match('/<p\b([^>]*)>(?:(?!<\/p>).)*' . $text . '/', $markup, $match)) throw new RuntimeException("A lone link stays in a paragraph: {$text}.");
+    if ($ownsFont !== str_contains($match[1], '-font-family')) throw new RuntimeException("A lone link's font shorthand has the wrong owner: {$text}.");
+}
+// A menu's items take their font from a contextual rule whose shorthand reads a
+// token, and the links inherit it: the item is the block that can own it.
+$html = '<!doctype html><html><head><style>:root{--menu:Arial,sans-serif}body{font:16px/1.5 Georgia,serif}.bar li,.card .blurb{font:700 12px var(--menu)}</style></head><body><main><p>Body copy that is long enough to be the text of this page.</p>'
+    . '<div class="bar"><p>Intro</p><ul><li>Pies and <a href="/pies">more</a></li></ul></div><section class="card"><div class="blurb"><div><p>Short words.</p></div><p>More words.</p></div></section></main></body></html>';
+$markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
+if (!preg_match('/<!-- wp:list-item \{[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A list item owns the font a contextual rule gives it: ' . $markup);
+if (!preg_match('/<!-- wp:group \{"className":"blurb[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A group owns the font a contextual rule gives it: ' . $markup);
 echo "Context text preset ownership passed.\n";

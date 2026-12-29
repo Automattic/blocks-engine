@@ -81,13 +81,13 @@ $assert(1 === $partial['projected_count'], 'An ambiguous mobile endpoint does no
 // menu that the capture saw in two states. Every menu keeps its opener.
 $snapshot = htmlspecialchars(json_encode(array('resting' => array('style' => null, 'class' => 'share', 'hidden' => true), 'opened' => array('style' => 'display: block', 'class' => 'share'))), ENT_QUOTES);
 $cards = '';
-foreach (array('shared', 'shared', ...range(1, 8)) as $index => $name) {
+foreach (array('shared', 'shared', ...range(1, 38)) as $index => $name) {
     $key = 'card-' . $name;
     $cards .= '<div><button aria-label="Share" data-blocks-engine-capture-dialog-trigger="' . $key . '" aria-controls="' . $key . '" aria-expanded="false" aria-haspopup="true" data-blocks-engine-capture-dialog-panel-state="' . htmlspecialchars(json_encode(array('html' => '<li>Copy ' . $index . '</li>')), ENT_QUOTES) . '"></button>'
         . (0 === $index ? '' : '<ul id="' . $key . '" class="share data-blocks-engine-capture-dropdown" role="menu" hidden data-blocks-engine-capture-existing-panel="' . $snapshot . '" data-blocks-engine-capture-dialog-panel="' . $key . '"><li>Copy</li></ul>') . '</div>';
 }
 $projected = $projector->project($files(preg_replace('~<main>~', '<main>' . $cards, $html, 1)));
-$assert(11 === $projected['projected_count'], 'a scope with ten card openers keeps every menu, projected ' . $projected['projected_count']);
+$assert(41 === $projected['projected_count'], 'a scope with forty card openers keeps every menu, projected ' . $projected['projected_count']);
 
 $duplicateCopies = str_replace(array('desktop-menu-panel', 'mobile-menu-panel'), 'shared-menu-panel', $html);
 $duplicateResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $files($duplicateCopies)))->toArray();

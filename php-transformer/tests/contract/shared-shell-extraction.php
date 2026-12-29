@@ -76,7 +76,7 @@ $cases += array(
     ),
 
     // Two routes with different headers always tie 1:1. The entry route's
-    // header becomes the site header; the other route keeps its own.
+    // header becomes the site header; the other route gets its own variant.
     'near-match headers on two routes' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav></header><main>Home</main>',
@@ -87,7 +87,7 @@ $cases += array(
             $nearPages = $rawPages($nearMatch);
             $headers = array_column(array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), null, 'slug');
             $assert(array('index.html') === array_keys($headers['header']['provenance']['sources'] ?? array()) && !str_contains($headers['header']['canonical_block_markup'], 'Contact us'), 'The entry route establishes the shared header.', array_keys($headers));
-            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && str_contains($nearPages['about.html']['canonical_block_markup'], 'Contact us'), 'The other route keeps its own header exactly once.');
+            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && !str_contains($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && 2 === count($headers) && str_contains(end($headers)['canonical_block_markup'], 'Contact us') && 1 === substr_count((ThemeTemplates::rendered($nearMatch)['page-about'] ?? '') . $nearPages['about.html']['canonical_block_markup'], '"slug":"' . array_key_last($headers) . '"'), 'The other route renders its own header variant exactly once.');
             $assert(!str_contains(ThemeTemplates::rendered($nearMatch)['page-about'] ?? '', '"slug":"header"'), 'The other route does not also render the shared header.');
         },
     ),
@@ -351,7 +351,7 @@ $cases += array(
 $boundForm = '<form method="post"><input type="email" name="email"><button type="submit">Join</button></form>';
 
 $cases += array(
-    'duplicate bound form keeps footer inline' => array(
+    'footer form repeated in content moves with the footer' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<div id="siteWrapper" class="site-wrapper"><header><nav><a href="/">Home</a><a href="/about">About</a></nav></header><main><h1>Home</h1>' . $boundForm . '</main><footer>' . $boundForm . '</footer></div>',
             'about.html' => '<div id="siteWrapper" class="site-wrapper"><header><nav><a href="/">Home</a><a href="/about">About</a></nav></header><main><h1>About</h1>' . $boundForm . '</main><footer>' . $boundForm . '</footer></div>',
@@ -359,10 +359,13 @@ $cases += array(
         static function (TransformerResult $result, Closure $assert) use ($pages): void {
             $duplicateBoundFormResult = $result->toArray()['source_reports']['wordpress_site_plan'];
             $duplicateBoundFormPages = $pages($duplicateBoundFormResult);
-            $assert(1 === count(array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null))) && !array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => 'footer' === ($part['area'] ?? null)), 'A duplicate runtime-form anchor in an otherwise shared footer keeps that footer page-owned while the independent shared header extracts.');
+            foreach (array('header' => 0, 'footer' => 1) as $area => $forms) {
+                $areaParts = array_values(array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => $area === ($part['area'] ?? null)));
+                $assert(1 === count($areaParts) && $forms === substr_count($areaParts[0]['canonical_block_markup'], 'Join'), "The {$area} is one shared part; a footer form that each page repeats in its content moves with the footer.");
+            }
             foreach (array('index.html' => 'Home', 'about.html' => 'About') as $source => $title) {
                 $markup = $duplicateBoundFormPages[$source]['canonical_block_markup'] ?? '';
-                $assert(2 === substr_count($markup, 'Join') && str_contains($markup, $title), "{$source} retains both runtime form anchors and its unique page body after shared-header extraction.");
+                $assert(1 === substr_count($markup, 'Join') && str_contains($markup, $title), "{$source} keeps its own runtime form and its unique page body after shared-shell extraction.");
             }
         },
     ),

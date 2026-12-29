@@ -16,8 +16,11 @@ $output = (new HtmlTransformer())->transform($html, array())->toArray();
 // plain paragraphs without a group of their own (#9931).
 // The search button's marker is a hash of its generated rules, which leave the
 // text alignment to the owner's own choice (#10121).
-if ( 'b44e7dd3182a75a33db1b3aae2350ca4fd00953224d415424c8dcefef85d23f1' !== hash('sha256', $output['serialized_blocks'])
-    || '7ebff8b21ba8ac7b19b2f0f605353584efa49f41638b936f0e67923c71a94344' !== hash('sha256', serialize($output['fallbacks'])) ) {
+// Each card's figure is a group marked to keep the browser's figure margins
+// (#10250).
+// Each card's image fills its link's container, so the link stays inline (#10365).
+if ( '034364ae2d535a5f5ce3ff6eaa07f9d5a4662cc4cac5e321d5c040c27c5786e1' !== hash('sha256', $output['serialized_blocks'])
+    || '997eada683d676845ea37655bcb33136316158e7b5e0760de69e1b8ac618f8bc' !== hash('sha256', serialize($output['fallbacks'])) ) {
     throw new RuntimeException('Repeated listing markup and fallbacks must remain byte-identical.');
 }
 echo "Repeated listing output passed.\n";

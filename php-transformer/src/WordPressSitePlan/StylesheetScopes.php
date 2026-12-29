@@ -335,6 +335,8 @@ final class StylesheetScopes
         $passesAfter = static function (array $member, int $slot) use (&$slots, &$groups, $passes): bool {
             for ($k = $slot + 1, $count = count($slots); $k < $count; ++$k) {
                 if (isset($slots[$k]['item'])) { if (!$passes($member, $slots[$k]['item'])) return false; continue; }
+                // An asset that is no stylesheet has no cascade to keep.
+                if (!isset($slots[$k]['group'])) continue;
                 foreach ($groups[$slots[$k]['group']]['members'] as $placed) if (!$passes($member, $placed)) return false;
             }
             return true;

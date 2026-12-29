@@ -126,6 +126,30 @@ final class NavigationBlockNormalizer
             && in_array(self::NATIVE_RESPONSIVE_NAVIGATION_CLASS, $classNames, true);
     }
 
+    /**
+     * The device limits a block states itself. A menu shown only on phones
+     * cannot stand in for the desktop's own menu, whatever links they share.
+     *
+     * @param array<string, mixed> $block
+     * @return array<string, true>
+     */
+    private function deviceLimits(array $block): array
+    {
+        $limits = array();
+        foreach ( preg_split('/\s+/', (string) ($block['attrs']['className'] ?? '')) ?: array() as $className ) {
+            if ( str_starts_with($className, EngineMarker::DEVICE_ONLY_CLASS_PREFIX) || str_starts_with($className, EngineMarker::DEVICE_HIDE_CLASS_PREFIX) ) {
+                $limits[$className] = true;
+            }
+        }
+        foreach ( (array) ($block['attrs']['metadata']['blockVisibility']['viewport'] ?? array()) as $viewport => $visible ) {
+            if ( false === $visible ) {
+                $limits['viewport:' . $viewport] = true;
+            }
+        }
+
+        return $limits;
+    }
+
     /** Marks a core/navigation that replaces a source menu toggle in its slot. */
     private const NATIVE_RESPONSIVE_NAVIGATION_CLASS = 'blocks-engine-native-responsive-navigation';
 
@@ -167,12 +191,13 @@ final class NavigationBlockNormalizer
 
     /**
      * @param array<int, array<string, mixed>> $blocks
-     * @param array<string, bool> $seen
+     * @param array<string, array<string, mixed>> $seen
      * @param array<int, array<string, mixed>> $sourceProvenance
      * @param array<int, bool> $sourceBaseHiddenStates
+     * @param array<string, true> $ancestorLimits
      * @return array<int, array<string, mixed>>
      */
-    private function normalizeRecursive(array $blocks, array &$seen, array $sourceProvenance, array $sourceBaseHiddenStates, bool $preserveDisclosureNavigation): array
+    private function normalizeRecursive(array $blocks, array &$seen, array $sourceProvenance, array $sourceBaseHiddenStates, bool $preserveDisclosureNavigation, array $ancestorLimits = array()): array
     {
         if (!$preserveDisclosureNavigation) $blocks = $this->preferVisibleSiblings($this->mergeDeviceMenuPairs($blocks), $sourceBaseHiddenStates);
         $deduplicated = array();
@@ -181,6 +206,7 @@ final class NavigationBlockNormalizer
                 continue;
             }
 
+            $limits = $ancestorLimits + $this->deviceLimits($block);
             if ( ! empty($block['innerBlocks']) && is_array($block['innerBlocks']) ) {
                 // Each responsive document is displayed independently. A menu
                 // in a hidden sibling document cannot replace this one's menu.
@@ -194,7 +220,8 @@ final class NavigationBlockNormalizer
                     $childSeen,
                     $sourceProvenance,
                     $sourceBaseHiddenStates,
-                    $preserveDisclosureNavigation || $this->isNativeDisclosure($block) || $this->isDialogShell($block)
+                    $preserveDisclosureNavigation || $this->isNativeDisclosure($block) || $this->isDialogShell($block),
+                    $limits
                 );
                 $block = $this->reconcileInnerContentChildPlaceholders($block);
             }
@@ -205,6 +232,7 @@ final class NavigationBlockNormalizer
                     && ( $this->isMobileDuplicate($block, $sourceProvenance) || $this->startsHidden($block, $sourceBaseHiddenStates) )
                     && ! $this->servesViewportKeptCopyCannot($seen[$signature], $block)
                     && ! $this->opensWhereKeptCopyCannot($seen[$signature], $block)
+                    && array() === array_diff_key($seen[$signature]['limits'], $limits)
                 ) {
                     continue;
                 }
@@ -212,6 +240,7 @@ final class NavigationBlockNormalizer
                     $seen[$signature] = array(
                         '_source_provenance_id' => $block['_source_provenance_id'] ?? null,
                         'attrs' => array( 'overlayMenu' => $block['attrs']['overlayMenu'] ?? 'mobile' ),
+                        'limits' => $limits,
                     );
                 }
             }

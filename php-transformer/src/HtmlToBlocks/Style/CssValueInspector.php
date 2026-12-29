@@ -94,6 +94,37 @@ final class CssValueInspector
             || 1 !== preg_match('/\bvar\(/i', $value);
     }
 
+    /**
+     * Width, style and colour of the top, right, bottom and left border.
+     *
+     * @param array<string, string> $box Declarations, weakest first.
+     * @return list<array{width: string, style: string, color: string}>
+     */
+    public static function borderSides(array $box): array
+    {
+        $names = array('top', 'right', 'bottom', 'left');
+        $sides = array_fill(0, 4, array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor'));
+        foreach ( $box as $property => $value ) {
+            if ( 1 !== preg_match('/^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/', $property, $match) ) continue;
+            $part = $match[2] ?? '';
+            $targets = '' === ( $match[1] ?? '' ) ? array(0, 1, 2, 3) : array((int) array_search($match[1], $names, true));
+            if ( '' !== $part ) {
+                $values = 4 === count($targets) ? self::expandBoxShorthand($value) : array_fill(0, 4, $value);
+                foreach ( $targets as $side ) $sides[ $side ][ $part ] = 'color' === $part ? $values[ $side ] : strtolower($values[ $side ]);
+                continue;
+            }
+            $border = array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor');
+            foreach ( CssValueSplitter::splitTopLevelWhitespace($value) as $token ) {
+                $key = 1 === preg_match('/^(?:none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/i', $token) ? 'style'
+                    : ( 1 === preg_match('/^(?:[\d.+-]|calc\(|thin$|medium$|thick$)/i', $token) ? 'width' : 'color' );
+                $border[ $key ] = 'color' === $key ? $token : strtolower($token);
+            }
+            foreach ( $targets as $side ) $sides[ $side ] = $border;
+        }
+
+        return $sides;
+    }
+
     public static function isBorderWidthToken(string $token): bool
     {
         $lower = strtolower($token);
@@ -181,6 +212,20 @@ final class CssValueInspector
     public static function isZeroLength(string $value): bool
     {
         return RenderEquivalentMarkup::isZeroLength($value);
+    }
+
+    /** Whether a `flex-grow` or `flex` value gives a flex item a positive share of the free space. */
+    public static function growsAsFlexItem(string $value): bool
+    {
+        $value = self::comparable($value);
+        $first = (string) (CssValueSplitter::splitTopLevelWhitespace($value)[0] ?? '');
+        if ( '' !== $first && ! is_numeric($first) ) {
+            // `flex:auto` and `flex:<basis>` both grow by 1; `none` and
+            // the CSS-wide keywords do not.
+            return ! in_array($value, array( 'none', 'initial', 'inherit', 'unset', 'revert' ), true);
+        }
+
+        return 0 < (float) $first;
     }
 
     /**

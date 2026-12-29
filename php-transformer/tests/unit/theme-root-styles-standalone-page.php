@@ -206,15 +206,16 @@ foreach (array_keys($based) as $source) {
     if (array() === $sizes) throw new RuntimeException("$source must keep the source's base above Global Styles");
 }
 // A paragraph an owner adds to a captured page reads the theme's text, and
-// no captured one does. One the capture holds without a class looks like the
-// owner's, so that page leaves its paragraphs, and only those, on the base.
+// no captured one does. A captured one without a class is known by the block
+// that holds it; when that has no class either it looks like the owner's, so
+// that page leaves its paragraphs, and only those, on the base.
 $addedText = static function (array $plan, string $source): array {
     $css = implode('', array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && in_array($source, array_column($asset['scopes'], 'source_path'), true)), 'content'));
     if (1 !== preg_match('/:where\((\.wp-block-[^()]*)\):where\(:not\(([^()]*)\)\)\{([^}]*)\}/', $css, $rule)) throw new RuntimeException("$source needs the theme's text on added blocks: $css");
     $markup = array_column($plan['pages'], 'canonical_block_markup', 'source_path')[$source];
     preg_match_all('/<!-- wp:paragraph (?:\{.*?"className":"([^"]*)".*?\} )?-->/', $markup, $paragraphs);
     $taken = array_filter($paragraphs[1], static fn(string $classes): bool => array() === array_intersect(explode(' ', $classes), explode(',', str_replace('.', '', $rule[2]))));
-    return array(in_array('.wp-block-paragraph', explode(',', $rule[1]), true), in_array('.wp-block-list', explode(',', $rule[1]), true), count($paragraphs[1]), count($taken), $rule[3]);
+    return array(in_array('.wp-block-paragraph', explode(',', $rule[1]), true), in_array('.wp-block-list', explode(',', $rule[1]), true), count($paragraphs[1]), count($taken), $rule[3], $rule[2]);
 };
 [$paragraph, $list, $count, $taken, $text] = $addedText($plan, 'index.html');
 if (!$paragraph || !$list || 0 === $count || 0 !== $taken || !str_contains($text, 'font-family:var(--wp--preset--font-family--') || !str_contains($text, 'line-height:1.5')) throw new RuntimeException('only added text reads the theme: ' . json_encode(array($paragraph, $list, $count, $taken, $text)));
@@ -222,6 +223,24 @@ if (!$paragraph || !$list || 0 === $count || 0 !== $taken || !str_contains($text
 foreach (array('index.html' => true, 'notes/index.html' => false) as $source => $expected) {
     [$paragraph, $list, , $taken] = $addedText($plan2, $source);
     if ($expected !== $paragraph || !$list || ($paragraph && 0 !== $taken)) throw new RuntimeException("$source must tell added text from captured text: " . json_encode(array($paragraph, $list, $taken)));
+}
+[, , $held] = $compile(array('style.css' => $css . '.label{padding:9px}') + array('notes/index.html' => str_replace('</main>', '<div class="label"><p>Bare</p><p>Label</p></div></main>', $based['notes/index.html'])) + $based);
+[$paragraph, , , , , $skipped] = $addedText($held, 'notes/index.html');
+if (!$paragraph || !in_array('.label>*', explode(',', $skipped), true)) throw new RuntimeException("a classless paragraph in a classed block must not keep added ones on the base: $skipped");
+// Copy left beside a post's dynamic date is captured text too.
+$dated = $based;
+foreach (array('one' => '05', 'two' => '06') as $slug => $day) $dated["$slug/index.html"] = strtr($based['notes/index.html'], array(
+    'Notes' => "Story $slug", '</head>' => '<meta property="article:published_time" content="2023-02-' . $day . 'T05:15:00+00:00"></head>', '<main>' => '<main><article>', '</main>' => '</article></main>',
+    '<p class="copy">' => '<div class="byline"><span class="small">Posted on <a href="/' . $slug . '/" rel="bookmark"><time datetime="2023-02-' . $day . 'T05:15:00+00:00">February ' . $day . ', 2023</time></a></span></div><p class="copy">Body ' . $slug . '. ',
+));
+[, , $plan3] = $compile(array('style.css' => $css . '.small{font-size:12px}') + $dated);
+$byline = implode('', array_column(array_merge($plan3['templates'], $plan3['pages'], $plan3['template_parts']), 'canonical_block_markup'));
+if (!str_contains($byline, 'wp:post-date') || 0 === preg_match_all('/<p(?: class="([^"]*)")?>(?=(?:<[^>]*>)*Posted on)/', $byline, $copies)) throw new RuntimeException('the byline must split around its date: ' . $byline);
+$sheets = array_filter($plan3['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains($asset['content'], '.wp-block-paragraph'));
+if (array() === $sheets) throw new RuntimeException('added paragraphs beside a byline still read the theme');
+foreach ($sheets as $sheet) foreach ($copies[1] as $classes) {
+    preg_match('/\):where\(:not\(([^()]*)\)\)/', $sheet['content'], $rule);
+    if (array() === array_intersect(explode(' ', $classes), explode(',', str_replace('.', '', $rule[1])))) throw new RuntimeException("the copy beside a post's date must not read as added text: [$classes] $rule[1]");
 }
 // The captured body's own wrapper restates the base inside generated
 // templates; it lets go of it there, and only there.

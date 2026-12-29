@@ -86,6 +86,23 @@ final class QuotePatternContext
         return false;
     }
 
+    /**
+     * The sides whose margin the author sets, at any viewport.
+     *
+     * @return list<string>
+     */
+    public function authoredMarginSides(DOMElement $element): array
+    {
+        $sides = array(
+            'top' => array( 'margin', 'margin-top', 'margin-block', 'margin-block-start' ),
+            'right' => array( 'margin', 'margin-right', 'margin-inline', 'margin-inline-end', 'margin-inline-start' ),
+            'bottom' => array( 'margin', 'margin-bottom', 'margin-block', 'margin-block-end' ),
+            'left' => array( 'margin', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end' ),
+        );
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_values(array_unique(array_merge(...array_values($sides)))));
+        return array_keys(array_filter($sides, static fn (array $properties): bool => array() !== array_filter(array_intersect_key($declared, array_flip($properties)))));
+    }
+
     /** Preserve the typography of the caption consumed by a native quote. */
     public function figureCaptionContent(DOMElement $caption): string
     {

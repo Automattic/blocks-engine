@@ -130,7 +130,7 @@ final class SitePlanRun
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
         $this->unstyledSources = UnstyledDocuments::sources(array_values(array_filter($documents, static fn(array $document): bool => !isset($dateDocuments[$document['source_path']]))), $assets);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource), $this->unstyledSources)?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale($markups, $usageBySource);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource), $this->unstyledSources, HeadingElementStyles::loadedFamilies($documents, $assets))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale($markups, $usageBySource);
         // Documents that author no styles load none of the stylesheets bound here.
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, array_diff_key($usageBySource, array_fill_keys($this->unstyledSources, true)), $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))), PageStylesheets::deviceSheets($assets, $documents));
         $this->enterStage('routes');
@@ -1022,6 +1022,7 @@ final class SitePlanRun
     {
         $assets = CompiledAssets::withVariantScopedIdSelectors($assets);
         $assets = NavigationInstanceDiagnostics::withoutOrphanedRules($assets, $navigationMarkup);
+        $this->presetBinding?->indexBodyBackgrounds($assets);
         // Stylesheet values equal to a token follow it too: links inside
         // text, navigation items and states have no block attribute to bind.
         if (null !== $this->presetBinding) foreach ($assets as &$asset) {
@@ -1304,6 +1305,8 @@ final class SitePlanRun
         $pages = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
         // Headers apart only by a subtree no route can show become one.
         ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations, 'assets' => $assets] = (new HiddenShellSubtrees($assets, new ShellRuntimeBindings()))->shared($pages, $runtimeDeclarations);
+        // Headers apart only by their closed modal dialogs become one, too.
+        ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations] = (new RouteHeaderDialogs($assets))->separated($pages, $runtimeDeclarations);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);
         $reservedPartSlugs += array_fill_keys(array_column($inlineShells['parts'], 'slug'), true);
         $edgeShells = $this->shellExtraction->routeVariants->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);

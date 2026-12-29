@@ -174,6 +174,26 @@ foreach ( array( 'float:left', 'float:right', 'position:absolute', 'position:fix
     );
 }
 
+// Margins collapse between blocks but never around a box on a line, so a
+// full-width control's carrier is on a line exactly when the control is.
+foreach ( array(
+    'inline-flex link'   => array( '<a class="btn" href="/go">Go</a>', 'display:inline-flex', 'inline-block' ),
+    'inline-block link'  => array( '<a class="btn" href="/go">Go</a>', 'display:inline-block', 'inline-block' ),
+    'button'             => array( '<button class="btn" type="button">Go</button>', 'color:#111', 'inline-block' ),
+    'flex link'          => array( '<a class="btn" href="/go">Go</a>', 'display:flex', 'block' ),
+    'floated inline-flex link' => array( '<a class="btn" href="/go">Go</a>', 'display:inline-flex;float:left', 'block' ),
+) as $name => list( $control, $declarations, $carrier ) ) {
+    $result = ( new HtmlTransformer() )->transform(
+        '<style>p{margin:0 0 15px}.btn{width:100%;margin-top:15px;padding:8px;background:#ddd;' . $declarations . '}</style>'
+        . '<main><p>One hour each week.</p>' . $control . '</main>'
+    )->toArray();
+    $assert(
+        str_contains($cssOf($result), '.wp-block-buttons){display:' . $carrier . '!important;gap:0!important;width:100%!important}'),
+        'the carrier of a full-width ' . $name . ' is ' . $carrier,
+        $cssOf($result)
+    );
+}
+
 if ( $failures ) {
     fwrite(STDERR, $failures . " layout-participation test(s) failed\n");
     exit(1);

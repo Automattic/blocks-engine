@@ -717,7 +717,14 @@ final class WrapperCoalescer
         // centred measure can still hold that measure as its padding (#8427).
         $folded = $this->foldedSingleChildWrapper($element, $childBlock)
             ?? ($this->centredMeasures ??= new CentredMeasureFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withImageLine($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded)));
+    }
+
+    /** @param array<string, mixed> $block The block that takes the wrapper's place. @return array<string, mixed> */
+    public function withImageLine(DOMElement $wrapper, array $block): array
+    {
+        $attrs = (new WrapperImageLine($this->session, $this->styleResolver))->alignedAttributes($wrapper, $block);
+        return null === $attrs ? $block : $this->createBlock->createBlock('core/image', $attrs, array(), null) + $block;
     }
 
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
@@ -1158,7 +1165,7 @@ final class WrapperCoalescer
     {
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
         $own = SourceDeclarations::inline($child);
-        foreach ($this->session->authorStyleRuleCandidates($child) as $rule) {
+        foreach ($this->session->authorStyleMatchCandidates($child) as $rule) {
             if (! $rule['parsed']['supported'] || ! $cache->matches($child, $rule['selector'], $rule['parsed'], true)['matches']) continue;
             if ($cache->matches($wrapper, $rule['selector'], $rule['parsed'], true)['matches']) continue;
             $own += $rule['declarations'];
@@ -1943,12 +1950,13 @@ final class WrapperCoalescer
     {
         $declarations = $this->styleResolver->presentationDeclarations($element);
         $matchedRules = array();
-        foreach ( $this->session->authorStyleRuleCandidates($element) as $selector ) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($element) as $selector ) {
             $ruleOrder = $selector['rule_order'];
             if ( isset($matchedRules[$ruleOrder]) || ! $selector['parsed']['supported'] ) {
                 continue;
             }
-            if ( $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
+            if ( $cache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
                 $matchedRules[$ruleOrder] = true;
                 $declarations = SourceDeclarations::merge($declarations, $selector['declarations']);
             }

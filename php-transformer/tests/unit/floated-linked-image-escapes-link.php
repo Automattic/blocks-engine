@@ -71,6 +71,39 @@ $assert(! str_contains($css, $linkInlineRule), 'non-floated linked image emits n
 [ $blocks ] = $convert($fixture('float:none'));
 $assert(! str_contains($blocks, INLINE_LINK_CLASS), 'float:none linked image gains no inline-link carrier');
 
+// An inline image's `max-width:100%` reads the link's container. An
+// inline-block anchor with side margins would leave it less room (#10318).
+foreach ( array(
+    'margin:0 1em' => true,
+    'margin:0 9px;margin-left:0' => true,
+    'margin:0 -8px' => true,
+    'margin:1em 0' => false,
+    'margin:0 9px;margin-left:0;margin-right:0' => false,
+    'display:inline-block;margin:0 1em' => false,
+) as $linkCss => $inline ) {
+    [ $blocks ] = $convert('<style>.post{width:342px}.post img{max-width:100%}</style><div class="post"><p>Before.</p>'
+        . '<a href="/soup.jpg" style="' . $linkCss . '"><img src="/soup.jpg" width="320" height="200" alt="Soup"></a><p>After.</p></div>');
+    $assert(1 === count($figureClasses($blocks)) && $inline === str_contains($blocks, INLINE_LINK_CLASS), "link styled `{$linkCss}` " . ( $inline ? 'stays inline: ' : 'keeps core\'s anchor box: ' ) . $blocks);
+}
+
+[ $blocks ] = $convert('<style>.icons a{margin-left:10px}.icons img{width:51px;height:51px}</style><div class="icons"><a href="/a"><img src="/a.png" alt="A"></a></div>');
+$assert(! str_contains($blocks, INLINE_LINK_CLASS), 'an image with a fixed width keeps core\'s anchor box: ' . $blocks);
+
+// An inline-block anchor shrinks to a small image's own width, so the image's
+// `width:100%` would fill the anchor instead of the link's container.
+foreach ( array( 'width:100%' => true, 'max-width:100%' => false, 'width:auto' => false ) as $imageCss => $inline ) {
+    [ $blocks ] = $convert('<style>.thumb{width:360px;height:152px;overflow:hidden}.thumb img{' . $imageCss . '}</style>'
+        . '<div class="thumb"><a href="/soup"><img src="/soup-small.jpg" alt="Soup"></a></div>');
+    $assert($inline === str_contains($blocks, INLINE_LINK_CLASS), "image styled `{$imageCss}` in a plain link " . ( $inline ? 'stays inline: ' : 'keeps core\'s anchor box: ' ) . $blocks);
+}
+
+// A copy shown on one device only is hidden at the other reference width. It
+// still lays out as the inline link it is where it shows.
+[ $blocks ] = $convert('<style>.thumb{width:360px;height:152px;overflow:hidden}.thumb img{width:100%}'
+    . '@media(min-width:403px){.phone{display:none!important}}@media(max-width:402px){.wide{display:none!important}}</style>'
+    . '<div class="thumb"><a href="/soup" class="wide"><img src="/soup.jpg" alt="Soup"></a> <a href="/pie" class="phone"><img src="/pie-small.jpg" alt="Pie"></a></div>');
+$assert(2 === count(array_filter($figureClasses($blocks), static fn ($classes): bool => str_contains(is_array($classes) ? implode(' ', $classes) : $classes, INLINE_LINK_CLASS))), 'both device copies of a linked image stay inline: ' . $blocks);
+
 if ( 0 < $failures ) {
     exit(1);
 }

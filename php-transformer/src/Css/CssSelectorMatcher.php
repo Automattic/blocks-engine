@@ -1257,10 +1257,17 @@ final class CssSelectorMatcher
 
         ++$offset;
         $value = '';
-        while ( $offset < strlen($source) && $source[ $offset ] !== $quote ) {
-            if ( "\n" === $source[ $offset ] || "\r" === $source[ $offset ] || "\f" === $source[ $offset ] ) {
-                return null;
+        $length = strlen($source);
+        $stops = $quote . "\\\n\r\f";
+        while ( $offset < $length ) {
+            $run = strcspn($source, $stops, $offset);
+            if ( $run > 0 ) {
+                $value .= substr($source, $offset, $run);
+                $offset += $run;
             }
+            $next = $source[$offset] ?? '';
+            if ( $quote === $next ) break;
+            if ( '\\' !== $next ) return null;
             $escape = self::escape($source, $offset);
             if ( null === $escape ) {
                 $value .= $source[ $offset ];
@@ -1285,18 +1292,14 @@ final class CssSelectorMatcher
             return null;
         }
         $value = $first;
-        while ( $offset < strlen($source) ) {
+        do {
+            if ( 1 === preg_match('/\G[-_a-zA-Z0-9\x80-\xff]+/', $source, $run, 0, $offset) ) {
+                $value .= $run[0];
+                $offset += strlen($run[0]);
+            }
             $escape = self::escape($source, $offset);
-            if ( null !== $escape ) {
-                $value .= $escape;
-                continue;
-            }
-            if ( ! self::isIdentifierCharacter($source[ $offset ]) ) {
-                break;
-            }
-            $value .= $source[ $offset ];
-            ++$offset;
-        }
+            if ( null !== $escape ) $value .= $escape;
+        } while ( null !== $escape );
         return $value;
     }
 
@@ -1732,11 +1735,6 @@ final class CssSelectorMatcher
     private static function isIdentifierStartCharacter(string $character): bool
     {
         return ctype_alpha($character) || '_' === $character || ('' !== $character && ord($character) >= 0x80);
-    }
-
-    private static function isIdentifierCharacter(string $character): bool
-    {
-        return self::isIdentifierStartCharacter($character) || ctype_digit($character) || '-' === $character;
     }
 
     private static function utf8(int $codepoint): string

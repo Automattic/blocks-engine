@@ -55,14 +55,16 @@ foreach (array(
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     WordPressSitePlan::assertValid($plan);
     $headers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
-    $assert(1 === count($headers), "$case: one shared header part");
+    // Beside the menu, the tools prove the other header is site chrome too.
+    $variant = null !== $difference && ($row[3] ?? false);
+    $assert(($variant ? 2 : 1) === count($headers), "$case: header part count");
     $templates = ThemeTemplates::rendered($plan);
     foreach ($plan['pages'] as $page) {
         $shared = null === $difference || 'services/index.html' !== $page['source_path'];
         $template = $templates[!empty($page['entrypoint']) ? 'front-page' : (isset($templates['page-' . $page['slug']]) ? 'page-' . $page['slug'] : 'page')];
         $assert($shared === str_contains($template, '"slug":"header"'), "$case: {$page['source_path']} header template membership");
-        $assert($shared === !str_contains($page['canonical_block_markup'], 'wp:navigation'), "$case: {$page['source_path']} inline header membership");
-        if ($shared) $assert(!str_contains($page['canonical_block_markup'], '<header'), "$case: no page header copy");
+        $assert(($shared || $variant) === !str_contains($page['canonical_block_markup'], 'wp:navigation'), "$case: {$page['source_path']} inline header membership");
+        if ($shared || $variant) $assert(!str_contains($page['canonical_block_markup'], '<header'), "$case: no page header copy");
     }
     $assert(1 === preg_match('/<!-- wp:navigation \{[^}]*"className":"[^"]*(blocks-engine-navigation-instance-[a-f0-9]+-\d+)/', $headers[0]['canonical_block_markup'], $marker), "$case: runtime navigation current-colour marker");
     $css = implode("\n", array_column($plan['assets'], 'content'));

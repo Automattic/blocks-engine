@@ -248,7 +248,7 @@ final class StylesheetRuleAnalyzer
                 $baseSelector = trim((string) preg_replace('/::?(?:before|after)\b/i', '', $selector));
                 if ('' !== $baseSelector && ! StyleResolver::selectorCarriesPseudoState($baseSelector) && (array() !== $declarations || isset($rawDeclarations['content']))) {
                     $pseudoDeclarations = $declarations;
-                    foreach (array('content', 'margin', 'margin-left', 'margin-right', 'opacity') as $property) {
+                    foreach (array('content', 'margin', 'margin-left', 'margin-right', 'opacity', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image') as $property) {
                         if (isset($rawDeclarations[$property])) {
                             $pseudoDeclarations[$property] = $rawDeclarations[$property];
                         }

@@ -173,6 +173,11 @@ final class QuotePattern implements PatternRecognizerInterface
         if ( '' === $citation && $caption instanceof DOMElement && $quotes->captionNeedsLineBox($caption) ) {
             return null;
         }
+        // A quote writes its citation last, so a caption above the quotation
+        // keeps its place only as a sibling.
+        if ( '' === $citation && $caption instanceof DOMElement && $this->precedes($caption, $blockquote) ) {
+            return null;
+        }
         if ( '' === $citation && $caption instanceof DOMElement ) {
             $citation = $quotes->figureCaptionContent($caption);
             $captionClass = trim(SourceDom::attr($caption, 'class'));
@@ -186,10 +191,29 @@ final class QuotePattern implements PatternRecognizerInterface
             return null;
         }
 
+        // The figure and the blockquote each have the browser's margins until the
+        // author sets them, and the quote is one box for both. A phrasing
+        // quotation has a paragraph to carry the blockquote's authored margin;
+        // any other one-sided margin needs both boxes.
+        // A pullquote saves both boxes.
+        $isPullquote = SourceDom::hasClass($figure, 'wp-block-pullquote') || SourceDom::hasClass($blockquote, 'wp-block-pullquote');
+        $quoteChildren = $this->phrasingQuoteChildren($blockquote, $value, $context, $quotes);
+        $figureSides = $isPullquote ? array() : $quotes->authoredMarginSides($figure);
+        $blockquoteSides = $isPullquote ? array() : $quotes->authoredMarginSides($blockquote);
+        $browserSides = array_diff($blockquoteSides, $figureSides);
+        if ( array() !== array_diff($figureSides, $blockquoteSides) || ( array() === $quoteChildren && array() !== $browserSides ) ) {
+            return null;
+        }
+
         $createBlock = $this->createBlock->createBlock(...);
         $attrs = array_filter(array_merge($context->presentationAttributes($figure), array( 'citation' => $citation )), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value);
 
-        if ( SourceDom::hasClass($figure, 'wp-block-pullquote') || SourceDom::hasClass($blockquote, 'wp-block-pullquote') ) {
+        foreach ( $browserSides as $side ) {
+            // A rule for `blockquote` reaches the quote, never the figure.
+            $attrs['style']['spacing']['margin'][$side] = in_array($side, array( 'top', 'bottom' ), true) ? '1em' : '40px';
+        }
+
+        if ( $isPullquote ) {
             return new PatternRecognitionResult($createBlock('core/pullquote', array_merge($attrs, array( 'value' => $value )), array(), $figure));
         }
 
@@ -205,7 +229,6 @@ final class QuotePattern implements PatternRecognizerInterface
             }
             $innerBlocks[] = $createBlock('core/paragraph', array_merge($context->presentationAttributes($child), array( 'content' => $content )), array(), $child);
         }
-        $quoteChildren = $this->phrasingQuoteChildren($blockquote, $value, $context, $quotes);
         if ( array() !== $quoteChildren ) {
             // Preserve authored spacing on the existing carrier, not an extra
             // RichText element. Keep the synthetic class to neutralize theme
@@ -268,4 +291,13 @@ final class QuotePattern implements PatternRecognizerInterface
         ), static fn (string $value): bool => '' !== $value)) );
     }
 
+    private function precedes(DOMElement $element, DOMElement $sibling): bool
+    {
+        for ( $node = $element->nextSibling; null !== $node; $node = $node->nextSibling ) {
+            if ( $node->isSameNode($sibling) ) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

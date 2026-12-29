@@ -25,4 +25,15 @@ $css = implode("\n", array_column($plan['assets'], 'content'));
 $assert(1 === preg_match('/\.title[^{}]*\{[^}]*font-family:var\(--wp--preset--font-family--([a-z0-9-]+)\)/', $css, $match), 'The class font binds its preset without restating the stack: ' . $css);
 $assert(!str_contains($css, 'var(--wp--preset--font-family--' . $match[1] . ',"Montserrat",-apple-system'), 'No rule restates the preset stack as its fallback: ' . $css);
 $assert(str_contains($css, '-apple-system') || str_contains(json_encode($plan) ?: '', '-apple-system'), 'The stack itself stays in the design system');
+
+// `Lato` and `Lato,sans-serif` look the same only while Lato loads. Without it
+// the first shows the browser's default font, so it cannot use the other's preset (#10309).
+foreach (array('@font-face{font-family:Lato;src:url(data:font/woff2;base64,AAAA)}' => 'var(--wp--preset--font-family--lato,Lato)', '' => 'Lato') as $face => $expected) {
+    $source = '<style>' . $face . 'body{font:16px Georgia,serif}.usual{font-family:Lato,sans-serif}.short{font-family:Lato}</style>'
+        . '<main><h1>Soup</h1><p class="usual">One long paragraph in the usual stack.</p><p class="usual">Another long paragraph.</p><p class="short">Short</p></main>';
+    $css = implode("\n", array_column((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))
+        ->toArray()['source_reports']['wordpress_site_plan']['assets'], 'content'));
+    $assert(str_contains($css, '.usual{font-family:var(--wp--preset--font-family--lato)}'), 'The usual stack keeps its preset: ' . $css);
+    $assert(str_contains($css, '.short{font-family:' . $expected . '}'), 'The shorter stack should be ' . $expected . ': ' . $css);
+}
 echo "Font preset stack fallback passed\n";

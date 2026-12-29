@@ -49,7 +49,7 @@ foreach (array('00:00:00', '09:30:00') as $time) {
     }
 }
 $assert(str_contains($single, '<!-- wp:breadcrumbs ') && str_contains($single, '"className":"breadcrumbs'), 'The trail renders from the viewed post and keeps its class.');
-$assert(1 === preg_match('/<p><mark class="post-author"[^>]*> بقلم: Office <\/mark> \| <\/p><!-- \/wp:paragraph --><!-- wp:post-date \{"format":"F j, Y","className":"post-date"\} \/-->/u', $single), 'The date renders beside its author label.');
+$assert(1 === preg_match('/<p[^>]*><mark class="post-author"[^>]*> بقلم: Office <\/mark> \| <\/p><!-- \/wp:paragraph --><!-- wp:post-date \{"format":"F j, Y","className":"post-date"\} \/-->/u', $single), 'The date renders beside its author label.');
 $assert(1 === preg_match('/<!-- wp:post-featured-image (\{.*?\}) \/-->/', $single, $match), 'The article image is the featured image.');
 $image = json_decode($match[1], true);
 $assert(false === $image['isLink'] && '894px' === $image['width'] && '500px' === $image['height'] && str_contains($image['className'], 'thumbnail'), 'The featured image keeps its size and classes, and gains no link.');

@@ -1977,12 +1977,10 @@ final class CssStylesheetTransformer
         // declarations are scoped together: an arm's gate is the union of
         // the routes that carry it across the run, so complementary route
         // sets collapse to one ungated arm. Order within such a run cannot
-        // change any cascade result.
+        // change any cascade result. Lists that name different vendor pseudos
+        // stay separate rules: a browser drops a whole list for one unknown name.
         $pending = null;
-        $flush = function () use (&$pending, &$renderPlan, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex): void {
-            if (null === $pending) return;
-            ['members' => $members, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body] = $pending;
-            $pending = null;
+        $renderArms = function (array $members, array $prototype, string $lead, string $body) use (&$renderPlan, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex): void {
             $groups = array();
             foreach ($members as $arm => $routes) {
                 $outside = array_diff_key($allRoutes, $routes);
@@ -2048,11 +2046,20 @@ final class CssStylesheetTransformer
                 $lead = '';
             }
         };
+        $flush = static function () use (&$pending, $renderArms): void {
+            if (null === $pending) return;
+            ['lists' => $lists, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body] = $pending;
+            $pending = null;
+            foreach ($lists as $members) {
+                $renderArms($members, $prototype, $lead, $body);
+                $lead = '';
+            }
+        };
         $emitArms = function (array $units, array $prototype) use (&$pending, &$unionOutput, &$armLists, $flush): void {
             [$lead, $rule] = self::splitLeadingComments($prototype['text']);
             $brace = (int) $this->nextRuleBoundary($rule, 0);
             $body = substr($rule, $brace);
-            $members = array();
+            $lists = array();
             foreach ($units as $owner => $unit) {
                 if (null === $unit) continue;
                 $text = $unit['text'];
@@ -2061,19 +2068,24 @@ final class CssStylesheetTransformer
                     $start = (int) $this->nextRuleBoundary($rule, 0);
                     $armLists[$text] = (array) self::splitSelectorList(CssSelectorListCompactor::expand(CssSyntaxScanner::withoutComments(substr($rule, 0, $start))));
                 }
+                $pseudos = implode(',', self::uncommonPseudoNames(implode(',', $armLists[$text])));
                 foreach ($armLists[$text] as $arm) {
-                    $members[trim($arm)][$owner] = true;
+                    $lists[$pseudos][trim($arm)][$owner] = true;
                 }
             }
-            $union = $prototype;
-            $union['text'] = $lead . implode(',', array_keys($members)) . $body;
-            $unionOutput[] = $union;
+            $unionLead = $lead;
+            foreach ($lists as $members) {
+                $unionOutput[] = array('text' => $unionLead . implode(',', array_keys($members)) . $body) + $prototype;
+                $unionLead = '';
+            }
             if (null !== $pending && '' === $lead && $pending['prototype']['context'] === $prototype['context'] && $pending['body'] === $body) {
-                foreach ($members as $arm => $routes) $pending['members'][$arm] = ($pending['members'][$arm] ?? array()) + $routes;
+                foreach ($lists as $pseudos => $members) foreach ($members as $arm => $routes) {
+                    $pending['lists'][$pseudos][$arm] = ($pending['lists'][$pseudos][$arm] ?? array()) + $routes;
+                }
                 return;
             }
             $flush();
-            $pending = array('members' => $members, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body);
+            $pending = array('lists' => $lists, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body);
         };
         for ($i = 0; $i <= count($base); ++$i) {
             if (isset($siteInsertions[$i])) $flush();

@@ -34,4 +34,22 @@ foreach (array('ams-b', 'rot-b') as $image) if (!str_contains($perPost['home'], 
 
 $shared = $compile(static fn(string $img): string => 'shared');
 if (!str_contains($shared['home'], '<!-- wp:post-template') || !str_contains($shared['home'], '<!-- wp:post-featured-image')) throw new RuntimeException('Card chrome that every card shares still materializes a Query Loop.');
+
+// A thumbnail box painted by a per-post class holds no text. The article must
+// not be printed inside it; the listing keeps each card as captured instead.
+$posts = array('leek-soup' => array('Leek soup', '2024-03-09'), 'plum-cake' => array('Plum cake', '2024-03-05'));
+$page = static fn(string $head, string $main): string => '<!doctype html><html><head><style>.thumb{height:184px}.t-leek-soup{background-image:url(about:blank#missing)}.t-plum-cake{background-image:url(/media/plum.png)}</style>' . $head . '</head><body><main>' . $main . '</main></body></html>';
+$cards = '';
+$files = array('media/plum.png' => $png);
+foreach ($posts as $slug => [$title, $date]) {
+    $time = '<time datetime="' . $date . 'T10:00:00Z">' . $date . '</time>';
+    $cards .= '<article class="card"><div class="box"><div class="thumb t-' . $slug . '"></div></div><div class="text"><h3><a href="/2024/03/' . $slug . '.html">' . $title . '</a></h3>' . $time . '</div></article>';
+    $files["2024/03/$slug.html"] = $page('<meta property="og:type" content="article"><meta property="article:published_time" content="' . $date . 'T10:00:00Z">', '<article><h1>' . $title . '</h1>' . $time . '<p>Everything about ' . $title . '.</p></article>');
+}
+$files['index.html'] = $page('', '<h1>Kitchen notes</h1>' . $cards);
+$files['2024/03/index.html'] = $page('', '<h1>March 2024</h1>' . $cards);
+$plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray());
+foreach (array_merge($plan['templates'], $plan['pages']) as $document) {
+    if (preg_match('~<!-- wp:post-template(?:(?!<!-- /wp:post-template).)*<!-- wp:post-content~s', $document['canonical_block_markup'])) throw new RuntimeException('An empty thumbnail box prints the whole article.');
+}
 echo "listing-card-per-post-media: passed\n";

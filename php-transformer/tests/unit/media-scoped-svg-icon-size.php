@@ -67,5 +67,11 @@ $nested = $transform('<style>@media (min-width:768px){' . $rules . '#comp-login{
 [$nestedClass, $nestedCarrier] = $geometryRule($nested['serialized_blocks'], $css($nested));
 $assert(str_contains($nestedCarrier, '--logged-out-icon-size:var(--unit-size)') && str_contains($nestedCarrier, '--unit-size:24px'), 'nested media-scoped variable dependencies remain resolvable on the rebuilt carrier');
 
+// 6. An icon a media query makes transparent is hidden there: its image keeps the resting colour.
+$clearRule = '/@media \(max-width:900px\)\{\.be-inline-geometry-[^{]*\{opacity:0\}\}/';
+$clear = static fn(string $path): string => $css($transform('<style>.w svg{fill:#fff}@media (max-width:900px){.w svg{fill:transparent}}</style><main><button class="b"><span class="w"><svg width="24" height="24" viewBox="0 0 24 24"><path fill="none" d="M0 0h24v24H0z"/><path' . $path . ' d="M4 4h16v16H4z"/></svg></span>Go</button></main>'));
+$assert(1 === preg_match($clearRule, $clear('')), 'a transparent media fill hides the icon image');
+$assert(1 !== preg_match($clearRule, $clear(' fill="#fff"')), 'a shape with its own fill stays visible');
+
 if ($failures) { fwrite(STDERR, implode("\n", $failures) . "\n"); exit(1); }
 echo "Media-scoped SVG icon size passed: {$assertions} assertions\n";

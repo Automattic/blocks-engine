@@ -180,6 +180,7 @@ final class RouteStateProjector
         $groups = array();
         $menus = array();
         $root = PageRoute::entryRoot(array(array('entrypoint' => true, 'source_path' => $entryPath)));
+        $sharedIds = self::sharedMenuIds($files);
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
@@ -197,7 +198,7 @@ final class RouteStateProjector
                 if (!$landmark instanceof DOMElement) continue;
                 $region = self::navigationRegion($xpath, $landmark);
                 $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
-                $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
+                $menuKeys[$landmark] = $region . ':' . (self::sharedMenuId($landmark, $sharedIds) ?? $ordinals[$region] . ':' . strtolower($landmark->tagName));
             }
             // A header's run of links is a menu too, even outside a navigation landmark.
             $linkCounts = self::linkCounts($document);
@@ -403,6 +404,33 @@ final class RouteStateProjector
         return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
     }
 
+    /**
+     * The `nav` ids more than one capture carries. A header can hold a phone
+     * menu and a desktop menu with the same links, and a route can lack one of
+     * them, so counting menus alone would pair two different ones. An id
+     * ending in a number may itself be a count, so it names nothing.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private static function sharedMenuIds(array $files): array
+    {
+        $counts = array();
+        foreach ($files as $file) {
+            if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null)) continue;
+            preg_match_all('/<nav\b[^>]*?\sid\s*=\s*["\']([^"\']+)["\']/i', $file['content'], $ids);
+            foreach (array_unique($ids[1]) as $id) $counts[$id] = ($counts[$id] ?? 0) + 1;
+        }
+        return array_fill_keys(array_map('strval', array_keys(array_filter($counts, static fn(int $count, int|string $id): bool => $count > 1 && 1 !== preg_match('/(?:^|[-_:])\d+$/', (string) $id), ARRAY_FILTER_USE_BOTH))), true);
+    }
+
+    /** @param array<string, true> $sharedIds */
+    private static function sharedMenuId(DOMElement $navigation, array $sharedIds): ?string
+    {
+        $id = $navigation->getAttribute('id');
+        return 'nav' === strtolower($navigation->tagName) && isset($sharedIds[$id]) ? '#' . $id : null;
+    }
+
     private static function isNavigationLandmark(DOMElement $element): bool
     {
         return 'nav' === strtolower($element->tagName) || 'navigation' === SourceDom::role($element);
@@ -557,6 +585,7 @@ final class RouteStateProjector
     {
         $documents = array();
         $items = array();
+        $sharedIds = self::sharedMenuIds($files);
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || 1 !== preg_match('/<nav\b|\brole=["\']?(?:navigation|menu|menubar)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
@@ -570,7 +599,8 @@ final class RouteStateProjector
                 // region: a page's own navigations (a list's pager before the
                 // banner it fixes over the page) do not shift its header's.
                 $region = self::navigationRegion($xpath, $navigation);
-                $position = $region . ':' . ($positions[$region] = ($positions[$region] ?? -1) + 1);
+                $positions[$region] = ($positions[$region] ?? -1) + 1;
+                $position = $region . ':' . (self::sharedMenuId($navigation, $sharedIds) ?? $positions[$region]);
                 $itemPaths = self::relativeItemPaths($navigation);
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;

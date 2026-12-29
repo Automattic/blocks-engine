@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 trait PatternDomHelpersTrait
@@ -36,8 +38,10 @@ trait PatternDomHelpersTrait
      * icon's nesting.
      *
      * @param list<DOMElement> $carriedIcons Elements the toggle icon already paints.
+     * @param list<array{element: DOMElement, markup: string}> $drawings Graphics the label keeps, with the
+     *        markup that stands in for each; empty for one that stays as it is.
      */
-    private function disclosureLabelHtml(DOMElement $element, callable $innerHtml, array $carriedIcons = array()): string
+    private function disclosureLabelHtml(DOMElement $element, callable $innerHtml, array $carriedIcons = array(), array $drawings = array()): string
     {
         $label = $element->cloneNode(true);
         if ( ! $label instanceof DOMElement ) {
@@ -45,8 +49,17 @@ trait PatternDomHelpersTrait
         }
 
         $decorative = array();
+        $kept = array();
         $sources = $element->getElementsByTagName('*');
         foreach ( $label->getElementsByTagName('*') as $index => $descendant ) {
+            foreach ( $drawings as $drawing ) {
+                if ( $sources->item($index)?->isSameNode($drawing['element']) ) {
+                    $kept[] = array( $descendant, $drawing['markup'] );
+                }
+                if ( $sources->item($index) instanceof DOMElement && SourceDom::elementContains($sources->item($index), $drawing['element']) ) {
+                    continue 2;
+                }
+            }
             $carried = array_filter($carriedIcons, static fn (DOMElement $icon): bool => $icon->isSameNode($sources->item($index)));
             if ( $descendant instanceof DOMElement && ( array() !== $carried || $this->isDecorativeDisclosureIcon($descendant) ) ) {
                 $decorative[] = $descendant;
@@ -54,6 +67,13 @@ trait PatternDomHelpersTrait
         }
         foreach ( $decorative as $node ) {
             $node->parentNode?->removeChild($node);
+        }
+
+        foreach ( $kept as [ $node, $markup ] ) {
+            $image = '' === $markup ? null : HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+            if ( null !== $image && null !== $label->ownerDocument ) {
+                $node->parentNode?->replaceChild($label->ownerDocument->importNode($image, true), $node);
+            }
         }
 
         return trim($innerHtml($label));

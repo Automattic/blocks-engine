@@ -10,7 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttribu
 // Gutenberg: selecting the child img alone does not select core/image.
 $cases = array(
     SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS => array(
-        '<main><div style="text-align:center"><img src="/photo.jpg" width="80" height="60" alt="Photo"></div></main>',
+        '<main><div style="text-align:center"><img src="/photo.jpg" width="80" height="60" alt="Photo"><img src="/other.jpg" width="80" height="60" alt="Other"></div></main>',
         'display:inline-block;position:static',
     ),
     SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS => array(

@@ -30,7 +30,7 @@ $checks = array(
     'cell strut is dropped'          => array($lines, '<p class="blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph" style="line-height:0"><mark style="line-height:normal;font-size:48px', true),
     'smaller run keeps its lines'    => array($lines, '<mark style="line-height:normal;font-size:13px;background-color:transparent;color:inherit" role="none"><br>small<br><mark style="font-size:10px', true),
     'own text keeps its strut'       => array($lines, '<mark style="line-height:normal;background-color:transparent;color:inherit" role="none">　</mark>', true),
-    'author line height wins'        => array($lines, '<p class="blocks-engine-synthetic-paragraph"><mark style="font-size:13px;background-color:transparent;color:inherit" role="none">One</mark>', true),
+    'author line height wins'        => array($lines, '<p class="blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph"><mark style="font-size:13px;background-color:transparent;color:inherit" role="none">One</mark><br>two</p>', true),
     'standards lines are unchanged'  => array($transform('', $runs), 'line-height:0', false),
     'sized run alone on its line'    => array($sized, '/<span[^>]*display:block[^>]*>Alone</', true),
     'sized run beside text is inline' => array($sized, '/display:block[^>]*>(?:Beside|Before)</', false),

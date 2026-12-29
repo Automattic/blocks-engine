@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -220,6 +221,13 @@ PHP;
     public const DOCUMENT_ID_EXPRESSION = "(int) apply_filters( 'blocks_engine_document_id', is_singular() ? get_queried_object_id() : 0 )";
 
     /**
+     * The front end renders a framed Post Content block without its element, so
+     * the page's blocks are the frame's own grid or flex items. The editor
+     * needs that element, which would otherwise be the frame's only item.
+     */
+    public const EDITOR_FRAME_CONTENT_CSS = ':root .editor-styles-wrapper .wp-block-post-content.' . WordPressSitePlan::FRAME_CONTENT_CLASS . '{display:contents}';
+
+    /**
      * Every stylesheet functionsPhp() can inline for the frontend or the
      * editor canvas, whichever of them a given theme ends up enqueuing.
      */
@@ -230,6 +238,7 @@ PHP;
             self::EDITOR_POST_TITLE_INTERACTION_CSS,
             self::EDITOR_LINK_INTERACTION_CSS,
             self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS,
+            self::EDITOR_FRAME_CONTENT_CSS,
             self::FRONTEND_SHELL_TRANSPORT_CSS,
             WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
@@ -1006,6 +1015,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
         }
+        if (self::markupContains($documents, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector::ATTRIBUTE)) {
+            $lines[] = PanelClassToggleRuntime::bootstrap();
+        }
         self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, 'blocksEngineScrollState')) {
             $lines[] = ScrollStateRuntime::bootstrap();
@@ -1013,6 +1025,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         self::serve($lines, $served, $units, 'scroll_state');
         if (self::markupContains($documents, 'blocksEngineChoiceGroup')) {
             $lines[] = CapturedChoiceGroupRuntime::bootstrap();
+            if (self::markupContains($documents, CapturedChoiceGroupProjector::RESTS_HIDDEN_CLASS)) $lines[] = CapturedChoiceGroupRuntime::restingHidden();
         }
         self::serve($lines, $served, $units, 'choice_groups');
         if (self::markupContains($documents, 'blocksEngineDialog')) {
@@ -1031,8 +1044,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         self::serve($lines, $served, $units, 'navigation_header_offset');
         if (self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
             $lines[] = NativeSelectRuntime::source($documentsWithMenus);
+            // Registered here; the control that carries captured state enqueues it.
             $selectStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-select-wrapper', false ); wp_enqueue_style( 'blocks-engine-select-wrapper' ); wp_add_inline_style( 'blocks-engine-select-wrapper', '.wp-block-group.blocks-engine-authored-select-wrapper{display:contents}' ); } );";
         }
         self::serve($lines, $served, $units, 'native_select');
@@ -1040,7 +1054,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = NativeTextareaRuntime::source($documentsWithMenus);
             if (!self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
                 $textareaStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
-                $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
+                $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
             }
         }
         self::serve($lines, $served, $units, 'native_textarea');
@@ -1103,6 +1117,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $hasListingQuery = self::markupContains(array_merge($pages, $templates, $parts), WordPressSitePlan::LISTING_QUERY_CLASS);
         $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
+        if (ThemeTemplates::frameContent($templates)) $editorCss .= self::EDITOR_FRAME_CONTENT_CSS;
         foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX)) {
             $editorCss .= SyncedPatternProjection::EDITOR_CONTAINER_CSS;
             break;

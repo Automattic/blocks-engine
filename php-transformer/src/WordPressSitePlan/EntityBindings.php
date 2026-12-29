@@ -90,11 +90,11 @@ final class EntityBindings
             $documentIndex = $indexOf($markup);
             // Claims beyond the emitted matching blocks find no candidate below and are dropped.
             $claimedOffsets = array(); $resolved = array();
-            foreach ($claims as $members) {
+            foreach ($claims as $claimIndex => $members) {
                 $identity = $members[0];
                 $anchor = $declarations[$identity['declaration']]['payload']['entities'][$identity['entity']]['bindings'][$identity['binding']]['projected_anchor'] ?? null;
                 $sourceMarkup = $sourceMarkupBySource[$identity['source']] ?? null;
-                $range = self::claimRange($anchor, $identity, $markup, $search, $documentIndex, is_string($sourceMarkup) ? $indexOf($sourceMarkup) : null, $claimedOffsets);
+                $range = self::claimRange($anchor, $identity, $markup, $search, $documentIndex, is_string($sourceMarkup) ? $indexOf($sourceMarkup) : null, $claimedOffsets, $claimIndex, count($claims));
                 if (null === $range) {
                     foreach ($members as $member) $unanchored[] = array('declaration' => $member['declaration'], 'entity' => $member['entity'], 'binding' => $member['binding'], 'reason_code' => 'anchor_not_emitted');
                     continue;
@@ -330,10 +330,16 @@ final class EntityBindings
      * anchor is gone). An unclaimed match that cannot be told apart is
      * ambiguous and fails closed.
      *
+     * A shell that moved into a template part takes its bound block and that
+     * block's binding along, so equal blocks elsewhere on the page keep fewer
+     * matches than the source had. When the claims left are as many as the
+     * blocks left, both are in source order and pair up by position.
+     *
      * @param array<int,true> $claimedOffsets
+     * @param int $claimIndex Position of this claim among the group's claims, in source order.
      * @return array{offset:int,length:int}|null
      */
-    private static function claimRange(mixed $anchor, array $identity, string $markup, string $search, BlockMarkupIndex $documentIndex, ?BlockMarkupIndex $sourceIndex, array $claimedOffsets): ?array
+    private static function claimRange(mixed $anchor, array $identity, string $markup, string $search, BlockMarkupIndex $documentIndex, ?BlockMarkupIndex $sourceIndex, array $claimedOffsets, int $claimIndex, int $claimCount): ?array
     {
         if (!is_array($anchor) || 'blocks-engine/projected-binding-anchor/v2' !== ($anchor['schema'] ?? null) || !is_string($anchor['source_block_hash'] ?? null) || !is_int($anchor['source_block_length'] ?? null)) throw new InvalidArgumentException('A runtime entity binding no longer identifies one exact emitted canonical block.');
         $isAnchorSource = static fn(string $markup, array $range): bool => $anchor['source_block_length'] === $range['length'] && hash_equals($anchor['source_block_hash'], hash('sha256', substr($markup, $range['offset'], $range['length'])));
@@ -352,6 +358,8 @@ final class EntityBindings
             if (is_int($index) && isset($sourceMatches[$index], $canonicalMatches[$index]) && !isset($claimedOffsets[$canonicalMatches[$index]['offset']])) {
                 $candidates[] = array('source' => $sourceMatches[$index], 'canonical' => $canonicalMatches[$index]);
             }
+        } elseif (count($sourceMatches) > count($canonicalMatches) && $claimCount === count($canonicalMatches)) {
+            $candidates[] = array('canonical' => $canonicalMatches[$claimIndex]);
         } else {
             // Distinct source blocks can canonicalize to the same markup
             // (e.g. route aliases). Preserve their positional disambiguation.

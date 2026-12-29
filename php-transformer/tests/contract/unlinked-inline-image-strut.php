@@ -23,7 +23,7 @@ $positionedClass = 'blocks-engine-synthetic-image-figure-inline';
 if (!str_contains($figures->item(0)->getAttribute('class'), $strutClass)
     || !str_contains($css, ':root .' . $strutClass . ':where(:not([hidden])){display:contents}')
     || !str_contains($css, '.' . $strutClass . ' img{display:inline}')
-    || !str_contains($css, 'figure.wp-block-image:where(.' . $strutClass . ') img{vertical-align:baseline}')) {
+    || !str_contains($css, 'figure.wp-block-image:where(.' . $strutClass . ') img{vertical-align:inherit}')) {
     throw new RuntimeException('The unlinked inline image must keep its parent line box through a transparent strut figure on the source baseline.');
 }
 // The strut figure is not the positioning carrier: positioning inheritance

@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 use DOMText;
@@ -35,11 +36,18 @@ final class SocialSourceStyleProjector
     /** Transient attribute: that file's SVG markup or raster data URI, when the glyph's mask can paint its drawing. Never serialized. */
     public const IMAGE_ARTWORK = 'imageArtwork';
 
+    /** Transient attribute: whether the source link shows its label beside the icon. Never serialized. */
+    public const VISIBLE_LABEL = 'visibleLabel';
+
     /** Marks a native social list whose icons keep their image files' sizes until a preset is chosen. */
     public const IMAGE_SIZE_CLASS = 'blocks-engine-social-source-image-size';
 
     /** The classes core gives a social list whose icon size preset is chosen. */
     public const SIZE_PRESETS = '.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size';
+
+    private const MARKER_PREFIX = 'blocks-engine-social-source-item-';
+    /** Stands for the link's class until its rules are known. */
+    private const UNNAMED_MARKER = self::MARKER_PREFIX . '000000000000';
 
     private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
     private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
@@ -51,18 +59,40 @@ final class SocialSourceStyleProjector
         private readonly SourceStyleResolutionState $sourceStyles
     ) {}
 
-    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    /**
+     * The link's class is named by the rules written for it. They can follow a
+     * shared footer to every page, so links drawn alike share one class, and
+     * another page's icon at the same position does not take this one's.
+     *
+     * @param array<string,mixed> $attrs @return array<string,mixed>
+     */
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
+        $recorded = new SourceTargetProjectionState();
+        $attrs = $this->projectUnnamed($attrs, $anchor, $author, $recorded, $fontOnly);
+        // Specificity shims are named per document and do not change a rule's effect.
+        $rules = preg_replace('/' . EngineMarker::specificityPatternBody() . '/', 'shim', implode("\n", $recorded->rules()));
+        $marker = self::MARKER_PREFIX . substr(hash('sha256', (string) $rules), 0, 12);
+        $targets->recordRenamed($recorded, self::UNNAMED_MARKER, $marker);
+        if (isset($attrs['className'])) $attrs['className'] = str_replace(self::UNNAMED_MARKER, $marker, (string) $attrs['className']);
+        return $attrs;
+    }
+
+    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    private function projectUnnamed(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly): array
+    {
+        $marker = self::UNNAMED_MARKER;
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
         $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
-        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK]);
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
-        $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
+        $labelled = !empty($attrs[self::VISIBLE_LABEL]);
+        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::VISIBLE_LABEL]);
+        $attrs = $this->projectBox($attrs, $anchor, $marker, $labelled, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
-        $fontOnly = $fontOnly && !$artwork;
+        $ownsSeparator = !$fontOnly || $artwork;
+        // A label takes the link's text size, so the icon beside it needs its own.
+        $fontOnly = !$ownsSeparator && !$labelled;
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
         // A clipped or hidden accessible label is not the glyph: its 1px box
         // would shrink the native icon to nothing.
@@ -70,6 +100,7 @@ final class SocialSourceStyleProjector
         $hidden = $this->styles->hiddenState();
         foreach ($anchor->childNodes as $child) {
             if (!$child instanceof DOMElement || !in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true)) continue;
+            if ($labelled && 'span' === strtolower($child->tagName) && '' !== trim($child->textContent)) continue;
             if ($hidden->isVisuallyClippedBox($child) || $hidden->isVisuallyHiddenAtRest($child)) continue;
             $glyph = $child;
             break;
@@ -194,6 +225,7 @@ final class SocialSourceStyleProjector
             if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
             if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, SourceDom::elementSelector($glyph), $marker, $targets, $glyphOwnsColor || 'inherit' === $artworkPaint, in_array($artworkPaint, array('', 'inherit'), true) ? 'currentColor' : $artworkPaint);
         }
+        if (!$ownsSeparator) return $attrs;
         $separator = '';
         for ($node = $anchor->nextSibling; $node instanceof DOMText; $node = $node->nextSibling) $separator .= $node->textContent;
         if ('' !== $separator && '' === trim(str_replace("\u{00a0}", ' ', $separator))) {
@@ -208,36 +240,44 @@ final class SocialSourceStyleProjector
      * A styled source link has a known padding: none, unless a rule sets one.
      * The marker class drops core's default (EngineSupportCss::socialLinkCss).
      * Author rules reach the front-end link through its own classes. The editor
-     * renders a button without them, so its padding is recorded here.
+     * renders a button without them, so its padding, and the text size and gap of
+     * a link with a visible label, are recorded here.
      *
      * @param array<string,mixed> $attrs
      * @return array<string,mixed>
      */
-    private function projectPadding(array $attrs, DOMElement $anchor, string $marker, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets): array
+    private function projectBox(array $attrs, DOMElement $anchor, string $marker, bool $labelled, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets): array
     {
         if (!self::hasSourceStyles($anchor, $author)) return $attrs;
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_CLASS);
-        $isPadding = static fn (string $property): bool => str_starts_with(strtolower($property), 'padding');
+        $isProjected = static fn (string $property): bool => str_starts_with(strtolower($property), 'padding')
+            || ($labelled && in_array(strtolower($property), array('font', 'font-size', 'gap', 'column-gap'), true));
         $declared = array_keys($this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null));
-        if (array() === array_filter($declared, $isPadding)) return $attrs;
+        // The link's own gap already separates its icon from its label.
+        $ownsGap = $labelled && array() !== array_intersect(array_map('strtolower', $declared), array('gap', 'column-gap'));
+        if ($ownsGap) {
+            $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $marker);
+            $targets->record(SourceDom::elementSelector($anchor), ':root .' . $marker . ' .wp-block-social-link-label' . str_repeat(':not(.' . $author->classSpecificityShim() . ')', 4), 'margin-inline:0');
+        }
+        if (array() === array_filter($declared, $isProjected)) return $attrs;
 
         $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $marker);
         $source = SourceDom::elementSelector($anchor);
         $target = ':root button:where(.' . $marker . '):not(.' . $author->classSpecificityShim() . ')';
-        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $marker, $source, $target, $author, $targets, $isPadding): void {
-            $padding = array_filter(SourceDeclarations::verbatim($body), $isPadding, ARRAY_FILTER_USE_KEY);
-            if (array() === $padding) return;
+        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $marker, $source, $target, $author, $targets, $isProjected): void {
+            $box = array_filter(SourceDeclarations::verbatim($body), $isProjected, ARRAY_FILTER_USE_KEY);
+            if (array() === $box) return;
             $unlayered = array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^\s*@layer\b/i', $condition)));
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                 if (!$this->sourceStyles->matches($anchor, $selector)) continue;
                 // The unlayered reset would beat a layered author rule. Step
                 // aside for it, above the reset and below every unlayered rule.
-                if ($unlayered !== array_values($conditions)) $targets->record($source, ':root button:where(.' . $marker . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_fill_keys(array_keys($padding), 'revert-layer')), $unlayered);
+                if ($unlayered !== array_values($conditions)) $targets->record($source, ':root button:where(.' . $marker . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_fill_keys(array_keys($box), 'revert-layer')), $unlayered);
                 $weight = CssSpecificityProjection::shims(CssSelectorMatcher::parse($selector), $author->specificityShim(), $author->classSpecificityShim(), $author->idSpecificityShim());
-                $targets->record($source, $target . $weight, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($padding), $conditions);
+                $targets->record($source, $target . $weight, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($box), $conditions);
             }
         });
-        $inline = array_filter(SourceDeclarations::verbatim($anchor->getAttribute('style')), $isPadding, ARRAY_FILTER_USE_KEY);
+        $inline = array_filter(SourceDeclarations::verbatim($anchor->getAttribute('style')), $isProjected, ARRAY_FILTER_USE_KEY);
         if (array() !== $inline) $targets->record($source, $target . str_repeat(':not(#' . $author->idSpecificityShim() . ')', 4), $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
         return $attrs;
     }

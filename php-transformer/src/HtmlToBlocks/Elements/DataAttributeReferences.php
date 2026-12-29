@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use DOMDocument;
@@ -19,18 +20,30 @@ use DOMElement;
  */
 final class DataAttributeReferences
 {
+    /** @var \WeakMap<AuthorStyleAnalysis, array<string, true>>|null */
+    private static ?\WeakMap $stylesheetNames = null;
+
     public static function isReferenced(HtmlTransformerSession $session, DOMElement $element, string $attribute): bool
     {
         $attribute = strtolower($attribute);
-        foreach ( CssValueSplitter::ruleBlocks($session->authorStyleAnalysis()->combinedCss()) as $rule ) {
+        $author = $session->authorStyleAnalysis();
+        self::$stylesheetNames ??= new \WeakMap();
+        $names = self::$stylesheetNames[$author] ??= self::stylesheetNames($author->combinedCss());
+
+        return isset($names[$attribute]) || self::isScriptReferenced($element, $attribute);
+    }
+
+    /** @return array<string, true> */
+    private static function stylesheetNames(string $css): array
+    {
+        $names = array();
+        foreach ( CssValueSplitter::ruleBlocks($css) as $rule ) {
             foreach ( RuntimeSelectorVocabulary::dataAttributeSelectorsFromCssSelector($rule['selector']) as $selector ) {
-                if ( preg_match('/\\[' . preg_quote($attribute, '/') . '(?:\\]|[\\s*=~|^$*])/', $selector) ) {
-                    return true;
-                }
+                // The vocabulary returns normalized presence selectors, optionally with a tag.
+                $names[substr($selector, (int) strpos($selector, '[') + 1, -1)] = true;
             }
         }
-
-        return self::isScriptReferenced($element, $attribute);
+        return $names;
     }
 
     /** Whether a document script names the data attribute or its `dataset` property. */
@@ -91,6 +104,12 @@ final class DataAttributeReferences
 
     private static function documentScriptsMatch(HtmlTransformerSession $session, DOMElement $element, string $pattern): bool
     {
+        return 1 === preg_match($pattern, self::documentScripts($session, $element));
+    }
+
+    /** The source of every script of the page, compiled out of the document or not. */
+    public static function documentScripts(HtmlTransformerSession $session, DOMElement $element): string
+    {
         // An artifact compile moves the page's scripts out of the document.
         $scripts = array_column($session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content');
         foreach ( $element->ownerDocument?->getElementsByTagName('script') ?? array() as $script ) {
@@ -99,6 +118,6 @@ final class DataAttributeReferences
             }
         }
 
-        return 1 === preg_match($pattern, implode("\n", $scripts));
+        return implode("\n", $scripts);
     }
 }

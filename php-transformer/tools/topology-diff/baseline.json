@@ -527,7 +527,7 @@
             "removed-wrapper div": 6,
             "retagged div>p [blocks-engine-lowered-paragraph]": 30,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 10,
-            "retagged dl>div [wp-block-group]": 1,
+            "retagged dl>div [blocks-engine-lowered-description-list]": 1,
             "retagged span>div [blocks-engine-semantic]": 5,
             "retagged span>mark": 1,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 41,
@@ -661,7 +661,7 @@
             "added mark": 50,
             "added marquee": 1,
             "added p": 22,
-            "added p [blocks-engine-synthetic-paragraph]": 41,
+            "added p [blocks-engine-synthetic-paragraph]": 35,
             "added u": 1,
             "removed table": 1,
             "retagged center>div [blocks-engine-layout-table-table]": 1
@@ -740,9 +740,7 @@
             "added img": 1,
             "added mark": 11,
             "added p [blocks-engine-inline-layout-carrier]": 10,
-            "added p [blocks-engine-synthetic-paragraph]": 25,
-            "added ul [blocks-engine-social-source-row]": 1,
-            "removed a": 3,
+            "added p [blocks-engine-synthetic-paragraph]": 28,
             "removed button": 1,
             "removed i": 2,
             "removed nav": 1,
@@ -760,9 +758,7 @@
             "added figure [blocks-engine-synthetic-image-figure]": 1,
             "added img": 1,
             "added mark": 1,
-            "added p [blocks-engine-synthetic-paragraph]": 15,
-            "added ul [blocks-engine-social-source-row]": 1,
-            "removed a": 3,
+            "added p [blocks-engine-synthetic-paragraph]": 18,
             "removed button": 1,
             "removed i": 1,
             "removed nav": 1,
@@ -1329,7 +1325,7 @@
             "removed nav": 1,
             "retagged dialog>div [wp-block-group]": 1,
             "retagged figcaption>p [blocks-engine-lowered-paragraph]": 4,
-            "retagged figure>div [wp-block-group]": 4
+            "retagged figure>div [blocks-engine-lowered-figure]": 4
         },
         "81-dental-practice": {
             "added figcaption": 1,
@@ -1448,7 +1444,7 @@
             "removed ul": 1,
             "removed-wrapper details": 3,
             "retagged div>p [blocks-engine-lowered-paragraph]": 1,
-            "retagged figure>div [wp-block-group]": 5,
+            "retagged figure>div [blocks-engine-lowered-figure]": 5,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 6,
             "retagged summary>span": 3
         },
@@ -1486,8 +1482,8 @@
             "removed ul": 3,
             "removed-wrapper div": 7,
             "retagged address>p [blocks-engine-lowered-paragraph]": 1,
-            "retagged span>div [blocks-engine-semantic]": 13,
-            "retagged span>mark": 1,
+            "retagged span>div [blocks-engine-semantic]": 12,
+            "retagged span>mark": 2,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 17
         }
     }

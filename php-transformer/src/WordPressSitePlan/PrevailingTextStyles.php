@@ -179,9 +179,10 @@ final class PrevailingTextStyles
      */
     public function stylesheets(array $documents, array $markups, array $shared, array $raised): array
     {
-        $captured = array_map(self::textBlockClasses(...), $markups);
-        $chrome = self::textBlockClasses(implode("\n", $shared));
-        $covering = self::covering(array_merge_recursive($chrome, ...array_values($captured)));
+        $captured = array_map(self::textBlockSelectors(...), $markups);
+        $chrome = self::textBlockSelectors(implode("\n", $shared));
+        // Posts' bylines split around their date after these sheets are made.
+        $covering = self::covering(array_merge_recursive($chrome, array('paragraph' => array(array('.' . PostBlocks::SPLIT_COPY_CLASS))), ...array_values($captured)));
         $sources = array();
         foreach ($documents as $document) {
             $values = array_filter($this->source, static fn(string $field): bool => !in_array($document, $raised[$field] ?? array(), true), ARRAY_FILTER_USE_KEY);
@@ -206,14 +207,15 @@ final class PrevailingTextStyles
 
     /**
      * The theme's text for the blocks an owner adds: text blocks with none of
-     * the classes captured ones carry. A block the captured markup also holds
-     * without any class cannot be told apart, so it keeps the source's base.
+     * the classes captured ones carry. A captured block without a class is
+     * known by the block that holds it. One whose holder has no class either
+     * cannot be told apart, so its type keeps the source's base.
      *
      * Font values yield to every rule and Global Styles; the link colour ranks
      * with the revert it replaces.
      *
      * @param list<string> $covering
-     * @param array<string,list<list<string>>> $captured Class lists by block.
+     * @param array<string,list<list<string>>> $captured Selector lists by block.
      * @param array<string,string> $values The source values the sheet states.
      */
     private function addedText(array $covering, array $captured, array $values): string
@@ -221,7 +223,7 @@ final class PrevailingTextStyles
         $blocks = array_filter(self::TEXT_BLOCKS, static fn(string $block): bool => !in_array(array(), $captured[$block] ?? array(), true));
         if (array() === $blocks) return '';
         $added = ':where(' . implode(',', array_map(static fn(string $block): string => '.wp-block-' . $block, $blocks)) . ')';
-        if (array() !== $covering) $added .= ':where(:not(.' . implode(',.', $covering) . '))';
+        if (array() !== $covering) $added .= ':where(:not(' . implode(',', $covering) . '))';
         $text = array();
         foreach (array_keys($values) as $field) {
             $value = $this->theme['styles']['typography'][self::FIELDS[$field]] ?? null;
@@ -232,23 +234,35 @@ final class PrevailingTextStyles
         return is_string($link) ? $css . $added . ' a:where(:not(.wp-element-button)):not(be-t-0){' . self::declarations(array('color' => $link)) . "}\n" : $css;
     }
 
-    /** @return array<string,list<list<string>>> The class list of each text block in the markup, by block. */
-    private static function textBlockClasses(string $markup): array
+    /**
+     * The selectors that match each text block in the markup, by block: its
+     * own classes, or without any, its place inside the block that holds it.
+     *
+     * @return array<string,list<list<string>>>
+     */
+    private static function textBlockSelectors(string $markup): array
     {
-        $classes = array();
+        $selectors = $open = array();
         foreach ((new BlockMarkupIndex($markup))->tokens() as $token) {
-            if ($token['closing'] || !in_array($token['name'], self::TEXT_BLOCKS, true)) continue;
+            if ($token['closing']) {
+                array_pop($open);
+                continue;
+            }
             $attributes = json_decode($token['attributes'], true);
             preg_match_all('/(?<!\S)-?[A-Za-z_][\w-]*(?!\S)/', is_array($attributes) && is_string($attributes['className'] ?? null) ? $attributes['className'] : '', $names);
-            $classes[$token['name']][] = $names[0];
+            $own = array_map(static fn(string $class): string => '.' . $class, $names[0]);
+            if (in_array($token['name'], self::TEXT_BLOCKS, true)) {
+                $selectors[$token['name']][] = $own ?: array_map(static fn(string $holder): string => $holder . '>*', end($open) ?: array());
+            }
+            if (!$token['self_closing']) $open[] = $own;
         }
-        return $classes;
+        return $selectors;
     }
 
     /**
-     * A few classes of which every class list holds at least one.
+     * A few selectors of which every list holds at least one.
      *
-     * @param array<string,list<list<string>>> $blocks Class lists by block.
+     * @param array<string,list<list<string>>> $blocks Selector lists by block.
      * @return list<string>
      */
     private static function covering(array $blocks): array

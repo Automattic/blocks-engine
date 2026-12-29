@@ -559,8 +559,9 @@ final class StyleResolver implements ElementPresentationResolver
         $style = SourceDeclarations::attributeText(SourceDom::attr($element, 'style'));
         // Lowered RichText carriers already own their effective declarations;
         // their synthetic ancestry is not the original inheritance context.
-        if ('mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role')) return $style;
         $declarations = SourceDeclarations::parse($style);
+        if ('mark' === strtolower($element->tagName)
+            && ('none' === SourceDom::attr($element, 'role') || isset($declarations['--blocks-engine-richtext-marker']))) return $style;
         $effective = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
         return $effective === $declarations ? $style : $this->stylesheetRuleAnalyzer()->cssDeclarationString($effective);
@@ -1220,6 +1221,12 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         return false;
+    }
+
+    /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        return $this->session->authorStyleAnalysis()->mayTakeOtherTextColor($element, $color);
     }
 
     /**
@@ -2080,7 +2087,7 @@ final class StyleResolver implements ElementPresentationResolver
         $key = $selectorCache->elementKey($element);
         if ( ! isset($this->authorStructuralRules[$key]) ) {
             $declarations = array();
-            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex()) as $rule ) {
                 if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
                     $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
                 }

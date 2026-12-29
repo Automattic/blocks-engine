@@ -37,6 +37,22 @@ try {
     console.log(JSON.stringify({ source, candidate }));
     assert.equal(source.header, 90, 'the source header is the padded logo');
     assert.deepEqual(candidate, source, 'the linked logo adds no line box and the positioned card image keeps its box');
+
+    // An image aligned by its own style attribute, in an article's line. The
+    // style moves to a figure without a box, so the image has to take the
+    // alignment from there or its line grows by the strut's descent.
+    for (const align of ['middle', 'top', 'baseline']) {
+        const article = `<style>body{margin:0;font:16px/32px serif}</style><main><p>Plum tart</p><div class="shot"><img src="${svg}" width="200" height="100" alt="Tart" style="vertical-align:${align};width:200px;height:100px"><div><p>Serve warm.</p></div></div></main>`;
+        const imported = JSON.parse(execFileSync('php', ['-r', php, root, article], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+        const importedCss = imported.assets.filter(asset => asset.kind === 'css').map(asset => asset.content).join('\n');
+        const line = () => page.evaluate(() => document.querySelector('.shot').getBoundingClientRect().height);
+        await page.setContent(`<!doctype html>${article}`);
+        const expected = await line();
+        await page.setContent(`<!doctype html><style>body{margin:0}</style><style>${core}</style><style>${importedCss}</style>${imported.serialized_blocks}`);
+        const actual = await line();
+        console.log(JSON.stringify({ align, expected, actual }));
+        assert.equal(actual, expected, `an inline image with vertical-align:${align} keeps its source line height`);
+    }
 } finally {
     await browser.close();
 }

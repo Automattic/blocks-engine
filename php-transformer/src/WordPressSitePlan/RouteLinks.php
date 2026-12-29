@@ -27,6 +27,8 @@ final class RouteLinks
     private array $routeLinkedFragments = array();
     /** @var array<string,string> lowercase captured source path => WordPress route */
     private array $routesByFoldedSource = array();
+    /** @var array<string,string> fragment link naming a page's own `<html>` or `<body>` => that page's route */
+    private array $pageTops = array();
 
     /**
      * @param array<string,string> $routeSources captured source path => WordPress route
@@ -45,6 +47,13 @@ final class RouteLinks
     ) {
         foreach ($routeSources as $source => $route) $this->routesByFoldedSource[strtolower((string) $source)] = $route;
         $this->routeLinkedFragments = $this->linkedFragments($documents);
+        foreach ($documents as $document) {
+            $route = $routeSources[$document['source_path'] ?? ''] ?? null;
+            foreach (null === $route ? array() : array('root_attributes', 'body_attributes') as $root) {
+                $id = $document['document_metadata'][$root]['id'] ?? '';
+                if (is_string($id) && '' !== $id) $this->pageTops[$route . '#' . $id] = $route;
+            }
+        }
     }
 
     /**
@@ -260,13 +269,17 @@ final class RouteLinks
     }
 
     /**
-     * Compare current-document URLs as route state, without changing emission.
+     * Compare current-document URLs as route state, and links to a page's own
+     * root element as links to that page, without changing emission.
      *
      * @param array<string,mixed> $page
      * @param array<int,array<string,mixed>> $routes
      */
     public function withoutShellSelfReferences(string $markup, array $page, array $routes): string
     {
+        if (array() !== $this->pageTops) {
+            $markup = preg_replace_callback('/((?:\bhref\s*=\s*|"(?:url|href)"\s*:\s*)(?:\\\\?["\']|\\\\u0022))([^"\'\\\\]+#[^"\'\\\\]+)/i', fn(array $match): string => $match[1] . ($this->pageTops[rawurldecode($match[2])] ?? $match[2]), $markup) ?? $markup;
+        }
         $source = (string) ($page['source_path'] ?? '');
         $url = $this->documentUrl($source, $routes);
         if (null === $url) return $markup;

@@ -37,7 +37,11 @@ final class ContextTextPaint
      * stays with the stylesheet, as does an element-local class recipe,
      * which site-plan preset binding already owns. The exception is a class
      * list whose elements differ in colour (`.label` beside `.hero .label`):
-     * no one observation describes it, so each text block takes its own.
+     * no one observation describes it, so each text block takes its own. So
+     * does a paragraph with no class, whose colour a type rule (`p`) sets: no
+     * observation names it at all. It stays with the stylesheet if another
+     * state could change it. A heading's type rule becomes the theme's
+     * heading element style instead.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -54,8 +58,12 @@ final class ContextTextPaint
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
         $group = 'core/group' === $name;
         $paragraph = 'core/paragraph' === $name;
-        $listItem = 'core/list-item' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $listItem )
+        $quote = 'core/quote' === $name;
+        // A list owns the colour its items inherit. A `<select>` also imports as
+        // a list, but its colour belongs to the form control.
+        $list = 'core/list-item' === $name
+            || ( 'core/list' === $name && in_array(strtolower($sourceElement->tagName), array( 'ul', 'ol' ), true) );
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $list && ! $quote )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
@@ -69,14 +77,16 @@ final class ContextTextPaint
         // A text wrapper is an intermediate paint owner, not a layout group.
         // Don't pin inherited color on a page section or a mixed-content card.
         $looseText = $group && self::wrapsLooseText($sourceElement);
-        if ( $group && ! $looseText && ! $this->wrapsParagraphText($sourceElement) ) {
-            return $attrs;
-        }
+        // Its font is still its own to give: the text and buttons inside inherit it.
+        $ownsColor = ! $group || $looseText || $this->wrapsParagraphText($sourceElement);
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
+        if ( ! $ownsColor ) {
+            unset($resting['color']);
+        }
         // Media rules that together cover every width with one colour leave
         // no resting rule behind, but the colour is as static as one.
-        $everyWidthColor = isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        $everyWidthColor = ! $ownsColor || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
         }
@@ -84,7 +94,9 @@ final class ContextTextPaint
         // var(--serif)`) stays whole, so it has no family longhand.
         // The paragraphs made of a wrapper's loose text have no class to be
         // observed by, so the wrapper is the only owner their font can have.
-        $ownsFont = $paragraph || $looseText;
+        // A quote's paragraphs inherit its font, so the quote owns it for them,
+        // as a list item or a group does for the text and buttons it holds.
+        $ownsFont = $paragraph || $group || $quote || 'core/list-item' === $name;
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
@@ -97,20 +109,26 @@ final class ContextTextPaint
             && str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(');
         // Only a context selector's paint: a class recipe is the site plan's,
         // unless one device's own sheet paints it, which another device's may
-        // paint otherwise, the colour it reads is the instance's own or its
-        // class list paints more than one colour (below).
+        // paint otherwise, the colour it reads is the instance's own, its
+        // class list paints more than one colour (below) or, for a paragraph,
+        // it has no class list for the site plan to observe (`p{color:…}`).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
         $contextColor = '' !== $everyWidthColor || '!context' === ( $origins['color'] ?? null )
             || ( isset($resting['color']) && $this->styleResolver->deviceSheetSets($sourceElement, 'color') )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
-            || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
-        if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
+            || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) )
+            || ( $paragraph && isset($resting['color']) && '' === $this->classListKey($sourceElement)
+                && ! $this->styleResolver->mayTakeOtherTextColor($sourceElement, (string) $resting['color']) );
+        if ( ! $quote && isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateValueBlockSettingOverrides($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
         $fontProperty = null !== $fontShorthand ? 'font' : 'font-family';
-        if ( $setsFont && ( '!context' === ( $origins[$fontProperty] ?? null ) || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        // A paragraph made around a lone link does not carry the link's
+        // classes, so no class-list observation gives it their recipe either.
+        $aroundLink = $paragraph && null !== $fontShorthand && 'a' === strtolower($sourceElement->tagName);
+        if ( $setsFont && ( $aroundLink || '!context' === ( $origins[$fontProperty] ?? null ) || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')

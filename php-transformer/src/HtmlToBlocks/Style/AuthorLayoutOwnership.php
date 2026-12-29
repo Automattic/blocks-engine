@@ -513,8 +513,9 @@ final class AuthorLayoutOwnership
             return $this->sourceElementClassifier->hasResolvedInset($declarations) || $hasZIndex;
         }
 
+        // Rich text keeps the class that paints a relative box with a z-index.
         if ( 'relative' === $position ) {
-            return $this->sourceElementClassifier->hasResolvedInset($declarations) || $hasZIndex;
+            return $this->sourceElementClassifier->hasResolvedInset($declarations);
         }
 
         return false;

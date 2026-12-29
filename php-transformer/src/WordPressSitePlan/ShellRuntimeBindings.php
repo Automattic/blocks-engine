@@ -85,7 +85,7 @@ final class ShellRuntimeBindings
             // move with the chrome and keeps it page-owned.
             foreach ($ranges as $range) {
                 $overlaps = is_array($block) && $block['offset'] < $range['offset'] + $range['length'] && $block['offset'] + $block['length'] > $range['offset'];
-                if ($overlaps || str_contains(substr($page['canonical_block_markup'], $range['offset'], $range['length']), $search)) $blocked = true;
+                if ($overlaps || (null === $block && str_contains(substr($page['canonical_block_markup'], $range['offset'], $range['length']), $search))) $blocked = true;
             }
         }
         usort($refs, static fn(array $left, array $right): int => $left['offset'] <=> $right['offset']);

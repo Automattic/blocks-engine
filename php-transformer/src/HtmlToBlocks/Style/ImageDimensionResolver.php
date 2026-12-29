@@ -262,6 +262,11 @@ final class ImageDimensionResolver
         if ( '' !== $inline && ! in_array(strtolower($inline), array( 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
             return $this->imageDimensionValue($inline);
         }
+        if ( 'width' === $property && $this->heightAlwaysFollowsAttributeWidth($image) ) {
+            // `height:auto`, which core saves beside a lone width, is what the
+            // conditions state too: nothing is left for projection to change.
+            return HtmlDimensionAttribute::cssLength(SourceDom::attr($image, 'width'));
+        }
         if ( $this->styles->imageBox()->imageAxisVariesByViewport($image, $property)
             || $this->styles->imageBox()->imageAxisVariesByViewport($image, $other) ) {
             // Core saves a missing opposite axis as auto when one dimension
@@ -723,7 +728,45 @@ final class ImageDimensionResolver
             (string) ($this->styles->imageBox()->imageShapeDeclarations($image)[$property]['value'] ?? '')
         )));
 
-        return in_array($value, array( 'auto', 'initial', 'unset' ), true);
+        return in_array($value, array( 'auto', 'initial', 'unset' ), true)
+            || ( 'inherit' === $value && 'height' === $property && $this->parentHeightIsAuto($image) );
+    }
+
+    /**
+     * Whether nothing sizes the parent's height at any viewport, so an image
+     * that inherits it (`.post img{height:inherit}`) computes to `auto`.
+     */
+    private function parentHeightIsAuto(DOMElement $image): bool
+    {
+        $parent = $image->parentNode;
+        if ( ! $parent instanceof DOMElement || isset(SourceDeclarations::inline($parent)['height']) ) {
+            return false;
+        }
+
+        return ! $this->styles->imageBox()->imageAxisVariesByViewport($parent, 'height')
+            && in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant(
+                (string) ($this->styles->presentationDeclarations($parent)['height'] ?? '')
+            )), array( '', 'auto' ), true);
+    }
+
+    /**
+     * Whether the width attribute alone sizes this image at every viewport:
+     * author CSS never states a width, and each height it states, conditioned
+     * or not, is `auto`.
+     */
+    private function heightAlwaysFollowsAttributeWidth(DOMElement $image): bool
+    {
+        $box = $this->styles->imageBox();
+        if ( ! $box->imageAxisVariesByViewport($image, 'height')
+            || $box->imageAxisVariesByViewport($image, 'width')
+            || '' !== $this->imageStylesheetDimension($image, 'width')
+            || $this->authorResolvesDimensionToAuto($image, 'width')
+            || isset(SourceDeclarations::inline($image)['height']) ) {
+            return false;
+        }
+
+        return $box->everyStatedValue($image, 'height', fn (string $value): bool => 'auto' === $value
+            || ( 'inherit' === $value && $this->parentHeightIsAuto($image) ));
     }
 
     /**

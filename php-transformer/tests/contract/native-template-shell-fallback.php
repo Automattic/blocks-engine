@@ -14,9 +14,7 @@ $assert = static function (bool $condition, string $message): void { if (!$condi
 // vote, so the two shelled routes tie (#8746). The home copy cannot render on
 // other routes, so the inner route, whose links already leave the page,
 // supplies the site header and footer for every template. The home footer
-// becomes its own route variant part; the home header differs from the site
-// header only in its menu, so it stays route content as any navigation-only
-// difference does.
+// and header, which lists another menu, become its own route variant parts.
 $chrome = static fn(string $home, array $nav): string => '<header class="site-header"><a class="brand" href="' . $home . '">Kuru</a><nav>' . implode('', array_map(static fn(string $href, string $label): string => '<a href="' . $href . '">' . $label . '</a>', array_keys($nav), $nav)) . '</nav></header>';
 $footer = static fn(string $home): string => '<footer class="site-footer"><p>Natural cosmetics.</p><a href="' . $home . '">Inicio</a><a href="https://example.org/ig">Instagram</a></footer>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
@@ -32,10 +30,12 @@ foreach (array('header', 'footer') as $area) {
     $assert(str_contains($templates['404'], '"slug":"' . $area . '"') && str_contains($templates['page'] ?? '', '"slug":"' . $area . '"') && !str_contains($templates['front-page'] ?? '', '"slug":"' . $area . '"'), "Generic templates render the site {$area}; the home page renders only its own.");
     $assert(!preg_match('/"slug":"' . $area . '(?:-[^"]*)?"/', $templates['page-aviso'] ?? ''), "The bare route renders without a {$area} part.");
 }
-$variant = 'footer-' . substr(hash('sha256', 'index.html'), 0, 12);
-$footers = array_column(array_filter($plan['template_parts'], static fn(array $part): bool => 'footer' === $part['area']), null, 'slug');
-$assert(array('index.html') === array_keys($footers[$variant]['provenance']['sources'] ?? array()) && str_contains($templates['front-page'] ?? '', '"slug":"' . $variant . '"'), 'The home footer is its own route variant part.', array_keys($footers));
-foreach ($plan['pages'] as $page) $assert(('index.html' === $page['source_path']) === str_contains($page['canonical_block_markup'], '"tagName":"header"') && !str_contains($page['canonical_block_markup'], '"tagName":"footer"'), "{$page['source_path']} keeps only the home header in content.");
+$parts = array_column($plan['template_parts'], null, 'slug');
+foreach (array('header', 'footer') as $area) {
+    $variant = $area . '-' . substr(hash('sha256', 'index.html'), 0, 12);
+    $assert(array('index.html') === array_keys($parts[$variant]['provenance']['sources'] ?? array()) && str_contains($templates['front-page'] ?? '', '"slug":"' . $variant . '"'), "The home {$area} is its own route variant part.");
+}
+foreach ($plan['pages'] as $page) $assert(!preg_match('/"tagName":"(?:header|footer)"/', $page['canonical_block_markup']), "{$page['source_path']} keeps no header or footer in content.");
 
 // Chrome that differs in anything but internal link targets is not one
 // design: the entry footer wins the tie, as for two routes alone (#8068), and

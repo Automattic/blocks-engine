@@ -172,7 +172,7 @@ final class DesignSystem
     /**
      * @param list<array{slug:string,name:string,color:string,role:string,weight:int}> $colors
      * @param list<array{slug:string,name:string,size:string,px:float,weight:int}> $fontSizes
-     * @param list<array{slug:string,name:string,fontFamily:string,key:string,role:string,weight:int}> $fontFamilies
+     * @param list<array{slug:string,name:string,fontFamily:string,key:string,role:string,weight:int,loaded:bool}> $fontFamilies
      * @param list<array{slug:string,name:string,size:string,px:float,weight:int}> $spacing
      * @param array{content?:array{value:string,px:float},wide?:array{value:string,px:float}} $layout
      * @param array<string,mixed> $root Root values every document agrees on.
@@ -299,8 +299,9 @@ final class DesignSystem
      * @param array<string,array<string,mixed>> $usageBySource Usage keyed by document source path.
      * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership Each document's own body declarations (RootStyleOwnership::collect()).
      * @param list<string> $unstyledSources Documents that author no styles (UnstyledDocuments::sources()): their routes restore the browser defaults, so they have no say in the site's palette, scales or root, link and heading defaults. Their buttons still count: no route restores those.
+     * @param array<string,true> $loadedFamilies Families the source loads (HeadingElementStyles::loadedFamilies()).
      */
-    public static function fromUsage(array $usageBySource, array $rootOwnership = array(), array $unstyledSources = array()): ?self
+    public static function fromUsage(array $usageBySource, array $rootOwnership = array(), array $unstyledSources = array(), array $loadedFamilies = array('*' => true)): ?self
     {
         $usageBySource = array_filter($usageBySource, static fn(mixed $usage): bool => is_array($usage) && self::USAGE_SCHEMA === ($usage['schema'] ?? null));
         if (array() === $usageBySource) return null;
@@ -422,7 +423,7 @@ final class DesignSystem
         // sizes, spacing steps and layout widths all follow this.
         $sharedRoot = array(CssLength::format($rootFontPx) => true) === $renderedRoots;
         $fontSizes = self::fontSizes($sizeWeights, $bodySizeWeights, $sharedRoot ? $rootFontPx : 16.0, $headingSizes);
-        $fontFamilies = self::fontFamilies($familyWeights, $familyStacks, $headingFamilyWeights, $bodyFamilyWeights, self::familyKey((string) ($root['font_family'] ?? '')), self::unanimousHeadingFamily($styledUsage), $headingFamilyProminence);
+        $fontFamilies = self::fontFamilies($familyWeights, $familyStacks, $headingFamilyWeights, $bodyFamilyWeights, self::familyKey((string) ($root['font_family'] ?? '')), self::unanimousHeadingFamily($styledUsage), $headingFamilyProminence, $loadedFamilies);
         $spacing = self::spacing($spacingRows, $sharedRoot);
         $lengthNames = array();
         foreach ($usageBySource as $usage) foreach ($usage['root_design_tokens'] ?? array() as $name => $value) {
@@ -581,14 +582,20 @@ final class DesignSystem
             if (!preg_match_all('/<!-- (\/)?wp:(buttons?|group)(?: (\{.*?\}))? (\/)?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
             // Class tokens of each open core/buttons, innermost last, and
             // whether each open core/group is a native control's label box.
-            $groups = $boxes = array();
+            // The weight each open core/group hands down, null when it states none.
+            $groups = $boxes = $weights = array();
             foreach ($blocks as $block) {
                 $json = $block[3] ?? '';
                 $attributes = '' === $json ? array() : json_decode($json, true);
                 if (!is_array($attributes)) $attributes = array();
                 if ('group' === $block[2]) {
-                    if ('/' === $block[1]) array_pop($boxes);
-                    elseif ('/' !== ($block[4] ?? '')) $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                    if ('/' === $block[1]) {
+                        array_pop($boxes);
+                        array_pop($weights);
+                    } elseif ('/' !== ($block[4] ?? '')) {
+                        $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                        $weights[] = ArrayField::array($attributes, 'style')['typography']['fontWeight'] ?? (array() === $weights ? null : $weights[count($weights) - 1]);
+                    }
                     continue;
                 }
                 if ('buttons' === $block[2]) {
@@ -629,7 +636,7 @@ final class DesignSystem
                 if ($dominant) {
                     // Missing ownership vetoes only this field, not the rest of
                     // the dominant look. Matching inherited defaults are safe.
-                    $carried['font_weight'] = $carried['font_weight'] || '400' === ($this->elements['button']['font_weight'] ?? null);
+                    $carried['font_weight'] = $carried['font_weight'] || ('400' === ($this->elements['button']['font_weight'] ?? null) && in_array(array() === $weights ? null : $weights[count($weights) - 1], array(null, '400', 'normal'), true));
                     $carried['background'] = $carried['background'] || str_contains((string) ($attributes['className'] ?? ''), 'is-style-outline');
                     $carried['radius'] = isset($style['border']['radius']) || $declares(array('border-radius'), array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'));
                     $carried['padding'] = isset($style['spacing']['padding']) || $declares(array('padding'), array('padding-top', 'padding-right', 'padding-bottom', 'padding-left'));
@@ -727,7 +734,7 @@ final class DesignSystem
                 }
                 $stack = is_string($typography['fontFamily'] ?? null) ? trim($typography['fontFamily']) : '';
                 $key = self::familyKey($stack);
-                if ('' === $key || str_contains($stack, 'var(') || in_array($key, self::CSS_WIDE_KEYWORDS, true) || in_array($key, self::GENERIC_FAMILIES, true) || null !== $this->fontFamilySlug($stack)) continue;
+                if ('' === $key || str_contains($stack, 'var(') || in_array($key, self::CSS_WIDE_KEYWORDS, true) || in_array($key, self::GENERIC_FAMILIES, true) || in_array($key, array_column($this->fontFamilies, 'key'), true)) continue;
                 $families[$key][$stack] = ($families[$key][$stack] ?? 0) + 1;
             }
         }
@@ -768,7 +775,7 @@ final class DesignSystem
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             $used[$slug] = true;
-            $fontFamilies[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => (string) $key, 'role' => 'family', 'weight' => 0);
+            $fontFamilies[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => (string) $key, 'role' => 'family', 'weight' => 0, 'loaded' => true);
         }
         return new self($this->colors, $fontSizes, $fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
@@ -1158,7 +1165,11 @@ final class DesignSystem
     public function fontFamilySlug(string $stack): ?string
     {
         $key = self::familyKey($stack);
-        foreach ($this->fontFamilies as $family) if ($family['key'] === $key) return $family['slug'];
+        foreach ($this->fontFamilies as $family) {
+            // Stacks that share a loaded family show it whatever they list
+            // next. A family the source never loads shows its fallbacks.
+            if ($family['key'] === $key && ($family['loaded'] || CssFontFamily::stackKey($family['fontFamily']) === CssFontFamily::stackKey(PresetValues::withoutImportant($stack)))) return $family['slug'];
+        }
         return null;
     }
 
@@ -2039,9 +2050,9 @@ final class DesignSystem
      * @param array<string,int> $bodyWeights
      * @param string $rootKey Primary family every document's root renders, or ''.
      * @param string $headingKey Primary family every heading renders, or ''.
-     * @return list<array{slug:string,name:string,fontFamily:string,key:string,role:string,weight:int}>
+     * @return list<array{slug:string,name:string,fontFamily:string,key:string,role:string,weight:int,loaded:bool}>
      */
-    private static function fontFamilies(array $familyWeights, array $stacks, array $headingWeights, array $bodyWeights, string $rootKey = '', string $headingKey = '', array $headingProminence = array()): array
+    private static function fontFamilies(array $familyWeights, array $stacks, array $headingWeights, array $bodyWeights, string $rootKey = '', string $headingKey = '', array $headingProminence = array(), array $loaded = array('*' => true)): array
     {
         if (array() === $familyWeights) return array();
         $heaviest = static function (array $weights): ?string {
@@ -2075,7 +2086,7 @@ final class DesignSystem
                 for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             }
             $used[$slug] = true;
-            $families[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => $key, 'role' => $roles[$key] ?? 'family', 'weight' => $familyWeights[$key]);
+            $families[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => $key, 'role' => $roles[$key] ?? 'family', 'weight' => $familyWeights[$key], 'loaded' => HeadingElementStyles::painted($name, $loaded));
         }
         return $families;
     }

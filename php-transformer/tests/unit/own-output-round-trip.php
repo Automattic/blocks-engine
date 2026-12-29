@@ -31,6 +31,7 @@ $cases = array(
     'accordion headings built from disclosure toggles' => '<div class="faq"><div class="item"><h2><button type="button" aria-expanded="false" class="flex w-full justify-between"><span class="q">What do you do?</span><span class="icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12h14"></path></svg></span></button></h2></div><div class="item"><h2><button type="button" aria-expanded="false" class="flex w-full justify-between"><span class="q">Second?</span><span class="icon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12h14"></path></svg></span></button></h2></div></div>',
     'tables keep the engine marker their saved figure carries' => '<table><tr><td>a</td><td>b</td></tr></table>',
     'styled tables keep the engine marker their saved figure carries' => '<style>.prices td{padding:8px}</style><table class="prices"><thead><tr><th>Plan</th><th>Price</th></tr></thead><tbody><tr><td>Basic</td><td>$5</td></tr></tbody></table>',
+    'groups standing for a figure and a description list' => '<figure><div>One</div><div>Two</div></figure><dl><div><dt>Email</dt><dd><p>Address</p></dd></div></dl>',
     'wrappers preserved for source-only data attributes' => '<div class="grid"><div class="reveal" data-visible="true"><div class="card"><h3>One</h3><p>Body</p></div></div><div class="reveal" data-visible="true"><div class="card"><h3>Two</h3><p>Body</p></div></div></div>',
 );
 

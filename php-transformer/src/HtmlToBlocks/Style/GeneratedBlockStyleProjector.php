@@ -350,10 +350,16 @@ final class GeneratedBlockStyleProjector
             // Width-fill rules size the source control, not a synthetic carrier.
             // Keep its box model, including the content-box default for links.
             $sourceBoxSizing = $this->sourceBoxSizing($sourceControl, $resolvedBox);
+            // An automatic width fills the line with the outer box, so padding must
+            // not add to `width:100%`. An authored height keeps its own box model
+            // where vertical padding or borders would change it.
+            $keepsHeightBox = ( new ButtonStyleResolver() )->heightNeedsControlBox(array( 'box-sizing' => 'content-box' ) + $resolvedBox, 0.0)
+                && array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'height', 'min-height', 'max-height' ));
+            $lineBoxSizing = $keepsHeightBox ? $sourceBoxSizing : 'border-box';
             if ( '' !== $definiteAncestorWidth ) {
                 $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
                 $outerWrapperDeclarations[] = 'max-width:100%';
-                $declarations[] = 'box-sizing:' . $sourceBoxSizing;
+                $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( $stretchingFlex ) {
                 // With no source width, a flex share is an outer box size.
@@ -389,7 +395,7 @@ final class GeneratedBlockStyleProjector
                 $outerWrapperDeclarations[] = 'width:100%';
                 $outerWrapperDeclarations[] = 'max-width:100%';
                 $wrapperDeclarations[] = 'width:100%';
-                $declarations[] = 'box-sizing:' . $sourceBoxSizing;
+                $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( ! $hasAuthoredWidth && $this->sourceControlFillsGridCell($sourceControl, $sourceDeclarations) ) {
                 // A block-level control in a grid cell stretches to the cell by
@@ -962,8 +968,9 @@ final class GeneratedBlockStyleProjector
         $carrier = static fn (string $display): string => 1 === preg_match('/^(?:inline-)?(?:flex|grid)$/', $display)
             ? 'display:flex!important;flex-direction:column'
             : 'display:block!important';
+        $parentRules = $parent instanceof DOMElement ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'flex-flow' )) : array();
         $displays = array();
-        foreach ( $parent instanceof DOMElement ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display' )) : array() as $conditions => $declarations ) {
+        foreach ( $parentRules as $conditions => $declarations ) {
             $displays[$conditions] = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['display'] ?? '', $parent));
         }
         $conditionalDisplays = array_diff(array_diff_key($displays, array( '' => true )), array( '', 'none' ));
@@ -998,7 +1005,51 @@ final class GeneratedBlockStyleProjector
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
                 . $conditionalCarriers
                 . $stretchRule
+                . ($isFlex && ($hasWidth || isset(SourceDeclarations::inline($control)['width'])) ? $this->growingLinkRules($control, $parentRules, $button, $link) : '')
         );
+    }
+
+    /**
+     * A growing flex item is wider than its own width, but only its wrapper is
+     * the flex item: the link inside keeps the authored width. The inner
+     * carrier takes the parent's main axis and the link the control's growth,
+     * each under its own author conditions, so the link fills the wrapper
+     * exactly where the source control grew.
+     *
+     * @param array<string, array<string, string>> $parentRules
+     */
+    private function growingLinkRules(DOMElement $control, array $parentRules, string $button, string $link): string
+    {
+        $growth = array();
+        foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($control, array( 'flex', 'flex-grow' )) as $conditions => $declarations ) {
+            // Declarations are in cascade order, and the shorthand resets the longhand.
+            $value = end($declarations);
+            if ( false !== $value ) {
+                $growth[$conditions] = CssValueInspector::growsAsFlexItem($this->styleResolver->customProperties->resolve($value, $control));
+            }
+        }
+        if ( ! in_array(true, $growth, true) ) {
+            return '';
+        }
+        $rules = '';
+        $resting = array();
+        foreach ( $parentRules as $conditions => $declarations ) {
+            $display = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['display'] ?? $resting['display'] ?? '', $control));
+            unset($declarations['display']);
+            $direction = CssValueInspector::comparable((string) (end($declarations) ?: $resting['direction'] ?? ''));
+            if ( '' === $conditions ) {
+                $resting = array( 'display' => $display, 'direction' => $direction );
+            }
+            // A row stretches the link to its height; Core's `height:100%`
+            // would add a content-box link's padding to it.
+            $isRow = in_array($display, array( 'flex', 'inline-flex' ), true) && ! str_contains($direction, 'column');
+            $rules .= self::conditionalRule($conditions, $button . '{flex-direction:' . ($isRow ? 'row' : 'column') . '}' . $button . '>.wp-block-button__link{height:' . ($isRow ? 'auto' : '100%') . '}');
+        }
+        foreach ( $growth as $conditions => $grows ) {
+            $rules .= self::conditionalRule($conditions, $link . '{flex-grow:' . ($grows ? '1' : '0') . '}');
+        }
+
+        return $rules;
     }
 
     /**
@@ -1180,18 +1231,20 @@ final class GeneratedBlockStyleProjector
      * `display:block` on those wrappers would reinstate boxes the source never
      * had and stop the link from stretching across its grid or flex line.
      * A layout item's carrier display is {@see self::registerDirectFlexButton()}'s.
+     * The carrier of an inline-level control stays inline-level: vertical
+     * margins collapse between blocks, never around a box on a line.
      */
-    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false, bool $layoutItem = false): void
+    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, ?LayoutParticipation $participation): void
     {
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
         $button = ':where(.' . $marker . '.wp-block-buttons)>:where(.' . $marker . '.wp-block-button)';
         $link = $button . '>:where(.wp-block-button__link)';
-        $rule = $wrappersNeutralized
+        $rule = true === $participation?->neutralizeButtonWrapper()
             ? $link . '{box-sizing:border-box;width:' . (string) $width . '%!important}'
             : ( 100 !== $width
             ? $button . '{width:' . (string) $width . '%!important}' . $link . '{box-sizing:border-box;width:100%!important}'
-            : $wrapper . '{display:block!important;gap:0!important;width:100%!important}'
-                . $button . '{' . ($layoutItem ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
+            : $wrapper . '{display:' . (true === $participation?->blockCarriesInlineLevelBox ? 'inline-block' : 'block') . '!important;gap:0!important;width:100%!important}'
+                . $button . '{' . (true === $participation?->needsDirectFlexRepair() ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
                 . $link . '{box-sizing:border-box;width:100%!important}' );
         $generatedStyles->registerButtonWidth($marker, $rule);
     }
@@ -1459,7 +1512,8 @@ final class GeneratedBlockStyleProjector
      * fills it. Only a block-level control spans its container, and only
      * through ancestors in block flow: an inline-level control, or any
      * shrink-to-fit, flex, floated or out-of-flow box on the way up, sizes the
-     * control to its content instead of the sized ancestor.
+     * control to its content instead of the sized ancestor. A width that a
+     * media query changes is not one width, so it is left to the source rules.
      *
      * @param array<string, string> $sourceDeclarations
      */
@@ -1469,10 +1523,12 @@ final class GeneratedBlockStyleProjector
             return '';
         }
         for ( $ancestor = $sourceControl->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-            $declarations = $this->styleResolver->structuralPresentationDeclarations($ancestor);
+            // The presentation allow-list omits `float`.
+            $declarations = $this->styleResolver->structuralPresentationDeclarations($ancestor)
+                + $this->styleResolver->authorViewport->reference($ancestor, array( 'float' ));
             $width = CssValueInspector::declared($declarations, 'width');
             if ( preg_match('/^(?:\d+(?:\.\d+)?)px$/', $width) ) {
-                return $width;
+                return $this->styleResolver->conditionalStyle()->hasConditionalDeclarationForProperties($ancestor, array( 'width', 'inline-size' )) ? '' : $width;
             }
             if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( '', 'block', 'flow-root', 'list-item' ), true)
                 || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true)

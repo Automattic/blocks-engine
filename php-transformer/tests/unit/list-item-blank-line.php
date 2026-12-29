@@ -26,4 +26,7 @@ $empty = $blocks('<div class="t"><span class="s"></span></div>');
 $assert(!str_contains($empty, "\u{200B}"), 'A span without a break has no line to keep: ' . $empty);
 $beside = $blocks('<div class="t"><b>Two</b><span class="s"><br></span></div>');
 $assert(!str_contains($beside, "\u{200B}"), 'A break that ends a line of text adds no blank line: ' . $beside);
+// A list that holds more than items becomes Groups; its blank items keep their line too.
+$mixed = (string) (new HtmlTransformer())->transform('<ul><li>One</li><div style="float:right">x</div><li><br></li><li></li><li>Two</li></ul>')->toArray()['serialized_blocks'];
+$assert(3 === substr_count($mixed, '<li') && 1 === substr_count($mixed, "\u{200B}"), 'A blank item of a list lowered to Groups keeps its line: ' . $mixed);
 echo "list item blank line: passed\n";

@@ -1862,7 +1862,7 @@ final class AuthorSelectorProjector
                 $elements[] = $element;
             }
             $cache = new CssSelectorMatchCache();
-            $index = $cache->subjectElementIndex($elements);
+            $index = $cache->subjectElementIndex($elements, attributeValues: true);
             $answers = array();
         }
         return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
@@ -2220,15 +2220,21 @@ final class AuthorSelectorProjector
     {
         $selector = trim($selector);
         $selectorMarkers = $context->selectorProjections->runtimeAttributeSelectorMarkers();
-        uksort($selectorMarkers, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
-        foreach ( $selectorMarkers as $runtimeSelector => $markers ) {
-            if ( ! str_starts_with($selector, $runtimeSelector) ) {
+        if ( array() === $selectorMarkers ) {
+            return null;
+        }
+        // Only the full selector and prefixes followed by a class or pseudo
+        // can project. Check the longest eligible prefix first.
+        for ( $end = strlen($selector); $end >= 0; --$end ) {
+            if ( isset($selector[$end]) && '.' !== $selector[$end] && ':' !== $selector[$end] ) {
                 continue;
             }
-            $suffix = substr($selector, strlen($runtimeSelector));
-            if ( '' !== $suffix && ! in_array($suffix[0], array('.', ':'), true) ) {
+            $runtimeSelector = substr($selector, 0, $end);
+            if ( ! isset($selectorMarkers[$runtimeSelector]) ) {
                 continue;
             }
+            $markers = $selectorMarkers[$runtimeSelector];
+            $suffix = substr($selector, $end);
             $parsed = $context->sourceStyles->parsedSelector($runtimeSelector);
             if ( ! $parsed['supported'] ) {
                 continue;
@@ -3322,8 +3328,13 @@ final class AuthorSelectorProjector
         $projected = array();
         $rightmostType = strtolower((string) ($parsed['compounds'][count($parsed['compounds']) - 1]['type'] ?? ''));
         // Replacing the source type with a figure must not discard its source
-        // provenance guard. A generated SVG image is not a source img subject.
-        $imageGuard = 'img' === $rightmostType ? $this->sourceImageTypeGuard($context, $wrapperOnly) : '';
+        // provenance guard. A generated SVG image is not a source img subject,
+        // and a source img is not an svg subject.
+        $imageGuard = match ( $rightmostType ) {
+            'img' => $this->sourceImageTypeGuard($context, $wrapperOnly),
+            'svg' => $this->materializedSvgGuard($context, $wrapperOnly),
+            default => '',
+        };
         $linkSpan = null;
         if ( ! $wrapperOnly ) {
             foreach ( $this->matchingSourceElements($selector, $parsed, $context) as $image ) {
@@ -3404,15 +3415,24 @@ final class AuthorSelectorProjector
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
     public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
+        $guard = $this->materializedSvgGuard($context, $figure);
+
+        return '' === $guard ? '' : ':not(' . $guard . ')';
+    }
+
+    /** Limit an image arm to materialized SVGs without adding specificity. */
+    private function materializedSvgGuard(AuthorStylesheetProjectionContext $context, bool $figure): string
+    {
         if ( ! $context->emits('assets/materialized-svg/inline-svg-') ) {
             return '';
         }
         $asset = '[src*="' . AssetMaterializationState::INLINE_SVG_FILE_PREFIX . '"]';
         if ( ! $figure ) {
-            return ':not(:where(' . $asset . '))';
+            return ':where(' . $asset . ')';
         }
         $leaves = array_map(static fn (string $path): string => ':has(' . $path . $asset . ')', NativeImageLeafPresentation::LEAF_PATHS);
-        return ':not(:where(' . implode(',', $leaves) . '))';
+
+        return ':where(' . implode(',', $leaves) . ')';
     }
 
     private function typeSpecificityShim(AuthorStylesheetProjectionContext $context): string
@@ -4066,7 +4086,7 @@ final class AuthorSelectorProjector
     private function typedItemRuleOutranks(DOMElement $element, array $parsed, AuthorStylesheetProjectionContext $context): bool
     {
         $own = array_values(CssSelectorMatcher::specificityCounts($parsed));
-        foreach ($context->authorStyles->typeSubjectSelectors() as $typed) {
+        foreach ($context->authorStyles->typeSubjectSelectors(strtolower($element->tagName)) as $typed) {
             if ($typed['weight'] >= $own && CssSelectorMatcher::matches($element, $typed['parsed'])['matches']) {
                 return true;
             }
