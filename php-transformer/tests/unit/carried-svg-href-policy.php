@@ -35,6 +35,9 @@ $cases = array(
     'raster data uri on a' => array($svg('<a href="data:image/png;base64,' . $png . '"><rect width="1" height="1"/></a>'), false),
     'non-base64 raster data' => array($svg('<image href="data:image/png,abc"/>'), false),
     'base64 with trailing payload' => array($svg('<image href="data:image/png;base64,' . $png . '&quot;onload=&quot;x"/>'), false),
+    'transform animation' => array($svg('<rect width="1" height="1"><animateTransform attributeName="transform" type="rotate" to="360" dur="1s"/></rect>'), true),
+    'transform animation of another element' => array($svg('<rect id="r" width="1" height="1"/><animateTransform href="#r" attributeName="transform" type="rotate" to="360" dur="1s"/>'), false),
+    'animated href' => array($svg('<a href="#x"><animateTransform attributeName="href" to="1"/><animate attributeName="href" to="javascript:alert(1)"/></a>'), false),
     'html data uri image' => array($svg('<image href="data:text/html;base64,PHNjcmlwdD4="/>'), false),
 );
 foreach ($cases as $label => [$content, $expected]) {
