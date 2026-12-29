@@ -22,7 +22,7 @@ $assert = static function (bool $condition, string $message, mixed $context = nu
     }
 };
 $origin = 'https://example-bakery.test';
-$compile = static function (array $asides, array $options = array(), array $footers = array(), array $cardAttributes = array(), array $archiveImages = array()) use ($origin): array {
+$compile = static function (array $asides, array $options = array(), array $footers = array(), array $cardAttributes = array(), array $archiveImages = array(), bool $responsive = false) use ($origin): array {
     $header = '<header><nav><a href="/">Home</a><a href="/rye.html">Rye</a></nav></header>';
     $footer = '<footer><p>Baked daily</p></footer>';
     $files = array(array('path' => 'website/index.html', 'content' => $header . '<main><h1>Example bakery</h1></main>' . $footer));
@@ -49,7 +49,11 @@ $compile = static function (array $asides, array $options = array(), array $foot
         // Each capture's own sheet styles the control, so each marks it differently.
         $style = '<style>.frame{width:980px;margin:0 auto}button.share{padding:3px;color:#123456}main > button.share:hover{outline-offset:' . strlen($name) . 'px}</style>';
         $listing = str_replace('<article>', '<article' . ($cardAttributes[$name] ?? '') . '>', implode('', $cards));
-        $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<html><head><title>' . $name . '</title>' . $style . '</head><body>' . $header . '<main class="frame"><p>Fresh from the oven.</p>' . ($archiveImages[$name] ?? '') . '<section>' . $listing . '</section><button type="button" class="share">Share</button>' . $aside . '</main>' . ($footers[$name] ?? $footer) . '</body></html>');
+        $listing = $responsive
+            ? '<section class="narrow-feed" ' . CaptureEvidence::DEVICE_ONLY . '="mobile">' . $listing . '</section>'
+                . '<section class="wide-feed" ' . CaptureEvidence::DEVICE_HIDE . '="mobile">' . $listing . '</section>'
+            : '<section>' . $listing . '</section>';
+        $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<html><head><title>' . $name . '</title>' . $style . '</head><body>' . $header . '<main class="frame"><p>Fresh from the oven.</p>' . ($archiveImages[$name] ?? '') . $listing . '<button type="button" class="share">Share</button>' . $aside . '</main>' . ($footers[$name] ?? $footer) . '</body></html>');
         $terms[] = array('path' => $route . '/index.html', 'kind' => 'term-archive', 'sourceUrl' => $origin . $route, 'name' => $name);
     }
     $index = json_encode(array('schema' => 'capture/content-index/v1', 'posts' => $posts, 'terms' => $terms), JSON_THROW_ON_ERROR);
@@ -110,6 +114,14 @@ foreach (array('tag' => 'bread', 'tag-wholemeal' => 'bread-large') as $slug => $
     $token = $tokens['website/media/' . $selected . '.svg'];
     $assert(str_contains($templates[$slug]['canonical_block_markup'], 'src="{{wordpress-site-plan:asset:' . $token . '}}"'), 'comparison does not rewrite either selected image');
 }
+WordPressSitePlan::assertValid($plan);
+
+// New tags must inherit both device layouts of the common archive design.
+$plan = $compile($asides, responsive: true);
+$markup = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$assert(2 === substr_count($markup['tag-wholemeal'] ?? '', '"inherit":true'), 'the captured archive retains two live queries');
+$fallback = $markup['tag'] ?? '';
+$assert(2 === substr_count($fallback, '"inherit":true') && str_contains($fallback, 'narrow-feed') && str_contains($fallback, 'wide-feed'), 'new tags get the shared responsive layout with both live queries');
 WordPressSitePlan::assertValid($plan);
 
 fwrite(STDOUT, "unlabelled tag archive template: passed\n");
