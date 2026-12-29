@@ -371,13 +371,29 @@ PHP;
      */
     public static function templateAssetTokens(array $tokens, array $documents, array $fallbacks = array()): array
     {
-        $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), $documents);
-        foreach ($fallbacks as $fallback) if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks']) $markup[] = (string) json_encode(array($fallback['readable_blocks'], array_column(ArrayField::array($fallback, 'controls'), 'image')), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), array_merge($documents, self::fallbackDocuments($fallbacks)));
         $referenced = array();
         foreach ($markup as $content) if (preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '([^}]+)\}\}/', $content, $matches)) $referenced += array_fill_keys($matches[1], true);
         $covered = array();
         foreach ($tokens as $token) if (isset($referenced[$token['token'] ?? null]) && is_string($token['target_path'] ?? null)) $covered[WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}'] = $token['target_path'];
         return $covered;
+    }
+
+    /**
+     * The readable blocks a form provider renders in place of the page's form,
+     * as documents to search for the markers their render filters depend on.
+     *
+     * @param array<int,mixed> $fallbacks The plan's `quality.fallbacks`.
+     * @return list<array{canonical_block_markup:string}>
+     */
+    private static function fallbackDocuments(array $fallbacks): array
+    {
+        $documents = array();
+        foreach ($fallbacks as $fallback) {
+            if (!is_array($fallback) || !is_array($fallback['readable_blocks'] ?? null) || array() === $fallback['readable_blocks']) continue;
+            $documents[] = array('canonical_block_markup' => (string) json_encode(array($fallback['readable_blocks'], array_column(ArrayField::array($fallback, 'controls'), 'image')), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
+        return $documents;
     }
 
     /**
@@ -1067,7 +1083,8 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $commerceBreadcrumbTrails = BreadcrumbLabelRuntime::commerceTrails($pages);
         if ($breadcrumbLabels || $breadcrumbPostTrails || $commerceBreadcrumbTrails) $lines[] = BreadcrumbLabelRuntime::source($breadcrumbLabels, $breadcrumbPostTrails, $commerceBreadcrumbTrails);
         self::serve($lines, $served, $units, 'breadcrumb_labels');
-        if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR) || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::TAB_ATTRIBUTES)) {
+        $documentsWithForms = array_merge($documentsWithMenus, self::fallbackDocuments($fallbacks));
+        if (self::markupContains($documentsWithForms, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR) || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::TAB_ATTRIBUTES)) {
             $lines[] = RuntimeAttributesRuntime::source();
         }
         // A copy button is core/button metadata the theme publishes as runtime attributes.
@@ -1080,7 +1097,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         }
         self::serve($lines, $served, $units, 'comment_reply_title');
         foreach (EditorRestingStateRuntime::MARKERS as $marker) {
-            if (!self::markupContains($documentsWithMenus, $marker)) continue;
+            if (!self::markupContains($documentsWithForms, $marker)) continue;
             $lines[] = EditorRestingStateRuntime::source();
             break;
         }
