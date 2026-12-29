@@ -366,7 +366,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $keys += $index[$run] ?? array();
         }
 
-        return array_intersect_key($rules, $keys);
+        // The index keys are positions in the source rule list. Read only
+        // those positions instead of scanning the entire list for each element.
+        ksort($keys, SORT_NUMERIC);
+        $candidates = array();
+        foreach ($keys as $key => $_) $candidates[$key] = $rules[$key];
+        return $candidates;
     }
 
     /**

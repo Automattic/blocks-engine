@@ -4,9 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
-use DOMDocument;
 use DOMElement;
-use DOMNode;
 use WeakMap;
 
 // Compiled to opcodes only when named: matching calls these millions of times a page.
@@ -175,9 +173,6 @@ final class CssSelectorMatchCache
     /** @var WeakMap<DOMElement, string> */
     private WeakMap $connectedElementKeys;
 
-    /** @var WeakMap<DOMDocument, int> */
-    private WeakMap $connectedDocumentKeys;
-
     /** @var list<DOMElement> Elements keyed by their position; see bindElementKeys(). */
     private array $boundElements = array();
 
@@ -186,15 +181,11 @@ final class CssSelectorMatchCache
 
     private string $boundPrefix = '';
 
-    /** @var list<DOMDocument> */
-    private array $connectedDocuments = array();
-    /** @var array<string,array{node:DOMElement,key:string}> */
-    private array $connectedPaths = array();
+    /** @var list<DOMElement> */
+    private array $connectedElements = array();
     private int $nextConnectedElementKey = 0;
 
     private int $nextDetachedElementKey = 0;
-
-    private int $nextConnectedDocumentKey = 0;
 
     public int $classTokenBuilds = 0;
 
@@ -290,7 +281,6 @@ final class CssSelectorMatchCache
         $this->childrenKeys = new WeakMap();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
     }
 
     /**
@@ -722,13 +712,10 @@ final class CssSelectorMatchCache
         $this->signatureIds = array();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
-        $this->connectedDocuments = array();
+        $this->connectedElements = array();
         $this->boundElements = array();
         $this->boundIds = array();
-        $this->connectedPaths = array();
         $this->nextConnectedElementKey = 0;
-        $this->nextConnectedDocumentKey = 0;
         $this->nextDetachedElementKey = 0;
     }
 
@@ -942,7 +929,7 @@ final class CssSelectorMatchCache
     }
 
     /**
-     * Give an element a caller-owned key instead of its node-path key. The
+     * Give an element a caller-owned key instead of its cache-assigned key. The
      * caller must keep the wrapper alive for this cache revision and never
      * mutate its document, so the key always names the same native node. A
      * deep page's node path costs about a kilobyte per element; a short id
@@ -955,11 +942,10 @@ final class CssSelectorMatchCache
 
     /**
      * Key each element by its position in a list the caller owns,
-     * `<prefix><position>`, instead of its node-path key. The caller must
+     * `<prefix><position>`, instead of its cache-assigned key. The caller must
      * never mutate these documents during this cache revision, so a key
-     * always names the same native node. A deep page's node path costs about
-     * a kilobyte per element, and a weak map entry hundreds of bytes; this
-     * costs one object-id slot. Retaining the wrappers keeps PHP from
+     * always names the same native node. This uses one object-id slot per
+     * element instead of a weak map entry. Retaining the wrappers keeps PHP from
      * reusing their object ids.
      *
      * @param list<DOMElement> $elements
@@ -985,27 +971,12 @@ final class CssSelectorMatchCache
             return $this->connectedElementKeys[$element];
         }
 
-        // PHP may return a new wrapper each time the same native DOM node is
-        // fetched, and it reuses spl_object_id() as soon as an old wrapper is
-        // released. Paths find wrappers for the same native node, but lowering
-        // can replace a node at that path. Confirm native identity before reuse.
-        for ( $ancestor = $element; $ancestor instanceof DOMNode; $ancestor = $ancestor->parentNode ) {
-            if ( $ancestor instanceof DOMDocument ) {
-                ++$this->connectedElementKeyBuilds;
-                if ( ! isset($this->connectedDocumentKeys[$ancestor]) ) {
-                    $this->connectedDocumentKeys[$ancestor] = ++$this->nextConnectedDocumentKey;
-                    // Retain the wrapper so PHP cannot recycle its object ID for
-                    // another native document during this cache revision.
-                    $this->connectedDocuments[] = $ancestor;
-                }
-                $path = 'document:' . $this->connectedDocumentKeys[$ancestor] . ':path:' . $element->getNodePath();
-                $retained = $this->connectedPaths[$path] ?? null;
-                if (null === $retained || !$retained['node']->isSameNode($element)) {
-                    $retained = array('node' => $element, 'key' => $path . ':node:' . ++$this->nextConnectedElementKey);
-                    $this->connectedPaths[$path] = $retained;
-                }
-                return $this->connectedElementKeys[$element] = $retained['key'];
-            }
+        if ( $element->isConnected ) {
+            // Retaining the DOM wrapper keeps its identity stable for this
+            // revision. No node-path walk is needed to distinguish it.
+            ++$this->connectedElementKeyBuilds;
+            $this->connectedElements[] = $element;
+            return $this->connectedElementKeys[$element] = 'connected:' . ++$this->nextConnectedElementKey;
         }
 
         // Detached nodes can share a path such as `/p`; keep their live wrapper
