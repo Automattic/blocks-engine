@@ -30,6 +30,9 @@ final class AuthorStylesheetProjector
     /** Leaves out links of a block with its own link colour, at no specificity. */
     public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
 
+    /** The same for a selector that also paints other elements, which keep its colour there. */
+    private const BLOCK_LINK_COLOR_SPARE_LINKS = ':where(:not([class~=has-link-color] a))';
+
     /** Leaves out text of a block with its own text colour, at no specificity. */
     public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
 
@@ -834,11 +837,12 @@ final class AuthorStylesheetProjector
      * link colour (`has-link-color`), so the one an owner sets in the editor
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
-     * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. Text and text links the block
-     * renders afresh, such as breadcrumbs, get their spare on their own arm
-     * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
-     * colour only has to stand in a rule of its own. Null when nothing splits.
+     * and none that paints a button, menu or social link, which takes its
+     * colour from another control. A selector that also paints other elements
+     * (`.title` on a wrapper and its link) gives way on its links alone.
+     * Text and text links the block renders afresh, such as breadcrumbs, get
+     * their spare on their own arm ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}),
+     * so its colour only has to stand in a rule of its own. Null when nothing splits.
      *
      * @return list<array{0: string, 1: string}>|null
      */
@@ -849,7 +853,11 @@ final class AuthorStylesheetProjector
             return null;
         }
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
-        $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
+        $arms = array_map(function (string $selector) use ($context): string {
+            $spare = $this->blockLinkColorSpare($selector, $context);
+
+            return '' === $spare ? $selector : rtrim($selector) . $spare;
+        }, $selectors);
         list( $kept, $colors ) = self::withoutColor($body);
         if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
@@ -860,32 +868,38 @@ final class AuthorStylesheetProjector
         return $rules;
     }
 
-    /** Whether a resting selector matches text links only, at core's link control's specificity or above. */
-    private function outranksLinkControl(string $selector, AuthorStylesheetProjectionContext $context): bool
+    /** The spare a resting selector needs: '' when it paints no text link, or ranks below core's link control. */
+    private function blockLinkColorSpare(string $selector, AuthorStylesheetProjectionContext $context): string
     {
         // An attribute the block cannot save is matched through a class of its
         // own, by projections that need the selector as authored.
         if ( str_contains($selector, '[') || str_contains($selector, '::')
             || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
             || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
-            return false;
+            return '';
         }
         $parsed = $context->sourceStyles->parsedSelector($selector);
         if ( ! ( $parsed['supported'] ?? false ) || array_values(CssSelectorMatcher::specificityCounts($parsed)) < ContainerLinkColorOwnership::LINK_CONTROL_SPECIFICITY ) {
-            return false;
+            return '';
         }
+        $links = 0;
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
             $path = $context->pathOf($element);
             if ( $context->selectorProjections->isInnerTextLink($path) ) {
+                ++$links;
                 continue;
             }
-            if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
-                return false;
+            if ( str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
+                return '';
             }
+            $links += (int) ( 'a' === strtolower($element->tagName) );
+        }
+        if ( 0 === $links ) {
+            return '';
         }
 
-        return array() !== $subjects;
+        return count($subjects) === $links ? self::BLOCK_LINK_COLOR_SPARE : self::BLOCK_LINK_COLOR_SPARE_LINKS;
     }
 
     /** @param array<int, string> $selectors */
