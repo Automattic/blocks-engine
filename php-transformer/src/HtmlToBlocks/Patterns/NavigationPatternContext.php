@@ -3692,9 +3692,6 @@ final class NavigationPatternContext
         if ( $this->navigationDeclaresAny($navigation, array( 'margin', 'margin-top', 'margin-bottom', 'margin-block' )) ) {
             $resets[] = 'margin:0!important';
         }
-        if ( array() === $resets && array() === $conditionalResets ) {
-            return;
-        }
 
         // A menu panel adopted as a captured dialog swaps its resting classes
         // when it opens (`hidden` at rest). Key the reset on the classes it
@@ -3706,9 +3703,13 @@ final class NavigationPatternContext
             $opened = SourceDom::tokens((string) ($restingState['opened']['class'] ?? ''));
             $swapped = array_merge(array_diff($closed, $opened), array_diff($opened, $closed));
             $classes = array_values(array_diff($classes, $swapped));
+            $this->recordOpenedContainerReset($navigation, $classes, $closed, $opened, $list);
             if ( array() === $classes ) {
                 return;
             }
+        }
+        if ( array() === $resets && array() === $conditionalResets ) {
+            return;
         }
 
         // Descendant, not child: core nests the container inside its responsive
@@ -3724,6 +3725,83 @@ final class NavigationPatternContext
             $this->sourceTargetProjection->record($source, $selector, implode(';', $declarations), explode('{', $queries));
         }
     }
+
+    /**
+     * The same reset for what an adopted panel states only once it is open.
+     * The runtime puts the opened class on the `nav` and on the list that
+     * repeats its classes, so `nav.open{position:absolute;top:100%;padding:20px}`
+     * would place and frame the links twice. The rule names the opened class:
+     * the menu at rest, and at widths where it never opens, is not touched.
+     *
+     * @param list<string> $classes Classes the block carries in both states.
+     * @param list<string> $closed
+     * @param list<string> $opened
+     */
+    private function recordOpenedContainerReset(DOMElement $navigation, array $classes, array $closed, array $opened, ?DOMElement $list): void
+    {
+        $added = array_values(array_diff($opened, $closed));
+        if ( array() === $added ) {
+            return;
+        }
+        $atRest = $this->containerFamilies($navigation);
+        $stated = $this->containerFamilies($navigation, $navigation, $added);
+        $listStates = $list instanceof DOMElement && ! $list->isSameNode($navigation) ? $this->containerFamilies($list, $navigation, $added) : array();
+
+        $resets = array();
+        foreach ( self::PLACEMENT_FAMILY_RESETS + self::FRAME_FAMILY_RESETS as $family => $declarations ) {
+            if ( isset($stated[$family]) && ! isset($listStates[$family]) && $stated[$family] !== ( $atRest[$family] ?? null ) ) {
+                array_push($resets, ...$declarations);
+            }
+        }
+        if ( array() === $resets ) {
+            return;
+        }
+        $this->sourceTargetProjection?->record(
+            SourceDom::elementSelector($navigation),
+            '.wp-block-navigation' . CssIdent::compoundClassSelector(array_merge($classes, $added)) . ' .wp-block-navigation__container',
+            implode(';', $resets)
+        );
+    }
+
+    /**
+     * What the element's cascade states in each family a container reset
+     * covers, at the phone and desktop reference widths. Values that place,
+     * frame or paint nothing are left out.
+     *
+     * @param list<string> $stateClasses Classes script has added to `$stateElement`.
+     * @return array<string, list<string>>
+     */
+    private function containerFamilies(DOMElement $element, ?DOMElement $stateElement = null, array $stateClasses = array()): array
+    {
+        $families = array();
+        foreach ( self::PLACEMENT_FAMILY_PROPERTIES + self::FRAME_FAMILY_PROPERTIES as $family => $properties ) {
+            foreach ( array( StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH ) as $width ) {
+                foreach ( $this->styleResolver->authorViewport->atViewport($element, $properties, $width, stateClasses: $stateClasses, stateElement: $stateElement) as $property => $value ) {
+                    $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+                    if ( ! in_array($value, array( '', 'auto', 'static', 'none', 'transparent', 'medium none', '0 none', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true)
+                        && ( isset(self::PLACEMENT_FAMILY_PROPERTIES[$family]) || ! in_array($value, array( '0', '0px' ), true) ) ) {
+                        $families[$family][] = $width . ':' . $property . ':' . $value;
+                    }
+                }
+            }
+        }
+
+        return $families;
+    }
+
+    private const FRAME_FAMILY_PROPERTIES = array(
+        'paint' => array( 'background', 'background-color', 'background-image', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius', 'box-shadow' ),
+        'padding' => array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline' ),
+        'border' => array( 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-block', 'border-inline', 'border-width', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width' ),
+        'margin' => array( 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-inline' ),
+    );
+
+    private const FRAME_FAMILY_RESETS = array(
+        'paint' => array( 'background:none!important', 'border-radius:0!important', 'box-shadow:none!important' ),
+        'padding' => array( 'padding:0!important' ),
+        'border' => array( 'border:0!important' ),
+        'margin' => array( 'margin:0!important' ),
+    );
 
     /**
      * Placement properties by family, and what neutralises each family on the
