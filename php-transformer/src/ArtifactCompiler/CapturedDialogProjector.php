@@ -922,6 +922,7 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-captured-dialog', 'true');
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
+        if ('' !== $fragment['custom_properties']) $dialogElement->setAttribute('style', $fragment['custom_properties'] . $dialogElement->getAttribute('style'));
         if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
         // A panel only its triggers can open shows on the devices that show
         // them. Say so, or a sheet the capture loaded on those devices alone
@@ -2485,6 +2486,7 @@ final class CapturedDialogProjector
             'aria_label' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-label')) : '',
             'aria_labelledby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-labelledby')) : '',
             'aria_describedby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-describedby')) : '',
+            'custom_properties' => $sourceRoot instanceof DOMElement ? self::inlineCustomProperties($sourceRoot) : '',
             'has_close_control' => $hasCloseControl,
             'native' => $sourceRoot instanceof DOMElement && 'dialog' === strtolower($sourceRoot->tagName),
             'self_positioned' => $sourceRoot instanceof DOMElement && (
@@ -2492,6 +2494,16 @@ final class CapturedDialogProjector
                 || in_array(CssValueInspector::declared(SourceDeclarations::inline($sourceRoot), 'position'), array( 'absolute', 'fixed', 'sticky' ), true)
             ),
         );
+    }
+
+    /** The custom properties a panel sets on itself, which its author rules and content read. */
+    private static function inlineCustomProperties(DOMElement $element): string
+    {
+        $style = '';
+        foreach (SourceDeclarations::inline($element) as $property => $value) {
+            if (str_starts_with($property, '--')) $style .= $property . ':' . $value . ';';
+        }
+        return $style;
     }
 
     /** @return array<string, string> Source attributes, besides id and class, that a selector can read as state. */
