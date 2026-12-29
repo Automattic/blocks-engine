@@ -52,10 +52,7 @@ final class NavigationOpenerPresentation
                 elseif ('' !== trim($child->textContent ?? '')) $labels[] = trim((string) preg_replace('/\s+/u', ' ', $child->textContent ?? ''));
             }
         };
-        foreach ($control->childNodes as $child) {
-            if ($child instanceof DOMElement) $scan($child);
-            elseif ('' !== trim($child->textContent ?? '')) $labels[] = trim((string) preg_replace('/\s+/u', ' ', $child->textContent ?? ''));
-        }
+        $scan($control);
 
         return 1 === count($labels) && 40 >= mb_strlen($labels[0]) ? $labels[0] : '';
     }
