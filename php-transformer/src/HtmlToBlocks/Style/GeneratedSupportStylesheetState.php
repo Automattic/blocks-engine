@@ -637,7 +637,7 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
-                $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( '' !== $geometry['glyph'] ) $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {
