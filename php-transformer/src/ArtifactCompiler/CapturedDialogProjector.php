@@ -475,7 +475,8 @@ final class CapturedDialogProjector
      * that attribute rather than by label language, and Escape closes the modal
      * dialog natively. A capture panel nested in the popover and hidden only
      * because no trigger of its own exists is part of the popover's open
-     * content, so it is shown whenever the popover is.
+     * content, so it is shown whenever the popover is. The author's rules for
+     * the open popover then reach the open dialog.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>, projected_count:int}
@@ -497,11 +498,25 @@ final class CapturedDialogProjector
             if (0 === $count) continue;
             $html = HtmlSerialization::documentHtml($document);
             if (! is_string($html)) continue;
+            $html = (string) preg_replace_callback('~<style\b[^>]*>.*?</style>~is', static fn (array $style): string => self::withOpenDialogState($style[0]), $html);
             $files[$index] = ArtifactNormalizer::withTextPayload($files[$index], $html);
             $projected += $count;
         }
+        if (0 === $projected) return array('files' => $files, 'projected_count' => 0);
+        foreach ($files as $index => $file) {
+            $css = $file['content'] ?? null;
+            if (! is_string($css) || 1 !== preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) continue;
+            $open = self::withOpenDialogState($css);
+            if ($open !== $css) $files[$index] = ArtifactNormalizer::withTextPayload($file, $open);
+        }
 
         return array('files' => $files, 'projected_count' => $projected);
+    }
+
+    /** A dialog never matches `:popover-open`. The added arm matches it while open, at the same specificity. */
+    private static function withOpenDialogState(string $css): string
+    {
+        return (string) preg_replace('/:popover-open(?![\w-])/i', ':is(:popover-open,[open])', $css);
     }
 
     private function adoptSourcePopover(DOMDocument $document, DOMElement $popover): bool
