@@ -616,13 +616,46 @@ final class NavigationStyleProjector
         return trim(implode("\n", $repairs));
     }
 
+    /** @var array<string, string> Guarded repairs by original and projected selector. */
+    private array $guardedAnchorRepairs = array();
+
     /** Limit late repairs to subjects the original selector no longer reaches. */
     private function guardEditorAnchorRepair(string $projected, string $original): string
     {
+        return $this->guardedAnchorRepairs[$original . "\0" . $projected] ??= self::guardedAnchorRepair($projected, $original);
+    }
+
+    /**
+     * Where the projected selector's rightmost compound ends, read from the
+     * original's parse. Projection only replaces ids, so both end in the same
+     * state or pseudo-element suffix unless that suffix names an id. Null
+     * when only the projected selector's own parse can tell.
+     *
+     * @param array<string, mixed> $parsed The original, or its pseudo-element host.
+     */
+    private static function projectedRewriteEnd(string $projected, string $original, array $parsed): ?int
+    {
+        $end = $parsed['rightmost_rewrite_end'] ?? null;
+        if ( ! $parsed['supported'] || null === $end || strlen($projected) > 1024 || substr_count($projected, '(') > 16 ) {
+            return null;
+        }
+        $suffix = substr($original, $end);
+        return str_ends_with($projected, $suffix) && ! str_contains($suffix, '#') ? strlen($projected) - strlen($suffix) : null;
+    }
+
+    private static function guardedAnchorRepair(string $projected, string $original): string
+    {
         $originalHost = CssSelectorMatcher::pseudoElementHost($original);
-        $projectedHost = CssSelectorMatcher::pseudoElementHost($projected);
+        $end = null === $originalHost || trim($original) === $original
+            ? self::projectedRewriteEnd($projected, $original, $originalHost['parsed'] ?? CssSelectorMatcher::parse($original)) : null;
+        if ( null !== $end ) {
+            return substr($projected, 0, $end) . ':where(:not(' . ($originalHost['selector'] ?? $original) . '))' . substr($projected, $end);
+        }
+        // Nothing reads a projected repair's parse again: keep it from
+        // displacing the authored selectors every later pass reads.
+        $projectedHost = CssSelectorMatcher::pseudoElementHost($projected, false);
         $subject = $originalHost['selector'] ?? $original;
-        $parsed = $projectedHost['parsed'] ?? CssSelectorMatcher::parse($projected);
+        $parsed = $projectedHost['parsed'] ?? CssSelectorMatcher::parse($projected, false);
         $end = $parsed['rightmost_rewrite_end'] ?? null;
         if ( ! $parsed['supported'] || null === $end || ! CssSelectorMatcher::parse($subject)['supported'] ) {
             // Unsupported selectors must retain their existing repair rather

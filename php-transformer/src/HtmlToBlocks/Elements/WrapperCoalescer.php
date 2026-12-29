@@ -850,6 +850,12 @@ final class WrapperCoalescer
 
     private ?RestatedWrapperFold $restatementProof = null;
 
+    /** Drop the fold proofs' indexes once the document is converted. */
+    public function release(): void
+    {
+        $this->restatementProof = null;
+    }
+
     /** @var list<string> While a link its content already carries is folded ({@see self::foldedLinkWrapper()}), the classes naming its source tag. */
     private array $restatedLinkCarriers = array();
 

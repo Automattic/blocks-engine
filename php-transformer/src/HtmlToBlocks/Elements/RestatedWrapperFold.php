@@ -289,6 +289,11 @@ final class RestatedWrapperFold
     /** @var array<string, true> Keys of the rules that refused an earlier fold of this page. */
     private array $refusingRules = array();
 
+    /** Consecutive folds the refusing rules, read first, did not refuse. */
+    private int $refusingRuleAcceptances = 0;
+
+    private const MAX_REFUSING_RULE_ACCEPTANCES = 8;
+
     /** @var array<string, true>|null The rules a proof is limited to, or null for every rule. */
     private ?array $only = null;
 
@@ -542,11 +547,16 @@ final class RestatedWrapperFold
         // Rules that refused one fold of a page refuse most of the others. Each
         // is proven on its own, so these few are read first: what refuses
         // the fold among them refuses it among all.
-        if (null === $only && array() !== $this->refusingRules) {
+        // While they keep accepting, reading them first only repeats work.
+        if (null === $only && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
             $stateRead = $this->stateRead;
             $refused = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $collapsed, $rulesCompiled, $linkRestated, $this->refusingRules);
             $this->stateRead = $stateRead;
-            if (self::SELECTOR_MATCH_CHANGED === $refused['failure']) return $refused;
+            if (self::SELECTOR_MATCH_CHANGED === $refused['failure']) {
+                $this->refusingRuleAcceptances = 0;
+                return $refused;
+            }
+            ++$this->refusingRuleAcceptances;
         }
         if (null !== $only) {
             $tokenEntries = array_intersect_key($tokenEntries, $only);
@@ -801,6 +811,7 @@ final class RestatedWrapperFold
     private function refusedBy(array $entry, string $detail): array
     {
         $this->refusingRules[(string) $entry['key']] = true;
+        $this->refusingRuleAcceptances = 0;
         return self::failure(self::SELECTOR_MATCH_CHANGED, $detail);
     }
 
@@ -2583,11 +2594,11 @@ final class RestatedWrapperFold
             }
         }
         $index = CssSubjectIndex::build(array());
-        foreach ($variants as $key => [, $parsed]) {
+        foreach ($variants as $key => [$text, $parsed]) {
             $entry = $this->authorEntriesByKey[$key] ?? null;
             if (null === $entry) continue;
-            $entry['authored_buckets'] = CssSubjectIndex::buckets($entry['rule']['parsed'], true);
-            CssSubjectIndex::insert($index, CssSubjectIndex::buckets($parsed, true, true), $entry);
+            $entry['authored_buckets'] = $this->authoredBuckets[$key] ??= CssSubjectIndex::buckets($entry['rule']['parsed'], true);
+            CssSubjectIndex::insert($index, $this->subjectBuckets($text, $parsed), $entry);
         }
         return $index;
     }
@@ -2652,6 +2663,24 @@ final class RestatedWrapperFold
         return $index;
     }
 
+    /** @var array<string, list<array{0: string, 1: string}>> Buckets of authored entries by key. */
+    private array $authoredBuckets = array();
+
+    /** @var array<int, array<string, list<array{0: string, 1: string}>>> Buckets by state assignment and selector text. */
+    private array $subjectBuckets = array();
+
+    /**
+     * What a selector's subject must carry. Every fold of a page indexes the
+     * same rules, so each selector is read once per state assignment.
+     *
+     * @param array<string, mixed> $parsed The parse of `$selector` under the current assignment.
+     * @return list<array{0: string, 1: string}>
+     */
+    private function subjectBuckets(string $selector, array $parsed): array
+    {
+        return $this->subjectBuckets[(int) $this->stateSatisfied][$selector] ??= CssSubjectIndex::buckets($parsed, true, true);
+    }
+
     /**
      * The entries by what their subject must carry, in their own form or
      * their projected one. A consumed attribute can be named by hundreds of
@@ -2667,9 +2696,9 @@ final class RestatedWrapperFold
         foreach (array_values($entries) as $order => $entry) {
             $matchable = $this->matchable($entry);
             if (null === $matchable) continue;
-            $buckets = CssSubjectIndex::buckets($matchable[1], true, true);
+            $buckets = $this->subjectBuckets((string) $entry['selector'], $matchable[1]);
             $variant = $this->variants[(string) $entry['key']] ?? null;
-            if (null !== $variant) array_push($buckets, ...CssSubjectIndex::buckets($variant[1], true, true));
+            if (null !== $variant) array_push($buckets, ...$this->subjectBuckets($variant[0], $variant[1]));
             CssSubjectIndex::insert($index, $buckets, array('order' => $order, 'rule' => $entry));
         }
         return $index;

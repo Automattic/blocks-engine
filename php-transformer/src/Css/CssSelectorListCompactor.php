@@ -290,16 +290,12 @@ final class CssSelectorListCompactor
         $quote = '';
         $length = strlen($selector);
         for ( $offset = 0; $offset < $length; ++$offset ) {
-            $character = $selector[ $offset ];
-            if ( '' === $quote ) {
-                if ( '"' === $character || "'" === $character ) {
-                    $quote = $character;
-                }
-            } elseif ( $character === $quote ) {
-                $quote = '';
-            } else {
-                $blank[ $offset ] = '_';
+            $run = strcspn($selector, '' === $quote ? '"\'' : $quote, $offset);
+            if ( '' !== $quote && $run > 0 ) {
+                $blank = substr_replace($blank, str_repeat('_', $run), $offset, $run);
             }
+            $offset += $run;
+            $quote = '' === $quote ? ( $selector[ $offset ] ?? '' ) : ( $offset < $length ? '' : $quote );
         }
         return '' === $quote ? $blank : null;
     }
@@ -995,7 +991,7 @@ final class CssSelectorListCompactor
                 return null;
             }
             if ( ! $delivery ) {
-                $parsed = CssSelectorMatcher::parse($compound);
+                $parsed = CssSelectorMatcher::parse($compound, false);
                 return $parsed['supported'] ? implode(':', CssSelectorMatcher::specificityCounts($parsed)) : null;
             }
             $specificity = CssSpecificity::of($compound);

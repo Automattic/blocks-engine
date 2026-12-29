@@ -535,6 +535,13 @@ final class RuleMatchSelectorCompilation
         $quote = '';
         $length = strlen($text);
         for ($index = 0; $index < $length; ++$index) {
+            // Bytes no rule below reads are copied as one run.
+            $run = strcspn($text, '' === $quote ? "\\\"' \t\n\r\f\v>+~,)]=" : '\\' . $quote, $index);
+            if ($run > 0) {
+                $out .= substr($text, $index, $run);
+                $index += $run;
+                if ($index >= $length) break;
+            }
             $char = $text[$index];
             if ('\\' === $char) {
                 $out .= $char . ($text[$index + 1] ?? '');

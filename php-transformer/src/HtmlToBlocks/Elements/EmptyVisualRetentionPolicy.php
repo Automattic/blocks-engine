@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
@@ -611,6 +612,27 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
      * @return list<array{selector: string, declarations: array<string, string>, specificity: int, order: int, source_path: string, source_hash: string}>
      */
     public function emptyVisualTopologyEvidence(DOMElement $element): array
+    {
+        // Many decisions ask about one element. The answer is a function of
+        // the matches its selector cache holds, so it lasts as long as they do.
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        if ( $cache !== $this->topologyEvidenceCache || $cache->revision() !== $this->topologyEvidenceRevision ) {
+            $this->topologyEvidenceCache = $cache;
+            $this->topologyEvidenceRevision = $cache->revision();
+            $this->topologyEvidence = array();
+        }
+        return $this->topologyEvidence[$cache->elementKey($element)] ??= $this->readEmptyVisualTopologyEvidence($element);
+    }
+
+    private ?CssSelectorMatchCache $topologyEvidenceCache = null;
+
+    private int $topologyEvidenceRevision = 0;
+
+    /** @var array<string, list<array{selector: string, declarations: array<string, string>, specificity: int, order: int, source_path: string, source_hash: string}>> Evidence by element key. */
+    private array $topologyEvidence = array();
+
+    /** @return list<array{selector: string, declarations: array<string, string>, specificity: int, order: int, source_path: string, source_hash: string}> */
+    private function readEmptyVisualTopologyEvidence(DOMElement $element): array
     {
         $evidence = array();
         $matchedRules = array();
