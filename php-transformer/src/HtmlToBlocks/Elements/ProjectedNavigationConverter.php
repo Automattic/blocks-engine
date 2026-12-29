@@ -811,6 +811,35 @@ final class ProjectedNavigationConverter implements ElementConverter
     }
 
     /**
+     * Keep the links the source leaves in its collapsed bar there, beside the
+     * open button, and the ones it hides reachable in the overlay.
+     *
+     * @param array<string, mixed> $attrs
+     * @param array<int, array<string, mixed>> $links One per anchor.
+     * @param list<DOMElement> $anchors
+     * @return array{0: array<string, mixed>, 1: array<int, array<string, mixed>>}
+     */
+    public function withRestingItems(array $attrs, array $links, array $anchors, DOMElement $navigation): array
+    {
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
+        $resting = $toggle instanceof DOMElement ? (new NavigationRestingItems($this->styleResolver))->resolve($navigation, $toggle, $anchors) : null;
+        if ( null === $resting ) {
+            return array( $attrs, $links );
+        }
+        $below = $this->sourceCollapseBoundary($this->session->navigationProjectionState()->currentCollapseBreakpoint($navigation));
+        $below = '' === $below ? ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px' : $below;
+        $hasResting = in_array(true, $resting, true);
+        $marker = 'blocks-engine-navigation-resting-items-' . substr(hash('sha256', $below . ( $hasResting ? ';resting' : '' )), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, NavigationRestingItems::css($marker, $below, $hasResting));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+        foreach ( array_keys(array_filter($resting)) as $index ) {
+            $links[$index]['attrs']['className'] = trim(($links[$index]['attrs']['className'] ?? '') . ' ' . NavigationRestingItems::ITEM_CLASS);
+        }
+
+        return array( $attrs, $links );
+    }
+
+    /**
      * Record the controls that scroll a menu sideways, so the theme can render
      * them inside the native menu. Only a complete pair is carried.
      *
@@ -1839,7 +1868,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $wrapper = $toggle->parentNode;
         $row = $navigation->parentNode;
         if ( ! $wrapper instanceof DOMElement || ! $row instanceof DOMElement
-            || $wrapper->isSameNode($row) || ! $wrapper->parentNode instanceof DOMElement || ! $wrapper->parentNode->isSameNode($row)
+            || $wrapper->isSameNode($row) || $wrapper->isSameNode($navigation) || ! $wrapper->parentNode instanceof DOMElement || ! $wrapper->parentNode->isSameNode($row)
             || ! $this->isLastElementChild($toggle) || ! $this->isLastElementChild($wrapper) ) {
             return null;
         }

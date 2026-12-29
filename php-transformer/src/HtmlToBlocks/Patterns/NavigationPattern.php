@@ -323,6 +323,9 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs = $this->responsive->withResponsiveToggleMarker($navigationAttrs, $element, $navigationContext);
             $navigationAttrs = $this->responsive->withResponsiveOverlayMarker($navigationAttrs, $element, $navigationContext);
             $navigationAttrs = $this->responsive->withInlineNavigationDisplay($navigationAttrs, $element, $navigationContext);
+            if ( null === $listSource && $this->linksAreDirectAnchorsOf($links, $directAnchors, $element) ) {
+                [ $navigationAttrs, $links ] = $navigationContext->projectedNavigation()?->withRestingItems($navigationAttrs, $links, $directAnchors, $element) ?? array( $navigationAttrs, $links );
+            }
         }
         if ( 'never' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $navigationContext->projectedNavigation()?->withScrollControls($navigationAttrs, $element) ?? $navigationAttrs;
