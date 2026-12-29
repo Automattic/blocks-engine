@@ -949,6 +949,10 @@ final class NavigationPatternContext
         if ( ( in_array($flow['display'] ?? '', array( 'flex', 'inline-flex' ), true) && ! str_starts_with($flow['flex-direction'] ?? 'row', 'column') )
             || in_array($entry['float'] ?? '', array( 'left', 'right' ), true) || str_starts_with($entry['display'] ?? '', 'inline') ) $place .= 'flex-direction:row!important;';
 
+        // Core draws a border the source panel does not have.
+        $borders = array( 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-style' );
+        if ( array() === array_filter(array_merge($values($panel, $borders), $values($this->submenuPaintBox($submenu), $borders)), static fn (string $value): bool => 1 !== preg_match('/^(?:0(?:px)?|none)\b/', $value)) ) $place .= 'border-width:0!important;';
+
         $marker = 'blocks-engine-navigation-panel-place-' . substr(hash('sha256', $place . ( $menu ? 'nav' : '' )), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationPanelPlacement($marker, $place, null !== $menu);
 
