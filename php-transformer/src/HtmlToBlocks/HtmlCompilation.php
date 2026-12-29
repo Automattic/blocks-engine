@@ -1842,7 +1842,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             // Pairing is deliberately bounded to adjacent element siblings.
             $unsupportedRuntimeMediaOwner = null;
             $ownerFallbackIndex = null;
-            if ( 'br' === strtolower($child->tagName) ) {
+            if ( $this->standaloneBreaks->isBreak($child) ) {
                 $blankLines = $this->standaloneBreaks->blocksFromBreak($child);
                 if ( null !== $blankLines ) {
                     $blocks = array_merge($blocks, $blankLines);
