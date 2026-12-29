@@ -53,6 +53,7 @@ final class ParagraphImageUnwrapping
         $attrs = $block['attrs'];
         $attrs['className'] = SourceDom::mergeClassNames(
             (string) ( $attrs['className'] ?? '' ),
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), array( 'text-align' )),
             ...$projections->semanticCarrierClasses($marker, $path)
         );
         // The figure stands in for the paragraph, a real source box with its
