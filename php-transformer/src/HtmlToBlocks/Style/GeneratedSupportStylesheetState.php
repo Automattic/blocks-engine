@@ -668,7 +668,7 @@ final class GeneratedSupportStylesheetState
         foreach ($this->navigationOpenSections as $className => $paint) {
             if (str_contains($serializedBlocks, $className)) {
                 $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
-                $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;overflow:visible!important}';
+                $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
             }
         }
