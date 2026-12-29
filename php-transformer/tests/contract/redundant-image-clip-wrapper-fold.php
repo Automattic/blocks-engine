@@ -127,6 +127,23 @@ $badge = $page(extra: '<div class="badge" style="position:absolute;inset:0;backg
 $wide['b'] = array('box' => $box, 'styles' => array('position' => 'absolute', 'background-color' => 'rgb(255, 0, 0)') + $zero + $still);
 $assert($own($compile($badge, $css . '.trim{height:260px}', $wide), 'clip', 'trim'), 'a larger clip that places a box below it keeps a box of its own');
 
+// A thumbnail box that hides one axis around a background image that does the
+// same: the other axis computes to `auto` on both, and nothing overflows.
+$thumb = static function (string $inner, array $box, array $styles = array()) use ($compile): string {
+    $clip = array('overflow-x' => 'auto', 'overflow-y' => 'hidden');
+    $html = '<html lang="en"><head><link rel="stylesheet" href="s.css"></head><body><main><h1>Posts</h1><div class="post">'
+        . '<div class="frame" style="height:167px;overflow-y:hidden" data-blocks-engine-node-id="w"><div class="photo" style="background-image:url(/a.jpg);background-size:cover;' . $inner . '" data-blocks-engine-node-id="c"></div></div><p>One</p></div></main></body></html>';
+    return $compile($html, '.post{width:300px}', array(
+        'w' => array('box' => array(0, 100, 300, 167), 'styles' => $clip),
+        'c' => array('box' => $box, 'styles' => $styles + array('background-image' => 'url("/a.jpg")') + $clip),
+    ));
+};
+$assert(! $own($thumb('height:167px;overflow-y:hidden', array(0, 100, 300, 167)), 'frame', 'photo'), 'a clip its image repeats on the same box becomes the image');
+foreach (array(
+    'around a taller image' => array('height:300px;overflow-y:hidden', array(0, 100, 300, 300)),
+    'around an image that does not clip' => array('height:167px', array(0, 100, 300, 167), array('overflow-x' => 'visible', 'overflow-y' => 'visible')),
+) as $case => $input) $assert($own($thumb(...$input), 'frame', 'photo'), 'a one-axis clip ' . $case . ' keeps a box of its own');
+
 if (array() !== $failures) {
     fwrite(STDERR, "redundant-image-clip-wrapper-fold:\n- " . implode("\n- ", $failures) . "\n");
     exit(1);

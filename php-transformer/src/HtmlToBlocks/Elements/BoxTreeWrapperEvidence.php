@@ -2167,7 +2167,8 @@ final class BoxTreeWrapperEvidence
      * box of that run shares the wrapper's border box and has no border, so
      * all padding boxes coincide; the wrapper rounds no corner; and no box
      * below it paints outside its own edges, which only the wrapper would
-     * trim. A box that scrolls has scrollbars of its own and refuses. `$value`
+     * trim. A box that scrolls has scrollbars of its own and refuses, unless the
+     * child scrolls the same axis on the same box. `$value`
      * is a clip an inner fold already brought to the wrapper, which the
      * evidence of the source does not show there.
      */
@@ -2191,8 +2192,11 @@ final class BoxTreeWrapperEvidence
                 foreach (array('overflow-x', 'overflow-y') as $property) {
                     $own = self::style($outer['used_styles'], $property);
                     $clip = $value ?? $own;
-                    if (! in_array($clip, array('hidden', 'clip'), true) || ! in_array($own, array('visible', $clip), true)) return false;
                     $below = self::style($inner['used_styles'], $property);
+                    // Hiding one axis computes the other to `auto`. A child that
+                    // does so on the same box leaves the wrapper nothing to scroll.
+                    if ('auto' === $own && 'auto' === $below && $box->isSameNode($child)) continue;
+                    if (! in_array($clip, array('hidden', 'clip'), true) || ! in_array($own, array('visible', $clip), true)) return false;
                     if ($below === $clip) continue;
                     if ('visible' !== $below) return false;
                     $repeats = false;
