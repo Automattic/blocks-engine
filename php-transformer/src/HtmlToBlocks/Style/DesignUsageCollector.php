@@ -150,6 +150,8 @@ final class DesignUsageCollector
     private array $otherFontClasses = array();
     /** @var array<string,bool> Primary family other than the root's that a rule states => whether it meets an element stating the root font. */
     private array $otherFontFamilies = array();
+    /** @var array<string,true> Classes on an element that author rules give more than one font: without the winning rule another one paints. */
+    private array $contestedFontClasses = array();
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
@@ -213,7 +215,7 @@ final class DesignUsageCollector
         $bodyContext['background'] = $canvas;
         $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);
         $this->rootFontRestatements = $this->rootFontReturns = $this->otherFontClasses = array();
-        $this->otherFontFamilies = array();
+        $this->otherFontFamilies = $this->contestedFontClasses = array();
         if ('' !== $this->rootFontKey) $this->observeOtherFonts($body, self::primaryFamily((string) $bodyContext['family']), array());
         ksort($this->otherFontFamilies, SORT_STRING);
         $mass = $this->walkChildren($body, $bodyContext);
@@ -237,6 +239,8 @@ final class DesignUsageCollector
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
         $wrapperContexts = array();
         if (null === $wrapperFamily) [$wrapperClasses, $wrapperContexts] = $this->rootFontRestatingClasses($body);
+        $wrapperClasses = array_values(array_filter($wrapperClasses, fn(int|string $class): bool => !isset($this->contestedFontClasses[$class])));
+        $wrapperContexts = array_diff_key($wrapperContexts, $this->contestedFontClasses);
 
         $root = array(
             'background' => $canvas,
@@ -404,7 +408,9 @@ final class DesignUsageCollector
      * at any viewport, and whether each one meets an element that states the
      * root font: on that element, or on an ancestor it could inherit from.
      * An icon font on empty `<i>` elements never does. Hidden elements count
-     * too, as a script may show them.
+     * too, as a script may show them. Also records the classes of elements
+     * several families are stated for: the losing one would show there if the
+     * winning rule yielded to Global Styles.
      *
      * @param array<string,true> $inherited Other families the ancestors state.
      */
@@ -423,6 +429,7 @@ final class DesignUsageCollector
                     if ('' !== $family && !in_array($family, array('inherit', 'unset'), true)) $stated[$family] = true;
                 }
             }
+            if (count($stated) > 1) $this->contestedFontClasses += array_fill_keys(SourceDom::tokens($child->getAttribute('class')), true);
             $others = $inherited + array_diff_key($stated, array($root => true));
             foreach (array_keys($others) as $family) $this->otherFontFamilies[$family] = ($this->otherFontFamilies[$family] ?? false) || isset($stated[$root]);
             $this->observeOtherFonts($child, $root, $others);

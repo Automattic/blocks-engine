@@ -26,7 +26,10 @@ add_filter( 'render_block_core/preformatted', static function ( string $content,
     }
     foreach ( array( 'required', 'disabled', 'readOnly' ) as $key ) if ( true === ( $attrs[$key] ?? null ) ) $html .= ' ' . ( 'readOnly' === $key ? 'readonly' : $key );
 __DATA_ATTRIBUTES__
-    if ( is_string( $attrs['initialValue'] ?? null ) ) $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'textarea', 'value' => $attrs['initialValue'], 'defaultValue' => $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+    if ( is_string( $attrs['initialValue'] ?? null ) ) {
+        $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'textarea', 'value' => $attrs['initialValue'], 'defaultValue' => $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+        wp_enqueue_script( 'blocks-engine-select-state' );
+    }
     $html .= '>' . ( str_starts_with( $value, "\n" ) ? "\n" : '' ) . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '</textarea>';
 __LABEL__
     return $html;

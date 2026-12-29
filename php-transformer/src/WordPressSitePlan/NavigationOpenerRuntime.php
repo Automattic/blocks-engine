@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
-/** Native Core navigation owns events; only its generated icon is replaced. */
+/** Native Core navigation owns events; only its generated opener content is replaced. */
 final class NavigationOpenerRuntime
 {
     public static function source(): string
@@ -38,8 +38,14 @@ add_filter( 'render_block_core/navigation', static function ( string $content, a
     if ( ! str_starts_with( $svg, '<svg' ) ) return $content;
     $svg = preg_replace( '/^<svg\b/', '<svg aria-hidden="true" focusable="false"', $svg, 1 );
     if ( null === $svg ) return $original;
-    return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $svg ): string {
-        return $match[1] . $svg . $match[3];
+    $label = $presentation['label'] ?? null;
+    $children = $svg;
+    if ( is_string( $label ) && '' !== $label ) {
+        $label = '<span class="blocks-engine-navigation-opener-label">' . esc_html( $label ) . '</span>';
+        $children = true === ( $presentation['labelBeforeIcon'] ?? false ) ? $label . $svg : $svg . $label;
+    }
+    return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $children ): string {
+        return $match[1] . $children . $match[3];
     }, $content, 1 ) ?? $original;
 }, 10, 2 );
 PHP;

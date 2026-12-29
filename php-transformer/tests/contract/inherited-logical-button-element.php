@@ -82,6 +82,19 @@ foreach (array('physical', 'focus', 'media', 'conditional-variable', 'unsupporte
         }
     }
 }
+// A button that states no weight takes the weight of the list item around it,
+// which a 400 on the shared element would override.
+$input = $fixture;
+$tabs = '<ul class="tabs"><li><a class="btn" href="/tab">Tab</a></li><li><b>More</b><svg width="9" height="9"><path d="M0 0h9v9H0z"/></svg></li></ul>';
+foreach ($input['files'] as &$html) $html = str_replace(array('</style>', '</body>'), array('.tabs li{float:left;font-weight:700}</style>', $tabs . '</body>'), $html);
+unset($html);
+$variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
+foreach ($publishedDocuments($variant) as $write) {
+    if ('theme.json' !== $write['target_path']) continue;
+    $styles = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR)['styles']['elements']['button'] ?? array();
+    $assert(!isset($styles['typography']['fontWeight']), 'button element leaves an inherited bold weight alone');
+    $assert('8px' === ($styles['border']['radius'] ?? null), 'inherited weight disqualifies only the weight');
+}
 $input = require dirname(__DIR__) . '/fixtures/design-system/per-field-button-looks.php';
 $variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
 $radii = array();

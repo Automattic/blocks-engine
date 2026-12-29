@@ -270,6 +270,20 @@ class CapturedDialogBlockContract
         var at = box.getBoundingClientRect(), to = control( trigger ).getBoundingClientRect();
         var left = Math.max( 0, Math.min( to.left + anchor[ 0 ], document.documentElement.clientWidth - at.width ) );
         box.style.translate = Math.round( left - at.left ) + 'px ' + Math.round( to.top + anchor[ 1 ] - at.top ) + 'px';
+        // The source can hold its open panel outside a card that hides its
+        // overflow. A fixed panel is not cut there; it follows the page's scroll.
+        if ( 'fixed' === box.style.position || ! isCut( box ) ) return;
+        box.style.width = at.width + 'px';
+        box.style.position = 'fixed';
+        placeAnchored( dialog, trigger, anchor );
+    }
+    function isCut( box ) {
+        var at = box.getBoundingClientRect();
+        for ( var node = box.parentElement; node && node !== document.body; node = node.parentElement ) {
+            var edge = node.getBoundingClientRect();
+            if ( 'visible' !== getComputedStyle( node ).overflowY && ( at.top < edge.top || at.bottom > edge.bottom || at.left < edge.left || at.right > edge.right ) ) return true;
+        }
+        return false;
     }
     // The control a person operates: the trigger itself or the native button
     // or link a block wrapper holds.
@@ -441,6 +455,8 @@ class CapturedDialogBlockContract
             added.style.top = ( at.top + at.height / 2 - box.height / 2 ) + 'px';
         }
         var restoreOpener;
+        var place = null;
+        if ( dropdown ) window.addEventListener( 'scroll', function() { if ( place ) place(); }, { passive: true } );
         function openDropdown( trigger ) {
             // Moving an open menu to another control must not queue a close
             // event that would reset the new opener and panel after the move.
@@ -455,7 +471,8 @@ class CapturedDialogBlockContract
             if ( ! alreadyOpen ) {
                 if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             }
-            if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
+            place = function() { if ( anchor && dialog.hasAttribute( 'open' ) ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] ); };
+            place();
             offerClose( trigger );
             expanded( true );
         }

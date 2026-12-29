@@ -989,6 +989,7 @@ final class SitePlanRun
     {
         $assets = CompiledAssets::withVariantScopedIdSelectors($assets);
         $assets = NavigationInstanceDiagnostics::withoutOrphanedRules($assets, $navigationMarkup);
+        $this->presetBinding?->indexBodyBackgrounds($assets);
         // Stylesheet values equal to a token follow it too: links inside
         // text, navigation items and states have no block attribute to bind.
         if (null !== $this->presetBinding) foreach ($assets as &$asset) {

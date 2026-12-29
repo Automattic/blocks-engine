@@ -681,6 +681,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             fn (DOMElement $button): string => NativeButtonChrome::userAgentTextClasses($button, $this->styleResolver)
         );
+        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
             $this->styleResolver,
@@ -689,7 +690,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this,
             $this,
             $this->runtimeIslands,
-            $this->svgMaterializer->inlineSvgMarkup(...)
+            $this->svgMaterializer->inlineSvgMarkup(...),
+            $this->blockMaterializer->withDeviceVisibility(...)
         );
         $this->patternContext = $this->createPatternContext();
         $navigationContext = $this->patternContext->navigationContext();
@@ -730,7 +732,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceVisibility
         );
         $this->fallbackBindings = new Diagnostics\FallbackBindingFinalizer($this, $this->session, $this->commerceReporter);
-        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
         $runtimeResourceConverter = new RuntimeResourceElementConverter(
             $this->session,
             $this,

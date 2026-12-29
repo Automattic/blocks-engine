@@ -54,9 +54,12 @@ final class ContextTextPaint
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
         $group = 'core/group' === $name;
         $paragraph = 'core/paragraph' === $name;
-        $listItem = 'core/list-item' === $name;
         $quote = 'core/quote' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $listItem && ! $quote )
+        // A list owns the colour its items inherit. A `<select>` also imports as
+        // a list, but its colour belongs to the form control.
+        $list = 'core/list-item' === $name
+            || ( 'core/list' === $name && in_array(strtolower($sourceElement->tagName), array( 'ul', 'ol' ), true) );
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $list && ! $quote )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }

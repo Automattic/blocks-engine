@@ -581,14 +581,20 @@ final class DesignSystem
             if (!preg_match_all('/<!-- (\/)?wp:(buttons?|group)(?: (\{.*?\}))? (\/)?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
             // Class tokens of each open core/buttons, innermost last, and
             // whether each open core/group is a native control's label box.
-            $groups = $boxes = array();
+            // The weight each open core/group hands down, null when it states none.
+            $groups = $boxes = $weights = array();
             foreach ($blocks as $block) {
                 $json = $block[3] ?? '';
                 $attributes = '' === $json ? array() : json_decode($json, true);
                 if (!is_array($attributes)) $attributes = array();
                 if ('group' === $block[2]) {
-                    if ('/' === $block[1]) array_pop($boxes);
-                    elseif ('/' !== ($block[4] ?? '')) $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                    if ('/' === $block[1]) {
+                        array_pop($boxes);
+                        array_pop($weights);
+                    } elseif ('/' !== ($block[4] ?? '')) {
+                        $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                        $weights[] = ArrayField::array($attributes, 'style')['typography']['fontWeight'] ?? (array() === $weights ? null : $weights[count($weights) - 1]);
+                    }
                     continue;
                 }
                 if ('buttons' === $block[2]) {
@@ -629,7 +635,7 @@ final class DesignSystem
                 if ($dominant) {
                     // Missing ownership vetoes only this field, not the rest of
                     // the dominant look. Matching inherited defaults are safe.
-                    $carried['font_weight'] = $carried['font_weight'] || '400' === ($this->elements['button']['font_weight'] ?? null);
+                    $carried['font_weight'] = $carried['font_weight'] || ('400' === ($this->elements['button']['font_weight'] ?? null) && in_array(array() === $weights ? null : $weights[count($weights) - 1], array(null, '400', 'normal'), true));
                     $carried['background'] = $carried['background'] || str_contains((string) ($attributes['className'] ?? ''), 'is-style-outline');
                     $carried['radius'] = isset($style['border']['radius']) || $declares(array('border-radius'), array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'));
                     $carried['padding'] = isset($style['spacing']['padding']) || $declares(array('padding'), array('padding-top', 'padding-right', 'padding-bottom', 'padding-left'));

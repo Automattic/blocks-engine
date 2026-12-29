@@ -351,7 +351,7 @@ $cases += array(
 $boundForm = '<form method="post"><input type="email" name="email"><button type="submit">Join</button></form>';
 
 $cases += array(
-    'duplicate bound form keeps footer inline' => array(
+    'footer form repeated in content moves with the footer' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<div id="siteWrapper" class="site-wrapper"><header><nav><a href="/">Home</a><a href="/about">About</a></nav></header><main><h1>Home</h1>' . $boundForm . '</main><footer>' . $boundForm . '</footer></div>',
             'about.html' => '<div id="siteWrapper" class="site-wrapper"><header><nav><a href="/">Home</a><a href="/about">About</a></nav></header><main><h1>About</h1>' . $boundForm . '</main><footer>' . $boundForm . '</footer></div>',
@@ -359,10 +359,13 @@ $cases += array(
         static function (TransformerResult $result, Closure $assert) use ($pages): void {
             $duplicateBoundFormResult = $result->toArray()['source_reports']['wordpress_site_plan'];
             $duplicateBoundFormPages = $pages($duplicateBoundFormResult);
-            $assert(1 === count(array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null))) && !array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => 'footer' === ($part['area'] ?? null)), 'A duplicate runtime-form anchor in an otherwise shared footer keeps that footer page-owned while the independent shared header extracts.');
+            foreach (array('header' => 0, 'footer' => 1) as $area => $forms) {
+                $areaParts = array_values(array_filter($duplicateBoundFormResult['template_parts'], static fn(array $part): bool => $area === ($part['area'] ?? null)));
+                $assert(1 === count($areaParts) && $forms === substr_count($areaParts[0]['canonical_block_markup'], 'Join'), "The {$area} is one shared part; a footer form that each page repeats in its content moves with the footer.");
+            }
             foreach (array('index.html' => 'Home', 'about.html' => 'About') as $source => $title) {
                 $markup = $duplicateBoundFormPages[$source]['canonical_block_markup'] ?? '';
-                $assert(2 === substr_count($markup, 'Join') && str_contains($markup, $title), "{$source} retains both runtime form anchors and its unique page body after shared-header extraction.");
+                $assert(1 === substr_count($markup, 'Join') && str_contains($markup, $title), "{$source} keeps its own runtime form and its unique page body after shared-shell extraction.");
             }
         },
     ),

@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmit
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
@@ -49,6 +50,9 @@ final class EngineSupportCss
         }
         return ':root .' . $marker . ':has(.wp-block-navigation__responsive-container.is-menu-open){' . implode(';', $declarations) . '}';
     }
+
+    /** Serialized metadata of a Group that publishes as a native `<dialog>`. */
+    public const NATIVE_DIALOG_SHELL = '"blocksEngineDialog":{"tagName":"dialog"';
 
     private const EMPTY_FLEX_ITEM_CLASS = EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_CLASS;
 
@@ -111,6 +115,13 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, FormFieldFrame::INLINE_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . FormFieldFrame::INLINE_CLASS . '){display:inline}';
+        }
+        if ( str_contains($serializedBlocks, self::NATIVE_DIALOG_SHELL) ) {
+            // The user agent's `margin:auto` centers an open dialog, but Core's
+            // `:where(.wp-site-blocks) > *` and `> :last-child` margins replace
+            // it. Outrank both by a type; authored margins follow with a class
+            // shim. Dropdown and source-placed dialogs reset their own box.
+            $parts[] = 'dialog:not([data-blocks-engine-presentation],[data-blocks-engine-placement]){margin-block:revert}';
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
@@ -205,6 +216,10 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, RichTextMaterializer::BLOCK_WRAPPER_CLASS)) {
+            // Zero specificity: any author display (flex, none) still wins.
+            $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its
