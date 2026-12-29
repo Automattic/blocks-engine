@@ -1165,6 +1165,7 @@ final class SourceElementClassifier
         $surface = InteractiveSurface::classify($element);
         if (null !== $surface && 'carousel' !== $surface['kind']) return false;
         if ('evidence' === ($surface['source'] ?? null)) return true;
+        if ('carousel' === strtolower(trim(SourceDom::attr($element, 'aria-roledescription')))) return true;
         $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
             $element->tagName,
             SourceDom::authorIdentityAttribute($element, 'id'),
@@ -1187,7 +1188,9 @@ final class SourceElementClassifier
             return true;
         }
         foreach ( $element->childNodes as $child ) {
-            if ( $child instanceof DOMElement && $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE) ) {
+            if ( $child instanceof DOMElement && ( $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE)
+                || 'slide' === strtolower(trim(SourceDom::attr($child, 'aria-roledescription'))) )
+            ) {
                 return true;
             }
         }

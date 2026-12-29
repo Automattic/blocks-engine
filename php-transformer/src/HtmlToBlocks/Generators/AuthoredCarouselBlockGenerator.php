@@ -1443,7 +1443,7 @@ JS;
                 SourceDom::attr($candidate, 'title'),
                 SourceDom::attr($candidate, 'class'),
             ))));
-            $text = strtolower(trim($candidate->textContent ?? ''));
+            $text = strtolower(self::controlText($candidate));
             $identity = $metadataIdentity . ' ' . $text;
             $previous = false;
             $next = false;
@@ -2197,6 +2197,18 @@ JS;
         return $this->playbackToggleElement($root) instanceof DOMElement;
     }
 
+    /** A control's text, with an arrow that stands alone read as the direction it points in. */
+    private static function controlText(DOMElement $control): string
+    {
+        $text = trim((string) $control->textContent);
+
+        return match ( str_replace(array("\u{FE0E}", "\u{FE0F}"), "", $text) ) {
+            '←', '‹', '«', '❮', '◀', '<' => 'previous',
+            '→', '›', '»', '❯', '▶', '>' => 'next',
+            default => $text,
+        };
+    }
+
     /** @return array{previous: ?DOMElement, next: ?DOMElement} */
     private function navigationControls(DOMElement $root): array
     {
@@ -2205,7 +2217,7 @@ JS;
             if (!$candidate instanceof DOMElement || !$this->sourceElementClassifier->isCarouselControl($candidate, $root)) {
                 continue;
             }
-            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'class'), trim((string) $candidate->textContent))));
+            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'class'), self::controlText($candidate))));
             if (preg_match('/(?:^|[^a-z])(?:previous|prev)(?:[^a-z]|$)/', $identity)) {
                 $controls['previous'] ??= $candidate;
             } elseif (preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity)) {
@@ -2223,7 +2235,7 @@ JS;
             if (!$candidate instanceof DOMElement || !$this->sourceElementClassifier->isCarouselControl($candidate, $root)) {
                 continue;
             }
-            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), trim((string) $candidate->textContent))));
+            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), self::controlText($candidate))));
             if (preg_match('/(?:^|[^a-z])(?:previous|prev)(?:[^a-z]|$)/', $identity) || preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity)) {
                 $controls[] = $candidate;
             }
@@ -2239,7 +2251,7 @@ JS;
             if (!$candidate instanceof DOMElement || !$this->sourceElementClassifier->isCarouselControl($candidate, $root)) {
                 continue;
             }
-            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), trim((string) $candidate->textContent))));
+            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), self::controlText($candidate))));
             if (preg_match('/(?:^|[^a-z])(?:previous|prev)(?:[^a-z]|$)/', $identity)) {
                 $previous[] = $candidate;
             } elseif (preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity)) {
@@ -2675,7 +2687,7 @@ JS;
         if ( ! $this->sourceElementClassifier->isCarouselControl($element, $root) ) {
             return false;
         }
-        $identity = strtolower(implode(' ', array(SourceDom::attr($element, 'aria-label'), SourceDom::attr($element, 'title'), SourceDom::attr($element, 'class'), trim((string) $element->textContent))));
+        $identity = strtolower(implode(' ', array(SourceDom::attr($element, 'aria-label'), SourceDom::attr($element, 'title'), SourceDom::attr($element, 'class'), self::controlText($element))));
         return 1 === preg_match('/(?:^|[^a-z])(?:previous|prev|next)(?:[^a-z]|$)/', $identity);
     }
 
@@ -2997,7 +3009,7 @@ JS;
             if (!$candidate instanceof DOMElement || !$this->sourceElementClassifier->isCarouselControl($candidate, $element)) {
                 continue;
             }
-            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), trim((string) $candidate->textContent))));
+            $identity = strtolower(implode(' ', array(SourceDom::attr($candidate, 'aria-label'), SourceDom::attr($candidate, 'title'), SourceDom::attr($candidate, 'class'), self::controlText($candidate))));
             $previous = $previous || 1 === preg_match('/(?:^|[^a-z])(?:previous|prev)(?:[^a-z]|$)/', $identity);
             $next = $next || 1 === preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity);
         }
