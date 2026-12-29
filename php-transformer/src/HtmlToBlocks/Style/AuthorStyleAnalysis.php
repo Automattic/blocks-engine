@@ -1699,7 +1699,19 @@ final class AuthorStyleAnalysis
      */
     public function buildStyleRuleCandidateIndex(?callable $canIndexAttributeValues = null): array
     {
-        $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => 0);
+        $index = CssSubjectIndex::build(array());
+        foreach ($this->styleRuleCandidateEntries() as $entry) {
+            $selector = $entry['rule'];
+            $buckets = CssSubjectIndex::buckets($selector['parsed'], true, null !== $canIndexAttributeValues && $canIndexAttributeValues($selector['selector']));
+            CssSubjectIndex::insert($index, $buckets, $entry);
+            ++$index['total'];
+        }
+        return $index;
+    }
+
+    /** @return iterable<array{order: int, sequence: int, rule: array<string, mixed>}> */
+    public function styleRuleCandidateEntries(): iterable
+    {
         $sequence = 0;
         foreach ( $this->styleRules as $rule ) {
             if ( ! self::rendersOnScreen($rule['conditions'] ?? array()) ) {
@@ -1713,17 +1725,13 @@ final class AuthorStyleAnalysis
                 if ( ! ($parsed['supported'] ?? false) && ! ($selector['direct_child_parsed']['supported'] ?? false) ) {
                     continue;
                 }
-                $buckets = CssSubjectIndex::buckets($parsed, true, null !== $canIndexAttributeValues && $canIndexAttributeValues($selector['selector']));
-                $entry = array(
+                yield array(
                     'order' => $rule['order'],
                     'sequence' => $sequence++,
                     'rule' => array_merge($selector, array('declarations' => $rule['declarations'], 'rule_order' => $rule['order'], 'key' => $rule['order'] . ':' . $selectorIndex, 'source_path' => $rule['source_path'] ?? '', 'source_hash' => $rule['source_hash'] ?? '')),
                 );
-                \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::insert($index, $buckets, $entry);
-                ++$index['total'];
             }
         }
-        return $index;
     }
 
     /**

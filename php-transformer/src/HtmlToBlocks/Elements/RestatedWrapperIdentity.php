@@ -454,7 +454,7 @@ final class RestatedWrapperIdentity
     {
         $readers = array();
         $pattern = '/\[\s*' . preg_quote($name, '/') . '\s*[\]~|^$*=]/i';
-        if (self::cssReadsAttribute($this->session->authorStyleAnalysis()->combinedCss(), $name, $value)) $readers[] = 'css';
+        if ($this->cssReadsAttribute($name, $value)) $readers[] = 'css';
         foreach ($this->runtimeSelectors() as $selector) {
             if (1 !== preg_match($pattern, $selector)) continue;
             $readers[] = 'runtime_selector';
@@ -469,22 +469,17 @@ final class RestatedWrapperIdentity
      * not have never reads it here; a bare presence test, or one this
      * reading cannot parse, does.
      */
-    private static function cssReadsAttribute(string $css, string $name, string $value): bool
+    private function cssReadsAttribute(string $name, string $value): bool
     {
-        $quoted = preg_quote($name, '/');
-        $all = preg_match_all('/\[\s*' . $quoted . '\s*[\]~|^$*=]/i', $css);
-        if (0 === $all) return false;
-        $comparisons = preg_match_all('/\[\s*' . $quoted . '\s*([~|^$*]?)=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))\s*([is]?)\s*\]/i', $css, $matches, PREG_SET_ORDER);
-        if ($comparisons !== $all) return true;
-        foreach ($matches as $match) {
-            $expected = ($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? '');
+        $readers = $this->cssAttributeReaders[$name] ??= $this->collectCssAttributeReaders($name);
+        if ($readers['any'] || isset($readers['exact'][$value]) || isset($readers['insensitive'][strtolower($value)])) return true;
+        foreach ($readers['other'] as [$operator, $expected, $insensitive]) {
             $actual = $value;
-            if ('i' === strtolower($match[5] ?? '')) {
+            if ($insensitive) {
                 $expected = strtolower($expected);
                 $actual = strtolower($actual);
             }
-            $matched = match ($match[1]) {
-                '' => $actual === $expected,
+            $matched = match ($operator) {
                 '~' => '' !== $expected && in_array($expected, preg_split('/[ \t\n\f\r]+/', $actual) ?: array(), true),
                 '|' => $actual === $expected || str_starts_with($actual, $expected . '-'),
                 '^' => '' !== $expected && str_starts_with($actual, $expected),
@@ -494,6 +489,32 @@ final class RestatedWrapperIdentity
             if ($matched) return true;
         }
         return false;
+    }
+
+    /** @var array<string, array{any: bool, exact: array<string, true>, insensitive: array<string, true>, other: list<array{string, string, bool}>}> */
+    private array $cssAttributeReaders = array();
+
+    /** @return array{any: bool, exact: array<string, true>, insensitive: array<string, true>, other: list<array{string, string, bool}>} */
+    private function collectCssAttributeReaders(string $name): array
+    {
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        $quoted = preg_quote($name, '/');
+        $readers = array('any' => false, 'exact' => array(), 'insensitive' => array(), 'other' => array());
+        $all = preg_match_all('/\[\s*' . $quoted . '\s*[\]~|^$*=]/i', $css);
+        if (0 === $all) return $readers;
+        $comparisons = preg_match_all('/\[\s*' . $quoted . '\s*([~|^$*]?)=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))\s*([is]?)\s*\]/i', $css, $matches, PREG_SET_ORDER);
+        if ($comparisons !== $all) {
+            $readers['any'] = true;
+            return $readers;
+        }
+        foreach ($matches as $match) {
+            $expected = ($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? '');
+            $insensitive = 'i' === strtolower($match[5] ?? '');
+            if ('' !== $match[1]) $readers['other'][] = array($match[1], $expected, $insensitive);
+            elseif ($insensitive) $readers['insensitive'][strtolower($expected)] = true;
+            else $readers['exact'][$expected] = true;
+        }
+        return $readers;
     }
 
     /** @return list<string> */

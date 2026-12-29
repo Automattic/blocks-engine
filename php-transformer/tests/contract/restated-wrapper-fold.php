@@ -651,16 +651,18 @@ foreach (array(
 //     against an arm for one fold is not checked again for the next. Rules
 //     that can name neither the wrapper nor its child add no reads, and one
 //     that names the wrapper is not read for an element it cannot style.
-$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}', bool $keyedSubjects = false): int {
+$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}', bool $keyedSubjects = false, bool $projectAttribute = false): int {
     $body = '';
     $nodes = array();
     for ($i = 0; $i < $peers; $i++) {
         $key = $keyedSubjects ? ' data-card="card-' . $i . '"' : '';
-        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '"' . $key . '>'
+        $tone = $projectAttribute ? ' data-tone="warm"' : '';
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"' . $tone . '><div class="inner" data-blocks-engine-node-id="c' . $i . '"' . $key . '>'
             . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
         $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
     }
     $css = '.col{margin:0}.col .inner{padding:1px}.col .inner .item{color:red}';
+    if ($projectAttribute) $css .= '[data-tone="warm"]{margin:0}';
     for ($i = 0; $i < $unrelatedRules; $i++) {
         $css .= $keyedSubjects ? '@media (max-width:640px){:is(#card-hook-' . $i . ',[data-card="card-' . $i . '"]){padding:1px}}' : $unrelatedRule;
     }
@@ -668,7 +670,8 @@ $peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidenc
     $options = array('source' => 'peer-reads', 'static_css' => $css);
     if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
     $result = (new HtmlTransformer())->transform($html, $options)->toArray();
-    rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded when there is evidence: ' . $result['serialized_blocks']);
+    $projection = $withEvidence && $projectAttribute ? '(?=[^"]*\bblocks-engine-attribute-)' : '';
+    rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . $projection . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded and carrying the projected attribute when requested: ' . $result['serialized_blocks']);
     return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
 };
 $proofCost = static fn (int $peers, int $unrelatedRules, string ...$rule): int => $peerReads($peers, $unrelatedRules, true, ...$rule) - $peerReads($peers, $unrelatedRules, false, ...$rule);
@@ -687,6 +690,14 @@ $keyedCost = static fn (int $peers): int => $peerReads($peers, $peers, true, key
 $keyedSmall = $keyedCost(20);
 $keyedLarge = $keyedCost(40);
 rwf_assert($keyedLarge <= 2.6 * max(1, $keyedSmall), "value-keyed media rules should scale with the folds ({$keyedSmall} reads for 20, {$keyedLarge} for 40)");
+
+// Projecting a wrapper attribute must not broaden the candidates for all
+// the unrelated media rules that address the children by exact value.
+$projectedCost = static fn (int $peers): int => $peerReads($peers, $peers, true, keyedSubjects: true, projectAttribute: true)
+    - $peerReads($peers, $peers, false, keyedSubjects: true, projectAttribute: true);
+$projectedSmall = $projectedCost(20);
+$projectedLarge = $projectedCost(40);
+rwf_assert($projectedSmall > 0 && $projectedLarge <= 2.6 * $projectedSmall, "an attribute projection should not widen unrelated media rules ({$projectedSmall} reads for 20, {$projectedLarge} for 40)");
 
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,

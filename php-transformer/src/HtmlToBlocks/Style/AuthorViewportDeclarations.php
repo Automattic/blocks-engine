@@ -489,7 +489,8 @@ final class AuthorViewportDeclarations
         return $this->rulesByViewport[ $key ]['declaring'][ $set ] = array(
             'index' => CssSubjectIndex::buildForSelectorLists(
                 $rules,
-                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors'])
+                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors']),
+                attributeValues: true
             ),
             'collection' => CssSelectorMatchCache::uniqueCandidateCollection('author-viewport'),
         );

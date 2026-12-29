@@ -436,14 +436,15 @@ final class CssSelectorMatchCache
     /**
      * A fixed element set filed under the subject keys each element carries
      * (id, editor-anchored id, classes, tag, selector-readable attribute
-     * names), for {@see anySubjectMatches()}.
+     * names, and optionally exact values), for {@see anySubjectMatches()}.
      *
      * @param list<DOMElement> $elements
-     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>}
+     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>}
      */
-    public function subjectElementIndex(array $elements): array
+    public function subjectElementIndex(array $elements, bool $attributeValues = false): array
     {
         $index = array( 'all' => array_values($elements), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array() );
+        if ( $attributeValues ) $index['attribute_values'] = array();
         foreach ( $index['all'] as $position => $element ) {
             $keys = array( 'tags' => array( strtolower($element->tagName) => true ), 'ids' => array(), 'classes' => array(), 'attributes' => array() );
             $id = $this->attribute($element, 'id');
@@ -459,6 +460,9 @@ final class CssSelectorMatchCache
             }
             foreach ( $this->attributeNames($element) as $name ) {
                 $keys['attributes'][$name] = true;
+                if ( $attributeValues ) {
+                    $index['attribute_values'][CssSubjectIndex::attributeValueKey($name, (string) $this->attribute($element, $name))][] = $position;
+                }
             }
             foreach ( $keys as $bucket => $values ) {
                 foreach ( $values as $value => $_ ) {
@@ -478,12 +482,12 @@ final class CssSelectorMatchCache
      * so an unsupported one still reports as such.
      *
      * @param array<string, mixed> $selector
-     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>} $index
+     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>} $index
      */
     public function anySubjectMatches(array $index, string $selectorText, array $selector, bool $acceptUnsupported): bool
     {
         $positions = null;
-        foreach ( CssSubjectIndex::buckets($selector) as [$bucket, $key] ) {
+        foreach ( CssSubjectIndex::buckets($selector, attributeValues: isset($index['attribute_values'])) as [$bucket, $key] ) {
             if ( 'universal' === $bucket ) {
                 $positions = null;
                 break;

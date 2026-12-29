@@ -201,6 +201,15 @@ final class RestatedWrapperFold
 
     private ?string $authorRuleCollection = null;
 
+    /** @var array<string, array{order: int, sequence: int, rule: array<string, mixed>}>|null */
+    private ?array $authorEntriesByKey = null;
+
+    /** @var array<string, mixed> Subject index for the current proof's variants only. */
+    private array $variantAuthorIndex = array();
+
+    /** @var array<string, string|null> Attribute substitutions shared by folds. */
+    private array $projectedSelectors = array();
+
     /** @var array<int, array<string, array{string, bool}>> Per state assignment, {@see self::elementSelector()} and whether it read a state. */
     private array $elementSelectors = array();
 
@@ -497,7 +506,7 @@ final class RestatedWrapperFold
             $armTokens['[' . $projected] = true;
             foreach ($this->tokenSelectors()['[' . strtolower($name)] ?? array() as $entry) {
                 if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
-                $text = self::withProjectedAttribute($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
+                $text = $this->projectedSelector($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
                 if (null === $text) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
                 // Only negated: the authored form is the only one there is.
                 if ($text !== (string) $entry['selector']) $variants[$entry['key']] = array($text, array());
@@ -543,6 +552,7 @@ final class RestatedWrapperFold
         }
         $this->only = $only;
         $this->variants = $variants;
+        $this->variantAuthorIndex = $this->buildVariantAuthorIndex($variants);
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
         // What the child takes: these values, and names it may not have carried.
         $taken = $movedAttributes + ('' === $movedId ? array() : array('id' => $movedId));
@@ -1096,7 +1106,14 @@ final class RestatedWrapperFold
      */
     private function mayPlaceAbsoluteBoxAt(DOMElement $node, DOMElement $element, array $viewports, BoxTreeWrapperEvidence $evidence): bool
     {
-        foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $candidates = array_filter($this->authorRuleCandidates($node, $cache), static function (array $entry): bool {
+            foreach (array_keys($entry['declarations']) as $name) {
+                if ('position' === strtolower((string) $name)) return true;
+            }
+            return false;
+        });
+        foreach ($this->matching($node, $cache, $candidates) as $entry) {
             if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
                 if ('position' !== strtolower((string) $property)) continue;
@@ -2460,16 +2477,49 @@ final class RestatedWrapperFold
     /** @return list<array<string, mixed>> */
     private function authorRuleCandidates(DOMElement $node, CssSelectorMatchCache $cache): array
     {
-        // A projected variant can match even where the authored attribute
-        // test fails. Keep the original candidate order for those proofs.
-        if (array() !== $this->variants) return $this->session->authorStyleRuleCandidates($node, $cache);
         $index = $this->authorRuleIndex ??= $this->session->authorStyleAnalysis()->buildStyleRuleCandidateIndex(
             // State substitution works on selector text, so it could also
             // rewrite a state-like string in an attribute value.
             static fn (string $selector): bool => 0 === preg_match(self::statePattern(), $selector)
         );
         $collection = $this->authorRuleCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('wrapper-author-rules');
-        return $cache->styleRuleCandidates($node, $collection, $index);
+        if (array() === $this->variants) return $cache->styleRuleCandidates($node, $collection, $index);
+
+        // A projected form can match when its original attribute value does
+        // not. Restore the original, wider candidates for those rules only,
+        // in cascade order, ahead of the separate moved-token candidates.
+        $entries = CssSubjectIndex::entries($node, $index, $cache);
+        foreach (CssSubjectIndex::entries($node, $this->variantAuthorIndex, $cache) as $position => $entry) {
+            if (isset($entries[$position])) continue;
+            // A variant that was not an authored candidate still belongs in
+            // the moved-token pass, not ahead of the other authored rules.
+            if (CssSubjectIndex::carriesAnyBucket($node, $entry['authored_buckets'], $cache)) $entries[$position] = $entry;
+        }
+        ksort($entries, SORT_NUMERIC);
+        return array_column($entries, 'rule');
+    }
+
+    /**
+     * @param array<string, array{0: string, 1: array<string, mixed>}> $variants
+     * @return array<string, mixed>
+     */
+    private function buildVariantAuthorIndex(array $variants): array
+    {
+        if (array() === $variants) return array();
+        if (null === $this->authorEntriesByKey) {
+            $this->authorEntriesByKey = array();
+            foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
+                $this->authorEntriesByKey[$entry['rule']['key']] = $entry;
+            }
+        }
+        $index = CssSubjectIndex::build(array());
+        foreach ($variants as $key => [, $parsed]) {
+            $entry = $this->authorEntriesByKey[$key] ?? null;
+            if (null === $entry) continue;
+            $entry['authored_buckets'] = CssSubjectIndex::buckets($entry['rule']['parsed'], true);
+            CssSubjectIndex::insert($index, CssSubjectIndex::buckets($parsed, true, true), $entry);
+        }
+        return $index;
     }
 
     /**
@@ -2647,6 +2697,15 @@ final class RestatedWrapperFold
             }
         }
         return $this->tokenSelectors = array_map('array_values', $index);
+    }
+
+    private function projectedSelector(string $selector, string $name, string $projected): ?string
+    {
+        $key = $name . "\0" . $selector;
+        if (array_key_exists($key, $this->projectedSelectors)) return $this->projectedSelectors[$key];
+        $text = self::withProjectedAttribute($selector, $name, $projected);
+        if (count($this->projectedSelectors) < 8192) $this->projectedSelectors[$key] = $text;
+        return $text;
     }
 
     /**
