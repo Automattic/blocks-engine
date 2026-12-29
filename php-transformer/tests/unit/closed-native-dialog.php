@@ -63,6 +63,11 @@ $panel['attrs']['metadata']['blocksEngineDialog']['addCloseButton'] = true;
 $rendered = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $panel);
 $assert(1 === preg_match('~<button[^>]* aria-label="Fermer">&times;</button><p>Hi</p>~', $rendered), 'the added close control follows the site language: ' . $rendered);
 
+// A panel that is a List holds its own bindings, as one that is a Group does.
+$menu = array('attrs' => array('metadata' => array('blocksEngineDialog' => array('adopt' => true, 'self' => true, 'attributes' => array('id' => 'share', 'data-blocks-engine-triggers' => 'open-share')))));
+$rendered = $filters['render_block_core/list']('<ul id="share" class="wp-block-list"><li>Copy</li></ul>', $menu);
+$assert('<ul id="share" class="wp-block-list" data-blocks-engine-triggers="open-share"><li>Copy</li></ul>' === $rendered, 'a list panel is bound to its trigger: ' . $rendered);
+
 // Core's `:where(.wp-site-blocks) > *` margins replace the user agent's
 // `margin:auto`, which centers an open dialog. Every authored margin still wins.
 $chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
