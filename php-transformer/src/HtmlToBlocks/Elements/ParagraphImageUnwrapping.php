@@ -54,9 +54,11 @@ final class ParagraphImageUnwrapping
             $projections->recordUnwrappedImageCarrier($image->getNodePath() ?? '', $marker);
         }
         $attrs = $block['attrs'];
+        // An image floated by its `align` attribute is not on the paragraph's line.
+        $floats = $image instanceof DOMElement && in_array(strtolower(trim($image->getAttribute('align'))), array( 'left', 'right' ), true);
         $attrs['className'] = SourceDom::mergeClassNames(
             (string) ( $attrs['className'] ?? '' ),
-            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), self::LINE_PROPERTIES),
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), $floats ? array( 'text-align' ) : self::LINE_PROPERTIES),
             ...$projections->semanticCarrierClasses($marker, $path)
         );
         // The figure stands in for the paragraph, a real source box with its

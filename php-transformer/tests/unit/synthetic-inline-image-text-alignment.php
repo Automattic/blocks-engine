@@ -62,11 +62,14 @@ foreach (array('<img src="a.jpg" alt="">', '<a href="a.jpg"><img src="a.jpg" alt
     }
 }
 
-// A paragraph that states no font or margin of its own adds none to the figure.
-$result = (new HtmlTransformer())->transform('<style>p{font-size:20px;margin:0 0 9px}</style><p style="color:red"><img src="a.jpg" alt=""></p>')->toArray();
-if (str_contains($result['blocks'][0]['attrs']['className'] ?? '', 'be-inline-geometry')) {
-    ++$failures;
-    fwrite(STDERR, 'FAIL: image block invents inline type for its paragraph' . PHP_EOL);
+// A paragraph that states no font or margin adds none to the figure, nor does
+// one whose image its `align` attribute floats off the line.
+foreach (array('<p style="color:red"><img src="a.jpg" alt=""></p>', '<p style="font-size:30px;margin:0 0 1.5em"><img src="a.jpg" alt="" align="left"></p>') as $html) {
+    $result = (new HtmlTransformer())->transform('<style>p{font-size:20px;margin:0 0 9px}</style>' . $html)->toArray();
+    if (str_contains($result['blocks'][0]['attrs']['className'] ?? '', 'be-inline-geometry')) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image block takes type from its paragraph: ' . $html . PHP_EOL);
+    }
 }
 
 // A wrapper that folds into its only image passes its alignment on too, however it states the alignment.
