@@ -3430,11 +3430,14 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        // On the figure the core class only names the block. Its weight would let
+        // `.slides img{opacity:0}` beat the author's stronger `.slides .shown`.
+        $imageBlock = $wrapperOnly ? ':where(.wp-block-image)' : '.wp-block-image';
         foreach ( $wrapperOnly ? array( '' ) : NativeImageLeafPresentation::LEAF_PATHS as $leafPath ) {
             $replacements = array(
                 (int) $parsed['rightmost_rewrite_end'] => array(
                     'end' => (int) $parsed['rightmost_rewrite_end'],
-                    'value' => '.wp-block-image' . $leafPath . $imageGuard,
+                    'value' => $imageBlock . $leafPath . $imageGuard,
                 ),
             );
             $rightmostType = $parsed['compounds'][count($parsed['compounds']) - 1]['type'] ?? null;

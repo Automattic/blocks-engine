@@ -86,6 +86,18 @@ final class EngineSupportCss
         'clip-path', 'mask', 'box-shadow', 'animation', 'transform-origin',
     );
 
+    /** Whether a box-less figure relays this property, a longhand of it, or its `-webkit-` spelling. */
+    public static function isBoxlessFigureRelayedPaint(string $property): bool
+    {
+        foreach ( self::BOXLESS_FIGURE_RELAYED_PAINT as $relayed ) {
+            if ( $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 
     /**
      * Synthesized boxes whose zero-margin reset ({@see self::coreDefaultResetCss()})

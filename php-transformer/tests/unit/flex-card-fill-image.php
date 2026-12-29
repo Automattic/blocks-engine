@@ -17,7 +17,7 @@ $assert = static function (bool $ok, string $message): void {
 $assert(2 === substr_count($markup, '<!-- wp:custom/layout-shell '), 'Card anchors retain their source layout shells.');
 $assert(2 === substr_count($markup, '<!-- wp:image '), 'Both fill images remain native editable images.');
 $assert(!str_contains($markup, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS), 'Out-of-flow image figures keep real boxes, as in the inline-style case.');
-$assert(1 === preg_match('/\.tcard [^{\n]*\.wp-block-image\{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2\}/', $css), 'The author stylesheet positions the figure, not just its image leaf, outside flex flow.');
+$assert(1 === preg_match('/\.tcard [^{\n]*:where\(\.wp-block-image\)\{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2\}/', $css), 'The author stylesheet positions the figure, not just its image leaf, outside flex flow.');
 $assert(str_contains($markup, SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS), 'Two-axis fill treatment is preserved.');
 
 // Optional browser evidence consumes the actual compiled markup and styles.
