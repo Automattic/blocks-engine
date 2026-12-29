@@ -27,8 +27,6 @@ final class CapturedPanelClassProjector
 
     /** Start of the capture's {@see CaptureEvidence::COMPONENT_DISCLOSURE} value on every copy of a control that expands a clipped panel. */
     private const COPY_KEY_PREFIX = 'clipped-';
-    /** What the capture appends to an id repeated in another device's copy. */
-    private const DEVICE_ID_SUFFIX = '/--data-blocks-engine-capture-[\w-]+$/';
 
     /**
      * @param array<int, array<string, mixed>> $files
@@ -116,7 +114,7 @@ final class CapturedPanelClassProjector
         foreach ($document->getElementsByTagName('button') as $button) {
             if (! self::isCopy($button) || $button->hasAttribute(self::ATTRIBUTE)) continue;
             $panel = $this->nearestPanel($button);
-            if (null === $panel || $id !== preg_replace(self::DEVICE_ID_SUFFIX, '', $panel->getAttribute('id')) || self::text($panel) !== $observed['text']) continue;
+            if (null === $panel || $id !== explode(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, $panel->getAttribute('id'))[0] || self::text($panel) !== $observed['text']) continue;
             $button->setAttribute(self::ATTRIBUTE, self::encode(array('panel' => $panel->getAttribute('id')) + $observed['toggle']));
             ++$count;
         }
