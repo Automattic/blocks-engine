@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
@@ -55,6 +56,8 @@ final class AuthorStyleAnalysis
     private ?array $openedPanelClasses = null;
     /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
     private array $swappedClassRules = array();
+    /** @var list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> */
+    private array $latentColorRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
     /** @var array<string, array<int, array{selector: string, parsed: array<string, mixed>, names: list<string>}>>|null The same entries by attribute name, then position. */
@@ -243,9 +246,11 @@ final class AuthorStyleAnalysis
      * @param list<array<string, mixed>> $rules
      * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
      * @param array<string, list<array{0: string, 1: array<string, mixed>}>> $swappedClassRules {@see self::rulesNamingSwappedClasses()}
+     * @param list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> $latentColorRules {@see self::rulesColoringOtherStates()}
      */
-    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array()): void
+    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array()): void
     {
+        $this->latentColorRules = $latentColorRules;
         $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
         $this->stateStyleRules = $stateRules;
@@ -318,6 +323,115 @@ final class AuthorStyleAnalysis
             }
         }
         return $named;
+    }
+
+    /**
+     * Whether an author rule that does not apply to the element as captured
+     * could change its text colour in another state: once a class or attribute
+     * is set on it or around it (`.dark p`, `details[open] p`), in a dynamic
+     * state (`:target`, `:has(:checked)`), or in print. A colour that reads a
+     * custom property also changes with one redefined on an ancestor.
+     */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        $readsProperty = str_contains($color, 'var(');
+        $hex = CssColor::hex($color);
+        foreach ( $this->latentColorRules as $rule ) {
+            $value = $rule['declarations']['color'] ?? null;
+            if ( is_string($value) && ( null === $hex || CssColor::hex($value) !== $hex ) && $this->appliesInOtherState($element, $rule) ) {
+                return true;
+            }
+            if ( ! $readsProperty || array() === array_filter(array_keys($rule['declarations']), static fn (int|string $name): bool => str_starts_with((string) $name, '--')) ) {
+                continue;
+            }
+            for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+                if ( $this->appliesInOtherState($node, $rule) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @param array{selector: string, parsed: array<string, mixed>, offscreen: bool} $rule */
+    private function appliesInOtherState(DOMElement $element, array $rule): bool
+    {
+        return CssSelectorMatcher::matches($element, $rule['parsed'])['matches']
+            && ( $rule['offscreen'] || ! CssSelectorMatcher::matches($element, CssSelectorMatcher::parse($rule['selector']))['matches'] );
+    }
+
+    /**
+     * The author rules setting a text colour or a custom property, each with
+     * its selector freed of what a state can change: attributes, dynamic
+     * pseudo-classes, classes no element has, and all but one class of a
+     * compound (`.panel.active`).
+     *
+     * @param list<array<string, mixed>> $rules Every author rule, before any is dropped as unmatchable.
+     * @return list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}>
+     */
+    public function rulesColoringOtherStates(array $rules): array
+    {
+        $latent = array();
+        foreach ( $rules as $rule ) {
+            $declarations = array_filter($rule['declarations'], static fn (int|string $name): bool => 'color' === $name || str_starts_with((string) $name, '--'), ARRAY_FILTER_USE_KEY);
+            if ( array() === $declarations ) continue;
+            $offscreen = ! self::rendersOnScreen($rule['conditions'] ?? array());
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = (string) $selector['selector'];
+                $parsed = $this->stateFreeSelector($text);
+                if ( null === $parsed ) continue;
+                // `.close{color:…}` with no such element names another element,
+                // not a state of this one. On an ancestor, `.dark{--ink:…}` is one.
+                $colors = $this->namesOnlyAbsentSubject($text, $parsed) ? array_diff_key($declarations, array( 'color' => true )) : $declarations;
+                if ( array() !== $colors ) $latent[] = array( 'selector' => $text, 'parsed' => $parsed, 'offscreen' => $offscreen, 'declarations' => $colors );
+            }
+        }
+        return $latent;
+    }
+
+    /**
+     * Whether the subject is told only by classes or attributes a state-free
+     * selector drops.
+     *
+     * @param array<string, mixed> $stateFree
+     */
+    private function namesOnlyAbsentSubject(string $selector, array $stateFree): bool
+    {
+        $subject = $stateFree['compounds'][count($stateFree['compounds']) - 1];
+        if ( null !== $subject['type'] || array() !== array_merge($subject['classes'], $subject['ids'], $subject['any']) ) return false;
+        $bare = (string) preg_replace(array( '/\[(?:"[^"]*"|\'[^\']*\'|[^\]"\'])*\]/', '/(\((?:[^()]++|(?1))*\))/' ), array( '[]', '' ), $selector);
+        return 1 === preg_match('/[.\[][^\s>+~]*$/', trim($bare));
+    }
+
+    /** @return array<string, mixed>|null Null for a pseudo-element, which paints its own text. */
+    private function stateFreeSelector(string $selector): ?array
+    {
+        if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)(?![\w-])/i', $selector) ) return null;
+        $arguments = '(?:(\((?:[^()]++|(?1))*\)))?';
+        $free = (string) preg_replace('/\[(?:"[^"]*"|\'[^\']*\'|[^\]"\'])*\]/', '', trim($selector));
+        $free = (string) preg_replace_callback(
+            '/\.(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/',
+            fn (array $match): string => isset($this->sourceClasses[stripslashes($match[1])]) ? $match[0] : '',
+            $free
+        );
+        // Position is not a state, but one the matcher cannot read is dropped too.
+        $structural = '(?!(?:root|not|is|where|first-child|last-child|nth-child)(?![\w-]))';
+        foreach ( array( $structural, '' ) as $kept ) {
+            $candidate = (string) preg_replace('/(?<!\\\\):' . $kept . '[a-z-]+' . $arguments . '/i', '', $free);
+            // A compound left empty matches any element.
+            $candidate = (string) preg_replace('/\s*([>+~])\s*/', '$1', $candidate);
+            $candidate = (string) preg_replace('/^(?=[\s>+~]|$)|(?<=[\s>+~])(?=[>+~]|$)/', '*', $candidate);
+            $parsed = CssSelectorMatcher::parse($candidate);
+            if ( $parsed['supported'] ) break;
+        }
+        if ( ! $parsed['supported'] ) return null;
+        foreach ( $parsed['compounds'] as $index => $compound ) {
+            if ( 2 > count($compound['classes']) ) continue;
+            $one = static fn (string $class): array => array( 'compounds' => array( array( 'type' => null, 'classes' => array( $class ), 'ids' => array(), 'any' => array() ) + $compound ), 'combinators' => array() );
+            $parsed['compounds'][$index]['any'][] = array( 'alternatives' => array_map($one, $compound['classes']), 'specificity' => 0 );
+            $parsed['compounds'][$index]['classes'] = array();
+        }
+        return $parsed;
     }
 
     /**
