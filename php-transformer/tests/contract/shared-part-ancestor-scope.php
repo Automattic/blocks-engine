@@ -26,7 +26,7 @@ foreach (array('index.html', 'about.html', 'team.html', 'parts/header.html', 'si
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 WordPressSitePlan::assertValid($plan);
 
-$headers = array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
+$headers = array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === ($part['area'] ?? null) && array('index.html') !== ($part['placement']['source_paths'] ?? null)));
 $assert(1 === count($headers), 'The included header is one route-shared template part.');
 $sources = $headers[0]['placement']['source_paths'] ?? array();
 sort($sources);
@@ -52,8 +52,9 @@ $assert(! preg_match('/id="app"|"anchor":"app"/', $header), 'The shared ancestor
 $assert(str_starts_with(ltrim($header), '<!-- wp:group {"anchor":"masthead"'), 'The header landmark is the part root.');
 
 $pages = array_column($plan['pages'], 'canonical_block_markup', 'source_path');
-$assert(str_contains((string) $pages['index.html'], 'Order today'), 'The entry route keeps its own inline header.');
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$entry = array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === $part['area'] && array('index.html') === ($part['placement']['source_paths'] ?? null)))[0] ?? array();
+$assert(! str_contains((string) $pages['index.html'], 'Order today') && str_contains($entry['canonical_block_markup'] ?? '', 'Order today') && str_contains($templates['front-page'] ?? '', '"slug":"' . $entry['slug'] . '"'), 'The entry route renders its own header part.');
 // A member route renders through its own route template or the generic page template.
 $teamPage = array_values(array_filter($plan['pages'], static fn (array $page): bool => 'team.html' === ($page['source_path'] ?? null)))[0] ?? array();
 $teamTemplate = (string) ($templates[$teamPage['metadata']['post_meta']['_wp_page_template'] ?? 'page'] ?? '');

@@ -76,7 +76,7 @@ $cases += array(
     ),
 
     // Two routes with different headers always tie 1:1. The entry route's
-    // header becomes the site header; the other route keeps its own.
+    // header becomes the site header; the other route gets its own variant.
     'near-match headers on two routes' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav></header><main>Home</main>',
@@ -87,7 +87,7 @@ $cases += array(
             $nearPages = $rawPages($nearMatch);
             $headers = array_column(array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), null, 'slug');
             $assert(array('index.html') === array_keys($headers['header']['provenance']['sources'] ?? array()) && !str_contains($headers['header']['canonical_block_markup'], 'Contact us'), 'The entry route establishes the shared header.', array_keys($headers));
-            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && str_contains($nearPages['about.html']['canonical_block_markup'], 'Contact us'), 'The other route keeps its own header exactly once.');
+            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && !str_contains($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && 2 === count($headers) && str_contains(end($headers)['canonical_block_markup'], 'Contact us') && 1 === substr_count((ThemeTemplates::rendered($nearMatch)['page-about'] ?? '') . $nearPages['about.html']['canonical_block_markup'], '"slug":"' . array_key_last($headers) . '"'), 'The other route renders its own header variant exactly once.');
             $assert(!str_contains(ThemeTemplates::rendered($nearMatch)['page-about'] ?? '', '"slug":"header"'), 'The other route does not also render the shared header.');
         },
     ),
