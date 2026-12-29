@@ -70,6 +70,17 @@ $serve = static function (mixed $requested) use ($markup, $plan): array {
 $assert($hash === $body && in_array('Content-Security-Policy: sandbox ' . $sandbox, $headers, true) && in_array('Content-Type: text/html', $headers, true), 'A declared document is served under the sandbox policy.');
 foreach (array(str_repeat('0', 64), '../../functions.php', array($hash)) as $other) $assert(array('', array()) === $serve($other), 'Nothing else is served.');
 
+// Site builders wrap their frames in a custom element.
+$hosted = $compiler->compile(array('entrypoint' => 'website/index.html', 'files' => array(
+    array('path' => $path, 'content' => $document),
+    array('path' => 'website/index.html', 'content' => '<!doctype html><html><head><title>Hosted</title></head><body><main><h1>Hosted</h1><div class="cell"><site-iframe class="host" data-src=""><iframe ' . $marker . ' class="inner" title="Hosted figure" width="100%" height="100%" data-src="" src="' . $src . '" sandbox="' . $sandbox . '"></iframe></site-iframe></div></main></body></html>'),
+)))->toArray();
+$hostedPlan = $hosted['source_reports']['wordpress_site_plan'];
+$hostedMarkup = $hostedPlan['pages'][0]['canonical_block_markup'];
+$assert(!in_array('html_iframe_surface_capability_gap', array_column($hosted['fallbacks'] ?? array(), 'diagnostic_code'), true), 'A captured frame in a custom element is not a capability gap.');
+$hostedHtml = IframeEmbedRendererFixture::render($hostedMarkup, $hostedPlan['reference_tokens']);
+$assert(1 === substr_count($hostedHtml, 'src="' . $served . '"') && str_contains($hostedHtml, 'title="Hosted figure"') && str_contains($hostedHtml, 'sandbox="' . $sandbox . '"') && str_contains($hostedMarkup, 'host'), 'The frame keeps its host element and its sandbox.');
+
 // Portable payloads stay closed throughout staged compilation.
 $reference = array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'embedded', 'sha256' => $hash, 'bytes' => strlen($document));
 $artifact['files'][0] = array('path' => $path, 'payload_reference' => $reference);

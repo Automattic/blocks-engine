@@ -81,14 +81,19 @@ final class VisualIframeBlockGenerator
         $customHost = 'iframe' !== strtolower($iframe->tagName) ? $iframe : null;
         $surface = $iframe;
         $url = '';
-        $embedded = null === $customHost && $iframe->hasAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
+        // A custom element may hold the captured frame; the frame decides then too.
+        if ($customHost instanceof DOMElement) {
+            $hosted = $this->customVisualIframeSurface($customHost, $runtimeIslands);
+            if ($hosted instanceof DOMElement && $hosted->hasAttribute(CaptureEvidence::EMBEDDED_DOCUMENT)) $surface = $hosted;
+        }
+        $embedded = $surface->hasAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
         if ($embedded) {
-            $url = $iframe->getAttribute('src');
+            $url = $surface->getAttribute('src');
             $path = EmbeddedDocument::sourcePath($url);
             $asset = $session->assetMaterializationState()->metadataForUrl($url);
-            if (null === $path || $iframe->hasAttribute('srcdoc') || ($asset['path'] ?? null) !== $path || EmbeddedDocument::ROLE !== ($asset['role'] ?? null)) return null;
-            $iframe->removeAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
-            $iframe->setAttribute('sandbox', EmbeddedDocument::sandbox($iframe->getAttribute('sandbox')));
+            if (null === $path || $surface->hasAttribute('srcdoc') || ($asset['path'] ?? null) !== $path || EmbeddedDocument::ROLE !== ($asset['role'] ?? null)) return null;
+            $surface->removeAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
+            $surface->setAttribute('sandbox', EmbeddedDocument::sandbox($surface->getAttribute('sandbox')));
         } elseif ( $customHost instanceof DOMElement ) {
             $classification = $this->classifyCustomIframeSurface($customHost, $runtimeIslands, $isInertRuntimeMediaPlaceholder);
             if ( 'inert' === $classification['disposition'] ) {
@@ -163,7 +168,7 @@ final class VisualIframeBlockGenerator
             $frame = $visualIframeAttributes;
             unset($frame['src'], $frame['className']);
             // A present but empty sandbox is more restrictive than no sandbox.
-            if ($iframe->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
+            if ($surface->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
             $block = $createBlock->createBlock(
                 'core/embed',
                 array_filter(array(
