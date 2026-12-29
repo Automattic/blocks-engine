@@ -1186,18 +1186,20 @@ final class GeneratedBlockStyleProjector
      * `display:block` on those wrappers would reinstate boxes the source never
      * had and stop the link from stretching across its grid or flex line.
      * A layout item's carrier display is {@see self::registerDirectFlexButton()}'s.
+     * The carrier of an inline-level control stays inline-level: vertical
+     * margins collapse between blocks, never around a box on a line.
      */
-    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false, bool $layoutItem = false): void
+    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, ?LayoutParticipation $participation): void
     {
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
         $button = ':where(.' . $marker . '.wp-block-buttons)>:where(.' . $marker . '.wp-block-button)';
         $link = $button . '>:where(.wp-block-button__link)';
-        $rule = $wrappersNeutralized
+        $rule = true === $participation?->neutralizeButtonWrapper()
             ? $link . '{box-sizing:border-box;width:' . (string) $width . '%!important}'
             : ( 100 !== $width
             ? $button . '{width:' . (string) $width . '%!important}' . $link . '{box-sizing:border-box;width:100%!important}'
-            : $wrapper . '{display:block!important;gap:0!important;width:100%!important}'
-                . $button . '{' . ($layoutItem ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
+            : $wrapper . '{display:' . (true === $participation?->blockCarriesInlineLevelBox ? 'inline-block' : 'block') . '!important;gap:0!important;width:100%!important}'
+                . $button . '{' . (true === $participation?->needsDirectFlexRepair() ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
                 . $link . '{box-sizing:border-box;width:100%!important}' );
         $generatedStyles->registerButtonWidth($marker, $rule);
     }
