@@ -344,6 +344,12 @@ final class EngineSupportCss
             $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
                 . $layer . ' .block-list-appender{pointer-events:auto}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS) ) {
+            // The published control is the box itself. In the canvas its label
+            // sits in core's shrink-to-fit button wrapper, so both fill the box.
+            $label = ':root .editor-styles-wrapper .' . SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS . '.wp-block-button';
+            $parts[] = $label . ',' . $label . '>.wp-block-button__link{display:block;width:100%}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
             // Core's canvas puts most fixed layers in flow with
             // `position:relative`, where the bottom offset lifts the layer over

@@ -47,6 +47,21 @@ foreach (array('center', 'right', 'left') as $alignment) {
     }
 }
 
+// An image-only paragraph becomes the image block, so the figure takes over
+// the alignment the paragraph states on its line.
+foreach (array('<img src="a.jpg" alt="">', '<a href="a.jpg"><img src="a.jpg" alt=""></a>') as $content) {
+    $result = (new HtmlTransformer())->transform('<p style="text-align:center">' . $content . '</p>')->toArray();
+    $css = implode('', array_column($result['assets'] ?? array(), 'content'));
+    $aligned = array_filter(
+        explode(' ', $result['blocks'][0]['attrs']['className'] ?? ''),
+        static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\{text-align:center\}/', $css)
+    );
+    if ('core/image' !== ($result['blocks'][0]['blockName'] ?? '') || array() === $aligned) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image block keeps its paragraph alignment: ' . $content . PHP_EOL);
+    }
+}
+
 if (0 < $failures) {
     exit(1);
 }

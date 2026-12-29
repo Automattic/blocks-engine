@@ -113,6 +113,8 @@ final class SourceBlockAttributeProjector
     public const IMAGE_OVERLAY_PANEL_CLASS = 'blocks-engine-image-overlay-panel';
     /** A layer the source pins to the viewport's bottom edge, which the canvas shows in flow. */
     public const BOTTOM_PINNED_LAYER_CLASS = 'blocks-engine-bottom-pinned-layer';
+    /** The editable label of a native control whose source width fills its containing block. */
+    public const FULL_WIDTH_CONTROL_LABEL_CLASS = 'blocks-engine-full-width-control-label';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
     public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
