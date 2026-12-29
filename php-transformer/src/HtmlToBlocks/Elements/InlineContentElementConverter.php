@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
@@ -105,6 +106,8 @@ final class InlineContentElementConverter implements ElementConverter
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+            } else {
+                $children = $this->withContainerLineHeight($element, $children);
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
         }
@@ -406,6 +409,47 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         return true;
+    }
+
+    /**
+     * Loose text beside a block in an inline wrapper sits on a line of the
+     * wrapper's container, which is at least as high as the container's line
+     * height. Once the wrapper is a box its own lower line height would set
+     * that line, so the text states the container's. Blocks in the wrapper
+     * inherit the wrapper's line height in the source too.
+     *
+     * @param array<int, array<string, mixed>> $children
+     * @return array<int, array<string, mixed>>
+     */
+    private function withContainerLineHeight(DOMElement $element, array $children): array
+    {
+        if ( ! LayoutParticipation::resolve($element, $this->styleResolver)->isInline() ) {
+            return $children;
+        }
+        $container = $element->parentNode;
+        while ( $container instanceof DOMElement && LayoutParticipation::resolve($container, $this->styleResolver)->isInline() ) {
+            $container = $container->parentNode;
+        }
+        if ( ! $container instanceof DOMElement ) {
+            return $children;
+        }
+        $typography = $this->styleResolver->typography();
+        $line = $typography->authoredInheritedPropertyWinner($container, 'line-height');
+        $linePx = CssLength::toPx($line);
+        $ownPx = CssLength::toPx($typography->authoredInheritedPropertyWinner($element, 'line-height'));
+        if ( null === $linePx || null === $ownPx || $linePx <= $ownPx ) {
+            return $children;
+        }
+        foreach ( $children as $index => $child ) {
+            if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
+                continue;
+            }
+            $attrs = $child['attrs'];
+            $attrs['style']['typography']['lineHeight'] = $line;
+            $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
+        }
+
+        return $children;
     }
 
     /**
