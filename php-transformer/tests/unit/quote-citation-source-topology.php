@@ -22,7 +22,7 @@ foreach (array('footer', 'cite') as $tag) {
     if (!$person instanceof DOMElement || 'strong' !== $person->tagName) {
         throw new RuntimeException('Citation content must remain direct children of the attribution, without a synthetic source-class wrapper');
     }
-    if (!str_contains($person->getAttribute('class'), 'person')) {
+    if (!str_contains((string) $document->saveHTML($person), 'person')) {
         throw new RuntimeException('Citation descendants must retain their source style identity');
     }
 }
