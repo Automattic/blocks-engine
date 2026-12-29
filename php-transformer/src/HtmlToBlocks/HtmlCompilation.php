@@ -1442,7 +1442,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->documentAuthorCss = $this->stylesheetAnalysisComposer->combinedAuthorStylesheet($html, $staticCss);
         $this->retainedCustomWrapperHooks = $this->wrapperConventions->unwrapConventionWrappers($body, $this->documentAuthorCss);
         // The popup that orders a product listing becomes a select a shop can wire.
-        $commerce = $this->createCommercePattern();
+        // Author styles are not prepared yet, so card artwork counts without being materialized.
+        $commerce = new CommerceStructureRecognizer(
+            $this->sourceElementClassifier,
+            static fn (DOMElement $svg): ?array => SourceDom::svgHasDrawableContent($svg) ? array( 'src' => '', 'alt' => '' ) : null
+        );
         (new Elements\ListingSortPopupLowering($commerce, $authorDeclares))->lower($body, static fn (): bool => (bool) ($options['source_has_purchase_affordance'] ?? $commerce->hasPurchaseAffordance($body)));
         Elements\DatePickerLowering::lower($body);
         $timer->start('transform.author_selector_preparation');
