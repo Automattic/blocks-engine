@@ -53,6 +53,9 @@ final class TypographyResolver implements TypographyPresentation
         'samp' => array( 'font-family' ),
     );
 
+    /** The size a browser gives a heading no rule sizes, relative to its parent. */
+    private const HEADING_FONT_EMS = array( 'h1' => 2.0, 'h2' => 1.5, 'h3' => 1.17, 'h4' => 1.0, 'h5' => 0.83, 'h6' => 0.67 );
+
     /**
      * @param Closure(array<string, mixed>): array<string, mixed> $stylesheetCascadeFact
      * @param Closure(array<string, array<string, mixed>>, string, string, bool, array<int, int>, int, ?int): void $applyMediaTextCascadeDeclaration
@@ -685,11 +688,16 @@ final class TypographyResolver implements TypographyPresentation
                     return false;
                 }
             } elseif ( '' === $size && $node === $host && 1 === preg_match('/^h[1-6]$/i', $node->tagName) ) {
-                // A heading's size is a user-agent default this cascade does not see.
-                return false;
+                // This cascade does not see the browser's own heading sizes.
+                $font *= self::HEADING_FONT_EMS[strtolower($node->tagName)];
             }
             $value = $this->resolvedTypographyDeclaration($declarations, 'line-height', $node);
             if ( '' === $value ) {
+                continue;
+            }
+            $scales = false;
+            if ( 'normal' === $value ) {
+                $factor = $line = null;
                 continue;
             }
             $factor = is_numeric($value) ? (float) $value : null;
@@ -703,6 +711,10 @@ final class TypographyResolver implements TypographyPresentation
             if ( null === $content ) {
                 return false;
             }
+        }
+        if ( null === $factor && null === $line ) {
+            // `normal` follows the font size like a factor of about this much.
+            $factor = 1.2;
         }
         if ( null !== $factor ) {
             // Inline content inherits the factor, so the taller of the strut

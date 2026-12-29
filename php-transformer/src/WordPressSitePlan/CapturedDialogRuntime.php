@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
-/** Front-end native shell for editable core Group dialog content. */
+/** Front-end native shell for editable core Group and List dialog content. */
 final class CapturedDialogRuntime
 {
     public static function bootstrap(): string
@@ -16,7 +16,7 @@ final class CapturedDialogRuntime
         $script = var_export($definition['view_js'], true);
         $style = var_export($definition['assets']['style.css'], true);
         $filter = <<<'PHP'
-add_filter( 'render_block_core/group', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
+$blocks_engine_dialog = static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     $state_wrapper = $block['attrs']['metadata']['__STATE_WRAPPER__']['class'] ?? null;
     if ( is_string( $state_wrapper ) && '' !== trim( $content ) ) {
         return '<div class="' . esc_attr( $state_wrapper ) . '">' . $content . '</div>';
@@ -52,7 +52,10 @@ add_filter( 'render_block_core/group', static function ( string $content, array 
     // Replace only the canonical Group's outer div; leave all child markup intact.
     if ( ! preg_match( '~^<div(?=[\s>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*)</div>$~s', trim( $content ), $match ) ) return $content;
     return $opening . $match[1] . '</' . $tag . '>';
-}, 20, 2 );
+};
+add_filter( 'render_block_core/group', $blocks_engine_dialog, 20, 2 );
+// An adopted panel that is a list holds its own bindings.
+add_filter( 'render_block_core/list', $blocks_engine_dialog, 20, 2 );
 PHP;
         return str_replace(
             array('__ANCESTOR_UNVERIFIED__', '__STATE_WRAPPER__'),

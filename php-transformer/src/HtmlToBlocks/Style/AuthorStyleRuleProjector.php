@@ -1070,19 +1070,11 @@ final class AuthorStyleRuleProjector
     {
         $read ??= $this->structuralReader();
         $grow = $this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex-grow')), $element);
-        if ( '' === trim($grow) ) {
-            $flex = strtolower(trim($this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex')), $element)));
-            $first = (string) (CssValueSplitter::splitTopLevelWhitespace($flex)[0] ?? '');
-            if ( '' !== $first && ! is_numeric($first) ) {
-                // `flex:auto` and `flex:<basis>` both grow by 1; `none` and
-                // the CSS-wide keywords do not.
-                return ! in_array($flex, array( 'none', 'initial', 'inherit', 'unset', 'revert' ), true);
-            }
-            $grow = $first;
+        if ( '' !== trim($grow) ) {
+            return CssValueInspector::growsAsFlexItem($grow);
         }
-        $grow = trim($grow);
 
-        return is_numeric($grow) && 0 < (float) $grow;
+        return CssValueInspector::growsAsFlexItem($this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex')), $element));
     }
 
     /**

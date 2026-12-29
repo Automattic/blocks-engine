@@ -24,8 +24,8 @@ $capturedDialog = $compiler->compile(array(
                     'status' => 'captured',
                     'trigger' => array('selector' => 'body > header > nav > a:nth-of-type(2)', 'tag' => 'a', 'ariaHaspopup' => 'dialog', 'dataBindings' => array('data-popupid' => 'contact')),
                     'dialog' => array(
-                        'html' => '<div role="dialog" aria-label="Contact"><form action="https://provider.example/forms"><label>Name<input name="name"></label><script>window.provider=true</script></form></div>',
-                        'htmlBytes' => strlen('<div role="dialog" aria-label="Contact"><form action="https://provider.example/forms"><label>Name<input name="name"></label><script>window.provider=true</script></form></div>'),
+                        'html' => '<div role="dialog" aria-label="Contact" style="opacity: 1; --panel-Background: #fff;"><form action="https://provider.example/forms"><label>Name<input name="name"></label><script>window.provider=true</script></form></div>',
+                        'htmlBytes' => strlen('<div role="dialog" aria-label="Contact" style="opacity: 1; --panel-Background: #fff;"><form action="https://provider.example/forms"><label>Name<input name="name"></label><script>window.provider=true</script></form></div>'),
                         'htmlTruncated' => false,
                     ),
                 ))),
@@ -45,6 +45,7 @@ $assert(array() === $capturedDialogBlock, 'Core dialog Groups require no compani
 $assert(str_contains(Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CapturedDialogRuntime::bootstrap(), 'showModal'), 'Core dialog runtime carries scoped native dialog behavior');
 $capturedDialogForms = array_values(array_filter($capturedDialog['source_reports']['artifact']['runtime_declarations'] ?? array(), static fn(array $declaration): bool => 'entity_collection' === ($declaration['kind'] ?? '') && 'forms' === ($declaration['type'] ?? '')));
 $assert(1 === count($capturedDialogForms), 'captured dialog forms continue through the generic form materialization declaration');
+$assert(str_contains((string) ($capturedDialog['serialized_blocks'] ?? ''), '"style":"--panel-Background:#fff;"'), 'the dialog keeps the custom properties its source panel sets on itself', (string) ($capturedDialog['serialized_blocks'] ?? ''));
 
 $selectableAlpha = '<div><h2>Alpha</h2><p>Alpha specification details</p></div>';
 $selectableBeta = '<div><h2>Beta</h2><p>Beta specification details</p></div>';

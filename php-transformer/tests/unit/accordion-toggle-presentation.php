@@ -232,6 +232,20 @@ $reset = '.wp-block-accordion-heading.blocks-engine-synthetic-heading{margin:0}'
 $assert(2 === substr_count((string) $boxed['serialized_blocks'], '<!-- wp:accordion-heading ') && 1 === substr_count($supportCss($boxed), $reset), 'a synthesized accordion heading adds no margins', (string) $boxed['serialized_blocks']);
 $assert(! str_contains($css, $reset), 'a source heading around the toggle gets no margin reset', $css);
 
+// Core pads its toggle on every side, so a side the source leaves out is zero.
+foreach ( array(
+    'one side'          => array( 'padding-right:28px', 'padding:0;padding-right:28px' ),
+    'one axis, logical' => array( 'padding-inline:12px', 'padding:0;padding-left:12px;padding-right:12px' ),
+    'every side'        => array( 'padding:4px 28px 4px 0', 'padding:4px 28px 4px 0' ),
+    'no side'           => array( 'color:#234', 'padding:0' ),
+) as $name => list( $declared, $expected ) ) {
+    $partial = $transform('<style>.questions summary{' . $declared . '}</style><main><div class="faq questions">'
+        . '<details><summary>First question?</summary><p>Answer.</p></details><details><summary>Second question?</summary><p>Answer.</p></details></div></main>');
+    preg_match('/>\.wp-block-accordion-heading__toggle\{([^}]*)\}/', $supportCss($partial), $toggleRule);
+    $padding = implode(';', array_filter(explode(';', $toggleRule[1] ?? ''), static fn (string $declaration): bool => str_starts_with($declaration, 'padding')));
+    $assert($expected === $padding, 'a summary that pads ' . $name . ' keeps core\'s padding off the rest', $padding);
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Accordion toggle presentation: {$failures} failed, {$passes} passed\n");
     exit(1);

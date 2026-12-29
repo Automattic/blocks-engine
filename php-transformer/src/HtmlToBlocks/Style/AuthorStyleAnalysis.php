@@ -1154,6 +1154,11 @@ final class AuthorStyleAnalysis
      */
     private static function ancestorsMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
     {
+        // Siblings share their ancestors, so a compound before `+` or `~`
+        // leaves those before it to be found where the element is.
+        while ( in_array($combinators[$index - 1] ?? null, array( '+', '~' ), true) ) {
+            --$index;
+        }
         $combinator = $combinators[$index - 1] ?? null;
         if ( ! in_array($combinator, array( ' ', '>' ), true) ) {
             return true;

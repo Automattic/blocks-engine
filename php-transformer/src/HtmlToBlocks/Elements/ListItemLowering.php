@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMateria
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -40,8 +41,25 @@ final class ListItemLowering
     public function decomposeStructuralList(DOMElement $list, array &$fallbacks): array
     {
         $items = array();
+        $contents = new \SplObjectStorage();
         foreach ( $list->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
+                continue;
+            }
+            if ( 'li' === strtolower($child->tagName) ) {
+                $contents[$child] = $this->tree->children($child, $fallbacks, true);
+            }
+        }
+        $native = $this->boxlessTextList($list, $contents);
+        if ( null !== $native ) {
+            return $native;
+        }
+        foreach ( $list->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) {
+                continue;
+            }
+            if ( isset($contents[$child]) ) {
+                array_push($items, ...$this->structuralItemBlocks($child, $contents[$child]));
                 continue;
             }
             if ( ! $this->listStructure->isListItemWrapper($child) ) {
@@ -84,9 +102,66 @@ final class ListItemLowering
             return null === $block ? array() : array( $block );
         }
 
-        $children = $this->tree->children($child, $fallbacks, true);
+        return $this->structuralItemBlocks($child, $this->tree->children($child, $fallbacks, true));
+    }
+
+    /**
+     * The list as core/list when every item lowered to one paragraph that is
+     * only an inline layout carrier. That paragraph renders no box, so a list
+     * item holding its text renders the same, and the list saves one block per
+     * item in place of two. A link in it keeps the carrier, which lays the link
+     * out, and an item that lays out its own children keeps them as blocks.
+     *
+     * @param \SplObjectStorage<DOMElement, list<array<string, mixed>>> $contents The blocks each item lowered to.
+     * @return array<string, mixed>|null
+     */
+    private function boxlessTextList(DOMElement $list, \SplObjectStorage $contents): ?array
+    {
+        $texts = array();
+        foreach ( $this->listStructure->listMemberElements($list) as $member ) {
+            $blocks = $contents[$member] ?? array();
+            $attrs = $blocks[0]['attrs'] ?? array();
+            $content = $attrs['content'] ?? null;
+            if ( 1 !== count($blocks) || 'core/paragraph' !== $blocks[0]['blockName'] || ! is_string($content)
+                || array( 'className' => AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS ) !== array_diff_key($attrs, array( 'content' => true ))
+                || 1 === preg_match('/<a\b/i', $content) || ! $this->runtime->hasVisibleText($content)
+                || $this->listStructure->laysOutChildren($member) ) {
+                return null;
+            }
+            $texts[] = array( $member, $content );
+        }
+        if ( array() === $texts ) {
+            return null;
+        }
+        $items = array();
+        foreach ( $texts as [$item, $content] ) {
+            $items[] = $this->blocks->createBlock('core/list-item', array_merge($this->styleResolver->presentationAttributes($item), array( 'content' => $content )), array(), $item);
+        }
+
+        return $this->blocks->createBlock(
+            'core/list',
+            array_merge($this->styleResolver->presentationAttributes($list, array(), array( 'text-align' )), 'ol' === strtolower($list->tagName) ? array( 'ordered' => true ) : array()),
+            $items,
+            $list
+        );
+    }
+
+    /**
+     * @param list<array<string, mixed>> $children The blocks the item lowered to.
+     * @return list<array<string, mixed>>
+     */
+    private function structuralItemBlocks(DOMElement $child, array $children): array
+    {
         if ( array() === $children ) {
-            return array();
+            // An item holding only line breaks still takes its line.
+            $content = $this->listItemContentWithoutNestedLists($child);
+            if ( 0 === $child->getElementsByTagName('br')->length || ! $this->runtime->hasVisibleText($content) ) {
+                return array();
+            }
+            $children = array( $this->blocks->createBlock('core/paragraph', array(
+                'content' => $content,
+                'className' => 'blocks-engine-synthetic-paragraph',
+            )) );
         }
         if ( null === WrapperDecision::singleChildCandidate($children) ) {
             $coalesced = $this->wrapperCoalescer->coalescedSingleGroupWrapper($child, $children[0]);

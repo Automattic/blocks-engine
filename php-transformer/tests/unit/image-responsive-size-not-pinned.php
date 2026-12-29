@@ -34,6 +34,21 @@ $assert(str_contains($fixed, '"width":"140px"') && str_contains($fixed, '"height
 $unrelated = (string) (new HtmlTransformer())->transform('<style>.thumb img{width:140px;height:100px}@media (max-width:640px){.thumb img{opacity:.9}}</style><div class="thumb"><img src="a.png" alt="A"></div>')->toArray()['serialized_blocks'];
 $assert(str_contains($unrelated, '"width":"140px"') && str_contains($unrelated, '"height":"100px"'), 'a media rule on another property keeps the native size', $unrelated);
 
+// 3b. Every stated height is `auto`, so the width attribute sizes the image at
+// each viewport. A height inherited from an unsized parent is `auto` too.
+$linked = static function (string $rules): string {
+    $html = '<style>' . $rules . '</style><div class="post"><div><a class="photo" href="/soup-large.jpg" style="float:right"><img src="soup.jpg" alt="Soup" width="320" height="180"></a></div><p>Text beside it.</p></div>';
+    return (string) (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
+};
+$phoneAuto = '@media (max-width:745px){.post .photo img{display:block;height:auto}}';
+foreach (array('phone' => $phoneAuto, 'inherit' => '.post img{height:inherit}', 'both' => '.post img{height:inherit}' . $phoneAuto) as $case => $rules) {
+    $assert(str_contains($linked($rules), 'style="width:320px;height:auto"'), "{$case}: the width attribute survives with an auto height", $linked($rules));
+}
+foreach (array('phone width' => $phoneAuto . '@media (max-width:745px){.post img{width:100%}}', 'phone height' => '@media (max-width:745px){.post img{height:90px}}') as $case => $rules) {
+    $assert(!str_contains($linked($rules), 'width:320px'), "{$case}: a size the phone rule changes is not pinned", $linked($rules));
+}
+$assert(!str_contains($linked('.post a{height:120px;display:block}.post img{height:inherit}'), 'height:auto'), 'a height inherited from a sized parent is not auto');
+
 // 4. Listing card: the featured-image slot does not pin the desktop size.
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC');
 $card = static fn(string $slug, string $datetime): string => '<a class="card" href="/blog/' . $slug . '/" itemscope itemtype="https://schema.org/BlogPosting"><img class="card-image" itemprop="image" src="/images/' . $slug . '.png" alt="' . $slug . '"><div><h2 itemprop="headline">Post ' . $slug . '</h2><p itemprop="description">Summary ' . $slug . '.</p><time itemprop="datePublished" datetime="' . $datetime . '">' . $datetime . '</time></div></a>';

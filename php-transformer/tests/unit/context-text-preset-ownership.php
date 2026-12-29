@@ -130,4 +130,11 @@ foreach (array(
     if ($ownsColor !== (1 === preg_match('/\bhas-[a-z0-9-]+-color\b|--wp--preset--color--/', $tag))) throw new RuntimeException("Device-captured text colour has the wrong owner: {$case}.");
     if ($ownsFont !== (1 === preg_match('/\bhas-[a-z0-9-]+-font-family\b|--wp--preset--font-family--/', $tag))) throw new RuntimeException("Device-captured text font has the wrong owner: {$case}.");
 }
+// A menu's items take their font from a contextual rule whose shorthand reads a
+// token, and the links inherit it: the item is the block that can own it.
+$html = '<!doctype html><html><head><style>:root{--menu:Arial,sans-serif}body{font:16px/1.5 Georgia,serif}.bar li,.card .blurb{font:700 12px var(--menu)}</style></head><body><main><p>Body copy that is long enough to be the text of this page.</p>'
+    . '<div class="bar"><p>Intro</p><ul><li>Pies and <a href="/pies">more</a></li></ul></div><section class="card"><div class="blurb"><div><p>Short words.</p></div><p>More words.</p></div></section></main></body></html>';
+$markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
+if (!preg_match('/<!-- wp:list-item \{[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A list item owns the font a contextual rule gives it: ' . $markup);
+if (!preg_match('/<!-- wp:group \{"className":"blurb[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A group owns the font a contextual rule gives it: ' . $markup);
 echo "Context text preset ownership passed.\n";

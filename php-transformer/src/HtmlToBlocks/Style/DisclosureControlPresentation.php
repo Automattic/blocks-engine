@@ -784,10 +784,11 @@ final class DisclosureControlPresentation
      *
      * Core lays the toggle out as a flex row (title, then icon) and pads it
      * through the destination theme's `spacing-20` preset. The source header's
-     * own padding is therefore always stated — `0` when the source has none —
-     * so row height never depends on the destination spacing scale. A summary
-     * keeps its authored layout; only a list-item summary needs block flow on
-     * the button (with any visible marker recovered on the title separately).
+     * own padding is therefore always stated — `0` on every side the source
+     * leaves out — so row height never depends on the destination spacing
+     * scale. A summary keeps its authored layout; only a list-item summary
+     * needs block flow on the button (with any visible marker recovered on the
+     * title separately).
      * Other controls keep core's flex row and the carried icon's gap/alignment.
      *
      * @param array<string, string>|null $summaryDeclarations
@@ -811,13 +812,12 @@ final class DisclosureControlPresentation
             foreach ( $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($row)) as $property => $value ) {
                 if ( $isPadding($property) ) {
                     $carried[$property] = $value;
-                    $hasPadding = true;
                 }
             }
         }
         // Core's own saved toggle (re-reading engine or editor output) already
         // has core's padding as its source padding; zeroing it would change it.
-        $box = $hasPadding || self::isCoreToggle($control) ? array() : array('padding' => '0');
+        $box = isset($carried['padding']) || self::isCoreToggle($control) ? array() : array('padding' => '0');
         if ( $iconSource instanceof DOMElement ) {
             $iconLayout = $this->accordionIconRowLayout($iconSource);
             if ( null !== $summaryDeclarations && isset($carried['gap']) ) {

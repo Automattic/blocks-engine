@@ -22,4 +22,9 @@ foreach (array('.missing a', '[data-missing] a', ':is(.missing,.also-missing) a'
 foreach (array('.present:hover', '.present:not(.missing)', ':is(.present,.missing)', '[data-example]') as $selector) {
     if ('' === $subjects->stylesheet($selector . '{color:red}')) throw new RuntimeException('Possible runtime subject was removed: ' . $selector);
 }
+// Core prints the parts of a navigation block, so the block is the evidence for them.
+$replay = '.present :where(.wp-block-navigation .wp-block-navigation-item__content){color:red}';
+if ('' !== $subjects->stylesheet($replay)) throw new RuntimeException('A site without navigation keeps a navigation replay.');
+if ('' === $subjects->stylesheet('.present .wp-block-button__link{color:red}')) throw new RuntimeException('Another core block lost its rule.');
+if ('' === (new SupportCssSubjects('<!-- wp:group {"className":"present"} --><!-- wp:navigation {"ref":4} /--><!-- /wp:group -->'))->stylesheet($replay)) throw new RuntimeException('A navigation block lost its replay.');
 echo "Support subject presence passed\n";
