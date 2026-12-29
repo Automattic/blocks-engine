@@ -1531,6 +1531,23 @@ final class WrapperCoalescer
             && (bool) preg_match('/(?:^|\s)be-inline-geometry-[a-f0-9-]+(?:\s|$)/', $className);
     }
 
+    /**
+     * Whether a rule reaches the image through an ancestor (`.frame .icon`)
+     * to paint or pad its box. The geometry class of a synthetic image
+     * carries its size only, so that rule has to keep matching.
+     */
+    public function contextRulePaintsImageBox(DOMElement $image): bool
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($image) as $selector ) {
+            if ( ! $selector['parsed']['supported'] || array() === ($selector['parsed']['combinators'] ?? array()) ) continue;
+            $box = array_filter($selector['declarations'], static fn (string $property): bool => 1 === preg_match('/^(?:background|border|box-shadow|outline|padding)/', $property), ARRAY_FILTER_USE_KEY);
+            if ( array() === $box || $this->hasOnlyRenderNeutralBoxAffectingDeclarationMap($box) ) continue;
+            if ( $cache->matches($image, $selector['selector'], $selector['parsed'], true)['matches'] ) return true;
+        }
+        return false;
+    }
+
     /** Elements {@see self::rulesAreCompiled()} reads before it keeps the wrapper unproven. */
     private const COMPILED_RULES_ELEMENT_BUDGET = 4000;
 
