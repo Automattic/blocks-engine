@@ -206,6 +206,33 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * The SVG's fill per condition stack, when that one fill paints the whole
+     * drawing. Empty when a shape states its own fill, or anything is stroked.
+     *
+     * @return array<string, string> Empty key is the base rule.
+     */
+    public function flatFills(DOMElement $svg): array
+    {
+        $fills = array();
+        foreach ( array( $svg, ...iterator_to_array($svg->getElementsByTagName('*'), false) ) as $node ) {
+            $stated = $this->styleResolver->conditionalStyle()->authoredControlPresentation($node, array( 'fill', 'stroke' ));
+            $stated[] = array_filter(array( 'fill' => SourceDom::attr($node, 'fill'), 'stroke' => SourceDom::attr($node, 'stroke') ));
+            foreach ( $stated as $condition => $paints ) {
+                foreach ( $paints as $property => $value ) {
+                    $value = strtolower(CssValueInspector::withoutImportant($value));
+                    if ( 'fill' === $property && $node === $svg && is_string($condition) ) {
+                        $fills[$condition] = $value;
+                    } elseif ( ( 'stroke' === $property || $node !== $svg ) && ! in_array($value, array( 'none', 'inherit' ), true) ) {
+                        return array();
+                    }
+                }
+            }
+        }
+
+        return $fills;
+    }
+
+    /**
      * A standalone SVG image cannot see the page stylesheet, and sanitization
      * drops the SVG's own `<style>` (which the page cascade already owns). Bake
      * each descendant's resolved paint, including inheritance from the root
@@ -627,6 +654,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $mediaBox = ( '' === $carriedProperties ? '' : ';' . $carriedProperties ) . $mediaBox;
             $rule = ($richTextImage ? '' : '>img') . '{display:' . $imageDisplay . ($preserveInlineGeometry ? ';vertical-align:' . $this->sourceVerticalAlign($element) : '') . $mediaBox . '}';
             $conditionedBox = array() === $dimensions ? $this->mediaConditionedBoxRules($element, $richTextImage ? '' : '>img') : array();
+            $conditionedBox = array_merge($conditionedBox, $this->conditionedUnpaintedRules($element, $richTextImage ? '' : '>img'));
             $conditionedItemDisplay = $preserveInlineGeometry && ! $richTextImage && $parent instanceof DOMElement
                 ? $this->mediaConditionedItemDisplay($parent, $imageDisplay)
                 : array();
@@ -1451,6 +1479,25 @@ final class SvgMaterializer implements SvgElementMaterializer
             // condition only decides whether the image stays inline.
             $blockified = in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
             $rules[] = $this->wrapInConditions($selector . '{display:' . ($blockified ? 'block' : $inlineDisplay) . '}', explode('{', (string) $conditions));
+        }
+
+        return $rules;
+    }
+
+    /**
+     * The media queries that make a flat-filled SVG transparent. Its image
+     * keeps the resting colour in the file, so the image itself is hidden.
+     *
+     * @return list<string>
+     */
+    private function conditionedUnpaintedRules(DOMElement $element, string $selectorSuffix): array
+    {
+        $rules = array();
+        foreach ( array_diff_key($this->flatFills($element), array( '' => true )) as $condition => $fill ) {
+            $hidden = in_array($fill, array( 'transparent', 'none' ), true);
+            if ( $hidden || array() !== $rules ) {
+                $rules[] = $this->wrapInConditions('.{carrier}' . $selectorSuffix . '{opacity:' . ( $hidden ? '0' : '1' ) . '}', explode('{', $condition));
+            }
         }
 
         return $rules;
