@@ -1404,8 +1404,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $selectorCache = $authorStyles->selectorMatchCache();
         $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex());
         $declarationSets = array();
-        foreach ( $rules as $rule ) {
-            if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array())['matches'] ) {
+        foreach ( $selectorCache->matchingCandidates($element, 'author-structural', $rules) as $rule ) {
+            if ( null === ($rule['parsed']['pseudo_state_suffix_span'] ?? null) ) {
                 $declarationSets[] = $rule['declarations'] ?? array();
             }
         }

@@ -1865,7 +1865,7 @@ final class AuthorSelectorProjector
             $index = $cache->subjectElementIndex($elements, attributeValues: true);
             $answers = array();
         }
-        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
+        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector, false), false);
     }
 
     /**

@@ -76,8 +76,8 @@ final class UnreachableSelectorPruner
         foreach ($texts as $text) {
             // Set keys in place: a property union (`+=`) copies the whole set per text.
             $named = self::withoutMarkupNames($text);
-            if (preg_match_all('/[\w-]+/', $named, $matches)) foreach ($matches[0] as $token) $this->live[$token] = true;
-            if ($named !== $text && preg_match_all('/[\w-]+/', $text, $matches)) foreach ($matches[0] as $token) $markup[$token] = true;
+            if (preg_match_all('/[\w-]+/', $named, $matches)) foreach (array_flip($matches[0]) as $token => $_) $this->live[$token] = true;
+            if ($named !== $text && preg_match_all('/[\w-]+/', $text, $matches)) foreach (array_flip($matches[0]) as $token => $_) $markup[$token] = true;
             if (preg_match_all('/[A-Za-z][\w-]*[-_](?=["\'`$+])/', $text, $matches)) $prefixes += array_fill_keys($matches[0], true);
         }
         $this->livePrefixes = array_keys($prefixes);
@@ -229,6 +229,8 @@ final class UnreachableSelectorPruner
             foreach ($arms as $arm) {
                 $arm = CssSyntaxScanner::withoutComments($arm);
                 for ($i = 0, $length = strlen($arm); $i < $length; ++$i) {
+                    $i += strcspn($arm, '\\[', $i);
+                    if ($i >= $length) break;
                     if ('\\' === $arm[$i]) { ++$i; continue; }
                     if ('[' !== $arm[$i]) continue;
                     $close = CssSyntaxScanner::matchingClose($arm, $i);
@@ -252,7 +254,15 @@ final class UnreachableSelectorPruner
         return $pruned;
     }
 
+    /** @var array<string, bool> Answers for this evidence, which never changes. */
+    private array $reachableSelectors = array();
+
     public function reachable(string $selector, bool $preserveIds = false): bool
+    {
+        return $this->reachableSelectors[(int) $preserveIds . $selector] ??= $this->isReachable($selector, $preserveIds);
+    }
+
+    private function isReachable(string $selector, bool $preserveIds): bool
     {
         $selector = (string) preg_replace('#/\*.*?\*/#s', ' ', $selector);
         if (1 === preg_match('/[^\x20-\x7E\t\n\r]/', $selector)) return true;
@@ -288,6 +298,8 @@ final class UnreachableSelectorPruner
         // wrapper kept entire families of absent framework components alive.
         // Never infer a requirement from :not() or an attribute value.
         for ($i = 0, $length = strlen($selector); $i < $length; ++$i) {
+            $i += strcspn($selector, '[(', $i);
+            if ($i >= $length) break;
             if ('[' === $selector[$i]) {
                 $close = CssSyntaxScanner::matchingClose($selector, $i);
                 if (null === $close) return true;

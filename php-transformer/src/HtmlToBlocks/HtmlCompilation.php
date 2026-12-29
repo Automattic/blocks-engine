@@ -1249,6 +1249,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /**
+     * Drop what only this document's conversion reads. The compilation is
+     * cyclic, so the collector would otherwise trace every remembered match
+     * and rule before it could free them.
+     */
+    public function release(): void
+    {
+        $this->wrapperCoalescer->release();
+        $this->session->release();
+    }
+
+    /**
      * Selector analysis and projection read flat style rules only. Desugar
      * native CSS nesting in every author stylesheet input first, so nested
      * rules are matched against the source like their flat equivalents.

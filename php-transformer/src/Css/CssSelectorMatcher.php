@@ -76,13 +76,13 @@ final class CssSelectorMatcher
      *
      * @return array{selector:string,suffix:string,parsed:array<string,mixed>}|null
      */
-    public static function pseudoElementHost(string $selector): ?array
+    public static function pseudoElementHost(string $selector, bool $cache = true): ?array
     {
         $selector = trim($selector);
         if (1 !== preg_match('/(:{1,2}(?:before|after))$/i', $selector, $suffix)) return null;
         $host = substr($selector, 0, -strlen($suffix[1]));
         if ('' === trim($host)) $host = '*';
-        $parsed = self::parse($host);
+        $parsed = self::parse($host, $cache);
         if (!$parsed['supported'] || null !== $parsed['pseudo_state_suffix_span']) return null;
         return array('selector' => $host, 'suffix' => $suffix[1], 'parsed' => $parsed);
     }
@@ -1705,6 +1705,65 @@ final class CssSelectorMatcher
     }
 
     /**
+     * The name and exact value of an attribute the subject of a supported
+     * selector must carry to match, or null when it names none.
+     *
+     * @param array<string, mixed> $selector
+     * @return array{0: string, 1: string}|null
+     */
+    public static function requiredSubjectAttribute(array $selector): ?array
+    {
+        foreach ( $selector['compounds'][count($selector['compounds']) - 1]['attributes'] ?? array() as $attribute ) {
+            if ( '=' === $attribute['operator'] && 'i' !== $attribute['flag'] && ! isset(self::CASE_INSENSITIVE_ATTRIBUTES[ strtolower($attribute['name']) ]) ) {
+                return array( $attribute['name'], (string) $attribute['value'] );
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The ids, classes and exact attribute values a supported selector needs
+     * on ancestors of its subject, as {@see ancestorTokens()} names them. A
+     * compound followed by a child or descendant combinator always names an
+     * ancestor: siblings share theirs.
+     *
+     * @param array<string, mixed> $selector
+     * @return list<string>
+     */
+    public static function requiredAncestorTokens(array $selector): array
+    {
+        $tokens = array();
+        foreach ( $selector['combinators'] as $index => $combinator ) {
+            if ( '>' !== $combinator && ' ' !== $combinator ) continue;
+            $compound = $selector['compounds'][$index];
+            foreach ( $compound['ids'] as $id ) $tokens['#' . $id] = true;
+            foreach ( $compound['classes'] as $class ) $tokens['.' . $class] = true;
+            $attribute = self::requiredSubjectAttribute(array( 'compounds' => array( $compound ) ));
+            if ( null !== $attribute ) $tokens['[' . $attribute[0] . '=' . $attribute[1]] = true;
+        }
+        return array_map('strval', array_keys($tokens));
+    }
+
+    /**
+     * What an element offers its descendants' {@see requiredAncestorTokens()}.
+     *
+     * @return array<string, true>
+     */
+    public static function ancestorTokens(DOMElement $element): array
+    {
+        $tokens = array( '#' . $element->getAttribute('id') => true );
+        foreach ( preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class ) {
+            $tokens['.' . $class] = true;
+            $anchoredId = EngineMarker::editorAnchorId($class);
+            if ( null !== $anchoredId ) $tokens['#' . $anchoredId] = true;
+        }
+        foreach ( $element->attributes ?? array() as $attribute ) {
+            $tokens['[' . $attribute->nodeName . '=' . $attribute->value] = true;
+        }
+        return $tokens;
+    }
+
+    /**
      * Whether a parsed attribute condition holds for an attribute whose value is `$actual`.
      *
      * @param array{name: string, operator: string|null, value: string|null, flag: string|null} $attribute
@@ -1716,6 +1775,10 @@ final class CssSelectorMatcher
         }
 
         $expected = (string) $attribute['value'];
+        if ( '=' === $attribute['operator'] && ( $actual === $expected || strlen($actual) !== strlen($expected) ) ) {
+            // Case folding changes neither answer.
+            return $actual === $expected;
+        }
         $flag = $attribute['flag'] ?? ( isset(self::CASE_INSENSITIVE_ATTRIBUTES[ strtolower($attribute['name']) ]) ? 'i' : null );
         if ( 'i' === $flag ) {
             $actual = strtolower($actual);

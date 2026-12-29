@@ -89,6 +89,14 @@ final class HtmlTransformerSession
         $this->authorSelectorProjectionState->installAuthorStyles($analysis);
     }
 
+    /** Forget the document's style analysis and matches once it is converted. */
+    public function release(): void
+    {
+        $this->sourceStyleResolutionState->invalidateSelectorMatches();
+        $this->authorStyleAnalysis = null;
+        $this->authorSelectorProjectionState->releaseAuthorStyles();
+    }
+
     public function authorStyleAnalysis(): AuthorStyleAnalysis
     {
         return $this->authorStyleAnalysis

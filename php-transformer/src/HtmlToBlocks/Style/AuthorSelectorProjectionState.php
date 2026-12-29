@@ -894,6 +894,11 @@ final class AuthorSelectorProjectionState
         $this->authorStyles = $authorStyles;
     }
 
+    public function releaseAuthorStyles(): void
+    {
+        $this->authorStyles = null;
+    }
+
     public function ensureTagMarker(string $tagName): string
     {
         $tagName = strtolower($tagName);

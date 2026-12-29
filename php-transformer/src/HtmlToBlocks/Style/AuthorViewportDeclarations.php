@@ -206,17 +206,15 @@ final class AuthorViewportDeclarations
         // Only a rule limited to a device or a condition can make devices
         // differ. Most elements have none that sets a requested property, so
         // look before matching every rule that does.
-        $varies = false;
+        if ( array() === array_intersect_key($requested, $authorStyles->subjectVariantProperties($element)) ) {
+            return array();
+        }
         $declaring = array();
         foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
-            $declarations = array_intersect_key($rule['declarations'], $requested);
-            if ( array() !== $declarations ) {
-                $declaring[] = array( $rule, $declarations );
-                $varies = $varies || array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array());
+            // Read the few requested keys first: most rules declare none.
+            if ( array() !== array_intersect_key($requested, $rule['declarations']) ) {
+                $declaring[] = array( $rule, array_intersect_key($rule['declarations'], $requested) );
             }
-        }
-        if ( ! $varies ) {
-            return array();
         }
         // A device the element is not shown on gives it no value at all.
         $captured = $devices;
@@ -234,8 +232,8 @@ final class AuthorViewportDeclarations
         foreach ( $declaring as [ $rule, $declarations ] ) {
             $selectors = array();
             foreach ( $rule['selectors'] as $record ) {
-                if ( ! StyleResolver::selectorCarriesPseudoState($record['selector'])
-                    && ( $selectorCache->matches($element, $record['selector'], $record['parsed'])['matches'] ?? false )
+                if ( ( $selectorCache->matches($element, $record['selector'], $record['parsed'])['matches'] ?? false )
+                    && ! StyleResolver::selectorCarriesPseudoState($record['selector'])
                 ) {
                     $selectors[] = $record['selector'];
                 }
@@ -481,7 +479,7 @@ final class AuthorViewportDeclarations
         $requested = array_flip($properties);
         $rules = array_values(array_filter(
             '' === $pseudoElement ? $this->rulesByViewport[ $key ]['rules'] : ( $this->rulesByViewport[ $key ]['pseudo'][ $pseudoElement ] ?? array() ),
-            static fn(array $rule): bool => array() !== array_intersect_key($rule['declarations'], $requested)
+            static fn(array $rule): bool => array() !== array_intersect_key($requested, $rule['declarations'])
         ));
 
         $parsedBySelector = $this->rulesByViewport[ $key ]['parsed'];
