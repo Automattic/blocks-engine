@@ -530,7 +530,10 @@ final class EngineSupportCss
             // The baseline only undoes core's `vertical-align:bottom`; at the
             // author image bridge's weight, so a source alignment still wins.
             $parts[] = ':root .wp-block-image.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ' img{display:inline}'
-                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}';
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}'
+                // Its box is the paragraph's, not the image's: a size the
+                // image declared stays on the image.
+                . ':root .wp-block-image.' . SourceBlockAttributeProjector::LINE_WIDTH_IMAGE_FIGURE_CLASS . '{width:auto!important;max-width:none!important}';
         }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // The source painted this image as a background, where the element's

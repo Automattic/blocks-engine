@@ -717,7 +717,14 @@ final class WrapperCoalescer
         // centred measure can still hold that measure as its padding (#8427).
         $folded = $this->foldedSingleChildWrapper($element, $childBlock)
             ?? ($this->centredMeasures ??= new CentredMeasureFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withImageLine($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded)));
+    }
+
+    /** @param array<string, mixed> $block The block that takes the wrapper's place. @return array<string, mixed> */
+    public function withImageLine(DOMElement $wrapper, array $block): array
+    {
+        $attrs = (new WrapperImageLine($this->session, $this->styleResolver))->alignedAttributes($wrapper, $block);
+        return null === $attrs ? $block : $this->createBlock->createBlock('core/image', $attrs, array(), null) + $block;
     }
 
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
