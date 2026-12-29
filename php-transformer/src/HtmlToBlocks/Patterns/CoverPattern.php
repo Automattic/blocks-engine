@@ -54,6 +54,11 @@ final class CoverPattern implements PatternRecognizerInterface
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
     /**
+     * A hero in block flow that its content alone sizes: core's flex box would
+     * hold the margins of its first and last child, which collapse through it.
+     */
+    public const BLOCK_FLOW_CLASS = 'blocks-engine-cover-block-flow';
+    /**
      * A hero that declares no colour of its own at any viewport inherits its
      * text colour: core's default white cover text must not replace it.
      */

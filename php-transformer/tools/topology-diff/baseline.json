@@ -527,7 +527,7 @@
             "removed-wrapper div": 6,
             "retagged div>p [blocks-engine-lowered-paragraph]": 30,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 10,
-            "retagged dl>div [wp-block-group]": 1,
+            "retagged dl>div [blocks-engine-lowered-description-list]": 1,
             "retagged span>div [blocks-engine-semantic]": 5,
             "retagged span>mark": 1,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 41,
@@ -1329,7 +1329,7 @@
             "removed nav": 1,
             "retagged dialog>div [wp-block-group]": 1,
             "retagged figcaption>p [blocks-engine-lowered-paragraph]": 4,
-            "retagged figure>div [wp-block-group]": 4
+            "retagged figure>div [blocks-engine-lowered-figure]": 4
         },
         "81-dental-practice": {
             "added figcaption": 1,
@@ -1448,7 +1448,7 @@
             "removed ul": 1,
             "removed-wrapper details": 3,
             "retagged div>p [blocks-engine-lowered-paragraph]": 1,
-            "retagged figure>div [wp-block-group]": 5,
+            "retagged figure>div [blocks-engine-lowered-figure]": 5,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 6,
             "retagged summary>span": 3
         },
