@@ -721,9 +721,9 @@ final class AuthoredFormControlBlockConverter
         $drawn = $bound ? $this->hasWrappedSvg($button) : $iconOnlyArtwork;
         if ('button' === strtolower($button->tagName) && $drawn && $this->isCssDrawnControl($button)) {
             // The editor's selectable group publishes as the native button
-            // itself. A bound trigger composed of block containers keeps the
-            // box its dialog runtime already drives.
-            return $this->cssDrawnControlGroup($button, !$bound || 0 === $button->getElementsByTagName('div')->length);
+            // itself: a div in its place takes no keyboard focus and sets its
+            // icon on the line of the text around it.
+            return $this->cssDrawnControlGroup($button, true);
         }
 
         $generator = new AuthoredButtonBlockGenerator();
