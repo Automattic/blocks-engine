@@ -15,12 +15,16 @@ use DOMElement;
  * The source may show one icon per state, or turn or repaint a single one.
  * Each SVG is read in the closed and in the open state, through the same
  * cascade; the ones whose rendering follows the state are the indicator, and
- * core's icon slot paints them. A toggle's only SVG takes the slot even when
- * no rule changes it. Any other visible SVG is reported as lost, because
- * core/accordion-heading saves text only.
+ * core's icon slot paints them. A toggle's only SVG, or the only one after its
+ * label, takes the slot even when no rule changes it. An SVG that is no
+ * indicator is a drawing the label keeps. Any other visible SVG is reported as
+ * lost.
  */
 final class SvgDisclosureIndicator
 {
+    /** The largest indicator, in pixels. Anything larger is a drawing. */
+    private const INDICATOR_SIZE = 48.0;
+
     private const MOTION_PROPERTIES = array('transform', 'rotate', 'transform-origin', 'translate', 'scale', 'opacity', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay');
 
     private readonly PaintedDisclosureIndicator $painted;
@@ -38,7 +42,8 @@ final class SvgDisclosureIndicator
      * slot, with `vector_closed`/`vector_open`; `artwork` paints it where
      * nothing renders it. `image` marks an SVG slot,
      * `elements` are the source elements it paints, `lost` the visible SVGs it
-     * does not, and `unpainted` marks an indicator that could not be painted.
+     * does not, `drawings` those of them that belong to the label, and
+     * `unpainted` marks an indicator that could not be painted.
      *
      * @return array<string, string|bool|list<DOMElement>>
      */
@@ -51,7 +56,7 @@ final class SvgDisclosureIndicator
         $open = self::inState($control, true, $read);
         $shown = static fn (array $state): array => array_keys(array_filter($state, static fn (array $icon): bool => $icon['visible'] && ( 1 === count($state) || ! $icon['faded'] )));
         $visible = array_unique(array_merge($shown($closed), $shown($open)));
-        [$from, $to] = self::indicator($closed, $open, $shown($closed), $shown($open));
+        [$from, $to] = $this->indicator($svgs, $control, $closed, $open, $shown($closed), $shown($open));
 
         $painted = array_filter(array($from, $to), static fn (?int $index): bool => null !== $index);
         $unpainted = ( null !== $from && ! isset($closed[ $from ]['size'], $closed[ $from ]['markup']) )
@@ -61,6 +66,9 @@ final class SvgDisclosureIndicator
             static fn (DOMElement $svg): bool => 0 < SourceDom::childElementCount($svg)
         ));
         $report = array() === $lost ? array() : array('lost' => $lost);
+        $drawings = array_filter($svgs, fn (DOMElement $svg, int $index): bool => in_array($svg, $lost, true) && $closed[ $index ] === $open[ $index ]
+            && ( ( array() !== $painted && ! $unpainted ) || $this->leadsAsDrawing($svg, $control) ), ARRAY_FILTER_USE_BOTH);
+        if ( array() !== $drawings ) $report['drawings'] = array_values($drawings);
         if ( $unpainted ) return $report + ( array() === $lost ? array() : array('unpainted' => true) );
         if ( array() === $painted ) return $report;
 
@@ -97,13 +105,14 @@ final class SvgDisclosureIndicator
     /**
      * The SVG that is the indicator in the closed and in the open state.
      *
+     * @param list<DOMElement> $svgs
      * @param list<array<string, mixed>> $closed
      * @param list<array<string, mixed>> $open
      * @param list<int> $shownClosed
      * @param list<int> $shownOpen
      * @return array{int|null, int|null}
      */
-    private static function indicator(array $closed, array $open, array $shownClosed, array $shownOpen): array
+    private function indicator(array $svgs, DOMElement $control, array $closed, array $open, array $shownClosed, array $shownOpen): array
     {
         $closedOnly = array_values(array_diff($shownClosed, $shownOpen));
         $openOnly = array_values(array_diff($shownOpen, $shownClosed));
@@ -112,8 +121,42 @@ final class SvgDisclosureIndicator
         }
         $changed = array_values(array_filter($shownClosed, static fn (int $index): bool => $closed[ $index ] !== $open[ $index ]));
         $index = 1 === count($closed) ? 0 : ( 1 === count($changed) ? $changed[0] : null );
+        if ( null === $index && array() === $changed ) {
+            $trailing = array_values(array_filter($shownClosed, static fn (int $index): bool => ! self::leads($svgs[ $index ], $control)));
+            $index = 1 === count($trailing) && isset($closed[ $trailing[0] ]['size'], $closed[ $trailing[0] ]['markup']) && $this->isIndicatorSized($svgs[ $trailing[0] ], $control) ? $trailing[0] : null;
+        }
+        if ( null !== $index && array() === $changed && ! isset($closed[ $index ]['size']) && $this->leadsAsDrawing($svgs[ $index ], $control) ) $index = null;
 
         return array($index, $index);
+    }
+
+    /** Whether a graphic before the label is no indicator: nothing gives it an indicator's size. */
+    public function leadsAsDrawing(DOMElement $graphic, DOMElement $control): bool
+    {
+        return self::leads($graphic, $control) && ! $this->isIndicatorSized($graphic, $control);
+    }
+
+    private function isIndicatorSized(DOMElement $graphic, DOMElement $control): bool
+    {
+        for ( $node = $graphic; $node instanceof DOMElement && ! $node->isSameNode($control); $node = $node->parentNode ) {
+            foreach ( $this->size($node) ?? array() as $length ) {
+                $px = CssLength::toPx($length, $this->styles->typography()->documentRootFontSize($node) ?? 16.0);
+                if ( null !== $px ) return $px <= self::INDICATOR_SIZE;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether the label's text follows the graphic. */
+    private static function leads(DOMElement $graphic, DOMElement $control): bool
+    {
+        $xpath = new \DOMXPath($graphic->ownerDocument ?? new \DOMDocument());
+        $text = '[normalize-space() != "" and not(ancestor::svg)]';
+        $within = static fn (\DOMNode $node): bool => SourceDom::elementContains($control, $node->parentNode instanceof DOMElement ? $node->parentNode : $control);
+
+        return array() === array_filter(iterator_to_array($xpath->query('preceding::text()' . $text, $graphic) ?: array()), $within)
+            && array() !== array_filter(iterator_to_array($xpath->query('following::text()' . $text, $graphic) ?: array()), $within);
     }
 
     /**

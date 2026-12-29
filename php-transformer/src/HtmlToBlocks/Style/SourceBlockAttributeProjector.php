@@ -87,6 +87,8 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_TEXT_GAP_CLASS = 'blocks-engine-synthetic-text-gap';
     /** An image unwrapped from a paragraph whose line box it sized in the source. */
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
+    /** A line-box figure whose source wrapper filled its container, whatever size the image on its line has. */
+    public const LINE_WIDTH_IMAGE_FIGURE_CLASS = 'blocks-engine-line-width-image';
     public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
     /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
     public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
@@ -203,6 +205,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_IMAGE_GAP_CLASS,
             self::SYNTHETIC_TEXT_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
+            self::LINE_WIDTH_IMAGE_FIGURE_CLASS,
         ),
     );
 

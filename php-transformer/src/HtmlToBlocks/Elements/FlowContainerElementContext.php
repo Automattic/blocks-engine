@@ -28,6 +28,7 @@ final class FlowContainerElementContext
         private readonly PatternContext $patternContext,
         private readonly Closure $visualTextWrapperBlock,
         private readonly Closure $coalescedSingleGroupWrapper,
+        private readonly Closure $withImageLine,
         private readonly Closure $wrapperDisposition,
         private readonly Closure $wrapperRetentionRefusals
     ) {
@@ -75,6 +76,8 @@ final class FlowContainerElementContext
 
     /** @param array<string, mixed> $child @return array<string, mixed>|null */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $child): ?array { return ($this->coalescedSingleGroupWrapper)($element, $child); }
+    /** @param array<string, mixed> $block @return array<string, mixed> */
+    public function withImageLine(DOMElement $wrapper, array $block): array { return ($this->withImageLine)($wrapper, $block); }
     public function wrapperDisposition(DOMElement $element, ?string $asTag = null): WrapperDisposition { return ($this->wrapperDisposition)($element, $asTag); }
     /** @param Closure(): bool $isAuthorOwnedLayoutChild @return list<string> */
     public function wrapperRetentionRefusals(DOMElement $element, Closure $isAuthorOwnedLayoutChild): array { return ($this->wrapperRetentionRefusals)($element, $isAuthorOwnedLayoutChild); }
