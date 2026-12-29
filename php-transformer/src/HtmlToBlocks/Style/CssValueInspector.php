@@ -214,6 +214,20 @@ final class CssValueInspector
         return RenderEquivalentMarkup::isZeroLength($value);
     }
 
+    /** Whether a `flex-grow` or `flex` value gives a flex item a positive share of the free space. */
+    public static function growsAsFlexItem(string $value): bool
+    {
+        $value = self::comparable($value);
+        $first = (string) (CssValueSplitter::splitTopLevelWhitespace($value)[0] ?? '');
+        if ( '' !== $first && ! is_numeric($first) ) {
+            // `flex:auto` and `flex:<basis>` both grow by 1; `none` and
+            // the CSS-wide keywords do not.
+            return ! in_array($value, array( 'none', 'initial', 'inherit', 'unset', 'revert' ), true);
+        }
+
+        return 0 < (float) $first;
+    }
+
     /**
      * Whether a CSS length/box value contributes real geometry. A universal reset
      * (`* { margin: 0; padding: 0 }`) sets zero-valued box properties on every
