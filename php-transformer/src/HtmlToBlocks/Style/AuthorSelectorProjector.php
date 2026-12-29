@@ -1862,7 +1862,7 @@ final class AuthorSelectorProjector
                 $elements[] = $element;
             }
             $cache = new CssSelectorMatchCache();
-            $index = $cache->subjectElementIndex($elements);
+            $index = $cache->subjectElementIndex($elements, attributeValues: true);
             $answers = array();
         }
         return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
