@@ -38,8 +38,8 @@ final class CapturedDialogProjector
 
     private const TRIGGER_COPY_DEVICES = array('mobile', 'tablet');
     private const MAX_STATES_PER_PAGE = 8;
-    // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
-    private const MAX_DIALOG_STATES_PER_PAGE = 16;
+    // Bounds a page's work. A listing page has one share menu for each of its cards.
+    private const MAX_DIALOG_STATES_PER_PAGE = 48;
     private const MAX_GALLERY_STATES_PER_PAGE = 8;
     // Data Liberation keeps up to this much of a captured dialog.
     private const MAX_DIALOG_BYTES = 512 * 1024;
