@@ -311,6 +311,12 @@ final class ButtonsPattern
             return $this->createBlock->createBlock('core/buttons', $attrs, array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
         }
 
+        $wrapperTags = $this->stackedAnchorWrapperTags($element, $buttons);
+        // A paragraph has margins that no Buttons gap restates: let each one
+        // stay a paragraph holding its link.
+        if ( in_array('p', $wrapperTags, true) ) {
+            return null;
+        }
         $buttonBlocks = array();
         foreach ( $element->childNodes as $child ) {
             if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
@@ -353,8 +359,39 @@ final class ButtonsPattern
             $attrs['layout'] = array('type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => 'left');
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-vertical blocks-engine-stacked-buttons');
             $attrs['style']['spacing']['blockGap'] = '0';
+        } elseif ( array() !== $wrapperTags ) {
+            $align = $this->textAlignment($buttons->resolvedStyle($element)) ?: $this->inheritedTextAlignment($element, $buttons);
+            $attrs['layout'] = array('type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => in_array($align, array('center', 'right'), true) ? $align : 'left');
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-vertical blocks-engine-stacked-buttons');
+            $attrs['style']['spacing']['blockGap'] = '0';
         }
         return $this->createBlock->createBlock('core/buttons', $attrs, $buttonBlocks, $element);
+    }
+
+    /**
+     * The tags of the block-level boxes that each hold one anchor of a
+     * container in normal flow. Every such box starts its own line, where
+     * Core's default row would put the buttons side by side.
+     *
+     * @return list<string>
+     */
+    private function stackedAnchorWrapperTags(DOMElement $container, ButtonPatternContext $buttons): array
+    {
+        $display = CssValueInspector::declared($buttons->resolvedDeclarations($container), 'display');
+        if ( in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || SourceDom::hasClass($container, 'wp-block-buttons') ) {
+            return array();
+        }
+        $tags = array();
+        foreach ( $container->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $tag = strtolower($child->tagName);
+                if ( ! in_array($tag, array( 'p', 'div', 'section', 'article' ), true) ) {
+                    return array();
+                }
+                $tags[] = $tag;
+            }
+        }
+        return 1 < count($tags) ? $tags : array();
     }
 
     /**
