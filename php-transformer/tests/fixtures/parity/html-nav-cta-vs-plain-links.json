@@ -16,7 +16,7 @@
     "content": "<nav class=\"site-nav\"><a href=\"/services\">Services</a><a class=\"btn btn-primary cta\" style=\"border-radius:999px;padding:12px 20px;background:#111;color:#fff\" href=\"/book\">Book Now</a></nav>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "site-nav blocks-engine-navigation-inline-links blocks-engine-navigation-instance-c97ecd069f4c-0" } },
+    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "site-nav blocks-engine-navigation-inline-links blocks-engine-navigation-instance-a9e5ce20cd67-0" } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/navigation-link", "attrs": { "label": "Services", "url": "/services", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.1", "name": "core/navigation-link", "attrs": { "label": "Book Now", "url": "/book", "kind": "custom" } }
   ],
@@ -24,9 +24,8 @@
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
     { "path": "blocks.0.innerBlocks", "assert": "count", "count": 2 },
-    { "path": "blocks.0.innerBlocks.1.attrs.className", "assert": "contains", "value": "btn btn-primary cta blocks-engine-navigation-link-color-states-0 blocks-engine-navigation-link-color-" },
-    { "path": "assets.0.content", "assert": "contains", "value": "color:#fff !important" },
-    { "path": "assets.1.content", "assert": "contains", "value": ">.wp-block-navigation-item__content{color:#fff}" },
+    { "path": "blocks.0.innerBlocks.1.attrs.metadata.blocksEngineNavigationAnchor.className", "assert": "equals", "value": "btn btn-primary cta" },
+    { "path": "blocks.0.innerBlocks.1.attrs.metadata.blocksEngineNavigationAnchor.style", "assert": "equals", "value": "border-radius:999px;padding:12px 20px;background:#111;color:#fff" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "style=\"border-radius:999px;padding:12px 20px;background:#111;color:#fff\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:navigation-link {\"label\":\"Services\",\"url\":\"/services\",\"kind\":\"custom\"} -->" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "wp-block-navigation-item__content" },

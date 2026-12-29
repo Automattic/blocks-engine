@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CapturedDialogRuntime;
 
@@ -84,7 +85,7 @@ foreach (array('' => 'center', '*{margin:0}' => 'top', 'dialog{margin:0}' => 'to
         $shell = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $find($compiled['blocks']));
         file_put_contents($file, '<!doctype html><style>' . $styles . '</style>' . $core . '<div class="wp-site-blocks"><main>Shop</main>' . $shell . '</div>'
             . '<script>const d=document.querySelector("dialog");d.showModal();const r=d.getBoundingClientRect();document.body.dataset.gaps=JSON.stringify([r.top,innerHeight-r.bottom])</script>');
-        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=1000,800 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=1000,800 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     } finally {
         @unlink($file);
         @unlink($temporary);

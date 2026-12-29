@@ -81,7 +81,7 @@ JS;
     $file .= '.html';
     try {
         file_put_contents($file, $document);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         if (!preg_match('/<pre id="measurements">(.*?)<\/pre>/s', (string) $output, $match)) throw new RuntimeException('Browser did not report measurements.');
         $boxes = json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
         foreach (array('source', 'native') as $role) {

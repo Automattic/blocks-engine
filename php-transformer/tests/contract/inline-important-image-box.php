@@ -28,8 +28,7 @@ try {
         foreach (array('source' => $source, 'converted' => '<style>' . $core . '</style><style>' . $css . '</style>' . $out['serialized_blocks']) as $side => $page) {
             file_put_contents($dir . '/test.html', '<!doctype html>' . $page
                 . '<script>onload=()=>{document.body.dataset.probe=Math.round(document.querySelector("img").getBoundingClientRect().width)}</script>');
-            $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
-                . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
+            $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
             if (1 !== preg_match('/data-probe="(\d+)"/', $output, $match)) {
                 throw new RuntimeException("{$name}: the {$side} probe did not run.");
             }

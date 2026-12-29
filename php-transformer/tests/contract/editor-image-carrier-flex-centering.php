@@ -24,7 +24,6 @@ $probe = static function (string $markup, string $css, string $script) use ($chr
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<div class="editor-styles-wrapper">' . $markup . '</div><script>' . $script . '</script>');
     $output = (string) shell_exec(HeadlessChrome::command($chrome)
-        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=1200,800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     return preg_match('/data-probe="([^"]*)"/', $output, $match) ? html_entity_decode($match[1]) : 'no probe: ' . substr($output, 0, 300);

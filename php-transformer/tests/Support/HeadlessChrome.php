@@ -69,9 +69,39 @@ final class HeadlessChrome
         return self::FLAGS;
     }
 
+    /** Build a launch command with a fresh profile owned by this PHP process. */
     public static function command(string $executable): string
     {
-        return self::tmpdirPrefix() . escapeshellarg($executable) . ' --headless ' . implode(' ', self::flags());
+        return self::commandWithProfile($executable, self::createProfile());
+    }
+
+    private static function commandWithProfile(string $executable, string $profile): string
+    {
+        return self::tmpdirPrefix() . escapeshellarg($executable) . ' --headless ' . implode(' ', self::flags())
+            . ' --user-data-dir=' . escapeshellarg($profile);
+    }
+
+    private static function createProfile(): string
+    {
+        $profile = rtrim(self::tempDirectory(), '/') . '/chrome-profile-' . bin2hex(random_bytes(8));
+        if ( ! mkdir($profile, 0700) ) {
+            throw new \RuntimeException('Could not create Chrome profile: ' . $profile);
+        }
+        register_shutdown_function(static function () use ($profile): void {
+            self::removeProfile($profile);
+        });
+
+        return $profile;
+    }
+
+    private static function removeProfile(string $profile): void
+    {
+        // Chrome writes nested files and symlinks. Use an absolute rm path so
+        // cleanup also works when a test replaces PATH to stub the browser.
+        clearstatcache(true, $profile);
+        if ( is_dir($profile) ) {
+            exec('/bin/rm -rf ' . escapeshellarg($profile));
+        }
     }
 
     /**
@@ -88,11 +118,12 @@ final class HeadlessChrome
     public static function domWhenPresent(string $executable, string $url, string $selector, array $flags = array(), float $seconds = 60.0): string
     {
         $deadline = microtime(true) + $seconds;
-        $profile = rtrim(self::tempDirectory(), '/') . '/chrome-profile-' . bin2hex(random_bytes(6));
-        mkdir($profile, 0700);
+        $expression = '(() => { const done = document.querySelector(' . json_encode($selector, JSON_THROW_ON_ERROR) . ');'
+            . ' return { state: document.URL + " is " + document.readyState, dom: done && document.documentElement.outerHTML }; })()';
+        $profile = self::createProfile();
         $log = $profile . '/stderr.log';
         // `exec` makes the browser, not a shell, the process that is stopped below.
-        $command = 'exec env ' . self::command($executable) . ' --remote-debugging-pipe --user-data-dir=' . escapeshellarg($profile)
+        $command = 'exec env ' . self::commandWithProfile($executable, $profile) . ' --remote-debugging-pipe'
             . ' ' . implode(' ', array_map('escapeshellarg', array(...$flags, $url)));
         $process = proc_open($command, array(
             0 => array('file', '/dev/null', 'r'),
@@ -102,7 +133,7 @@ final class HeadlessChrome
             4 => array('pipe', 'w'),
         ), $pipes);
         if ( ! is_resource($process) ) {
-            rmdir($profile);
+            self::removeProfile($profile);
             throw new \RuntimeException('Chrome did not start: ' . $executable);
         }
 
@@ -146,8 +177,6 @@ final class HeadlessChrome
             }
         };
 
-        $expression = '(() => { const done = document.querySelector(' . json_encode($selector, JSON_THROW_ON_ERROR) . ');'
-            . ' return { state: document.URL + " is " + document.readyState, dom: done && document.documentElement.outerHTML }; })()';
         $session = null;
         try {
             while ( true ) {
@@ -187,13 +216,13 @@ final class HeadlessChrome
             }
             proc_terminate($process, 9);
             proc_close($process);
-            shell_exec('rm -rf ' . escapeshellarg($profile));
+            self::removeProfile($profile);
         }
     }
 
     public static function tempDirectory(): string
     {
-        $tmp = rtrim(sys_get_temp_dir(), '/');
+        $tmp = rtrim(self::absolutePath(sys_get_temp_dir()), '/');
 
         return strlen($tmp) <= 50 ? ($tmp ?: '/') : '/tmp';
     }
@@ -204,7 +233,7 @@ final class HeadlessChrome
      * directory when its path leaves room for Chrome's socket name, so runs
      * follow a relocated TMPDIR; fall back to /tmp for deep workspace paths.
      */
-    public static function tmpdirPrefix(): string
+    private static function tmpdirPrefix(): string
     {
         return 'TMPDIR=' . escapeshellarg(self::tempDirectory()) . ' ';
     }

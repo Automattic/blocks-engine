@@ -54,7 +54,7 @@ try {
     foreach (array('source' => $style . $source, 'compiled' => $coreCss . '<style>' . $css . '</style>' . $markup) as $case => $html) {
         file_put_contents($file, '<!doctype html>' . $html . $measure);
         foreach (array(768, 1440) as $width) {
-            $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($dir . '/profile') . ' --window-size=' . $width . ',800 --dump-dom '
+            $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --window-size=' . $width . ',800 --dump-dom '
                 . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             if (!str_contains($output, 'data-collapsed="none,none,0px"')
                 || !str_contains($output, 'data-expanded="block,block,nonzero"')

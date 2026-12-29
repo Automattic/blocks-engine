@@ -2448,9 +2448,12 @@ final class AuthorSelectorProjector
                     static fn (DOMElement $other): bool => ! in_array($other, $matches, true)
                 ));
             }
+            if ( isset($hook['id']) ) {
+                $hook['repeated'] = $context->authorStyles->idNamesOthers($element, $matches);
+            }
             $hooks[$key] = $hook;
         }
-        return count($hooks) < 2 ? array() : $this->idSubjectMarkers->conditions($shared, $hooks);
+        return count($hooks) < 2 && array() === array_filter(array_column($hooks, 'repeated')) ? array() : $this->idSubjectMarkers->conditions($shared, $hooks);
     }
 
     /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */

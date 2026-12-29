@@ -1,0 +1,35 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Core paints an opened menu's text black unless the block states a colour.
+ * Links that inherit theirs carry it on the menu, so they stay readable on
+ * the source's panel (#10422).
+ */
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+
+$overlay = static function (string $css): array {
+    $html = '<style>body{background:#0d2b29;color:#eef4f1}' . $css . 'header{position:relative;display:flex}nav{display:flex;gap:24px}.menu-button{display:none}'
+        . '@media(max-width:700px){.menu-button{display:block}nav{display:none;position:absolute;inset:100% 0 auto;flex-direction:column;background:#0d2b29}nav.is-open{display:flex}}</style>'
+        . '<header><b>Shop</b><button class="menu-button" aria-expanded="false" aria-controls="site-nav">Menu</button>'
+        . '<nav id="site-nav"><a href="#how">How</a><a href="#plans">Plans</a></nav></header><main><h1>Hello</h1></main>';
+    $markup = (string) ( ( new HtmlTransformer() )->transform($html, array( 'static_site' => true ))->toArray()['serialized_blocks'] ?? '' );
+
+    return 1 === preg_match('/<!-- wp:navigation (\{.*?\}) -->/s', $markup, $match) ? (array) json_decode($match[1], true) : array();
+};
+
+foreach ( array(
+    'links that inherit'              => array( 'a{color:inherit}', '#eef4f1' ),
+    'links that inherit from a nearer element' => array( 'a{color:inherit}header{color:#ffd03b}', '#ffd03b' ),
+    'links with the browser colour'   => array( '', null ),
+    'links that differ'               => array( 'a{color:inherit}a[href="#how"]{color:#ffd03b}', null ),
+) as $case => [ $css, $expected ] ) {
+    $attrs = $overlay($css);
+    if ( '#0d2b29' !== ( $attrs['customOverlayBackgroundColor'] ?? null ) || $expected !== ( $attrs['customOverlayTextColor'] ?? null ) ) {
+        throw new RuntimeException($case . ': ' . json_encode($attrs));
+    }
+}
+echo "Open menu inherited link colour passed.\n";

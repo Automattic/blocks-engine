@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 // A menu row's price is a text-only span in a justify-between flex row, styled
 // by utility classes that only set text properties: `white-space:nowrap` and
@@ -47,7 +48,7 @@ $measure = static function (string $document) use ($chrome, $probe): ?array {
     unlink($base);
     file_put_contents($temp, str_replace('</body>', $probe . '</body>', $document));
     try {
-        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --window-size=800,600 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --window-size=800,600 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
     } finally {
         unlink($temp);
     }

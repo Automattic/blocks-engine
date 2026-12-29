@@ -59,7 +59,7 @@ try {
     document.body.innerHTML = "<pre id=measurement>" + JSON.stringify({track:box(track),slide:box(track.children[0]),image:box(track.querySelector("img")),caption:box(caption)}) + "</pre>";
     </script>';
             file_put_contents($directory . '/fixture.html', $document);
-            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server'
                 . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
             $lines = array();
             exec($command, $lines, $exitCode);

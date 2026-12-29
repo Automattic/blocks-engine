@@ -60,7 +60,7 @@ $probe = static function (string $html, string $label, string $toggle, string $n
     file_put_contents($dir . '/' . $name . '.html', '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>' . $html
         . '<script>const L=' . json_encode($label) . ',T=' . json_encode($toggle) . ';' . $script . '</script></body></html>');
     $output = (string) shell_exec(HeadlessChrome::command($chrome)
-        . ' --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile-' . $name)
+        . ' --hide-scrollbars'
         . ' --window-size=390,900 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/' . $name . '.html') . ' 2>/dev/null');
     $probe = preg_match('/data-probe="([^"]*)"/', $output, $match) ? json_decode(html_entity_decode($match[1]), true) : null;

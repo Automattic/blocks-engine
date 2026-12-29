@@ -37,7 +37,6 @@ foreach ($result['assets'] as $asset) {
 $chrome = HeadlessChrome::find(true);
 $offset = static function (string $file, int $width) use ($chrome, $dir): string {
     $output = shell_exec(HeadlessChrome::command($chrome)
-        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/' . $file) . ' 2>/dev/null');
     return 1 === preg_match('/data-offset="([^"]*)"/', (string) $output, $match) ? $match[1] : 'nothing';
