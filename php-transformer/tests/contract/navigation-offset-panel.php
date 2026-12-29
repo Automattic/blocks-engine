@@ -93,7 +93,7 @@ $measure = static function (string $html, int $width) use ($chrome): array {
         . 'hit=s=>{const r=q(s).getBoundingClientRect(),e=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&(q(s)===e||q(s).contains(e))};'
         . 'const p=".wp-block-navigation__responsive-container-content",c=".wp-block-navigation__responsive-container-close",o=".wp-block-navigation__responsive-container-open";'
         . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],link:box(p+" li a")[2],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
-        . 'q(p).scrollTop=1e5;out.last=Math.round([...d.querySelectorAll(p+" li")].pop().getBoundingClientRect().bottom);document.body.dataset.result=JSON.stringify(out)};';
+        . 'q(o).focus();out.focusable=d.activeElement===q(o);q(p).scrollTop=1e5;out.last=Math.round([...d.querySelectorAll(p+" li")].pop().getBoundingClientRect().bottom);document.body.dataset.result=JSON.stringify(out)};';
     file_put_contents($file, '<!doctype html><body><iframe id="frame" style="border:0;width:' . $width . 'px;height:844px"></iframe><script>' . $script . 'frame.srcdoc=' . json_encode($html, JSON_HEX_TAG | JSON_THROW_ON_ERROR) . ';</script></body>');
     try {
         $output = shell_exec(HeadlessChrome::command($chrome) . ' --virtual-time-budget=3000 --dump-dom --window-size=1500,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
@@ -162,13 +162,29 @@ foreach ( array(
     $assert($place === array_slice($open['panel'], 0, 3), 'The panel opens where the source puts it, ' . $label);
     $assert($open['list'][3] + 2 * $inset === $open['panel'][3] && 844 / 2 > $open['panel'][3], 'The panel is as tall as its links, ' . $label);
     $assert('fixed' === $case || $open['link'] + 2 * $inset === $open['panel'][2], 'Links fill their row, as in the source grid, ' . $label);
+    $assert('fixed' === $case || $open['focusable'], 'Core can hand focus back to the menu button, ' . $label);
     $assert(array(330, 20, 60, 40) === $open['close'] && $open['closeHit'] && $open['brandHit'], 'The header stays in place and in view, ' . $label);
 }
 $beside = $dropdown('position:absolute;top:100%;right:0;width:200px', '<nav style="position:relative">%button%<ul id="menu" class="menu"><li><a href="#a">One</a></li><li><a href="#b">Two</a></li></ul></nav>');
 $beside = $measure($render($compile(array('index.html' => $beside)), 'ltr', 2, '', true), 390);
 $assert(array(190, 60, 200) === array_slice($beside['panel'], 0, 3), 'A panel beside its button hangs from their landmark: ' . json_encode($beside));
-foreach ( array( 'position:absolute;top:0;left:0;right:0;height:100vh', 'position:absolute;top:60px;left:-100%;width:100%' ) as $sheet ) {
-    $css = $compile(array('index.html' => $dropdown($sheet)))['css'];
-    $assert(! str_contains($css, 'container-content{position:absolute'), 'A sheet or drawer keeps the regular overlay: ' . $sheet);
+$scrolling = $measure($render($compile(array('index.html' => $dropdown('position:absolute;top:100%;left:0;right:0;max-height:140px;overflow-y:auto', '%button%<nav id="menu" class="menu">' . str_repeat('<a href="#a">Item</a>', 30) . '</nav>'))), 'ltr', 30, '', true), 390);
+$assert(140 === $scrolling['panel'][3] && 220 >= $scrolling['last'], 'A panel of limited height scrolls to its last item: ' . json_encode($scrolling));
+
+// A sheet, a drawer, or a panel whose open box the closed one does not tell.
+$unread = static fn (string $page, string $opened = ''): string => str_replace('.menu.open{', 'nav.open{' . $opened, $page);
+foreach ( array(
+    'sheet' => $dropdown('position:absolute;top:0;left:0;right:0;height:100vh'),
+    'drawer' => $dropdown('position:absolute;top:60px;left:-100%;width:100%'),
+    'closed by a clip' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)'), 'clip-path:none;'),
+    'closed by a shift' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)'), 'transform:none;'),
+    'sheet placed by its open rule' => $unread($dropdown(''), 'position:fixed;inset:0;height:100dvh;'),
+) as $case => $page ) {
+    $css = $compile(array('index.html' => $page))['css'];
+    $assert(0 === preg_match('/container-content\{position:(?:absolute|relative)/', $css), 'The regular overlay stays: ' . $case);
 }
+// The open class may be one another element has, when the rule is not about that element.
+$shared = $dropdown('position:fixed;top:80px;left:0;width:280px', '%button%<nav id="menu" class="menu"><a class="active" href="#a">One</a><a href="#b">Two</a></nav>');
+$shared = $compile(array('index.html' => str_replace('.menu.open{display:grid}', 'header>.active{display:grid;width:100%}', $shared)))['css'];
+$assert(str_contains($shared, $panelTop), 'A current link with the open class does not hide the open rule.');
 echo "navigation-offset-panel: ok\n";

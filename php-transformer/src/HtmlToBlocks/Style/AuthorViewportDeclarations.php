@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -62,12 +63,6 @@ final class AuthorViewportDeclarations
         return $this->atViewport($element, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $stateClasses);
     }
 
-    /** Whether the element is hidden at rest at the collapsed viewport. */
-    public function hiddenAtRest(DOMElement $element): bool
-    {
-        return self::hides($this->collapsed($element, self::HIDING_PROPERTIES));
-    }
-
     /**
      * The class whose rules show an element that is hidden at rest at the
      * collapsed viewport (`.panel{width:0} .panel.active{width:100%}`), so the
@@ -78,7 +73,7 @@ final class AuthorViewportDeclarations
      */
     public function openingClasses(DOMElement $element): array
     {
-        if ( ! $this->hiddenAtRest($element) ) {
+        if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES)) ) {
             return array();
         }
         $own = SourceDom::tokens(SourceDom::attr($element, 'class'));
@@ -91,10 +86,10 @@ final class AuthorViewportDeclarations
                 $compounds = $record['parsed']['compounds'] ?? array();
                 $subject = $compounds[count($compounds) - 1] ?? array();
                 $added = array_values(array_diff($subject['classes'] ?? array(), $own));
-                // A rule for that class alone, which other elements have at
-                // rest (`.menu-button{display:block}`), is about them.
+                // A rule for that class alone that already matches another
+                // element at rest (`.menu-button{display:block}`) is about it.
                 $namesElement = null !== ( $subject['type'] ?? null ) || array() !== ( $subject['ids'] ?? array() ) || count($subject['classes'] ?? array()) > count($added);
-                if ( 1 === count($added) && ( $namesElement || ! $this->session->authorStyleAnalysis()->hasSourceClass($added[0]) ) ) {
+                if ( 1 === count($added) && ( $namesElement || ! $this->matchesAtRest($added[0], $record['parsed']) ) ) {
                     $candidates[$added[0]] = true;
                 }
             }
@@ -106,6 +101,18 @@ final class AuthorViewportDeclarations
         }
 
         return array();
+    }
+
+    /** @param array<string, mixed> $parsed A selector whose subject has the class. */
+    private function matchesAtRest(string $class, array $parsed): bool
+    {
+        foreach ( $this->session->authorStyleAnalysis()->sourceElementsByClass($class) as $element ) {
+            if ( CssSelectorMatcher::matches($element, $parsed, true)['matches'] ?? false ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private const HIDING_PROPERTIES = array( 'display', 'visibility', 'opacity', 'width', 'height', 'max-width', 'max-height' );

@@ -770,8 +770,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         // Core repeats the host's classes on its inner list, which holds no panel.
         $openHost = '%h:has(.is-menu-open)';
         $openPanel = '%h .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
-        // The close button takes the hidden opener's place in the row.
-        $css = $openHost . '>.wp-block-navigation__responsive-container-open{display:none!important}'
+        // The close button takes the opener's place in the row. The opener
+        // stays focusable: Core hands focus back to it before the menu closes.
+        $css = $openHost . '>.wp-block-navigation__responsive-container-open{position:absolute!important;visibility:visible!important;opacity:0!important;pointer-events:none!important}'
             // The page still scrolls behind a panel that covers part of it.
             . 'html.has-modal-open:has(' . $openPanel . '){overflow:visible!important}';
         if ( $panel->element->isSameNode($navigation) && ( new NavigationRowLayout($this->session, $this->styleResolver) )->hasFullLinks($navigation, $panel->stateClasses) ) {

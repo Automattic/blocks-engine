@@ -305,12 +305,6 @@ final class AuthorStyleAnalysis
         return $this->styleRules;
     }
 
-    /** Whether an element of the source document has the class at rest. */
-    public function hasSourceClass(string $class): bool
-    {
-        return isset($this->sourceClasses[$class]);
-    }
-
     /**
      * {@see self::styleRules()} together with the rules that apply only once
      * script adds a class no element has in the document, in cascade order.

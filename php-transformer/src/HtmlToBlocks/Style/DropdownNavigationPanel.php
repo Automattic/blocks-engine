@@ -24,7 +24,7 @@ final class DropdownNavigationPanel
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-width', 'border-style', 'border-color',
         'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
-        'box-shadow', 'clip-path', 'transform', 'translate',
+        'box-shadow', 'clip-path', 'transform', 'translate', 'overflow', 'overflow-x', 'overflow-y',
     );
 
     private const FLOW = array( 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'order', 'align-self', 'grid-column', 'grid-row', 'grid-area' );
@@ -57,8 +57,7 @@ final class DropdownNavigationPanel
             // In the header's flow the menu has to be the button's sibling:
             // the block stands in for both, so both keep their own place.
             $inFlow = in_array($position, array( 'static', 'relative' ), true) && $panel->isSameNode($navigation)
-                && true === $panel->parentNode?->isSameNode($toggle->parentNode)
-                && ( array() !== $state || $styles->authorViewport->hiddenAtRest($panel) );
+                && true === $panel->parentNode?->isSameNode($toggle->parentNode) && array() !== $state;
             if ( $inFlow || ! in_array($position, array( 'static', 'relative' ), true) ) {
                 break;
             }
@@ -67,11 +66,8 @@ final class DropdownNavigationPanel
         if ( ! $panel instanceof DOMElement || $panel->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || ( ! $inFlow && ( 'absolute' !== $position || ! self::dropsDown($box) ) ) ) {
             return null;
         }
-        if ( array() === $state && 'none' !== strtolower($box['display'] ?? '') ) {
-            // Only the closed box is known, and it is laid out: a size of
-            // nothing and a shift or clip out of view are how it hides.
-            $box = array_diff_key($box, array( 'transform' => true, 'translate' => true, 'clip-path' => true ));
-            $box = array_filter($box, static fn (string $value, string $property): bool => ! str_contains($property, 'height') || ! CssValueInspector::isZeroLength($value), ARRAY_FILTER_USE_BOTH);
+        if ( array() === $state && ! self::keepsBoxWhenOpen($box) ) {
+            return null;
         }
         $level = $box['z-index'] ?? '';
 
@@ -105,6 +101,27 @@ final class DropdownNavigationPanel
     public function closeLevel(): int
     {
         return $this->level + 1;
+    }
+
+    /**
+     * Whether a panel whose open state is unknown can be taken to open in its
+     * closed box: only `display:none` hides it, and nothing else in the box
+     * could be there to hide it too.
+     *
+     * @param array<string, string> $box
+     */
+    private static function keepsBoxWhenOpen(array $box): bool
+    {
+        $centred = '50%' === ( $box['left'] ?? '' ) && in_array(preg_replace('/\s+/', '', strtolower($box['transform'] ?? '')), array( 'translatex(-50%)', 'translate(-50%)', 'translate(-50%,0)' ), true);
+        foreach ( array( 'transform', 'translate', 'clip-path' ) as $property ) {
+            if ( 'none' !== strtolower($box[$property] ?? 'none') && ! ( 'transform' === $property && $centred ) ) {
+                return false;
+            }
+        }
+
+        $sizes = array_intersect_key($box, array_flip(array( 'width', 'max-width', 'height', 'max-height' )));
+
+        return 'none' === strtolower($box['display'] ?? '') && array() === array_filter($sizes, CssValueInspector::isZeroLength(...));
     }
 
     /**
