@@ -199,7 +199,7 @@ final class HiddenShellSubtrees
     }
 
     /** @param array<string,mixed> $asset @param array<string,mixed> $page */
-    private static function loads(array $asset, array $page): bool
+    public static function loads(array $asset, array $page): bool
     {
         if ('css' !== ($asset['kind'] ?? null)) return false;
         foreach ($asset['scopes'] ?? array(array('kind' => 'global')) as $scope) if ('global' === $scope['kind'] || $page['source_path'] === ($scope['source_path'] ?? null)) return true;

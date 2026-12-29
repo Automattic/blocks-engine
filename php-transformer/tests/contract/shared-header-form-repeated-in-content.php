@@ -6,7 +6,8 @@ declare(strict_types=1);
  * in its content. The repeats are bound at their own positions, so they do not
  * keep the header's form in the page: the header becomes one shared part with
  * the form bound in it, and each repeat stays bound where it is. A header form
- * that differs between routes is not shared.
+ * that differs between routes is not shared: each route keeps its dialog in
+ * its page, and the shared header holds no form.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -57,10 +58,11 @@ foreach (array('one repeat' => 1, 'two repeats' => 2) as $case => $repeats) {
 
 // The routes' header forms send different fields: each route keeps its own.
 $plan = $compile($page('Home', $topic, '<section><h2>Section</h2>' . $topic . '</section>'), $page('About', $form('budget'), ''));
-$check(array() === array_filter($headerParts($plan), static fn (array $part): bool => 'shared_shell' === ($part['placement']['kind'] ?? null) && array() === ($part['placement']['excluded_template_slugs'] ?? array())), 'different forms: one header must not serve both routes.');
+$headers = $headerParts($plan);
+$check(1 === count($headers) && !str_contains($headers[0]['canonical_block_markup'], '<form'), 'different forms: the shared header must hold neither form.');
 foreach (array('index.html' => 'topic', 'about/index.html' => 'budget') as $source => $field) {
     $rows = array_values(array_filter($plan['pages'], static fn (array $row): bool => $source === $row['source_path']));
-    $check(str_contains($rows[0]['canonical_block_markup'], 'Request a visit') && str_contains($rows[0]['canonical_block_markup'], 'name="' . $field . '"'), "different forms: {$source} must keep its own header form.");
+    $check(str_contains($rows[0]['canonical_block_markup'], 'Request a visit') && str_contains($rows[0]['canonical_block_markup'], 'name="' . $field . '"'), "different forms: {$source} must keep its own form.");
 }
 $check(array('about/index.html' => 1, 'index.html' => 2) === $bindings($plan, 'different forms'), 'different forms: every form must stay bound on its page.');
 
