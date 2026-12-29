@@ -79,7 +79,6 @@ $measure = static function (string $html, string $listSelector) use ($dir, $chro
         . 'const label=a=>{const g=document.createRange();g.selectNodeContents(a);return Math.round(g.getBoundingClientRect().left-x)};'
         . 'document.body.dataset.geometry=[r(nav),r(list),getComputedStyle(list).gridTemplateColumns,...[...list.children].map(r),...[...list.querySelectorAll("a")].map(label)].join("|")</script>');
     $output = (string) shell_exec(HeadlessChrome::command($chrome)
-        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=390,800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     if (!preg_match('/data-geometry="([^"]*)"/', $output, $match)) {

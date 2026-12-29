@@ -30,7 +30,7 @@ foreach (array('60 euro' => array(2, 0), '<ul><li>60 euro</li></ul>' => array(0,
             file_put_contents($directory . '/' . $name . '.html', $document . '<script>addEventListener("load",()=>{const boxes={},walker=document.createTreeWalker(document.body,4);while(walker.nextNode()){const text=walker.currentNode.data.trim();if(!/^(One|60|Weekly|50|After)/.test(text))continue;'
                 . 'const range=document.createRange();range.selectNodeContents(walker.currentNode);const box=range.getBoundingClientRect();boxes[text]=[Math.round(box.left),Math.round(box.top)]}document.body.innerHTML="<pre id=measurement>"+JSON.stringify(boxes)+"</pre>"})</script>');
             $lines = array();
-            exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null', $lines);
+            exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null', $lines);
             if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
                 throw new RuntimeException('The browser must report the texts of the ' . $name . ' page.');
             }

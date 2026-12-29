@@ -41,7 +41,7 @@ JS;
         $file .= '.html';
         try {
             file_put_contents($file, $page);
-            $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --window-size=' . $width . ',1000 --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --window-size=' . $width . ',1000 --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             if (!preg_match('/<pre id="measurement">(.*?)<\/pre>/s', (string) $output, $match)) throw new RuntimeException('Missing browser measurement.');
             $actual = json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
             if (abs($actual[0] - $expected[0]) > 0.5 || abs($actual[1] - $expected[1]) > 0.5 || $actual[2] !== $expected[2]) {

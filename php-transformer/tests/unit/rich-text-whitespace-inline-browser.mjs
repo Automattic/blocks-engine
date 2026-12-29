@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runHeadlessChrome } from '../Support/headless-chrome.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'preserved-space-'));
 try {
@@ -22,10 +23,7 @@ try {
             return range.getBoundingClientRect().x;
         }));
     </script>`);
-    const output = execFileSync(process.env.CHROME_PATH || 'google-chrome', [
-        '--headless', '--no-sandbox', '--disable-gpu',
-        `--user-data-dir=${join(dir, 'profile')}`, '--dump-dom', `file://${file}`,
-    ], { encoding: 'utf8', env: { ...process.env, TMPDIR: '/tmp' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const output = runHeadlessChrome(['--dump-dom', `file://${file}`]);
     const [source, compiled] = JSON.parse(output.match(/data-positions="([^"]+)"/)[1]);
     assert.ok(Math.abs(source - compiled) < 0.1, `first glyph x: source=${source}, compiled=${compiled}`);
     console.log('Preserved trailing space keeps the first glyph aligned.');

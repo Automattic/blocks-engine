@@ -35,7 +35,7 @@ try {
         . 'const widths=[...document.querySelectorAll("iframe")].map(f=>f.contentDocument.querySelector(".btn").getBoundingClientRect().width);'
         . 'const heights=[...document.querySelectorAll("iframe")].map(f=>[...f.contentDocument.querySelectorAll(".wrapped")].map(e=>e.getBoundingClientRect().height));'
         . 'document.body.innerHTML="<pre id=measurement>"+JSON.stringify([...widths,...heights])+"</pre>"})</script>');
-    exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null', $lines);
+    exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null', $lines);
     if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
         throw new RuntimeException('The browser must report the button widths.');
     }

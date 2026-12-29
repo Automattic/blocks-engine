@@ -30,7 +30,6 @@ try {
             . sprintf($wrapper, $markup) . $script);
         foreach (array(390 => '1.45:cover,1.45:contain', 1200 => '1.70:cover,1.70:cover') as $width => $expected) {
             $output = (string) shell_exec(HeadlessChrome::command($chrome)
-                . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
                 . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
                 . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
             $probe = preg_match('/data-probe="([^"]*)"/', $output, $match) ? $match[1] : 'no probe';

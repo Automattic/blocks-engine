@@ -43,7 +43,6 @@ try {
         . '<style>.wp-block-image img{max-width:100%;height:auto}</style>' . $markup
         . '<script>const i=document.querySelector("figure.icon>img");document.body.dataset.probe=getComputedStyle(i).maxWidth+"|"+i.getBoundingClientRect().width</script>');
     $output = shell_exec(HeadlessChrome::command($chrome)
-        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     if (1 !== preg_match('/data-probe="([^"|]*)\|([^"]*)"/', (string) $output, $match)) {

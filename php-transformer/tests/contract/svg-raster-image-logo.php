@@ -52,7 +52,7 @@ try {
         . 'c.width=c.height=8;var x=c.getContext("2d");x.drawImage(i,0,0,8,8);var p=x.getImageData(4,4,1,1).data;'
         . 'document.body.dataset.logo=i.getBoundingClientRect().width+":"+p[1]+":"+p[3]}</script>');
     $output = shell_exec(HeadlessChrome::command($chrome)
-        . ' --allow-file-access-from-files --user-data-dir=' . escapeshellarg($dir . '/profile')
+        . ' --allow-file-access-from-files'
         . ' --window-size=1280,800 --dump-dom --virtual-time-budget=2000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     if (1 !== preg_match('/data-logo="([^"]*)"/', (string) $output, $logo) || '88:255:255' !== $logo[1]) {

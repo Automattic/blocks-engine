@@ -53,7 +53,7 @@ if ('' !== $chrome) {
     $file .= '.html';
     try {
         file_put_contents($file, $document);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         $assert(1 === preg_match('/<pre id="m">(.*?)<\/pre>/s', (string) $output, $match), 'the browser reports the excerpt wrapper margins');
         $margins = json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
         $assert(array('top' => '12px', 'bottom' => '0px') === $margins, 'the excerpt wrapper renders the author\'s layered margins, not Core\'s block gap: ' . $match[1]);
