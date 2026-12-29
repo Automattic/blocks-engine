@@ -17,7 +17,7 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     }
 };
 
-$row = '.about .container{display:flex;justify-content:space-between;align-items:center}.about .container .div_text{width:67%}.div_img{width:30%}'
+$row = '.about .container{display:flex;align-items:center}'
     . '@media (max-width:992px){.about .container{flex-direction:column}.about .container .div_text{width:100%}}';
 $text = '<div class="div_text"><h2>Title</h2><p>Text</p></div>';
 $bare = '<div><h2>Title</h2><p>Text</p></div>';
