@@ -30,7 +30,7 @@ final class PresentationDonors
     {
         $deviceSources = self::deviceSources($assets);
         if (isset($deviceSources['global'])) return array();
-        $singles = $authored = $byType = array();
+        $singles = $authored = $articlePages = $byType = array();
         $framed = self::framedSources($templates, $parts);
         foreach ($pages as $page) {
             $source = $page['source_path'];
@@ -40,8 +40,9 @@ final class PresentationDonors
             if ('post' === $type && 'single' === ($page['authored_stylesheet_template'] ?? null)) $authored[$source] = true;
             if ('post' === $type && 'single' === ($page['route_template'] ?? 'single')) $singles[$source] = true;
             if (null !== $type && isset($framed[$source])) $byType[$type][$source] = true;
+            if ('page' === $type && 'page' === ($page['authored_stylesheet_template'] ?? null)) $articlePages[$source] = true;
         }
-        $page = self::mostTypical($assets, $byType['page'] ?? $byType['post'] ?? array());
+        $page = self::mostTypical($assets, $articlePages ?: $byType['page'] ?? $byType['post'] ?? array());
         $post = self::mostTypical($assets, $authored ?: $singles) ?? $page;
         $identities = array_column($pages, 'reconciliation_identity', 'source_path');
         return array_map(static fn(string $source): string => $identities[$source], array_filter(array('post' => $post, 'page' => $page), 'is_string'));

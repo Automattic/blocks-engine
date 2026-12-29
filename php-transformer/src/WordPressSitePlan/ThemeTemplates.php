@@ -72,6 +72,22 @@ final class ThemeTemplates
         return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || $markup['single'] === $page);
     }
 
+    /**
+     * Whether most of the given captured pages render an article template,
+     * which shows the entry's title around its body.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $templates
+     * @param list<string> $sources
+     */
+    public static function mostlyArticles(array $pages, array $templates, array $sources): bool
+    {
+        $markup = array_column($templates, 'canonical_block_markup', 'slug');
+        $articles = array_filter($pages, static fn(array $page): bool => in_array($page['source_path'] ?? null, $sources, true)
+            && str_contains((string) ($markup[TemplateSlugs::forPage($page)] ?? ''), '<!-- wp:post-title'));
+        return 2 * count($articles) > count($sources);
+    }
+
     /** @param array<int,array<string,mixed>> $templates */
     private static function authoredPageShowsTitle(array $templates): bool
     {

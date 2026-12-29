@@ -634,8 +634,8 @@ final class SitePlanRun
         // Templates that now render an article's own captured chrome.
         $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
         // The article layout captured pages share is a new page's too, where no
-        // column was measured for one.
-        if (isset($articleTemplates['page']) && !isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns'])) {
+        // column was measured for one or most pages in that column are articles.
+        if (isset($articleTemplates['page']) && ((!isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns'])) || ThemeTemplates::mostlyArticles($pages, $templates, $authoredPage['joined'] ?? array()))) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => ThemeTemplates::AUTHORED_PAGE !== $template['slug']));
         }
         // So do the per-route templates of entries laid out by microformats.

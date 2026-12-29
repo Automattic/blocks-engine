@@ -351,7 +351,8 @@ final class PostChrome
             return $result;
         }
         $bySlug = array_column($templates, null, 'slug');
-        // A page is an article like a post when a byline names its author.
+        // A page is an article like a post when a byline names its author, or
+        // when an article element titles its body.
         $bylined = array();
         foreach ($this->taxonomyEntities as $entity) {
             if ('author' === ($entity['kind'] ?? null)) $bylined += array_fill_keys($entity['membership_source_paths'] ?? array(), true);
@@ -375,7 +376,7 @@ final class PostChrome
                 $used = $effective($page);
                 $users[$used] = ($users[$used] ?? 0) + 1;
             }
-            if (!('post' === ($page['post_type'] ?? null) || ('page' === ($page['post_type'] ?? null) && isset($bylined[$page['source_path'] ?? '']))) || !empty($page['synthetic']) || !empty($page['entrypoint'])) continue;
+            if (!('post' === ($page['post_type'] ?? null) || ('page' === ($page['post_type'] ?? null) && (isset($bylined[$page['source_path'] ?? '']) || self::isTitledArticle($page)))) || !empty($page['synthetic']) || !empty($page['entrypoint'])) continue;
             $slug = $effective($page);
             if (!isset($bySlug[$slug]) || isset($bySlug[$slug]['source_path']) || str_contains($bySlug[$slug]['canonical_block_markup'], '<!-- wp:post-title')) continue;
             $bound[$slug][$index] = $page;
@@ -405,7 +406,7 @@ final class PostChrome
         }
         $deviceShared = count($deviceEvidence) > 1 ? $this->sharedIdentities($deviceEvidence) : array();
         $deviceCommon = self::commonChromeValues($deviceEvidence);
-        $authoredArticle = null;
+        $authoredArticles = array();
         $deviceFallbacks = array();
         foreach ($bound as $slug => &$posts) {
             $owners = 0;
@@ -434,8 +435,8 @@ final class PostChrome
                 }
                 $authored = self::preferAuthoredRepresentative($authored, $device, $i, $post['source_path'], strlen($prefix), $templateSource ?: null);
             }
-            if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
-                $authoredArticle = $authored + array('base' => $slug, 'owners' => $owners);
+            if (null !== $authored && $owners > ($authoredArticles['post']['owners'] ?? 0)) {
+                $authoredArticles['post'] = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
         unset($posts);
@@ -583,12 +584,12 @@ final class PostChrome
                 unset($part);
             }
         }
-        // A single-document post that no shared layout absorbed still has a
+        // A single-document entry that no shared layout absorbed still has a
         // proven article: cut it in place, as each device copy is, so its
         // own template owns the title, date and chrome around the body slot.
         $singleEvidence = array();
         foreach ($bound as $posts) foreach ($posts as $i => $post) {
-            if ('post' === $post['post_type'] && !isset($deviceEvidence[$i]) && !isset($factoredArticles[$i])) $singleEvidence[$i] = $post;
+            if (!isset($deviceEvidence[$i]) && !isset($factoredArticles[$i])) $singleEvidence[$i] = $post;
         }
         $singleShared = count($singleEvidence) > 1 ? $this->sharedIdentities($singleEvidence) : array();
         $singleCommon = self::commonChromeValues($singleEvidence);
@@ -618,35 +619,38 @@ final class PostChrome
                 $authored = self::preferAuthoredRepresentative($authored, $cut, $i, $post['source_path'], strlen($prefix), $templateSource);
                 ++$owners;
             }
-            if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
-                $authoredArticle = $authored + array('base' => $slug, 'owners' => $owners);
+            $type = (string) reset($posts)['post_type'];
+            if (null !== $authored && $owners > ($authoredArticles[$type]['owners'] ?? 0)) {
+                $authoredArticles[$type] = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
-        if (null !== $authoredArticle && $authoredArticle['owners'] >= ($canonicalSize['post'] ?? 0)) {
+        foreach ($authoredArticles as $type => $authoredArticle) {
+            if ($authoredArticle['owners'] < ($canonicalSize[$type] ?? 0)) continue;
+            $hierarchy = 'post' === $type ? 'single' : 'page';
             $base = $bySlug[$authoredArticle['base']];
             [$prefix, , $suffix] = self::deviceTemplateFrame($base);
             $authored = $prefix . $authoredArticle['markup'] . $suffix;
             // The representative's own template already is the authored design
             // when nothing in it names that post: move it, bindings included,
             // to the hierarchy slot instead of keeping a second copy.
-            $hierarchySource = 'wordpress-site-plan/templates/single.html';
+            $hierarchySource = 'wordpress-site-plan/templates/' . $hierarchy . '.html';
             $own = $pages[$authoredArticle['representative']]['route_template'] ?? '';
             $ownSource = ($bySlug[$own]['canonical_block_markup'] ?? null) === $authored ? $bySlug[$own]['source_path'] ?? null : null;
             $projection = null === $ownSource ? null : BindingAnchors::reproject($runtimeDeclarations, $runtimeEntityRecords, array($ownSource => $authored), array($hierarchySource => $authored), static fn(string $path, int $offset, int $length): array => array($hierarchySource, $offset), resetProjectedAnchor: true);
             if (null !== $projection) {
-                $canonical['post'] = $own;
+                $canonical[$type] = $own;
             } else {
-                $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
-                $projection = self::bindAuthoredForms($runtimeDeclarations, $runtimeEntityRecords, $authoredArticle, $authored);
+                $canonical[$type] = $this->deviceTemplate($base, $authored, $bySlug, $parts, type: $type);
+                $projection = self::bindAuthoredForms($runtimeDeclarations, $runtimeEntityRecords, $authoredArticle, $authored, $hierarchySource);
             }
             if (null !== $projection) {
-                $bySlug[$canonical['post']]['source_path'] = $hierarchySource;
+                $bySlug[$canonical[$type]]['source_path'] = $hierarchySource;
                 $runtimeDeclarations = $projection['declarations'];
                 $runtimeEntityRecords = $projection['records'];
             }
             // The hierarchy template uses this capture's chrome even when no
             // imported post is routed to it.
-            $pages[$authoredArticle['representative']]['authored_stylesheet_template'] = 'single';
+            $pages[$authoredArticle['representative']]['authored_stylesheet_template'] = $hierarchy;
         }
         foreach ($canonical as $type => $design) {
             $hierarchy = 'post' === $type ? 'single' : 'page';
@@ -1497,7 +1501,7 @@ final class PostChrome
         $bindingSource = array() === self::postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
         $templateSource = null;
         if (null !== $bindingSource) {
-            $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
+            $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource, $post['post_type']) . '.html';
             $projection = BindingAnchors::reproject(
                 $runtimeDeclarations,
                 $runtimeEntityRecords,
@@ -1511,7 +1515,7 @@ final class PostChrome
             $runtimeEntityRecords = $projection['records'];
             $pages[$index]['_projected_source_block_markup'] = $body;
         }
-        $target = $this->deviceTemplate($base, $markup, $bySlug, $parts, $bindingSource);
+        $target = $this->deviceTemplate($base, $markup, $bySlug, $parts, $bindingSource, $post['post_type']);
         $pages[$index]['canonical_block_markup'] = $body;
         $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($body);
         $pages[$index]['route_template'] = $target;
@@ -1608,6 +1612,22 @@ final class PostChrome
         };
     }
 
+    /** Whether an article element holds this document's one body, under its title. */
+    private static function isTitledArticle(array $page): bool
+    {
+        $index = new BlockMarkupIndex((string) ($page['canonical_block_markup'] ?? ''));
+        $bodies = self::markedBodies($index);
+        if (1 !== count($bodies)) return false;
+        $inArticle = false;
+        foreach ($index->ranges() as $range) {
+            if ($range['offset'] >= $bodies[0]['offset']) break;
+            $markup = substr($index->markup, $range['offset'], $range['length']);
+            if (!$inArticle) $inArticle = $range['offset'] + $range['length'] > $bodies[0]['offset'] && 'article' === (PostBlocks::sourceAttributes($markup)['tagName'] ?? null);
+            elseif (self::headingMatchesPostTitle($markup, $page)) return true;
+        }
+        return false;
+    }
+
     /**
      * The outermost entry-content boundaries inside an article.
      *
@@ -1657,16 +1677,16 @@ final class PostChrome
         return '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->';
     }
 
-    private static function deviceTemplateSlug(string $markup, ?string $bindingSource): string
+    private static function deviceTemplateSlug(string $markup, ?string $bindingSource, string $type = 'post'): string
     {
         // Markers derived from one document's node ids do not make another
         // template, unless a runtime binding anchors on the exact bytes.
-        return 'single-post-article-' . substr(hash('sha256', $bindingSource . "\0" . (null === $bindingSource ? ChromeIdentity::markup($markup) : $markup)), 0, 12);
+        return ('post' === $type ? 'single-post-article-' : 'page-article-') . substr(hash('sha256', $bindingSource . "\0" . (null === $bindingSource ? ChromeIdentity::markup($markup) : $markup)), 0, 12);
     }
 
-    private function deviceTemplate(array $base, string $markup, array &$bySlug, array &$parts, ?string $bindingSource = null): string
+    private function deviceTemplate(array $base, string $markup, array &$bySlug, array &$parts, ?string $bindingSource = null, string $type = 'post'): string
     {
-        $slug = self::deviceTemplateSlug($markup, $bindingSource);
+        $slug = self::deviceTemplateSlug($markup, $bindingSource, $type);
         if (isset($bySlug[$slug])) return $slug;
         $path = 'templates/' . $slug . '.html';
         $bySlug[$slug] = array_replace($base, array(
@@ -1687,15 +1707,14 @@ final class PostChrome
 
     /**
      * The authored hierarchy template renders the representative's chrome,
-     * so each form copy anchored there also binds in `single`. The entity
-     * keeps its representative binding; `single` adds one exact placement.
+     * so each form copy anchored there also binds in that template. The entity
+     * keeps its representative binding; the template adds one exact placement.
      *
      * @param array{source:string,edits:list<array<string,mixed>>,shift:int} $representative
      * @return array{declarations:array,records:array}|null
      */
-    private static function bindAuthoredForms(array $declarations, array $records, array $representative, string $authored): ?array
+    private static function bindAuthoredForms(array $declarations, array $records, array $representative, string $authored, string $source): ?array
     {
-        $source = 'wordpress-site-plan/templates/single.html';
         $index = new BlockMarkupIndex($authored);
         $bound = false;
         $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($representative, $index, $source, &$bound): array {
