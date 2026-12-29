@@ -47,6 +47,9 @@ final class NavigationOpenerPresentation
         $labels = array();
         $scan = function (DOMElement $box) use (&$scan, &$labels): void {
             if ($box->hasAttribute('hidden') || HiddenStateResolver::visuallyHidden($this->resolvedAt($box, HiddenStateResolver::VISUAL_HIDING_PROPERTIES))) return;
+            foreach ($this->resolvedAt($box, array('font-size', 'text-indent')) as $property => $value) {
+                if (CssValueInspector::hidesText($property, $value)) return;
+            }
             foreach ($box->childNodes as $child) {
                 if ($child instanceof DOMElement) $scan($child);
                 elseif ('' !== trim($child->textContent ?? '')) $labels[] = trim((string) preg_replace('/\s+/u', ' ', $child->textContent ?? ''));
