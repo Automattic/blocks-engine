@@ -234,6 +234,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-line-break-editor-layout-browser.mjs
 
+      - name: Verify a page layout held by the template keeps its columns in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/frame-content-editor-layout-browser.mjs
+
       - name: Verify a click-through source layer stays click-through in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/click-through-layer-editor-selection-browser.mjs
