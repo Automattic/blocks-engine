@@ -674,6 +674,28 @@ final class NavigationPatternContext
     }
 
     /**
+     * Whether a link without a colour of its own inherits exactly this one
+     * where it is not current. False when a screen condition, an interaction
+     * state or a token either redefines changes what it inherits, or when the
+     * link's own colour reads such a token: the two then agree only at rest.
+     */
+    public function restsInColor(DOMElement $anchor, string $color): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        $hex = CssColor::hex($color);
+        if ( null === $hex || $conditional->readsConditionalCustomProperty($anchor, array( 'color' )) ) return false;
+        for ( $node = $anchor->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $conditional->hasScreenConditionalStyleFamily($node, 'color')
+                || $this->styleResolver->hasStateStyleFamily($node, 'color')
+                || $conditional->readsConditionalCustomProperty($node, array( 'color' )) ) return false;
+            $inherited = CssValueInspector::declared(SourceDeclarations::parse($this->restingStyle($node)), 'color');
+            if ( ! in_array($inherited, array( '', 'inherit', 'unset', 'currentcolor' ), true) ) return $hex === CssColor::hex($inherited);
+        }
+
+        return false;
+    }
+
+    /**
      * The link text colour the source gives an element per condition, with
      * the unconditional colour it applies over
      * ({@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::restatableTextColor()}).

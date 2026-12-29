@@ -1570,7 +1570,13 @@ final class NavigationItemExtractor
             // A snapshot can show the current item inheriting its colour, or
             // wearing a utility that has no resting capture on a one-page site.
             // Resting peer normalization must not replace that painted colour.
-            if ( '' !== $currentColor && ( $columnItem || $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
+            // One that only repeats what a resting link inherits is no paint of
+            // its own, and stating it would keep a colour set around the menu
+            // from reaching this link.
+            $repeatsInherited = ! $columnItem && array() === $conditionalColors && array() === $restingConditionalColors
+                && in_array(strtolower($restingColor), array( 'inherit', 'unset', 'currentcolor' ), true)
+                && $navigationContext->restsInColor($anchor, $currentColor);
+            if ( '' !== $currentColor && ! $repeatsInherited && ( $columnItem || $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
                 $currentPresentation[] = 'color:' . $currentColor;
                 $currentConditionalColors = $conditionalColors;
             }
