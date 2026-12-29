@@ -602,9 +602,14 @@ final class AuthorSelectorProjectionState
         };
     }
 
-    /** Whether a selector addresses the served route's current-item state. */
+    /**
+     * Whether a selector addresses the served route's current-item state. A
+     * selector compiled to an engine class is read as its author wrote it:
+     * the class sits on whichever item was current in this capture.
+     */
     public function selectsCurrentNavigationState(string $selector, ?DOMElement $element = null): bool
     {
+        $selector = $this->sourceSelector($selector);
         foreach ($this->currentNavigationAttributes as $name => $state) {
             preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s"\']+))\s*([iIsS])?\s*)?\]/', $selector, $attributes, PREG_SET_ORDER);
             foreach ($attributes as $attribute) {
