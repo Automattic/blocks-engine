@@ -480,8 +480,9 @@ final class AuthorStyleAnalysis
 
     /**
      * Whether the selector could match if its subject gained one class the
-     * document does not use (`.panel.active`), or if a captured panel had the
-     * classes it was observed to open with (`nav.open ul`).
+     * document does not use (`.panel.active`), if a captured panel had the
+     * classes it was observed to open with (`nav.open ul`), or if the page's
+     * script had added a class it names (`header.open nav`).
      *
      * @param array<string, mixed> $parsed
      */
@@ -496,6 +497,15 @@ final class AuthorStyleAnalysis
                 return true;
             }
         }
+        if ( null !== $this->scriptClasses ) {
+            $written = $parsed;
+            foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+                $written['compounds'][$index]['classes'] = array_values(array_filter($compound['classes'] ?? array(), fn (string $class): bool => ! $this->isScriptOnlyClass($class)));
+            }
+            if ( $written !== $parsed && $this->selectorCanMatch($written) ) {
+                return true;
+            }
+        }
         $last = count($parsed['compounds'] ?? array()) - 1;
         $classes = $parsed['compounds'][$last]['classes'] ?? array();
         $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
@@ -505,6 +515,19 @@ final class AuthorStyleAnalysis
         $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
 
         return $this->selectorCanMatch($parsed);
+    }
+
+    private ?RuntimeWrittenTokens $scriptClasses = null;
+
+    public function installScriptClasses(RuntimeWrittenTokens $tokens): void
+    {
+        $this->scriptClasses = $tokens;
+    }
+
+    /** Whether only the page's script puts this class on an element. */
+    public function isScriptOnlyClass(string $class): bool
+    {
+        return ! isset($this->sourceClasses[$class]) && true === $this->scriptClasses?->namesClass($class);
     }
 
     /** @return list<string> Classes the document's captured panels gain by opening. */
