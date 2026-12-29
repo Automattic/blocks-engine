@@ -310,6 +310,16 @@ final class MediaTextPattern implements PatternRecognizerInterface
             return null;
         }
 
+        // A share of the row as an item's own width (`img{width:43%}` beside
+        // `div{width:49%}`) still applies inside the pane, where it is a share
+        // of the pane: the photo ends at 43% of its 43% column.
+        if ( 'flex' === $displayType
+            && ( $this->takesShareOfRow($childStyles[ $textIndex ])
+                || ( $resolution['media']->isSameNode($elementChildren[ $mediaIndex ]) && $this->takesShareOfRow($childStyles[ $mediaIndex ]) ) )
+        ) {
+            return null;
+        }
+
         // Media & Text replaces flex items with percentage grid tracks and
         // adds its own content padding. A gap, bounded column, or unequal
         // growing columns therefore cannot keep its authored geometry. Nor
@@ -1026,6 +1036,13 @@ final class MediaTextPattern implements PatternRecognizerInterface
         }
 
         return null;
+    }
+
+    private function takesShareOfRow(string $style): bool
+    {
+        $width = $this->normalizedCssValue((string) ($this->styleDeclarations($style)['width'] ?? ''));
+
+        return str_ends_with($width, '%') && 100.0 > (float) $width;
     }
 
     private function textPaneAloneGrows(string $textStyle, string $mediaStyle): bool
