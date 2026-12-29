@@ -23,6 +23,7 @@ function esc_html($text) { return esc_attr($text); }
 function wp_strip_all_tags($text) { return strip_tags($text); }
 function wp_json_encode($data, $flags = 0) { return json_encode($data, $flags); }
 function wp_kses_post($text) { return $text; }
+function wp_enqueue_script($handle) {}
 eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeSelectRuntime::source(array(array('block_markup' => $result['serialized_blocks']))));
 $render = $GLOBALS['select_filter'];
 foreach (array('form', 'option') as $change) {
