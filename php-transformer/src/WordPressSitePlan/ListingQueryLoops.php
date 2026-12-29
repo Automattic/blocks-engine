@@ -1770,11 +1770,10 @@ final class ListingQueryLoops
                 return array('markup' => self::excerptBlock($slice, $excerptLength), 'title' => false, 'content' => false);
             }
             $kind = $this->classifyCardBlock($slice, $post, $route, $postIndex, $sharedText);
-            // An unbound media leaf cannot be replaced by post-content: the
-            // card may own media which the article body does not render.
-            if ('body' === $kind && $this->isInlineMedia($slice)) $kind = 'chrome';
-            // Identical textless media across every card is decorative chrome.
-            if ('body' === $kind && '' === ListingExcerptProjection::text($slice) && isset($sharedText[self::leafIdentity($slice)])) $kind = 'chrome';
+            // An unbound media leaf or an empty box (a thumbnail painted by a
+            // per-post class) cannot be replaced by post-content: the card may
+            // own media which the article body does not render.
+            if ('body' === $kind && ('' === ListingExcerptProjection::text($slice) || $this->isInlineMedia($slice))) $kind = 'chrome';
             if ($linkedContainer && ('heading' === PostBlocks::sourceBlockName($slice) || self::printsTitle($slice, $post))) {
                 $kind = 'title';
             } elseif ($linkedContainer && 'image' === PostBlocks::sourceBlockName($slice) && null !== PostBlocks::leadImage($slice)) {
@@ -1789,7 +1788,7 @@ final class ListingQueryLoops
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
             }
-            if ('body' === $kind && '' !== ListingExcerptProjection::text($slice) && !$this->standsForPostBody($index, $range, $postIndex, $post)) $kind = 'unbound';
+            if ('body' === $kind && !$this->standsForPostBody($index, $range, $postIndex, $post)) $kind = 'unbound';
             if ('unbound' === $kind) {
                 // Repeating an unbound per-post literal is no more truthful than
                 // rendering the full article in its place. Decline the listing.
