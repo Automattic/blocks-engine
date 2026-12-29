@@ -1223,6 +1223,22 @@ final class StyleResolver implements ElementPresentationResolver
         return false;
     }
 
+    /**
+     * Every family a `:checked` rule matching the element declares. Unlike a
+     * hovered or focused look, a chosen one is on the page from the start.
+     *
+     * @return array<string, true>
+     */
+    public function checkedStyleFamilies(DOMElement $element): array
+    {
+        $families = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            $families += $rule['checked'] ? $rule['families'] : array();
+        }
+
+        return $families;
+    }
+
     /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
     public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
     {
