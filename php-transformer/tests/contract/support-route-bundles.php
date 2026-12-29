@@ -69,6 +69,12 @@ $assert(array('.h{color:navy}', '.g{color:red}') === array_column($global, 'cont
 $twins = $fold->invoke(null, array($sheet('.g{color:red}', null), $sheet('.ab{padding:0}', array('index.html', 'about.html')), $sheet('.c1{margin:1px}', array('menu.html'))), $documents, $routes);
 $assert(3 === count($twins) && array('index.html', 'about.html') === array_column($twins[1]['scopes'], 'source_path') && '.ab{padding:0}' === $twins[1]['content'], 'Identical route bundles are one resource: ' . json_encode($twins));
 
+// An asset that is no stylesheet sits between two members of one bundle.
+set_error_handler(static function (int $level, string $message): never { throw new RuntimeException($message); });
+$mixed = $fold->invoke(null, array($sheet('.a1{margin:0}', array('index.html')), array('kind' => 'image'), $sheet('.a2{margin:2px}', array('index.html'))), $documents, $routes);
+restore_error_handler();
+$assert(2 === count($mixed) && array('kind' => 'image') === $mixed[1], 'Support rules fold across an image: ' . json_encode($mixed));
+
 // A rule competing with an intervening global rule keeps its place; each
 // route's sequence is still unchanged.
 $competing = array($sheet('.a1{color:red}', array('index.html')), $sheet('.a1{color:blue}', null), $sheet('.a1{color:purple}', array('index.html', 'about.html')), $sheet('.a1{color:green}', array('index.html')));
