@@ -62,7 +62,12 @@ final class SocialSourceStyleProjector
         $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
         $labelled = !empty($attrs[self::VISIBLE_LABEL]);
         unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::VISIBLE_LABEL]);
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
+        // Its rules can follow a shared footer to every page, so the name states
+        // what they depend on: another page's icon at this position is not this one.
+        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', implode("\0", array(
+            $anchor->getNodePath() ?? '', $author->contextIdentity($anchor), (string) $anchor->ownerDocument?->saveHTML($anchor),
+            $artworkPaint, (string) $imageSize, $imageArtwork,
+        ))), 0, 12);
         $attrs = $this->projectBox($attrs, $anchor, $marker, $labelled, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);

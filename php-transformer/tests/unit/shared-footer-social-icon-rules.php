@@ -1,0 +1,73 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * The same footer at two positions is one shared part. The part carries one
+ * page's icon classes, so the rules painting those icons must reach every page
+ * that renders it. A page with its own icon at the same position keeps its own.
+ */
+
+require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteShellVariants;
+
+$assert = static function (bool $condition, string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+};
+$page = static fn (string $title, string $note, string $icon): string => '<!doctype html><html><head><title>' . $title . '</title><style>.site-footer{padding:24px;background:#f4f4f4}.social{display:flex;gap:8px}</style></head><body>'
+    . '<header><p class="brand">Brand</p><nav><a href="/">Home</a><a href="/about/">About</a><a href="/terms/">Terms</a></nav></header>'
+    . '<main><h1>' . $title . '</h1><p>Body text for ' . $title . '.</p></main>'
+    . '<footer class="site-footer"><p>&copy; 2035 by Example.' . $note . '</p><ul class="social"><li><a href="https://www.linkedin.com/company/example"><img src="/' . $icon . '" alt="LinkedIn" width="24" height="24" data-blocks-engine-capture-glyph-color="#000000"></a></li>'
+    . '<li><a href="https://www.instagram.com/example"><img src="/ig.avif" alt="Instagram" width="24" height="24" data-blocks-engine-capture-glyph-color="#000000"></a></li></ul></footer></body></html>';
+$compile = static function (array $pages): array {
+    $files = array();
+    foreach ($pages as $path => $content) $files[] = array('path' => $path, 'content' => $content);
+    foreach (array('in', 'ig', 'other') as $name) $files[] = array('path' => $name . '.avif', 'content_base64' => base64_encode('icon-' . $name), 'mime_type' => 'image/avif');
+    return (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+};
+$markers = static fn (string $markup): array => preg_match_all('/blocks-engine-social-source-item-[a-f0-9]{12}/', $markup, $matches) ? array_values(array_unique($matches[0])) : array();
+$footers = static fn (array $plan): array => array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'footer' === ($part['area'] ?? null)));
+$painted = static function (array $plan, string $marker, string $source, string $icon): bool {
+    foreach ($plan['assets'] as $asset) {
+        if ('css' !== ($asset['kind'] ?? null) || !RouteShellVariants::stylesheetAppliesToPages($asset, array($source))) continue;
+        foreach (explode('}', (string) $asset['content']) as $rule) {
+            if (str_contains($rule, $marker) && str_contains($rule, base64_encode('icon-' . $icon))) return true;
+        }
+    }
+    return false;
+};
+
+// Deeper in the document, with a footer attribute the blocks do not keep: the two
+// groups compile their footers apart and share them once they are blocks.
+$shell = static fn (string $page): string => str_replace(array('<body>', '</body>', '<p>&copy;'), array('<body><div class="shell">', '</div></body>', '<p data-seen="1">&copy;'), $page);
+// The entry page has no footer: its stylesheet serves every route and would hide a missing rule.
+$routes = array(
+    'index.html' => (string) preg_replace('/<footer.*<\/footer>/s', '', $page('Welcome', '', 'in.avif')),
+    'about/index.html' => $page('About', '', 'in.avif'),
+    'team/index.html' => $page('Team', '', 'in.avif'),
+    'terms/index.html' => $shell($page('Terms', '', 'in.avif')),
+    'legal/index.html' => $shell($page('Legal', '', 'in.avif')),
+);
+$plan = $compile($routes);
+$shared = $footers($plan);
+$assert(1 === count($shared), 'One footer part serves every route: ' . json_encode(array_column($shared, 'slug')));
+$icons = $markers($shared[0]['canonical_block_markup']);
+$assert(2 === count($icons), 'The part carries both icons: ' . $shared[0]['canonical_block_markup']);
+foreach (array_diff(array_keys($routes), array('index.html')) as $source) {
+    $assert($painted($plan, $icons[0], $source, 'in') && $painted($plan, $icons[1], $source, 'ig'), 'The shared icons are painted on ' . $source);
+}
+
+// Same position, other icon and other footer: its class is its own.
+$routes = array_slice($routes, 0, 3, true) + array('terms/index.html' => $page('Terms', ' Partners.', 'other.avif'));
+$plan = $compile($routes);
+$named = array();
+foreach ($plan['assets'] as $asset) {
+    if ('css' !== ($asset['kind'] ?? null)) continue;
+    foreach (explode('}', (string) $asset['content']) as $rule) foreach ($markers($rule) as $marker) foreach (array('in', 'other') as $icon) {
+        if (str_contains($rule, base64_encode('icon-' . $icon))) $named[$icon][$marker] = true;
+    }
+}
+$assert(!empty($named['in']) && !empty($named['other']) && array() === array_intersect_key($named['in'], $named['other']), 'Different icons at one position keep different classes: ' . json_encode($named));
+
+echo "Shared footer social icon rules: passed\n";
