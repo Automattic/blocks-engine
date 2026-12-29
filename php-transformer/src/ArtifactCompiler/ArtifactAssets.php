@@ -1119,7 +1119,7 @@ final class ArtifactAssets
                 continue;
             }
 
-            $diagnostics[] = ArtifactDiagnostics::make('unsafe_svg_asset', 'warning', 'An SVG image asset contains scriptable markup and its inline content was not exposed.', array('path' => $file['path']));
+            $diagnostics[] = ArtifactDiagnostics::make('unsafe_svg_asset', 'warning', 'An SVG image file contains markup or styles that are not allowed. Its content was not exposed and page images that use it were removed.', array('path' => $file['path']));
         }
 
         return $diagnostics;
