@@ -350,10 +350,16 @@ final class GeneratedBlockStyleProjector
             // Width-fill rules size the source control, not a synthetic carrier.
             // Keep its box model, including the content-box default for links.
             $sourceBoxSizing = $this->sourceBoxSizing($sourceControl, $resolvedBox);
+            // An automatic width fills the line with the outer box, so padding must
+            // not add to `width:100%`. An authored height keeps its own box model
+            // where vertical padding or borders would change it.
+            $keepsHeightBox = ( new ButtonStyleResolver() )->heightNeedsControlBox(array( 'box-sizing' => 'content-box' ) + $resolvedBox, 0.0)
+                && array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'height', 'min-height', 'max-height' ));
+            $lineBoxSizing = $keepsHeightBox ? $sourceBoxSizing : 'border-box';
             if ( '' !== $definiteAncestorWidth ) {
                 $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
                 $outerWrapperDeclarations[] = 'max-width:100%';
-                $declarations[] = 'box-sizing:' . $sourceBoxSizing;
+                $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( $stretchingFlex ) {
                 // With no source width, a flex share is an outer box size.
@@ -389,7 +395,7 @@ final class GeneratedBlockStyleProjector
                 $outerWrapperDeclarations[] = 'width:100%';
                 $outerWrapperDeclarations[] = 'max-width:100%';
                 $wrapperDeclarations[] = 'width:100%';
-                $declarations[] = 'box-sizing:' . $sourceBoxSizing;
+                $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( ! $hasAuthoredWidth && $this->sourceControlFillsGridCell($sourceControl, $sourceDeclarations) ) {
                 // A block-level control in a grid cell stretches to the cell by
@@ -1459,7 +1465,8 @@ final class GeneratedBlockStyleProjector
      * fills it. Only a block-level control spans its container, and only
      * through ancestors in block flow: an inline-level control, or any
      * shrink-to-fit, flex, floated or out-of-flow box on the way up, sizes the
-     * control to its content instead of the sized ancestor.
+     * control to its content instead of the sized ancestor. A width that a
+     * media query changes is not one width, so it is left to the source rules.
      *
      * @param array<string, string> $sourceDeclarations
      */
@@ -1469,10 +1476,12 @@ final class GeneratedBlockStyleProjector
             return '';
         }
         for ( $ancestor = $sourceControl->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-            $declarations = $this->styleResolver->structuralPresentationDeclarations($ancestor);
+            // The presentation allow-list omits `float`.
+            $declarations = $this->styleResolver->structuralPresentationDeclarations($ancestor)
+                + $this->styleResolver->authorViewport->reference($ancestor, array( 'float' ));
             $width = CssValueInspector::declared($declarations, 'width');
             if ( preg_match('/^(?:\d+(?:\.\d+)?)px$/', $width) ) {
-                return $width;
+                return $this->styleResolver->conditionalStyle()->hasConditionalDeclarationForProperties($ancestor, array( 'width', 'inline-size' )) ? '' : $width;
             }
             if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( '', 'block', 'flow-root', 'list-item' ), true)
                 || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true)
