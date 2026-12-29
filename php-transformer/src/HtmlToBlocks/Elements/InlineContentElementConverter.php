@@ -271,7 +271,12 @@ final class InlineContentElementConverter implements ElementConverter
                 return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {
-                return ConversionOutcome::handled($this->group($element, $children));
+                $attrs = $this->styleResolver->presentationAttributes($element);
+                $line = $this->higherContainerLineHeight($element);
+                if ( null !== $line ) {
+                    $attrs['style']['typography']['lineHeight'] = $line;
+                }
+                return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
             }
             $fragmentId = SourceDom::namedFragmentTargetId($element);
             if ( '' !== $fragmentId
@@ -412,35 +417,39 @@ final class InlineContentElementConverter implements ElementConverter
     }
 
     /**
-     * Loose text beside a block in an inline wrapper sits on a line of the
-     * wrapper's container, which is at least as high as the container's line
-     * height. Once the wrapper is a box its own lower line height would set
-     * that line, so the text states the container's. Blocks in the wrapper
-     * inherit the wrapper's line height in the source too.
+     * The container's line height, when an inline wrapper states a lower one.
+     * The wrapper's content sits on a line of its container, which is at least
+     * that high. Once the wrapper is a box, its own line height would set the
+     * line instead.
+     */
+    private function higherContainerLineHeight(DOMElement $element): ?string
+    {
+        $container = $element;
+        while ( $container instanceof DOMElement && LayoutParticipation::resolve($container, $this->styleResolver)->isInline() ) {
+            $container = $container->parentNode;
+        }
+        if ( $container === $element || ! $container instanceof DOMElement ) {
+            return null;
+        }
+        $typography = $this->styleResolver->typography();
+        $line = $typography->authoredInheritedPropertyWinner($container, 'line-height');
+        $linePx = CssLength::toPx($line);
+        $ownPx = CssLength::toPx($typography->authoredInheritedPropertyWinner($element, 'line-height'));
+
+        return null !== $linePx && null !== $ownPx && $linePx > $ownPx ? $line : null;
+    }
+
+    /**
+     * Loose text beside a block states the container's line height itself:
+     * the block inherits the wrapper's in the source too.
      *
      * @param array<int, array<string, mixed>> $children
      * @return array<int, array<string, mixed>>
      */
     private function withContainerLineHeight(DOMElement $element, array $children): array
     {
-        if ( ! LayoutParticipation::resolve($element, $this->styleResolver)->isInline() ) {
-            return $children;
-        }
-        $container = $element->parentNode;
-        while ( $container instanceof DOMElement && LayoutParticipation::resolve($container, $this->styleResolver)->isInline() ) {
-            $container = $container->parentNode;
-        }
-        if ( ! $container instanceof DOMElement ) {
-            return $children;
-        }
-        $typography = $this->styleResolver->typography();
-        $line = $typography->authoredInheritedPropertyWinner($container, 'line-height');
-        $linePx = CssLength::toPx($line);
-        $ownPx = CssLength::toPx($typography->authoredInheritedPropertyWinner($element, 'line-height'));
-        if ( null === $linePx || null === $ownPx || $linePx <= $ownPx ) {
-            return $children;
-        }
-        foreach ( $children as $index => $child ) {
+        $line = $this->higherContainerLineHeight($element);
+        foreach ( null === $line ? array() : $children as $index => $child ) {
             if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
                 continue;
             }
