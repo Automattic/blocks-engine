@@ -1166,6 +1166,20 @@ final class RestatedWrapperFold
         return false;
     }
 
+    /** Whether, at some width, a rule may give a box below `$element`, or one it generates, a negative stacking order. */
+    private function mayOrderBelow(DOMElement $element): bool
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $negative = static fn (array $declarations): bool => array() !== array_filter($declarations, static fn (mixed $value, string|int $name): bool => 'z-index' === strtolower((string) $name)
+            && 1 !== preg_match('/^(?:auto|\d+)$/', self::plainValue((string) $value)), ARRAY_FILTER_USE_BOTH);
+        foreach (array($element, ...SourceDom::descendantElements($element)) as $node) {
+            $candidates = array_filter($this->authorRuleCandidates($node, $cache), static fn (array $entry): bool => $negative($entry['declarations'])
+                && ($node !== $element || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]));
+            if (array() !== $this->matching($node, $cache, $candidates) || ($node !== $element && $negative(SourceDeclarations::parse(SourceDom::attr($node, 'style'))))) return true;
+        }
+        return false;
+    }
+
     /**
      * Why padding cannot move onto a grid or flex child in particular, whose
      * tracks and items read its height and which floats push aside:
@@ -1816,6 +1830,15 @@ final class RestatedWrapperFold
             }
             return true;
         }
+        // A stacking order moves with the relative position it orders, onto a
+        // child no rule positions or orders itself, at any width. Nothing below
+        // may have a negative order: it is painted under the child's background
+        // while the wrapper orders it, and over it once the child does.
+        if ('z-index' === $property && 1 === preg_match('/^-?\d+$/', $value)) {
+            return $evidence->positionTransfersTo($wrapper, $child) && ! $this->mayOrderBelow($child)
+                && array() === array_diff(array_column($this->declared($child, 'position'), 0), array('static', 'relative'))
+                && array() === array_diff(array_column($this->declared($child, 'z-index'), 0), array('auto'));
+        }
         // A view transition captures the box it names, which the child shares.
         if ('view-transition-name' === $property) return $evidence->clipTransfersTo($wrapper, $child);
         // A plain colour behind a child that paints nothing itself fills the same box.
@@ -1845,7 +1868,10 @@ final class RestatedWrapperFold
                 && array() === array_filter($competitors, static fn (array $other): bool => in_array(CssPropertyName::unprefixed(strtolower($other['property'])), array('all', CssPropertyName::unprefixed($property)), true));
         }
         if ('transition' === $property) return $this->transitionRestatesOnChild($value, $child, $evidence, $competitors);
-        if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
+        // A child that clears had no float to clear inside the wrapper; floated
+        // itself, it would clear the ones beside it.
+        if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float')
+            && ('none' === $value || array() === array_diff(array_column($this->declared($child, 'clear'), 0), array('none')));
         // Floats are cleared from the same edge by the child that starts there.
         if ('clear' === $property && $evidence->bordersAndPaddingAreZero($wrapper) && self::observedEverywhere($evidence, $child, 'margin-top', array('0px'))
             && self::observedEverywhere($evidence, $child, 'float', array('none')) && self::observedEverywhere($evidence, $child, 'display', array('block', 'flow-root', 'flex', 'grid'))) return true;
@@ -2330,6 +2356,8 @@ final class RestatedWrapperFold
         $b = CssPropertyName::unprefixed($b);
         // `flex` sets an item's growth, not the container properties sharing its prefix.
         if ('flex' === $a && in_array($b, array('flex-direction', 'flex-wrap', 'flex-flow'), true)) return false;
+        // `border` leaves the corner radii alone.
+        if ('border' === $a && 1 === preg_match('/^border-(?:[a-z]+-){0,2}radius$/', $b)) return false;
         if ($a === $b || str_starts_with($b, $a . '-')) return true;
         return match ($a) {
             'font' => 'line-height' === $b,

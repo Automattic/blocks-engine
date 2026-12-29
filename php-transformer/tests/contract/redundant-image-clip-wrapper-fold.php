@@ -103,7 +103,7 @@ foreach (array(
     'with rounded corners' => array($page(), $css . '.clip{border-radius:12px}', $with('w', array('border-radius' => '12px'))),
     'around a smaller clip' => array($page(), $css . '.trim{height:260px}', $wide),
     'trimming a shadow' => array($page(), $css . '.trim{box-shadow:0 0 9px red}', $with('k', array('box-shadow' => 'rgb(255, 0, 0) 0px 0px 9px 0px'))),
-    'that stacks' => array($page(), $css . '.clip{z-index:1}', $with('w', array('z-index' => '1'))),
+    'that stacks around another order' => array($page(), $css . '.clip{z-index:1}.tween{position:relative;z-index:2}', $with('w', array('z-index' => '1'))),
     'that isolates' => array($page(), $css . '.clip{isolation:isolate}', $with('w', array('isolation' => 'isolate'))),
     'with its own language' => array($page(clip: ' lang="fr"'), $css . '.clip:lang(fr){quotes:none}', $nodes),
     'a child selector reads' => array($page(), $css . '.spot > .clip > .tween{outline-offset:1px}.clip > .tween > .trim{color:red}.spot > .tween{color:blue}', $nodes),

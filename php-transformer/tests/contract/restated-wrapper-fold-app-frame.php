@@ -11,8 +11,9 @@ declare(strict_types=1);
  * - A `transform-origin` no transform reads folds.
  * - An anonymous `width: 100%; height: 100%` frame between a scroll container
  *   and its taller content is dropped with its sizes; the scroller stays.
- * - Kept: scroll containers, a clip an absolute box escapes, stacking
- *   contexts, a transformed or transformable child, and a frame that has a
+ * - A stacking order moves with the position onto a child with none.
+ * - Kept: scroll containers, a clip an absolute box escapes, a stacking
+ *   context around another, a transformed or transformable child, and a frame that has a
  *   hook, a sibling, a padded scroller, or content whose margins escape it.
  */
 
@@ -74,7 +75,8 @@ $markup = $compile($pair($panel), $css . '.panel{position:relative}', $nodes($re
 rwfa_assert($folded($markup), 'an unobserved box inside a positioned one does not depend on the wrapper: ' . $markup);
 rwfa_assert($kept($compile($pair($panel), $css, $nodes($relative, $flex, $panelNodes('static'))), 'outer'), 'an unobserved box nothing encloses must keep the wrapper');
 
-rwfa_assert($kept($compile($pair(), $css . '.outer{z-index:0}', $nodes(array('z-index' => '0') + $relative, $flex)), 'outer'), 'a stacking context must keep its wrapper');
+rwfa_assert($folded($compile($pair(), $css . '.outer{z-index:0}', $nodes(array('z-index' => '0') + $relative, $flex))), 'a stacking order should move onto a child with none');
+rwfa_assert($kept($compile($pair(), $css . '.outer{z-index:0}@media (min-width:700px) and (max-width:900px){.inner{z-index:2}}', $nodes(array('z-index' => '0') + $relative, $flex)), 'outer'), 'a stacking context around another one, at any width, must keep its wrapper');
 rwfa_assert($kept($compile($pair(), $css . '.inner{z-index:2}', $nodes($relative, array('z-index' => '2') + $flex)), 'outer'), 'a flex child whose z-index would start to apply must keep the wrapper');
 rwfa_assert($kept($compile($pair(), '.outer{overflow:auto}.outer .inner{color:blue}', $nodes(array('overflow-x' => 'auto', 'overflow-y' => 'auto'), array())), 'outer'), 'a scroll container must stay');
 
