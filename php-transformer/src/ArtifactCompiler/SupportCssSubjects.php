@@ -14,6 +14,8 @@ final class SupportCssSubjects
     private array $classes = array();
     private array $ids = array();
     private array $attributes = array();
+    /** Whether the site holds a navigation block. */
+    private bool $navigation;
 
     public function __construct(string $markup)
     {
@@ -30,6 +32,7 @@ final class SupportCssSubjects
             if ($element->hasAttribute('id')) $this->ids[$element->getAttribute('id')] = true;
             foreach ($element->attributes as $attribute) $this->attributes[strtolower($attribute->name)] = true;
         }
+        $this->navigation = str_contains($markup, '<!-- wp:navigation') || isset($this->classes['wp-block-navigation']);
     }
 
     public function stylesheet(string $css): string
@@ -56,6 +59,9 @@ final class SupportCssSubjects
     private function possible(array $compounds): bool
     {
         foreach ($compounds as $compound) {
+            // Core prints a block's own classes when it renders, so they need
+            // no evidence in the markup. The block that prints them does.
+            if (!$this->navigation && array() !== preg_grep('/^wp-block-navigation(?![a-z0-9])/', $compound['classes'])) return false;
             foreach ($compound['classes'] as $class) if (!str_starts_with($class, 'wp-block-') && !str_starts_with($class, 'has-') && !isset($this->classes[$class])) return false;
             foreach ($compound['ids'] as $id) if (!isset($this->ids[$id])) return false;
             foreach ($compound['attributes'] as $attribute) if (!str_starts_with(strtolower($attribute['name']), 'aria-') && !isset($this->attributes[strtolower($attribute['name'])])) return false;
