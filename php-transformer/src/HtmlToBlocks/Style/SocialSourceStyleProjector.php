@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 use DOMText;
@@ -44,6 +45,10 @@ final class SocialSourceStyleProjector
     /** The classes core gives a social list whose icon size preset is chosen. */
     public const SIZE_PRESETS = '.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size';
 
+    private const MARKER_PREFIX = 'blocks-engine-social-source-item-';
+    /** Stands for the link's class until its rules are known. */
+    private const UNNAMED_MARKER = self::MARKER_PREFIX . '000000000000';
+
     private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
     private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
     /** Outline geometry the mask needs to draw a stroke at its source weight. */
@@ -54,15 +59,34 @@ final class SocialSourceStyleProjector
         private readonly SourceStyleResolutionState $sourceStyles
     ) {}
 
-    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    /**
+     * The link's class is named by the rules written for it. They can follow a
+     * shared footer to every page, so links drawn alike share one class, and
+     * another page's icon at the same position does not take this one's.
+     *
+     * @param array<string,mixed> $attrs @return array<string,mixed>
+     */
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
+        $recorded = new SourceTargetProjectionState();
+        $attrs = $this->projectUnnamed($attrs, $anchor, $author, $recorded, $fontOnly);
+        // Specificity shims are named per document and do not change a rule's effect.
+        $rules = preg_replace('/' . EngineMarker::specificityPatternBody() . '/', 'shim', implode("\n", $recorded->rules()));
+        $marker = self::MARKER_PREFIX . substr(hash('sha256', (string) $rules), 0, 12);
+        $targets->recordRenamed($recorded, self::UNNAMED_MARKER, $marker);
+        if (isset($attrs['className'])) $attrs['className'] = str_replace(self::UNNAMED_MARKER, $marker, (string) $attrs['className']);
+        return $attrs;
+    }
+
+    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    private function projectUnnamed(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly): array
+    {
+        $marker = self::UNNAMED_MARKER;
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
         $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
         $labelled = !empty($attrs[self::VISIBLE_LABEL]);
         unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::VISIBLE_LABEL]);
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
         $attrs = $this->projectBox($attrs, $anchor, $marker, $labelled, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
@@ -134,13 +158,7 @@ final class SocialSourceStyleProjector
         if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
         $svgArtwork = str_starts_with($imageArtwork, 'data:') ? null : SvgDocument::parse($imageArtwork)?->documentElement;
         if (null !== $svgArtwork) $this->projectArtwork($svgArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
-        elseif ('' !== $imageArtwork) {
-            // A shared template part can come from a different route than its
-            // stylesheet. Target the drawing, not the route-local DOM path.
-            $maskMarker = 'blocks-engine-social-source-mask-' . substr(hash('sha256', $imageArtwork), 0, 16);
-            $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $maskMarker);
-            $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $maskMarker, $targets, 'currentColor');
-        }
+        elseif ('' !== $imageArtwork) $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor');
         if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize || '' !== $imageArtwork ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
