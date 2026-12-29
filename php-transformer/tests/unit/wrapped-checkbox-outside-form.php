@@ -18,6 +18,7 @@ $markup = (new HtmlTransformer())->transform('<main><h1>Pack</h1><ul>'
     . '</ul></main>')->toArray()['serialized_blocks'];
 $assert(2 === substr_count($markup, '<input type="checkbox"'), 'Both checkboxes are kept.');
 $assert(1 === substr_count($markup, ' checked>'), 'The ticked one stays ticked.');
+$assert(str_contains($markup, 'value="0"> <span>Towel</span>'), 'The space between a box and its caption stays.');
 $assert(!str_contains($markup, 'Towel: 0'), 'A submit value does not become text.');
 
 echo "ok\n";
