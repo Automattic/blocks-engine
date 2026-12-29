@@ -100,8 +100,7 @@ final class CoverPattern implements PatternRecognizerInterface
             $this->createBlock->createBlock(...),
             $media->hasConditionalMinHeight(...),
             $media->presentationDeclarations(...),
-            $media->isSizedWithoutMinHeight(...),
-            $media->isContentSizedBlock(...)
+            $media->isSizedWithoutMinHeight(...)
         );
 
         return null === $block ? null : new PatternRecognitionResult($block, $fallbacks);
@@ -118,7 +117,6 @@ final class CoverPattern implements PatternRecognizerInterface
      * @param (callable(DOMElement, string=): bool)|null $hasConditionalMinHeight
      * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
      * @param (callable(DOMElement): bool)|null $isSizedWithoutMinHeight
-     * @param (callable(DOMElement): bool)|null $isContentSizedBlock
      * @return array<string, mixed>|null
      */
     public function match(
@@ -132,8 +130,7 @@ final class CoverPattern implements PatternRecognizerInterface
         callable $createBlock,
         ?callable $hasConditionalMinHeight = null,
         ?callable $presentationDeclarations = null,
-        ?callable $isSizedWithoutMinHeight = null,
-        ?callable $isContentSizedBlock = null
+        ?callable $isSizedWithoutMinHeight = null
     ): ?array {
         try {
             $style = $mergedPresentationStyle($element);
@@ -336,9 +333,6 @@ final class CoverPattern implements PatternRecognizerInterface
         // or stylesheet gives a hero that declares none.
         if ( ! isset($attrs['minHeight']) && null !== $isSizedWithoutMinHeight && $isSizedWithoutMinHeight($element) ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::SOURCE_SIZED_CLASS);
-            if ( null === $alignment && null !== $isContentSizedBlock && $isContentSizedBlock($element) ) {
-                $attrs['className'] .= ' ' . self::BLOCK_FLOW_CLASS;
-            }
         }
         // Core falls back to a scrolling background on touch devices itself.
         if ( $this->styleResolver->hasFixedBackgroundAttachment($style) ) {

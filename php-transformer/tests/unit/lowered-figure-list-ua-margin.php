@@ -33,7 +33,7 @@ $cases = array(
     'everything reset'                   => array('*{margin:0}', $cards . $quote . $list),
     'everything reset in a layer'        => array('@layer base{*{margin:0}.card{margin-top:7px}}', $cards . $quote),
     'caption above a quotation'          => array('.verse{padding-block:3rem}', '<section style="background:#123;color:#fff"><figure class="verse"><figcaption>Title</figcaption><blockquote><p>Line</p></blockquote></figure></section>'),
-    'figure in a background section'     => array('.band{background:linear-gradient(#123c,#123c),url(b.jpg) center/cover;color:#fff}', '<section class="band">' . $cards . '</section>'),
+    'figure in a background section'     => array('.band{background:linear-gradient(#123c,#123c),url(b.jpg) center/cover;color:#fff}@media(max-width:800px){.band{display:block}}', '<section class="band">' . $cards . '</section>'),
     'quotation reset, figure not'        => array('blockquote{margin:0}', $quote),
     'plain quotation reset, figure not'  => array('blockquote{margin:0}', $plainQuote),
     'figure reset, quotation not'        => array('figure{margin:0}', $quote),
