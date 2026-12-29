@@ -670,6 +670,7 @@ final class AuthorSelectorProjector
         if ( ! $parsed['supported'] ) {
             $projectedControls = $this->projectUnsupportedFunctionalControlSelector($selector, $context, $controlWrapper);
             $dropdownItem = array() === $projectedControls ? $this->projectOwnerStateDropdownItemSelector($selector, $context) : null;
+            if ( array() === $projectedControls ) array_push($arms, ...$this->projectOwnerStateMenuLinkSelectors($selector, $context));
             if ( null !== $dropdownItem ) {
                 $arms[] = $dropdownItem;
             } elseif ( array() === $projectedControls ) {
@@ -1139,6 +1140,7 @@ final class AuthorSelectorProjector
     {
         $otherSubjects = array();
         $navigationSubjects = array();
+        $positioned = array();
         // The subject and structural predicates belong to the selector, not
         // to one match, so they are read once per rule.
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
@@ -1150,6 +1152,7 @@ final class AuthorSelectorProjector
                 // existing structural predicates live rather than binding
                 // a captured first/last item to a permanent marker.
                 $otherSubjects[] = $element;
+                if ( NavigationLinkItemRules::isMenuLink($element, $context) ) $positioned[] = $element;
                 continue;
             }
             if (in_array(strtolower($element->tagName), array('li', 'ul', 'ol'), true) && null !== ($subject['type'] ?? null)) {
@@ -1200,6 +1203,9 @@ final class AuthorSelectorProjector
             }
             $navigationProjection = ':root ' . $target . $itemCondition . $this->selectorSpecificityShims($parsed, $context) . $suffix;
             $navigationSubjects[$navigationProjection] = true;
+        }
+        if ( array() !== $positioned && ! $context->selectorProjections->selectsCurrentNavigationState($selector) && ! $context->selectorProjections->selectsRestingNavigationState($selector) ) {
+            foreach ( NavigationLinkItemRules::arms($selector, $positioned, $context, $this->selectorSpecificityShims($parsed, $context)) as $arm ) $navigationSubjects[$arm] = true;
         }
         return array(array_keys($navigationSubjects), $otherSubjects);
     }
@@ -3958,6 +3964,19 @@ final class AuthorSelectorProjector
         foreach ( $replacements as $offset => $replacement ) $selector = substr_replace($selector, $replacement['value'], $offset, $replacement['end'] - $offset);
 
         return $selector;
+    }
+
+    /** @return list<string> */
+    private function projectOwnerStateMenuLinkSelectors(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $selector) ?? $selector;
+        if ( $resting === $selector ) return array();
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! $parsed['supported'] || $context->selectorProjections->selectsCurrentNavigationState($resting) || $context->selectorProjections->selectsRestingNavigationState($resting) ) return array();
+        $links = array_values(array_filter($this->matchingSourceElements($resting, $parsed, $context), static fn (DOMElement $element): bool => NavigationLinkItemRules::isMenuLink($element, $context)));
+        $states = preg_match_all(self::STATE_PSEUDO_CLASS_PATTERN, substr($selector, 0, (int) (CssSelectorTokenizer::tokenize($selector)['compound_spans'][count($parsed['compounds']) - 1]['start'] ?? 0)));
+
+        return NavigationLinkItemRules::arms($selector, $links, $context, $this->selectorSpecificityShims($parsed, $context) . str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', (int) $states));
     }
 
     private function namesEveryDropdown(DOMElement $item, string $compound, AuthorStylesheetProjectionContext $context): bool
