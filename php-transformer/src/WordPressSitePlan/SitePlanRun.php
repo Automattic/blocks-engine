@@ -705,6 +705,9 @@ final class SitePlanRun
         // Carriers are final: a marker list naming most of a kind's carriers
         // is written through that kind's role class instead.
         $assets = CompleteMarkerLists::compact($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        // Menus are final: a rule for one item names the item's own marker, so
+        // it follows the link when the owner reorders the menu.
+        $assets = NavigationItemAddresses::project($assets, self::markups(array_merge($pages, $parts, $templates, $syncedPatterns)), $menus, (string) json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         $assets = $this->finalStylesheets($assets, $navigationMarkup);
         $assets = EditorRestingStateRuntime::withDisabledButtons($assets, $navigationMarkup);
         // Readers are final: an author property no shipped sheet, markup,

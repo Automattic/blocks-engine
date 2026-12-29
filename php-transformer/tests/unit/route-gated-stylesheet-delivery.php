@@ -71,10 +71,12 @@ foreach ($plan['pages'] as $page) {
     }
     preg_match('/wp:navigation (\{.*?\}) \/-->/', $page['canonical_block_markup'], $block);
     $nav = $dom->getElementsByTagName('nav')->item(0);
-    $nav->setAttribute('class', 'wp-block-navigation ' . (json_decode($block[1] ?? '{}', true)['className'] ?? ''));
+    $attributes = json_decode($block[1], true);
+    $nav->setAttribute('class', 'wp-block-navigation ' . $attributes['className']);
+    preg_match('/wp:navigation-link (\{.*?\}) \/-->/', array_column($plan['menus'], 'block_markup', 'token')[preg_replace('/^.*:|\}\}$/', '', $attributes['ref'])], $link);
     $dom->getElementsByTagName('ul')->item(0)->setAttribute('class', 'wp-block-navigation__container');
     $item = $dom->getElementsByTagName('li')->item(0);
-    $item->setAttribute('class', 'wp-block-navigation-item foo');
+    $item->setAttribute('class', 'wp-block-navigation-item foo ' . json_decode($link[1], true)['className']);
     $expected = $rules[str_contains($page['document_metadata']['body_attributes']['class'], 'detail') ? 'detail' : 'listing'];
     sort($expected);
     $assert($expected === $armsMatching($loaded, $item), $page['source_path'] . ': the route matches what the source sheet matches');

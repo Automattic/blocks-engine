@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CoreBlockCapabilityMatrix;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -1328,12 +1329,6 @@ final class NavigationPatternContext
         return false;
     }
 
-    /**
-     * Navigation inner blocks core renders as one list item each, in order,
-     * inside the menu's list.
-     */
-    private const NAVIGATION_LIST_ITEM_BLOCKS = array('core/navigation-link', 'core/navigation-submenu', 'core/home-link', 'core/site-title', 'core/site-logo', 'core/social-links');
-
     /** @var array<string, array{marker: string, target: string, source?: string}> */
     private array $pendingNavigationSubjects = array();
 
@@ -1357,7 +1352,7 @@ final class NavigationPatternContext
             $position = 0;
             // Core renders other items, such as a social icons row, as list
             // items too. They take a position but carry no item subject.
-            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
+            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', CoreBlockCapabilityMatrix::NAVIGATION_LIST_ITEMS, true)));
             $levelCounts[$parent] = count($listItems);
             // A link an owner adds after the last item renders with that item's
             // classes. The item's rules reach it when the author classes it as
