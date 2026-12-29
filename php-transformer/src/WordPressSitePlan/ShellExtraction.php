@@ -1336,8 +1336,46 @@ final class ShellExtraction
         }
         if ($partitionTypes && $partitionHeaders) $parts = self::withNewPageShell($pages, $parts);
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
+        $pages = self::withSharedTriggerDialogs($pages, $parts);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * Give each route's dialogs the ids of the buttons in its shared part.
+     *
+     * A captured dialog names its buttons by ids hashed from its own content.
+     * Routes whose shells differ only in those ids share one part, which holds
+     * one route's ids, so a route with another dialog lost the button's link
+     * to it. Ids are paired by the order the buttons have in both copies.
+     *
+     * @param array<int,array<string,mixed>> $pages Holding their `shell_candidates`.
+     * @param array<int,array<string,mixed>> $parts
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withSharedTriggerDialogs(array $pages, array $parts): array
+    {
+        $hashes = static fn(string $markup): array => preg_match_all('/"blocks-engine-dialog-trigger-([0-9a-f]{16})-\d+"/', $markup, $found) ? $found[1] : array();
+        foreach ($parts as $part) {
+            $shared = $hashes((string) ($part['canonical_block_markup'] ?? ''));
+            if (array() === $shared) continue;
+            foreach ($pages as $index => $page) {
+                if (!isset($part['provenance']['sources'][$page['source_path'] ?? ''])) continue;
+                foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                    $own = $part['area'] === ($candidate['area'] ?? null) ? $hashes((string) ($candidate['markup'] ?? '')) : array();
+                    if ($own === $shared || count($own) !== count($shared)) continue;
+                    $renamed = array_combine($own, $shared);
+                    $markup = (string) $page['canonical_block_markup'];
+                    $rest = str_replace($own, '', $markup);
+                    // One id for two dialogs, or an id the page uses itself, stays.
+                    if (array_map(static fn(string $hash): string => $renamed[$hash], $own) !== $shared || count(array_unique($renamed)) !== count($renamed) || $rest !== str_replace($shared, '', $rest)) continue;
+                    $pages[$index]['canonical_block_markup'] = strtr($markup, $renamed);
+                    $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
+                    break;
+                }
+            }
+        }
+        return $pages;
     }
 
     /**
@@ -2122,7 +2160,7 @@ final class ShellExtraction
             if ($found['blocked'] || array() !== $found['refs']) continue;
             if (1 === preg_match('/<h1\b/i', $frame['content']) || ShellCandidateDiscovery::containsMainLandmark($frame['content'])) $provenOpenings[$frame['opening']] = true;
             unset($frame['route_footer'], $frame['ranges']);
-            $split[$index] = self::withSharedDialogId($frame, $parts);
+            $split[$index] = $frame;
         }
         // A page with neither landmark nor heading that leads, at the top
         // level, with the exact opening another route's heading or main proved
@@ -2132,7 +2170,7 @@ final class ShellExtraction
             if (null === $frame || '' !== trim($frame['closing']) || !isset($provenOpenings[$frame['opening']])) continue;
             $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => 0, 'length' => strlen($frame['opening']))));
             if ($found['blocked'] || array() !== $found['refs']) continue;
-            $split[$index] = self::withSharedDialogId($frame, $parts);
+            $split[$index] = $frame;
         }
         ksort($split);
         $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
@@ -2378,7 +2416,6 @@ final class ShellExtraction
         $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
         if ($found['blocked'] || array() !== $found['refs']) return null;
         $segments = array('leading' => substr($markup, 0, $view['offset']), 'opening' => $frame['opening'], 'content' => $frame['content'], 'closing' => $frame['closing'], 'trailing' => substr($markup, $view['end']));
-        $frame = self::withSharedDialogId($frame, $parts);
         preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
         return array('opening' => $frame['opening'], 'closing' => $frame['closing'], 'shells' => array_values(array_unique($slugs[1])), 'segments' => $segments);
     }
@@ -2769,26 +2806,6 @@ final class ShellExtraction
         }
         $ranges[] = array('offset' => $base + $position, 'length' => strlen($closing) - $position);
         return array('closing' => $kept . substr($closing, $position), 'ranges' => $ranges) + $frame;
-    }
-
-    /**
-     * The captured dialog and its trigger are linked by id. The shared header
-     * part holds one trigger, so a frame's dialog takes that trigger's id.
-     *
-     * @param array{opening:string,closing:string,content:string} $frame
-     * @param array<int,array<string,mixed>> $parts
-     * @return array{opening:string,closing:string,content:string}
-     */
-    private static function withSharedDialogId(array $frame, array $parts): array
-    {
-        $triggers = array();
-        foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && preg_match_all('/blocks-engine-dialog-trigger-([0-9a-f]{16})-/', (string) ($part['canonical_block_markup'] ?? ''), $found)) $triggers = array_merge($triggers, $found[1]);
-        $triggers = array_unique($triggers);
-        $framed = $frame['opening'] . $frame['closing'];
-        if (1 !== count($triggers) || !preg_match_all('/blocks-engine-dialog-(?!trigger-)([0-9a-f]{16})\b/', $framed, $dialogs) || 1 !== count(array_unique($dialogs[1]))) return $frame;
-        $frame['opening'] = str_replace($dialogs[1][0], reset($triggers), $frame['opening']);
-        $frame['closing'] = str_replace($dialogs[1][0], reset($triggers), $frame['closing']);
-        return $frame;
     }
 
     /**
