@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * A <figure> or <dl> written as another block keeps the browser's default
+ * A <figure>, <dl> or image paragraph written as another block keeps the browser's default
  * margins on every side the author leaves unset, and no others: each text
  * renders where the source page puts it.
  */
@@ -18,6 +18,7 @@ $cards = '<figure class="card"><div>One</div><div>Two</div></figure>';
 $quote = '<figure class="verse"><blockquote><p>Line</p></blockquote><figcaption>Name</figcaption></figure>';
 $plainQuote = '<figure class="verse"><blockquote>Line</blockquote><figcaption>Name</figcaption></figure>';
 $list = '<dl class="box"><dt>Email</dt><dd><button type="button">Copy</button></dd></dl>';
+$image = '<p><img src="a.png" width="100" height="50" style="vertical-align:middle"></p>';
 $cases = array(
     'figure'                             => array('', $cards),
     'figure with one child'              => array('', '<figure><div>Only</div></figure>'),
@@ -37,11 +38,14 @@ $cases = array(
     'quotation reset, figure not'        => array('blockquote{margin:0}', $quote),
     'plain quotation reset, figure not'  => array('blockquote{margin:0}', $plainQuote),
     'figure reset, quotation not'        => array('figure{margin:0}', $quote),
+    'image paragraph'                    => array('', $image),
+    'image paragraph reset'              => array('p{margin:0}', $image),
+    'image paragraph, everything reset'  => array('*{margin:0}', $image),
 );
 
 $frames = array();
 foreach ( $cases as $name => list($css, $body) ) {
-    $source = '<!doctype html><html><head><style>body{margin:0;font:16px/1.5 sans-serif}h3,p{margin:0}' . $css . '</style></head><body><main><h3>Before</h3>' . $body . '<h3>After</h3></main></body></html>';
+    $source = '<!doctype html><html><head><style>body{margin:0;font:16px/1.5 sans-serif}' . ( $body === $image ? 'h3' : 'h3,p' ) . '{margin:0}' . $css . '</style></head><body><main><h3>Before</h3>' . $body . '<h3>After</h3></main></body></html>';
     $result = (new HtmlTransformer())->transform($source, array( 'static_site' => true ))->toArray();
     $styles = implode("\n", array_map(static fn (array $asset): string => str_ends_with((string) ($asset['path'] ?? ''), '.css') ? (string) $asset['content'] : '', $result['assets'] ?? array()));
     $copy = '<!doctype html><html><head><style>.wp-block-quote>cite{display:block}.wp-block-cover{position:relative;display:flex;align-items:center;justify-content:center;min-height:430px;box-sizing:border-box;overflow:clip}.wp-block-cover__inner-container{position:relative;width:100%}.wp-block-cover__image-background,.wp-block-cover__background{position:absolute;inset:0}</style><style>' . $styles . '</style></head><body>' . $result['serialized_blocks'] . '</body></html>';

@@ -24,10 +24,14 @@ final class UserAgentMarginBox
     /** Stands for a `<dl>`. */
     public const DESCRIPTION_LIST_CLASS = 'blocks-engine-lowered-description-list';
 
+    /** On the image figure that stands for a `<p>` with no authored margin. */
+    public const PARAGRAPH_IMAGE_CLASS = 'blocks-engine-paragraph-image-margin';
+
     /** The margins each class restates, in em of the element's own font size where the browser's are. */
     public const MARGINS = array(
         self::FIGURE_CLASS => 'margin-block-start:1em;margin-block-end:1em;margin-inline-start:40px;margin-inline-end:40px',
         self::DESCRIPTION_LIST_CLASS => 'margin-block-start:1em;margin-block-end:1em',
+        self::PARAGRAPH_IMAGE_CLASS => 'margin-block-start:1em;margin-block-end:1em',
     );
 
     /**

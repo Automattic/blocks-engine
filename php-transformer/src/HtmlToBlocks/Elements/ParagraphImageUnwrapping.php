@@ -67,6 +67,7 @@ final class ParagraphImageUnwrapping
             $attrs['className'] = SourceDom::mergeClassNames(
                 implode(' ', $onLine ? array_diff($classes, $boxless) : $classes),
                 SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
+                in_array('', $this->resolvedVerticalMargins($paragraph), true) ? UserAgentMarginBox::PARAGRAPH_IMAGE_CLASS : '',
                 $image instanceof DOMElement ? (new WrapperImageLine($this->session, $this->styleResolver))->widthClass($paragraph, $image) : ''
             );
         }
