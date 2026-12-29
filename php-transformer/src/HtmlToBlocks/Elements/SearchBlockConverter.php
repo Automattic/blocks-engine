@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 
 /** Converts static search controls into native core/search blocks. */
@@ -109,7 +110,7 @@ final class SearchBlockConverter implements ElementConverter
 
         // core/search replaces the source controls and the form child that
         // wraps the input. Keep each source subject on its own native part.
-        $marker = 'blocks-engine-search-subject-' . substr(hash('sha256', $textInput->getNodePath() ?? ''), 0, 12);
+        $marker = 'blocks-engine-search-subject-' . substr(hash('sha256', self::searchInputIdentity($textInput)), 0, 12);
         $attrs['className'] = trim($attrs['className'] . ' ' . $marker);
         $target = '.wp-block-search.' . $marker;
         $projections = $this->session->authorSelectorProjectionState();
@@ -317,6 +318,33 @@ final class SearchBlockConverter implements ElementConverter
         }
 
         return $css;
+    }
+
+    /**
+     * A header or footer search is named by its place in that landmark, so a
+     * wrapper beside the landmark on one page does not give the same header
+     * another class there. Searches that would share a name keep their paths.
+     */
+    private static function searchInputIdentity(DOMElement $input): string
+    {
+        $path = $input->getNodePath() ?? '';
+        $identity = self::placeInLandmark($input);
+        if ( null === $identity ) return $path;
+        foreach ( $input->ownerDocument?->getElementsByTagName('input') ?? array() as $other ) {
+            if ( ! $other->isSameNode($input) && $identity === self::placeInLandmark($other) ) return $path;
+        }
+        return $identity;
+    }
+
+    private static function placeInLandmark(DOMElement $element): ?string
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $area = ShellLandmarkPolicy::elementLandmarkKind($node);
+            if ( in_array($area, array('header', 'footer'), true) ) {
+                return $area . substr($element->getNodePath() ?? '', strlen($node->getNodePath() ?? ''));
+            }
+        }
+        return null;
     }
 
     private static function formChildContaining(DOMElement $form, DOMElement $control): ?DOMElement
