@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Text beside a block in a painted inline wrapper keeps the line height of the wrapper's container. */
+/** Text or an image in an inline wrapper that becomes a box keeps the line height of the wrapper's container. */
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -23,5 +23,11 @@ foreach ( $cases as $name => [$container, $wrapper, $expected] ) {
         fwrite(STDERR, 'FAIL: ' . $name . ': ' . json_encode($lines) . PHP_EOL);
         exit(1);
     }
+}
+$image = '<div style="line-height:32px"><span style="background:white;line-height:15px"><img src="a.png" width="100" height="50"></span></div>';
+$group = (new HtmlTransformer())->transform($image)->toArray()['blocks'][0];
+if ( '32px' !== ($group['attrs']['style']['typography']['lineHeight'] ?? null) ) {
+    fwrite(STDERR, 'FAIL: an image alone: ' . json_encode($group['attrs']) . PHP_EOL);
+    exit(1);
 }
 echo "boxed inline wrapper line height passed\n";
