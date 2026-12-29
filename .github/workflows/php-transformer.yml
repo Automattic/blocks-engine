@@ -218,9 +218,19 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-choice-group-scroller-browser.mjs
 
+      - name: Verify captured choices reveal and relabel elements outside their group
+        working-directory: php-transformer
+        env:
+          WORDPRESS_ROOT: ${{ runner.temp }}/wordpress
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-choice-group-effects-browser.mjs
+
       - name: Verify a captured button reveals its panel's items by class
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-class-disclosure-browser.mjs
+
+      - name: Verify a captured menu button shows its open label and keeps its name
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-menu-trigger-label-browser.mjs
 
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer
@@ -233,6 +243,10 @@ jobs:
       - name: Verify device-only line breaks keep their device condition in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-line-break-editor-layout-browser.mjs
+
+      - name: Verify a page layout held by the template keeps its columns in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/frame-content-editor-layout-browser.mjs
 
       - name: Verify a click-through source layer stays click-through in the editor
         working-directory: php-transformer

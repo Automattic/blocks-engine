@@ -1271,6 +1271,8 @@ final class ImageLowering
             // A floated source image escaped its inline link the same way, so
             // following siblings wrapped beside it; an inline-block anchor
             // would contain the float and push that text below the image.
+            // An inline image's percentage width reads that container too; an
+            // inline-block anchor would first give up the link's side margins.
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_IMAGE_LINK_CLASS);
         }
         if ( array() !== $figureMarkers ) {
@@ -1480,7 +1482,37 @@ final class ImageLowering
     private function isBlockImageInInlineLink(DOMElement $image, DOMElement $link): bool
     {
         return 'inline' === $this->sourceDisplay($link)
-            && ('block' === $this->sourceDisplay($image) || $this->isFloatedSourceImage($image));
+            && ('block' === $this->sourceDisplay($image) || $this->isFloatedSourceImage($image)
+                || ('inline' === $this->sourceDisplay($image) && $this->isSizedByContainer($image) && $this->hasSideMargin($link)));
+    }
+
+    private function isSizedByContainer(DOMElement $image): bool
+    {
+        return array() !== array_filter(
+            $this->styleResolver->authorViewport->reference($image, array( 'width', 'max-width' )),
+            static fn (string $value): bool => str_contains($value, '%')
+        );
+    }
+
+    private function hasSideMargin(DOMElement $link): bool
+    {
+        $sides = array();
+        foreach ( $this->styleResolver->authorViewport->reference($link, array( 'margin', 'margin-left', 'margin-right' )) as $property => $value ) {
+            $value = $this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($value), $link);
+            if ( 'margin' === $property ) {
+                list( , $sides['right'], , $sides['left'] ) = CssValueInspector::expandBoxShorthand($value);
+            } else {
+                $sides[substr($property, 7)] = $value;
+            }
+        }
+        foreach ( array( 'left', 'right' ) as $side ) {
+            $margin = CssValueInspector::comparable($sides[$side] ?? '');
+            if ( ! in_array($margin, array( '', 'auto', 'initial', 'unset', 'revert' ), true) && ! CssValueInspector::isZeroLength($margin) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

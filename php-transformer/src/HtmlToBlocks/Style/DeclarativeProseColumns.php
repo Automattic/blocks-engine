@@ -194,6 +194,9 @@ final class DeclarativeProseColumns
     {
         for ($entry = $element; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode) {
             if (null === self::titleTarget($entry)) continue;
+            // An explicitly marked post card is still a list entry when a
+            // filtered listing returns only one result.
+            if ('post-list-item' === SourceDom::attr($entry, 'data-hook')) return true;
             $tag = strtolower($entry->tagName);
             $entries = array_filter(SourceDom::elementElementChildren($entry->parentNode), static fn(DOMElement $sibling): bool => !in_array(strtolower($sibling->tagName), array('script', 'style', 'template'), true));
             // Articles may stand beside their list's heading and pagination;

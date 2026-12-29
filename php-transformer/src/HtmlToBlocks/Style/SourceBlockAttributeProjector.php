@@ -1112,8 +1112,9 @@ final class SourceBlockAttributeProjector
      * lines only shorten around it. Core positions every canvas block, so in
      * the editor those boxes paint over the image and take its clicks. Mark
      * the image so the editor stacks it above them, as core does for its own
-     * aligned blocks. A layer the source positions over the image, or an
-     * order the author gave the image, is left alone.
+     * aligned blocks. The link around an image can be what floats. A layer the
+     * source positions over the image, or an order the author gave the image,
+     * is left alone.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -1123,26 +1124,56 @@ final class SourceBlockAttributeProjector
         if ( 'core/image' !== $name ) {
             return $attrs;
         }
-        $image = $this->styleResolver->authorViewport->atViewport($sourceElement, array( 'float', 'position', 'z-index' ), StyleResolver::DESKTOP_REFERENCE_WIDTH);
-        if ( ! in_array(CssValueInspector::declared($image, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true)
-            || ! in_array(CssValueInspector::declared($image, 'position'), array( '', 'static', 'relative' ), true)
-            || ! in_array(CssValueInspector::declared($image, 'z-index'), array( '', 'auto' ), true) ) {
-            return $attrs;
-        }
-        $beside = false;
-        for ( $sibling = $sourceElement->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
-            if ( ! $sibling instanceof DOMElement ) {
-                continue;
-            }
-            if ( in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true) ) {
+        $box = $sourceElement;
+        while ( ! $this->floatsInSourceOrder($box) ) {
+            $parent = $box->parentNode;
+            if ( ! $parent instanceof DOMElement || 'a' !== strtolower($parent->tagName) || ! $this->isOnlyContent($box) ) {
                 return $attrs;
             }
-            $beside = $beside || 'none' !== $this->declaredStructuralValue($sibling, 'display');
+            $box = $parent;
         }
-        if ( $beside ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS);
+        while ( ! $this->hasContentBeside($box, $layered) ) {
+            // A wrapper that holds only the float has no height of its own, so
+            // the content after the wrapper is what sits beside the image.
+            if ( $layered || ! $this->isOnlyContent($box) || ! $box->parentNode instanceof DOMElement ) {
+                return $attrs;
+            }
+            $box = $box->parentNode;
         }
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS);
         return $attrs;
+    }
+
+    /** Whether the element floats on desktop, with no position or order of its own. */
+    private function floatsInSourceOrder(DOMElement $element): bool
+    {
+        $box = $this->styleResolver->authorViewport->atViewport($element, array( 'float', 'position', 'z-index' ), StyleResolver::DESKTOP_REFERENCE_WIDTH);
+        return in_array(CssValueInspector::declared($box, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true)
+            && in_array(CssValueInspector::declared($box, 'position'), array( '', 'static', 'relative' ), true)
+            && in_array(CssValueInspector::declared($box, 'z-index'), array( '', 'auto' ), true);
+    }
+
+    /** Whether in-flow content follows the element; $layered when a positioned layer does. */
+    private function hasContentBeside(DOMElement $element, ?bool &$layered): bool
+    {
+        $layered = $beside = false;
+        for ( $sibling = $element->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( ! $sibling instanceof DOMElement ) {
+                $beside = $beside || ( $sibling instanceof \DOMText && '' !== trim($sibling->data) );
+            } elseif ( in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true) ) {
+                $layered = true;
+                return false;
+            } else {
+                $beside = $beside || 'none' !== $this->declaredStructuralValue($sibling, 'display');
+            }
+        }
+        return $beside;
+    }
+
+    private function isOnlyContent(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        return $parent instanceof DOMElement && 1 === $parent->childElementCount && trim($parent->textContent) === trim($element->textContent);
     }
 
     private function declaredPosition(DOMElement $element): string

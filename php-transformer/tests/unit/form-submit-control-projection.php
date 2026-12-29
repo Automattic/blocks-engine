@@ -3,6 +3,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 $assert = static function (bool $ok, string $message): void {
@@ -49,4 +51,25 @@ try {
     // The additive field is a token array, not an authored class string.
 }
 $assert(! isset($finding['controls'][0]['control_carrier_classes']), 'Data-entry fields do not acquire button carriers');
+
+// A captured native form keeps its submit as a plain button, but a form
+// provider may still publish it as its own control: `.btn` and `.primary`
+// reach that control as they reach any other button with those classes.
+$state = htmlspecialchars('{"version":1,"kind":"input","rendered":false,"type":"text","value":"","defaultValue":"","checked":false,"defaultChecked":false,"indeterminate":false}', ENT_QUOTES);
+$source = '<style>.btn{--fill:gray;background:var(--fill)}.primary{--fill:gold}</style><p><button type="button" class="btn">A</button><button type="button" class="btn primary">B</button></p>'
+    . '<form><input type="text" data-blocks-engine-capture-native-control-state="' . $state . '"><button type="submit" class="btn primary">Send</button></form>';
+$result = (new ArtifactCompiler())->compile(array('files' => array('index.html' => $source)))->toArray();
+$finding = array_values(array_filter($result['fallbacks'], static fn (array $row): bool => 'html_form_fallback' === ($row['diagnostic_code'] ?? '')))[0] ?? array();
+$classes = $finding['controls'][1]['control_carrier_classes'] ?? array();
+$css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'inline-style' === ($asset['source'] ?? '')), 'content'));
+$dom = new DOMDocument();
+$dom->loadHTML('<div class="' . implode(' ', $classes) . '"><button class="wp-block-button__link">Send</button></div>');
+$link = $dom->getElementsByTagName('button')->item(0);
+$reached = array();
+(new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body) use (&$reached, $link): void {
+    foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) {
+        if (CssSelectorMatcher::matches($link, CssSelectorMatcher::parse($arm))['matches'] && preg_match('/--fill:[^;}]*/', $body, $fill)) $reached[] = $fill[0];
+    }
+});
+$assert(array('--fill:gray', '--fill:gold') === array_values(array_unique($reached)), 'The submit of a captured native form takes its class rules: ' . json_encode($reached) . ' on ' . json_encode($classes) . ' in ' . $css);
 echo "Form submit control projection passed\n";

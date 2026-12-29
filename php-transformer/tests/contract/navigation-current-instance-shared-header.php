@@ -45,4 +45,31 @@ foreach (array($files, array_reverse($files, true)) as $orderedFiles) {
     $assert(array() !== $references, 'Current-item rules are emitted');
     $assert(1 === $backgroundRules, 'Identical declarations collapse to one current-item background rule');
 }
+// A captured menu dialog is named by a hash of its contents, so its current
+// link renames it by route. The shared menu keeps every route's current item.
+$menuFiles = array('website/style.css' => '.links{list-style:none}.row>a{color:#0b0b0b;text-decoration:none}.row.here>a{color:#536b57}');
+$routes = $pages = array();
+foreach (array('website/index.html' => '/', 'website/terms/index.html' => '/terms/', 'website/about/index.html' => '/about/', 'website/work/index.html' => '/work/') as $path => $own) {
+    $links = '';
+    foreach (array('/about/' => 'About', '/work/' => 'Work') as $href => $label) $links .= '<li class="row' . ($href === $own ? ' here' : '') . '"><a href="' . $href . '"' . ($href === $own ? ' aria-current="page"' : '') . '>' . $label . '</a></li>';
+    $drawer = '<div class="drawer"><nav class="menu"><ul class="links">' . $links . '</ul></nav></div>';
+    $toggle = '<button id="menu-toggle" type="button" aria-haspopup="dialog" aria-expanded="false">Menu</button>';
+    $menuFiles[$path] = '<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body><header class="top"><a href="/">Example</a>' . $toggle . '</header><main><h1>' . $path . '</h1><p>Body.</p></main></body></html>';
+    $url = 'https://example.test' . $own;
+    $routes[] = array('url' => $url, 'path' => $path);
+    $pages[] = array('sourceUrl' => $url, 'components' => array(array('selector' => '#menu-toggle', 'kind' => 'menu', 'initial' => 'closed', 'status' => 'captured',
+        'states' => array(array('id' => 'closed', 'html' => $toggle, 'evidence' => array('status' => 'captured',
+            'trigger' => array('selector' => '#menu-toggle', 'tag' => 'button', 'id' => 'menu-toggle', 'label' => 'Menu', 'ariaHaspopup' => 'dialog', 'dataBindings' => array()),
+            'dialog' => array('selector' => '.drawer', 'tag' => 'div', 'role' => 'dialog', 'ariaModal' => true, 'presentation' => 'modal', 'html' => $drawer, 'htmlBytes' => strlen($drawer), 'htmlTruncated' => false)))),
+        'transitions' => array(array('from' => 'closed', 'to' => 'open', 'trigger' => array('selector' => '#menu-toggle', 'action' => 'click'))))));
+}
+$menuFiles['capture-receipt.json'] = json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => $routes), JSON_THROW_ON_ERROR);
+$menuFiles['interaction-states.json'] = json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v3', 'pages' => $pages), JSON_THROW_ON_ERROR);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $menuFiles))->toArray()['source_reports']['wordpress_site_plan'];
+$headers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
+$assert(1 === count($headers), 'Menu dialogs that differ only by the current link share one header: ' . count($headers));
+$assert(1 === preg_match_all('/blocks-engine-navigation-instance-[a-f0-9]+-\d+/', $headers[0]['canonical_block_markup'], $menus), 'The dialog holds one menu');
+preg_match_all('/([^{}]+)\{([^{}]*)\}/', implode("\n", array_column($plan['assets'], 'content')), $rules, PREG_SET_ORDER);
+$current = array_filter($rules, static fn(array $rule): bool => str_contains($rule[1], $menus[0][0]) && str_contains($rule[1], '[aria-current="page"]') && 1 === preg_match('/#536b57|83,\s*107,\s*87/', $rule[2]));
+$assert(array() !== $current, 'The shared menu colours the current item');
 echo "ok\n";

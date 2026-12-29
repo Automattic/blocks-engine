@@ -768,9 +768,10 @@ final class AuthoredFormControlBlockConverter
     private function plainCoreButton(DOMElement $button): array
     {
         // Keep source selectors on the native control, not on synthetic button
-        // wrappers. The inner button is an editor-only RichText carrier.
+        // wrappers. The inner button is an editor-only RichText carrier. It is
+        // a candidate only: a form provider may publish the button as its own
+        // control, which then needs the source's classes.
         $this->session->authorSelectorProjectionState()->recordAuthoredControlCandidate($button);
-        $this->session->authorSelectorProjectionState()->markRetainedSourcePath($button->getNodePath() ?? '');
         $attributes = array();
         foreach ($button->attributes as $attribute) {
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
