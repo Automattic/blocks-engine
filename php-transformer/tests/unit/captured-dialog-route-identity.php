@@ -9,6 +9,9 @@ declare(strict_types=1);
  * source `<dialog>`, the capture gives each a panel with a copy of it, and the
  * last copy took the source id instead of the header's. Either way, a header
  * with a dialog button differed between routes.
+ *
+ * Routes whose header buttons open different dialogs still share the header,
+ * and each route's dialogs answer the shared buttons.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -104,8 +107,12 @@ $bound('second button', $served($copied), array('website/index.html' => 2) + $bo
 // Dialogs that say different things stay two dialogs.
 $texts = static fn(array $plan): array => array_map(static fn(string $text): int => substr_count(implode('', array_column(array_merge($plan['pages'], $plan['templates'], $plan['template_parts']), 'canonical_block_markup')), '>' . $text . '</h2>'), array('Ask a question', 'Book a visit'));
 $other = array('text' => 'Ask a question') + $home;
-$different = $texts($plan(array('/' => $other, '/about/' => $about)));
-$assert(array(1, 1) === $different, 'each route keeps its own dialog: ' . json_encode($different));
+$different = $plan(array('/' => $other, '/about/' => $about));
+$assert(array(1, 1) === $texts($different), 'each route keeps its own dialog: ' . json_encode($texts($different)));
+$assert(array(true) === $headers($different), 'routes whose buttons are alike share the header: ' . json_encode($headers($different)));
+$bound('different dialogs', $served($different), $both);
+$second = static fn(string $text): array => array('bar' => $opener('second', 60, $text), 'keys' => array('top', 'second'));
+$bound('two buttons with different dialogs', $served($plan(array('/' => $second('Hours') + $other, '/about/' => $second('Prices') + $about))), array('website/index.html' => 2, 'website/about/index.html' => 2));
 $assert($alone($other) !== $alone($about), 'a dialog with other content has its own trigger id');
 
 // A header that really differs stays a part of its own, or in its page.
