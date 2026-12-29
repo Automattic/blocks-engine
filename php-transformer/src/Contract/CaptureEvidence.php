@@ -274,6 +274,8 @@ final class CaptureEvidence
     public const CHOICE_INDEX = 'data-blocks-engine-capture-choice-index';
     /** Config key of the choice group that scrolls this container; stripped once projected. */
     public const CHOICE_SCROLLER = 'data-blocks-engine-capture-choice-scroller';
+    /** JSON `{group, hidden?, text?}` on an element outside a choice group that its choices hide, show or relabel; stripped once projected. */
+    public const CHOICE_EFFECT = 'data-blocks-engine-capture-choice-effect';
     /** Marker on the capture's choice-group runtime `<script>`. */
     public const CHOICE_RUNTIME = 'data-blocks-engine-capture-choice-runtime';
     /**

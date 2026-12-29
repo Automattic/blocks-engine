@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -1024,6 +1025,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         self::serve($lines, $served, $units, 'scroll_state');
         if (self::markupContains($documents, 'blocksEngineChoiceGroup')) {
             $lines[] = CapturedChoiceGroupRuntime::bootstrap();
+            if (self::markupContains($documents, CapturedChoiceGroupProjector::RESTS_HIDDEN_CLASS)) $lines[] = CapturedChoiceGroupRuntime::restingHidden();
         }
         self::serve($lines, $served, $units, 'choice_groups');
         if (self::markupContains($documents, 'blocksEngineDialog')) {
