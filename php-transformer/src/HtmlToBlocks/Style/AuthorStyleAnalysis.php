@@ -60,12 +60,14 @@ final class AuthorStyleAnalysis
     private array $latentColorRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
-    /** @var array<string, array<int, array{selector: string, parsed: array<string, mixed>, names: list<string>}>>|null The same entries by attribute name, then position. */
-    private ?array $dataAttributeSelectorCompoundsByName = null;
+    /** @var array<string, mixed>|null Subject index for the data-attribute compounds. */
+    private ?array $dataAttributeSelectorCompoundIndex = null;
+    private ?string $dataAttributeSelectorCompoundCollection = null;
     /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
     private array $propertyFamilyRules = array();
     /** @var array<string, mixed>|null */
     private ?array $styleRuleCandidateIndex = null;
+    private ?array $styleRuleMatchIndex = null;
     /** @var array<string, mixed>|null */
     /** @var array<int, array<string, mixed>> */
     private array $subjectRuleCandidateIndexes = array();
@@ -256,9 +258,11 @@ final class AuthorStyleAnalysis
         $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
-        $this->dataAttributeSelectorCompoundsByName = null;
+        $this->dataAttributeSelectorCompoundIndex = null;
+        $this->dataAttributeSelectorCompoundCollection = null;
         $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
+        $this->styleRuleMatchIndex = null;
         $this->subjectRuleCandidateIndexes = array();
         $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
@@ -558,30 +562,21 @@ final class AuthorStyleAnalysis
     }
 
     /**
-     * The {@see self::dataAttributeSelectorCompounds()} entries reading one of
-     * `$names`, in the same order.
+     * Candidate data predicates, in author order. Each entry describes one
+     * compound, including compounds originally on the left of a combinator.
+     * The caller still checks the match and which attributes it can carry.
      *
-     * @param list<string> $names
      * @return list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>
      */
-    public function dataAttributeSelectorCompoundsReading(array $names): array
+    public function dataAttributeSelectorCompoundCandidates(DOMElement $element): array
     {
-        $entries = $this->dataAttributeSelectorCompounds();
-        if ( null === $this->dataAttributeSelectorCompoundsByName ) {
-            $this->dataAttributeSelectorCompoundsByName = array();
-            foreach ( $entries as $position => $entry ) {
-                foreach ( $entry['names'] as $name ) {
-                    $this->dataAttributeSelectorCompoundsByName[$name][$position] = $entry;
-                }
-            }
-        }
-        $reading = array();
-        foreach ( $names as $name ) {
-            $reading += $this->dataAttributeSelectorCompoundsByName[$name] ?? array();
-        }
-        ksort($reading);
+        $this->dataAttributeSelectorCompoundIndex ??= CssSubjectIndex::build(array_map(
+            static fn (array $entry): array => $entry + array('parsed_selector' => $entry['parsed']),
+            $this->dataAttributeSelectorCompounds()
+        ), true);
 
-        return array_values($reading);
+        $collection = $this->dataAttributeSelectorCompoundCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('data-attribute-selector-compounds');
+        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $this->dataAttributeSelectorCompoundIndex);
     }
 
     /**
@@ -1689,6 +1684,12 @@ final class AuthorStyleAnalysis
     public function styleRuleCandidateIndex(): array
     {
         return $this->styleRuleCandidateIndex ??= $this->buildStyleRuleCandidateIndex();
+    }
+
+    /** @return array<string, mixed> Candidates for matching unchanged author selectors. */
+    public function styleRuleMatchIndex(): array
+    {
+        return $this->styleRuleMatchIndex ??= $this->buildStyleRuleCandidateIndex(static fn (): bool => true);
     }
 
     /**

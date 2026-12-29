@@ -216,6 +216,12 @@ final class RestatedWrapperFold
     /** @var array<string, array<int|string, mixed>> Per author selector, the dynamic states it names and its {@see self::matchable()} form under each truth assignment read so far. */
     private array $matchables = array();
 
+    /** @var array<string, mixed> Indexes for the most recent nonempty set of variants. */
+    private array $variantIndexes = array();
+
+    /** @var array<int, array<string, mixed>> The latest attribute projection per state assignment. */
+    private array $attributeVariants = array();
+
     private function elementSelector(string $selector): string
     {
         $truth = (int) $this->stateSatisfied;
@@ -507,18 +513,14 @@ final class RestatedWrapperFold
         // naming its projected name, which only the child carries.
         $variants = array();
         $armTokens = $tokens;
-        foreach (array_keys($projectedAttributes) as $name) {
-            $projected = self::projectedAttributeName($name);
-            $armTokens['[' . $projected] = true;
-            foreach ($this->tokenSelectors()['[' . strtolower($name)] ?? array() as $entry) {
-                if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
-                $text = $this->projectedSelector($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
-                if (null === $text) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
-                // Only negated: the authored form is the only one there is.
-                if ($text !== (string) $entry['selector']) $variants[$entry['key']] = array($text, array());
-                $tokenEntries[$entry['key']] = $entry;
-                if (array_intersect($entry['parsed']['combinators'] ?? array(), array('+', '~'))) $siblingCombinator = true;
-            }
+        if (array() !== $projectedAttributes) {
+            $projection = $this->attributeVariants(array_keys($projectedAttributes));
+            if (isset($projection['failure'])) return $projection;
+            $variants = $projection['variants'];
+            $armTokens += $projection['tokens'];
+            // Replacing an entry keeps its original position, as in the class pass.
+            $tokenEntries += $projection['entries'];
+            $siblingCombinator = $siblingCombinator || $projection['sibling'];
         }
         $projectedKeys = $variants;
         // Under a collapsed chain a rule may reach the child only through an
@@ -532,15 +534,10 @@ final class RestatedWrapperFold
                 foreach ($projections->restatedSelectorArms((string) $entry['selector']) as $arm) {
                     $parsed = $this->parsed($this->elementSelector($arm));
                     if (! ($parsed['supported'] ?? false) || ! $current->matches($child, $this->elementSelector($arm), $parsed, true)['matches']) continue;
-                    $variants[$key] = array($arm, array());
+                    $variants[$key] = array($arm, $parsed);
                     break;
                 }
             }
-        }
-        foreach ($variants as $key => [$text]) {
-            $parsed = $this->parsed($this->elementSelector($text));
-            if (! ($parsed['supported'] ?? false)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $tokenEntries[$key]['selector']);
-            $variants[$key] = array($text, $parsed);
         }
         // Rules that refused one fold of a page refuse most of the others. Each
         // is proven on its own, so these few are read first: what refuses
@@ -558,7 +555,10 @@ final class RestatedWrapperFold
         }
         $this->only = $only;
         $this->variants = $variants;
-        $this->variantAuthorIndex = $this->buildVariantAuthorIndex($variants);
+        if (array() !== $variants && ($this->variantIndexes['variants'] ?? null) !== $variants) {
+            $this->variantIndexes = array('variants' => $variants, 'author' => $this->buildVariantAuthorIndex($variants));
+        }
+        $this->variantAuthorIndex = array() === $variants ? array() : $this->variantIndexes['author'];
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
         // What the child takes: these values, and names it may not have carried.
         $taken = $movedAttributes + ('' === $movedId ? array() : array('id' => $movedId));
@@ -578,7 +578,7 @@ final class RestatedWrapperFold
 
         // A collapsed chain changed the source document: read it afresh.
         $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
-        $tokenIndex = $this->subjectIndex($tokenEntries);
+        $tokenIndex = $this->tokenSubjectIndex($tokenEntries);
         $wrapperRules = $this->matched($wrapper, $before, $tokenIndex);
         $childBefore = $this->matched($child, $before, $tokenIndex);
         // What the wrapper declares is judged on these two elements alone, so
@@ -640,16 +640,29 @@ final class RestatedWrapperFold
             // otherwise; for the rest it could only reach something new. Only a
             // rule naming nothing but such attributes is judged that way: a
             // class or state it named could still come to match later.
-            $takers = array(array($child, $childBefore + $wrapperRules));
-            foreach ($descendants as $index => $node) $takers[] = array($node, $descendantsBefore[$index]);
-            foreach ($outside as $index => $node) $takers[] = array($node, $outsideBefore[$index]);
-            foreach (array_keys($projectedKeys) as $key) {
-                if (! self::readsOnlyAttributes((string) $tokenEntries[$key]['selector'], array_keys($projectedAttributes))) continue;
-                [$text, $parsed] = $this->matchable($tokenEntries[$key]);
-                foreach ($takers as [$node, $taken]) {
-                    if (isset($taken[$key]) && ! $after->matches($node, $text, $parsed, true)['matches']) continue 2;
+            if (array() !== $projectedKeys) {
+                $takers = array();
+                foreach (array_intersect_key($childBefore + $wrapperRules, $projectedKeys) as $key => $_) $takers[$key][] = $child;
+                foreach ($descendants as $index => $node) {
+                    foreach (array_intersect_key($descendantsBefore[$index], $projectedKeys) as $key => $_) $takers[$key][] = $node;
                 }
-                unset($variants[$key], $this->variants[$key]);
+                foreach ($outside as $index => $node) {
+                    foreach (array_intersect_key($outsideBefore[$index], $projectedKeys) as $key => $_) $takers[$key][] = $node;
+                }
+                $quoted = implode('|', array_map(static fn (string $name): string => preg_quote($name, '/'), array_keys($projectedAttributes)));
+                if (($this->variantIndexes['attributePattern'] ?? null) !== $quoted) {
+                    $this->variantIndexes['attributePattern'] = $quoted;
+                    $this->variantIndexes['attributeOnly'] = array();
+                }
+                foreach (array_keys($projectedKeys) as $key) {
+                    $attributeOnly = $this->variantIndexes['attributeOnly'][$key] ??= self::readsOnlyAttributes((string) $tokenEntries[$key]['selector'], $quoted);
+                    if (! $attributeOnly) continue;
+                    [$text, $parsed] = $this->matchable($tokenEntries[$key]);
+                    foreach ($takers[$key] ?? array() as $node) {
+                        if (! $after->matches($node, $text, $parsed, true)['matches']) continue 2;
+                    }
+                    unset($variants[$key], $this->variants[$key]);
+                }
             }
             $childAfter = $this->matched($child, $after, $tokenIndex);
             $descendantsAfter = array();
@@ -702,11 +715,10 @@ final class RestatedWrapperFold
             // reaches it, in the output, through the class that replaces it.
             $reached = array();
             if (array() !== $variants) {
-                $variantIndex = CssSubjectIndex::build(array());
-                foreach (array_keys($variants) as $order => $key) CssSubjectIndex::insert($variantIndex, CssSubjectIndex::buckets($variants[$key][1], true, true), array('order' => $order, 'rule' => $key));
+                $variantIndex = $this->variantIndexes['subjects'] ??= self::variantSubjectIndex($this->variantIndexes['variants']);
                 foreach (array_merge(array($child), $descendants, $outside) as $node) {
                     foreach (self::indexed($node, $variantIndex, $after) as $key) {
-                        if (! isset($reached[$key]) && $after->matches($node, $this->elementSelector($variants[$key][0]), $variants[$key][1], true)['matches']) $reached[$key] = true;
+                        if (isset($variants[$key]) && ! isset($reached[$key]) && $after->matches($node, $this->elementSelector($variants[$key][0]), $variants[$key][1], true)['matches']) $reached[$key] = true;
                     }
                 }
             }
@@ -2522,6 +2534,17 @@ final class RestatedWrapperFold
      * @param array<string, array{0: string, 1: array<string, mixed>}> $variants
      * @return array<string, mixed>
      */
+    private static function variantSubjectIndex(array $variants): array
+    {
+        $index = CssSubjectIndex::build(array());
+        $order = 0;
+        foreach ($variants as $key => [, $parsed]) {
+            CssSubjectIndex::insert($index, CssSubjectIndex::buckets($parsed, true, true), array('order' => $order++, 'rule' => $key));
+        }
+        return $index;
+    }
+
+    /** @param array<string, array{0: string, 1: array<string, mixed>}> $variants */
     private function buildVariantAuthorIndex(array $variants): array
     {
         if (array() === $variants) return array();
@@ -2622,6 +2645,32 @@ final class RestatedWrapperFold
             CssSubjectIndex::insert($index, $buckets, array('order' => $order, 'rule' => $entry));
         }
         return $index;
+    }
+
+    /**
+     * Peer folds often project the same attribute names and therefore use
+     * the same index, even when the moved values differ. Matching still
+     * uses each fold's own DOM and match caches.
+     *
+     * @param array<string, array<string, mixed>> $entries
+     * @return array<string, mixed>
+     */
+    private function tokenSubjectIndex(array $entries): array
+    {
+        if (array() === $this->variants) return $this->subjectIndex($entries);
+        $truth = (int) $this->stateSatisfied;
+        $keys = array_keys($entries);
+        if (($this->variantIndexes['tokenKeys'][$truth] ?? null) === $keys) {
+            $this->stateRead = $this->stateRead || $this->variantIndexes['tokenReadsState'][$truth];
+            return $this->variantIndexes['tokens'][$truth];
+        }
+        $stateRead = $this->stateRead;
+        $this->stateRead = false;
+        $index = $this->subjectIndex($entries);
+        $this->variantIndexes['tokenKeys'][$truth] = $keys;
+        $this->variantIndexes['tokenReadsState'][$truth] = $this->stateRead;
+        $this->stateRead = $stateRead || $this->stateRead;
+        return $this->variantIndexes['tokens'][$truth] = $index;
     }
 
     /**
@@ -2761,6 +2810,45 @@ final class RestatedWrapperFold
         return $this->tokenSelectors = array_map('array_values', $index);
     }
 
+    /** Build the projected selector forms once for peers moving the same attribute names. */
+    private function attributeVariants(array $names): array
+    {
+        $truth = (int) $this->stateSatisfied;
+        $cached = $this->attributeVariants[$truth] ?? null;
+        if (($cached['names'] ?? null) === $names) {
+            $this->stateRead = $this->stateRead || $cached['reads_state'];
+            return $cached;
+        }
+        $previousStateRead = $this->stateRead;
+        $this->stateRead = false;
+        $variants = $tokens = $entries = array();
+        $sibling = false;
+        try {
+            foreach ($names as $name) {
+                $projected = self::projectedAttributeName($name);
+                $tokens['[' . $projected] = true;
+                foreach ($this->tokenSelectors()['[' . strtolower($name)] ?? array() as $entry) {
+                    $selector = (string) $entry['selector'];
+                    if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, $selector);
+                    $key = $entry['key'];
+                    $text = $this->projectedSelector($variants[$key] ?? $selector, $name, $projected);
+                    if (null === $text) return self::failure(self::UNVERIFIABLE_SELECTOR, $selector);
+                    if ($text !== $selector) $variants[$key] = $text;
+                    $entries[$key] = $entry;
+                    if (array_intersect($entry['parsed']['combinators'] ?? array(), array('+', '~'))) $sibling = true;
+                }
+            }
+            foreach ($variants as $key => $text) {
+                $parsed = $this->parsed($this->elementSelector($text));
+                if (! ($parsed['supported'] ?? false)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entries[$key]['selector']);
+                $variants[$key] = array($text, $parsed);
+            }
+            return $this->attributeVariants[$truth] = compact('names', 'variants', 'tokens', 'entries', 'sibling') + array('reads_state' => $this->stateRead);
+        } finally {
+            $this->stateRead = $previousStateRead || $this->stateRead;
+        }
+    }
+
     private function projectedSelector(string $selector, string $name, string $projected): ?string
     {
         $key = $name . "\0" . $selector;
@@ -2802,11 +2890,10 @@ final class RestatedWrapperFold
      * alone, besides the captured device document it is scoped to, which
      * nothing on the page changes.
      *
-     * @param list<string> $names
+     * @param string $quoted Attribute names, quoted for a regex alternation.
      */
-    private static function readsOnlyAttributes(string $selector, array $names): bool
+    private static function readsOnlyAttributes(string $selector, string $quoted): bool
     {
-        $quoted = implode('|', array_map(static fn (string $name): string => preg_quote($name, '/'), $names));
         $selector = (string) preg_replace('/^\s*:where\(\[' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '="[a-z]+"\]\)\s/', '', $selector);
         $rest = preg_replace('/\[\s*(?:' . $quoted . ')\s*(?:[~|^$*]?=[^\[\]]*)?\]/i', '', $selector);
         return 1 !== preg_match('/[.#:\[]/', (string) preg_replace('/:not\(\s*\)/i', '', (string) $rest));

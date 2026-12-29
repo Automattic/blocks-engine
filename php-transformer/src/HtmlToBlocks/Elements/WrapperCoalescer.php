@@ -1158,7 +1158,7 @@ final class WrapperCoalescer
     {
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
         $own = SourceDeclarations::inline($child);
-        foreach ($this->session->authorStyleRuleCandidates($child) as $rule) {
+        foreach ($this->session->authorStyleMatchCandidates($child) as $rule) {
             if (! $rule['parsed']['supported'] || ! $cache->matches($child, $rule['selector'], $rule['parsed'], true)['matches']) continue;
             if ($cache->matches($wrapper, $rule['selector'], $rule['parsed'], true)['matches']) continue;
             $own += $rule['declarations'];
@@ -1943,12 +1943,13 @@ final class WrapperCoalescer
     {
         $declarations = $this->styleResolver->presentationDeclarations($element);
         $matchedRules = array();
-        foreach ( $this->session->authorStyleRuleCandidates($element) as $selector ) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($element) as $selector ) {
             $ruleOrder = $selector['rule_order'];
             if ( isset($matchedRules[$ruleOrder]) || ! $selector['parsed']['supported'] ) {
                 continue;
             }
-            if ( $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
+            if ( $cache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
                 $matchedRules[$ruleOrder] = true;
                 $declarations = SourceDeclarations::merge($declarations, $selector['declarations']);
             }

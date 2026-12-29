@@ -614,12 +614,13 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
     {
         $evidence = array();
         $matchedRules = array();
-        foreach ( $this->session->authorStyleRuleCandidates($element) as $candidate ) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($element) as $candidate ) {
             $ruleOrder = (int) $candidate['rule_order'];
             if ( isset($matchedRules[$ruleOrder])
                 || ! ($candidate['parsed']['supported'] ?? false)
                 || null !== ($candidate['parsed']['pseudo_state_suffix_span'] ?? null)
-                || ! $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($element, $candidate['selector'], $candidate['parsed'])['matches']
+                || ! $cache->matches($element, $candidate['selector'], $candidate['parsed'])['matches']
             ) {
                 continue;
             }
