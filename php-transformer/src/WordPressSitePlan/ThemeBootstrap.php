@@ -304,7 +304,7 @@ PHP;
      * @param array<string,array<string,mixed>> $routes
      * @return array{selection:list<string>,enqueue:list<string>}
      */
-    private static function routeStylesheetTable(array $routes): array
+    private static function routeStylesheetTable(array $routes, bool $leads = false): array
     {
         $sequences = $indices = $matches = $files = $borrowed = array();
         foreach ($routes as $route) {
@@ -338,7 +338,7 @@ PHP;
             ), array(
                 '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
                 '        $handles = explode( \' \', $handles );',
-                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( \'' . self::INSTANCE_HANDLE_PREFIX . '\' . $handles[$position], get_theme_file_uri( $blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ] ), array(), null, is_array( $style ) ? $style[1] : \'all\' );',
+                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) ' . ($leads ? '$blocks_engine_enqueue_style' : 'wp_enqueue_style') . '( \'' . self::INSTANCE_HANDLE_PREFIX . '\' . $handles[$position], ' . ($leads ? '$blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ]' : 'get_theme_file_uri( $blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ] ), array()') . ', null, is_array( $style ) ? $style[1] : \'all\' );',
                 '    }',
             )),
         );
@@ -529,7 +529,19 @@ PHP;
         $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
         $unownedViews = UnownedViewStylesheets::runtime($stylesheetEnqueues);
         if (null !== $unownedViews) $lines[] = $unownedViews;
-        $lines[] = "add_action( 'wp_enqueue_scripts', static function ()" . (null === $unownedViews ? '' : ' use ( $blocks_engine_renders_none_of )') . ": void {";
+        // A sheet's lead loads directly ahead of it, whichever copy a view picks.
+        $leads = array();
+        foreach (RouteSharedRules::leads($assets) as $target => $lead) $leads[self::encodedAssetUrlPath($target)] = $leads[$target] = array(self::encodedAssetUrlPath($lead['target_path']), $lead['content_hash']);
+        if (array() !== $leads) {
+            $lines[] = '$blocks_engine_style_leads = ' . BootstrapData::literal($leads) . ';';
+            $lines[] = '$blocks_engine_enqueue_style = static function ( string $handle, string $file, ?string $version, string $media = \'all\' ) use ( $blocks_engine_style_leads ): void {';
+            $lines[] = '    [ $lead, $hash ] = $blocks_engine_style_leads[ $file ] ?? array( null, null );';
+            $lines[] = '    if ( null !== $lead ) wp_enqueue_style( $handle . \'-lead\', get_theme_file_uri( $lead ), array(), null === $version ? null : $hash, $media );';
+            $lines[] = '    wp_enqueue_style( $handle, get_theme_file_uri( $file ), array(), $version, $media );';
+            $lines[] = '};';
+        }
+        $captured = array_merge(null === $unownedViews ? array() : array('$blocks_engine_renders_none_of'), array() === $leads ? array() : array('$blocks_engine_enqueue_style'));
+        $lines[] = "add_action( 'wp_enqueue_scripts', static function ()" . (array() === $captured ? '' : ' use ( ' . implode(', ', $captured) . ' )') . ": void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
         $lines[] = "    \$blocks_engine_page_identity = \$blocks_engine_page_id ? get_post_meta( \$blocks_engine_page_id, '_blocks_engine_reconciliation_identity', true ) : '';";
         $lines[] = "    \$blocks_engine_page_uri = \$blocks_engine_page_id && '' === \$blocks_engine_page_identity && 'page' === get_post_type( \$blocks_engine_page_id ) ? trim( get_page_uri( \$blocks_engine_page_id ), '/' ) : null;";
@@ -569,7 +581,9 @@ PHP;
             if (isset($deviceAttributes[CaptureEvidence::DEVICE_STYLE])) $stylesheetAttributes[$enqueue['handle']] = ($stylesheetAttributes[$enqueue['handle']] ?? array()) + $deviceAttributes;
             $hasDefaultDeviceMedia = $hasDefaultDeviceMedia || !empty($enqueue['default_device_media']);
             $media = '' !== $enqueue['media'] ? ', ' . var_export($enqueue['media'], true) : '';
-            $call = "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( " . UnownedViewStylesheets::file($enqueue, self::encodedAssetUrlPath(...)) . " ), array(), null{$media} );";
+            $file = UnownedViewStylesheets::file($enqueue, self::encodedAssetUrlPath(...));
+            $call = array() === $leads ? "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( {$file} ), array(), null{$media} );" : "\$blocks_engine_enqueue_style( " . var_export($enqueue['handle'], true) . ", {$file}, null{$media} );";
+            if (array() !== $leads && isset($stylesheetAttributes[$enqueue['handle']])) $stylesheetAttributes[$enqueue['handle'] . '-lead'] = $stylesheetAttributes[$enqueue['handle']];
             if (isset($enqueue['route'])) {
                 if (null === $routePosition) $routePosition = count($lines);
                 $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
@@ -588,7 +602,7 @@ PHP;
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
         if (null !== $routePosition) {
-            $table = self::routeStylesheetTable($routeRows);
+            $table = self::routeStylesheetTable($routeRows, array() !== $leads);
             array_splice($lines, $routePosition, 0, $table['enqueue']);
             // The selection sets the route flag ahead of the first fallback
             // that reads it, even one ordered before every route instance.
@@ -753,7 +767,7 @@ PHP;
             // loads them by URL. Authored and editor-only CSS is enqueued only on
             // that pass, so it never styles the outer admin document and is never
             // inlined into the editor settings payload.
-            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches ): void {";
+            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches" . (array() === $leads ? '' : ', $blocks_engine_enqueue_style') . " ): void {";
             $lines[] = "    \$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null; \$site_editor = \$screen instanceof WP_Screen && 'site-editor' === \$screen->base; if ( ! \$site_editor && ( ! \$screen instanceof WP_Screen || ! in_array( \$screen->base, array( 'post', 'post-new' ), true ) ) ) return; \$post = \$GLOBALS['post'] ?? null;";
             $lines[] = "    \$canvas = ! wp_should_load_block_editor_scripts_and_styles();";
             // One document's canvas replays its ordered instances. The site
@@ -767,7 +781,7 @@ PHP;
             $lines[] = "    if ( \$route_canvas ) foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( empty( \$style['fallback'] ) && 'global' !== \$style['scopes'][0]['kind'] && \$blocks_engine_presentation_matches( \$style, \$post, false, \$donor ) ) { \$routed = true; break; }";
             $lines[] = "    foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( ( empty( \$style['fallback'] ) || ( \$route_canvas && ! \$routed ) ) && ( \$canvas || ( empty( \$style['author_css'] ) && empty( \$style['editor_only'] ) ) ) && \$blocks_engine_presentation_matches( \$style, \$post instanceof WP_Post ? \$post : null, \$site_editor, \$donor ) ) {";
             $lines[] = "        \$resource = \$style['target_path'] . \"\\0\" . ( \$style['media'] ?? 'all' ); if ( ! \$route_canvas && isset( \$loaded[ \$resource ] ) ) continue; \$loaded[ \$resource ] = true;";
-            $lines[] = "        wp_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], get_theme_file_uri( \$style['target_path'] ), array(), \$style['content_hash'], \$style['media'] ?? 'all' );";
+            $lines[] = '        ' . (array() === $leads ? "wp_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], get_theme_file_uri( \$style['target_path'] ), array()" : "\$blocks_engine_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], \$style['target_path']") . ", \$style['content_hash'], \$style['media'] ?? 'all' );";
             $lines[] = "    }";
             $lines[] = "} );";
         }
@@ -1412,6 +1426,8 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         foreach ($assets as $asset) foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[$path] = true;
         // A route's copy of a shared sheet loads only in that sheet's place.
         $partTargets += RouteStylesheetDeliveries::deliveryTargets($assets);
+        // A lead loads only ahead of the sheets it was taken from.
+        $partTargets += array_fill_keys(array_column($assets, RouteSharedRules::FIELD), true);
         // An editor copy loads only where the editor would load its original.
         foreach (EditorCanvasStylesheets::copies($assets) as $copy) $partTargets[$copy['target_path']] = true;
         $byTarget = array_column($assets, null, 'target_path');
@@ -1568,10 +1584,14 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $pages = ArrayField::array($plan, 'pages');
         $bySource = array_column($pages, null, 'source_path');
         $sequence = array();
+        $leads = RouteSharedRules::leads($assets);
         foreach (self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array()) as $enqueue) {
             $asset = $enqueue['asset'];
             if (!empty($enqueue['fallback']) || isset($importLoaded[$asset['target_path']])) continue;
-            if (self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) $sequence[] = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
+            if (!self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) continue;
+            $sheet = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
+            if (isset($leads[$sheet['target_path']])) $sequence[] = array_replace($sheet, array('target_path' => (string) $leads[$sheet['target_path']]['target_path'], 'handle' => $sheet['handle'] . '-lead'));
+            $sequence[] = $sheet;
         }
         return $sequence;
     }
