@@ -3516,7 +3516,9 @@ final class AuthorSelectorProjector
      * shim, as for every other projected type), so the projected rule selects
      * the same links with the authored specificity. The `>` it introduces is a
      * relationship inside one block, which the editor shell variants skip for a
-     * `:where(.wp-block-…)` child.
+     * `:where(.wp-block-…)` child. A negated class (`nav a:not(.btn)`) moves
+     * for the same reason: no rendered anchor carries the class, so the rule
+     * would reach the very link it leaves out.
      *
      * @param array<string, mixed> $parsed
      */
@@ -3550,8 +3552,20 @@ final class AuthorSelectorProjector
             }
         }
         $split = $this->splitNavigationItemCompound(substr($selector, $start, $bodyEnd - $start));
-        if ( null === $split || '' === $split['structural'] ) {
+        if ( null === $split || ( '' === $split['structural'] && ! str_contains($split['item'], ':not(') ) ) {
             return null;
+        }
+        // Core renders a link's classes on its item, but a link that is a
+        // subject of its own keeps them, so a negation has to ask both.
+        $negations = '';
+        if ( '' === $split['structural'] ) {
+            preg_match_all('/:not\(((?:[^()\\\\]|\\\\.)*)\)/s', $split['item'], $negated);
+            if ( count($negated[0]) !== substr_count($split['item'], ':not(') ) {
+                return null;
+            }
+            foreach ( $negated[1] as $argument ) {
+                $negations .= ':where(:not(' . ( $itemSubject ? ':has(>' . trim($argument) . ')' : trim($argument) ) . '))';
+            }
         }
         $rest = $split['rest'];
         // Core renders a `<ul>` (and, for an overlay menu, more wrappers)
@@ -3578,7 +3592,7 @@ final class AuthorSelectorProjector
                 $replaceStart => array(
                     'end' => $end,
                     'value' => $lead . '.wp-block-navigation-item' . str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 3)
-                        . $split['item'] . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ),
+                        . $split['item'] . $negations . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ),
                 ),
             ));
         }
@@ -3592,7 +3606,7 @@ final class AuthorSelectorProjector
         } else {
             $subject .= $rest;
         }
-        $subject .= $trailingState;
+        $subject .= $negations . $trailingState;
         return $this->rewriteSourceTagTypes($selector, $parsed, $context, '', array(
             $replaceStart => array( 'end' => $end, 'value' => $lead . ':where(.wp-block-navigation-item)' . $split['item'] . $split['structural'] . '>' . $subject ),
         ));

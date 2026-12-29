@@ -54,6 +54,8 @@ final class RewrittenHrefSelectors
             foreach (self::linked($file['content']) as [$tag, $href]) {
                 if (!preg_match('/^<(?:a|area)\b/i', $tag['tag'])) continue;
                 $route = self::rewrittenHref($links, $href, (string) $file['path']);
+                // A shared menu leads back to this page's section from every page (`/#menu`).
+                if ($route === $href && str_starts_with($href, '#') && '#' !== $href) $route = '/' . $href;
                 if ($route === $href) continue;
                 foreach (array_diff_key($conditions, $rewritten) as $class => $attribute) {
                     if (CssSelectorMatcher::attributeValueMatches($attribute, $href) || CssSelectorMatcher::attributeValueMatches($attribute, $route)) $rewritten[$class] = $attribute;
