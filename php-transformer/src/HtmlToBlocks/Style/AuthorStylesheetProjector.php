@@ -4461,6 +4461,7 @@ final class AuthorStylesheetProjector
                 } elseif ('' !== $packing && $this->packsInlineItems($element)) {
                     $rendered['justify-content'] = $packing;
                 }
+                if ($context->selectorProjections->isNavigationListMergedWithParent($path)) $rendered = $this->withoutEmptyListSpacing($element, $rendered);
                 if (isset($rendered['width']) && $context->selectorProjections->isNavigationListMergedWithParent($path)) $rendered['width'] = $this->navigationRootWidth($element, $rendered['width']);
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
@@ -4477,6 +4478,31 @@ final class AuthorStylesheetProjector
             $rules .= implode(',', array_unique($selectors)) . '{' . $body . '}';
         }
         return $rules;
+    }
+
+    /**
+     * The merged root stands for the source nav and its list. The space around
+     * a list that resets its own to zero is the nav's, so on the root the
+     * reset would take the nav's place: `nav{margin:0 auto}nav ul{margin:0}`.
+     *
+     * @param array<string, string> $rendered
+     * @return array<string, string>
+     */
+    private function withoutEmptyListSpacing(DOMElement $list, array $rendered): array
+    {
+        $nav = $list->parentNode;
+        if (!$nav instanceof DOMElement) return $rendered;
+        foreach (array('margin', 'padding') as $space) {
+            $spaced = function (DOMElement $box) use ($space): bool {
+                foreach ($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, null) as $property => $values) {
+                    if (!str_starts_with($property . '-', $space . '-')) continue;
+                    foreach ($values as $value) if (CssValueInspector::isNonZero(CssValueInspector::comparable(CssValueInspector::withoutImportant($value)))) return true;
+                }
+                return false;
+            };
+            if ($spaced($nav) && !$spaced($list)) $rendered = array_filter($rendered, static fn(string $property): bool => !str_starts_with($property . '-', $space . '-'), ARRAY_FILTER_USE_KEY);
+        }
+        return $rendered;
     }
 
     /**
