@@ -20,6 +20,9 @@ use DOMElement;
  */
 final class ParagraphImageUnwrapping
 {
+    /** Inline properties of the paragraph that lay out its line and its margins, which the figure takes over. */
+    private const LINE_PROPERTIES = array( 'text-align', 'font', 'font-size', 'font-family', 'line-height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' );
+
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly StyleResolver $styleResolver,
@@ -53,7 +56,7 @@ final class ParagraphImageUnwrapping
         $attrs = $block['attrs'];
         $attrs['className'] = SourceDom::mergeClassNames(
             (string) ( $attrs['className'] ?? '' ),
-            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), array( 'text-align' )),
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), self::LINE_PROPERTIES),
             ...$projections->semanticCarrierClasses($marker, $path)
         );
         // The figure stands in for the paragraph, a real source box with its

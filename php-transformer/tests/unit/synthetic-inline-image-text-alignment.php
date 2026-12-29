@@ -62,7 +62,14 @@ foreach (array('<img src="a.jpg" alt="">', '<a href="a.jpg"><img src="a.jpg" alt
     }
 }
 
-// So does a wrapper that folds into its only image, however it states the alignment.
+// A paragraph that states no font or margin of its own adds none to the figure.
+$result = (new HtmlTransformer())->transform('<style>p{font-size:20px;margin:0 0 9px}</style><p style="color:red"><img src="a.jpg" alt=""></p>')->toArray();
+if (str_contains($result['blocks'][0]['attrs']['className'] ?? '', 'be-inline-geometry')) {
+    ++$failures;
+    fwrite(STDERR, 'FAIL: image block invents inline type for its paragraph' . PHP_EOL);
+}
+
+// A wrapper that folds into its only image passes its alignment on too, however it states the alignment.
 foreach (array(
     '<div style="text-align:center"><img src="a.jpg" alt=""></div>' => 'center',
     '<div style="text-align:right"><a href="b.html"><img src="a.jpg" alt=""></a></div>' => 'right',
