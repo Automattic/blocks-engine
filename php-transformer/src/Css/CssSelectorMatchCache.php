@@ -677,6 +677,13 @@ final class CssSelectorMatchCache
         return $this->revision;
     }
 
+    /** Release the wide candidate lists without invalidating selector results. */
+    public function releaseCandidateLists(): void
+    {
+        $this->ruleCandidates = array();
+        $this->candidateRulesRetained = 0;
+    }
+
     /** Clear results and selector inputs after a source-DOM mutation. */
     public function clear(): void
     {
@@ -705,8 +712,7 @@ final class CssSelectorMatchCache
         $this->matchElementIds = array();
         $this->matchBytes = 0;
         $this->matchEntries = 0;
-        $this->ruleCandidates = array();
-        $this->candidateRulesRetained = 0;
+        $this->releaseCandidateLists();
         $this->candidateSignatures = array();
         $this->subjectSignatures = array();
         $this->signatureIds = array();

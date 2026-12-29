@@ -218,7 +218,7 @@ $assert($unsafe[ClassPublisher::MAP_KEY]['be-fold-a'] !== $unsafe[ClassPublisher
 $guard = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
 $cascadeIndex = new ReflectionMethod(ClassPublisher::class, 'cascadeIndex');
 $proves = static function (array $sheets, array $map) use ($guard, $cascadeIndex): bool {
-    $index = $cascadeIndex->invoke(null, $sheets);
+    $index = $cascadeIndex->invoke(null, $sheets, array_fill_keys(array_keys($map), 0));
     return $guard->invokeArgs(null, array(&$index, $map));
 };
 $assert(!$proves(array('.be-a.be-b{color:red}', '.source.other{color:blue}'), array('be-a' => 'x', 'be-b' => 'x')), 'A specificity-order change in another stylesheet vetoes folding.');

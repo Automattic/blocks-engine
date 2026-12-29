@@ -14,29 +14,7 @@ final class AssetConsumers
         $consumers = array();
         $runtime = new Runtime();
         foreach (array('pages', 'templates', 'template_parts', 'synced_patterns') as $kind) foreach ($plan[$kind] ?? array() as $document) {
-            $visit = static function (array $blocks, array $path = array()) use (&$visit, &$consumers, $kind, $document): void {
-                foreach ($blocks as $index => $block) {
-                    $position = array_merge($path, array($index));
-                    $record = array('kind' => 'block', 'document_kind' => $kind, 'document' => $document['source_path'] ?? $document['slug'], 'block_name' => $block['blockName'], 'block_path' => $position);
-                    $walk = static function (mixed $value, string $attribute) use (&$walk, &$consumers, $record): void {
-                        if (is_array($value)) { foreach ($value as $key => $item) $walk($item, '' === $attribute ? (string) $key : $attribute . '.' . $key); return; }
-                        if (!is_string($value)) return;
-                        preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $value, $matches);
-                        foreach (array_unique($matches[1]) as $token) $consumers[$token][] = $record + array('attribute_path' => $attribute, 'count' => substr_count($value, WordPressSitePlan::TOKEN_PREFIX . $token . '}}'));
-                    };
-                    $walk($block['attrs'], '');
-                    $html = implode('', array_filter($block['innerContent'], 'is_string'));
-                    // Core/image URL is sourced from its saved img, not comment JSON.
-                    $html = (string) preg_replace_callback('/<img\b[^>]*\bsrc=["\']([^"\']*)["\'][^>]*>/i', static function (array $match) use ($walk, $block): string {
-                        if ('core/image' !== $block['blockName']) return $match[0];
-                        $walk(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5), 'url');
-                        return '';
-                    }, $html);
-                    $walk($html, 'innerHTML');
-                    $visit($block['innerBlocks'], $position);
-                }
-            };
-            $visit($runtime->parseBlocks($document['canonical_block_markup']));
+            self::visitBlocks($runtime->parseBlocks($document['canonical_block_markup']), array('kind' => 'block', 'document_kind' => $kind, 'document' => $document['source_path'] ?? $document['slug']), array(), $consumers);
         }
         foreach ($plan['writes'] as $write) {
             if (!str_ends_with(strtolower($write['target_path']), '.css') || 'utf8' !== $write['payload']['encoding']) continue;
@@ -49,6 +27,37 @@ final class AssetConsumers
             if (isset($productImages[$asset['source_path']]) && ProductImages::isImage($asset)) $consumers[$asset['token']][] = array('kind' => 'declaration', 'type' => 'products', 'source_path' => $asset['source_path']);
         }
         return $consumers;
+    }
+
+    /** Walk one document at a time without leaving self-referencing closures. */
+    private static function visitBlocks(array $blocks, array $document, array $path, array &$consumers): void
+    {
+        foreach ($blocks as $index => $block) {
+            $position = array_merge($path, array($index));
+            $record = $document + array('block_name' => $block['blockName'], 'block_path' => $position);
+            self::recordValue($block['attrs'], '', $record, $consumers);
+            $html = implode('', array_filter($block['innerContent'], 'is_string'));
+            // Core/image URL is sourced from its saved img, not comment JSON.
+            if ('core/image' === $block['blockName']) {
+                $html = (string) preg_replace_callback('/<img\b[^>]*\bsrc=["\']([^"\']*)["\'][^>]*>/i', static function (array $match) use ($record, &$consumers): string {
+                    self::recordValue(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5), 'url', $record, $consumers);
+                    return '';
+                }, $html);
+            }
+            self::recordValue($html, 'innerHTML', $record, $consumers);
+            self::visitBlocks($block['innerBlocks'], $document, $position, $consumers);
+        }
+    }
+
+    private static function recordValue(mixed $value, string $attribute, array $record, array &$consumers): void
+    {
+        if (is_array($value)) {
+            foreach ($value as $key => $item) self::recordValue($item, '' === $attribute ? (string) $key : $attribute . '.' . $key, $record, $consumers);
+            return;
+        }
+        if (!is_string($value)) return;
+        preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $value, $matches);
+        foreach (array_unique($matches[1]) as $token) $consumers[$token][] = $record + array('attribute_path' => $attribute, 'count' => substr_count($value, WordPressSitePlan::TOKEN_PREFIX . $token . '}}'));
     }
 
     /**
