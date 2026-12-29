@@ -467,6 +467,8 @@ final class BoxTreeWrapperEvidence
             $styles = $observation['used_styles'];
             if ('none' === self::style($styles, 'display')) continue;
             if (($box['width'] > 0.0 && $box['height'] > 0.0) || null !== self::paintReason($styles)) return false;
+            // A line break has no width, but the line it ends has a height.
+            if ('br' === strtolower($element->tagName) && $box['height'] > 0.0) return false;
         }
         return true;
     }
