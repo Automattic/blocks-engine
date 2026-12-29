@@ -117,8 +117,10 @@ final class RichTextMaterializer implements RichTextMaterialization
      * Its carrier nests inside the kept tag, so these values already reach it.
      * A restated parent-relative value (`bolder`, `1.5em`) would resolve
      * against the tag instead of its parent and compound, so it is dropped;
-     * absolute values restate harmlessly. A clone stands in for the source
-     * inline so the source's cached matches stay untouched.
+     * absolute inherited values restate harmlessly. A box value (a background,
+     * padding, border) is the tag's own and would be drawn a second time. A
+     * clone stands in for the source inline so the source's cached matches
+     * stay untouched.
      *
      * @param array<string, string> $declarations
      * @return array<string, string>
@@ -149,7 +151,12 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
-        return $declarations;
+        return array_filter(
+            $declarations,
+            static fn (string $value, string $property): bool => ( $kept[$property] ?? null ) !== $value
+                || 1 !== preg_match('/^(?:(?:-webkit-)?background|border|box-shadow|display|(?:max-)?(?:height|width)|margin|padding|place-items)(?:-|$)/', $property),
+            ARRAY_FILTER_USE_BOTH
+        );
     }
 
     private const BREAK_RUN_TAGS = array('br', 'span', 'font', 'em', 'i', 'strong', 'b', 'mark', 'small', 'sub', 'sup');
