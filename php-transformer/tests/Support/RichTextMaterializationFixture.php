@@ -17,6 +17,7 @@ final class RichTextMaterializationFixture implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string { return isset($this->operations['content']) ? ($this->operations['content'])($element, $excludedTags) : (string) $element->textContent; }
     public function blockFragmentTarget(DOMElement $block): ?DOMElement { return null; }
     public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string { return SourceDom::innerHtml($serialized ?? $element); }
+    public function keptTagMarkup(DOMElement $element): string { return SourceDom::outerHtml($element); }
     public function requiresHtmlFallback(string $content): bool { return isset($this->operations['requiresHtmlFallback']) && ($this->operations['requiresHtmlFallback'])($content); }
     public function hasStructuralHtml(string $content): bool { return isset($this->operations['hasStructuralHtml']) && ($this->operations['hasStructuralHtml'])($content); }
     public function inlineVisualDeclarations(DOMElement $element): array { return isset($this->operations['inlineVisualDeclarations']) ? ($this->operations['inlineVisualDeclarations'])($element) : array(); }
