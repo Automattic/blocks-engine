@@ -48,6 +48,9 @@ $lineBoxes = array(
     'em on host' => array('<style>p{font-size:15px;line-height:1.6em}</style><p><span style="font-size:18px">Text</span></p>', 'p', true),
     'larger span' => array('<style>p{font-size:15px;line-height:1.5}</style><p><span style="font-size:18px">Text</span></p>', 'p', false),
     'absolute host' => array('<style>p{font-size:15px;line-height:24px}</style><p><span style="font-size:18px">Text</span></p>', 'p', false),
+    'normal line height' => array('<style>h3{font-size:18px}</style><h3><span style="font-size:14px">Text</span></h3>', 'h3', true),
+    'unsized heading' => array('<h3><span style="font-size:14px">Text</span></h3>', 'h3', true),
+    'larger span, normal line height' => array('<style>p{font-size:15px}</style><p><span style="font-size:18px">Text</span></p>', 'p', false),
     'span line height' => array('<style>h2{font-size:60px;line-height:1}</style><h2><span style="font-size:28px;line-height:1.2">Awards</span></h2>', 'h2', false),
 );
 foreach ($lineBoxes as $name => [$html, $tag, $keptInline]) {
