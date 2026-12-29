@@ -16,10 +16,10 @@ const script = execFileSync('php', ['-r', `
 
 const link = (current) => `<a class="wp-block-navigation-item__content"${current ? ' aria-current="page"' : ''} href="#">Page</a>`;
 // Five 100px items in a 300px view: the row scrolls 200px. Controls are 30px.
-const strip = (current, { dir = 'ltr', marker = 'aria', submenu = false } = {}) => `<style>
+const strip = (current, { dir = 'ltr', marker = 'aria', submenu = false, width = 100 } = {}) => `<style>
     body{margin:0}.above{height:900px}.strip{width:300px;overflow-x:auto;scroll-behavior:smooth}
     nav,nav ul{display:flex;min-width:fit-content;margin:0;padding:0;list-style:none}
-    li{flex:none;width:100px}li ul{display:none}
+    li{flex:none;width:${width}px}li ul{display:none}
     .blocks-engine-navigation-scroll-control{position:sticky;display:flex;flex:none;width:0}
     .blocks-engine-navigation-scroll-control[hidden]{display:none}
     .is-back{left:0}.is-forward{right:0;justify-content:flex-end}button{flex:none;width:30px;border:0;padding:0}
@@ -42,6 +42,7 @@ try {
         ['an item in view at rest stays there', [2], 0, [false, true]],
         ['an item out of view starts past the back control', [3], 270, [true, true], 500],
         ['the last item is clamped to the end', [4], 200, [true, false]],
+        ['a fractional start rounds to the nearest pixel', [3, { width: 100.2 }], 271, [true, true], 500],
         ['the current class alone marks the item', [4, { marker: 'class' }], 200, [true, false]],
         ['a current submenu link brings its top-level item', [4, { submenu: true }], 200, [true, false]],
         ['a right-to-left row mirrors', [4, { dir: 'rtl' }], -200, [false, true]],
