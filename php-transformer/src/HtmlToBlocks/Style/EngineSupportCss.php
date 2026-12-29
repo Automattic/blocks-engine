@@ -61,6 +61,9 @@ final class EngineSupportCss
 
     private const LAYOUT_TABLE_COLUMNS_CLASS = LayoutTableLowering::LAYOUT_TABLE_COLUMNS_CLASS;
 
+    /** A native social row whose labels keep the source's text size, until an icon size preset is chosen. */
+    private const LABELLED_SOCIAL_ROW = ':where(.has-visible-labels.blocks-engine-social-source-cluster:not(' . SocialSourceStyleProjector::SIZE_PRESETS . '))';
+
     /** Marks text whose own alignment must outrank the author's rules. */
     public const OWN_TEXT_ALIGNMENT_CLASS = 'blocks-engine-own-text-align';
 
@@ -158,6 +161,11 @@ final class EngineSupportCss
             // describe its open box and must not expose padding or borders while
             // Core has concealed the panel.
             $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
+        }
+        if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
+            // Labelled links inherit their text size through the row, not core's
+            // 24px icon size. Before author CSS, so a size on the row wins.
+            $parts[] = '.wp-block-social-links' . self::LABELLED_SOCIAL_ROW . '{font-size:inherit}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
             // A preset the owner chooses for icons at their files' sizes applies.
@@ -1376,6 +1384,13 @@ final class EngineSupportCss
                 . ':root ul.wp-block-social-links:where(.blocks-engine-social-source-cluster).is-content-justification-center{justify-content:center}'
                 . ':root ul.wp-block-social-links:where(.blocks-engine-social-source-cluster).is-content-justification-right{justify-content:flex-end}'
                 . ':root ul.wp-block-social-links:where(.blocks-engine-social-source-cluster).is-content-justification-space-between{justify-content:space-between}';
+        }
+        if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
+            // Core prints a label at .65em of its icon size. A source label is
+            // the link's own text, at the link's own size; the margin keeps the
+            // width core gives it. An icon size preset the owner chooses brings
+            // core's proportions back.
+            $parts[] = ':root .wp-block-social-links' . self::LABELLED_SOCIAL_ROW . ' .wp-social-link .wp-block-social-link-label:not(.screen-reader-text){font-size:1em;margin-inline:.325em}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
             $parts[] = ':root ul.wp-block-social-links.blocks-engine-social-source-row,'
