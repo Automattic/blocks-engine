@@ -84,7 +84,7 @@ final class StandaloneBreakLowering
         return $blocks;
     }
 
-    private function isBlock(DOMNode $node): bool
+    public function isBlock(DOMNode $node): bool
     {
         if ( ! $node instanceof DOMElement ) return false;
         $display = strtolower($this->styleResolver->resolvedPresentationDeclarations($node)['display'] ?? '');

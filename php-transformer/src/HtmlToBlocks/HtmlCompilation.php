@@ -261,6 +261,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private readonly RichTextStylingHookNormalizer $richTextStylingHooks;
     private readonly Style\SourceElementVisibility $sourceVisibility;
     private readonly Elements\StandaloneBreakLowering $standaloneBreaks;
+    private readonly Elements\InlineFlowLowering $inlineFlows;
     private readonly AuthoredMarqueeRecognizer $authoredMarqueeRecognizer;
 
     private readonly NavigationToggleSuppressor $navigationToggleSuppressor;
@@ -424,7 +425,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->sourceVisibility = new Style\SourceElementVisibility($this->styleResolver);
         $this->structuralRichTextContainers = new Elements\StructuralRichTextContainerLowering($this, $this, $this->richTextMaterializer, $this->styleResolver);
         $this->richTextStylingHooks = new RichTextStylingHookNormalizer($this->styleResolver, $this->richTextMaterializer, $this->session, $this->sourceElementClassifier);
-        $inlineFlows = new Elements\InlineFlowLowering($this, $this, $this->styleResolver, $this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime);
+        $inlineFlows = $this->inlineFlows = new Elements\InlineFlowLowering($this, $this, $this->styleResolver, $this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime, $this->standaloneBreaks);
         $authoredStateButtons = new Elements\AuthoredStateButtonLowering($this->session, $this->svgMaterializer);
         $this->linkedIconTextRows = new Elements\LinkedIconTextRowLowering(
             $this,
@@ -1782,6 +1783,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $lineIndex = null;
         // The last node of the flex or grid item run already converted.
         $itemRunEnd = null;
+        // Each converted child with the blocks it became.
+        $converted = array();
 
         foreach ( $parent->childNodes as $child ) {
             if ( null !== $itemRunEnd ) {
@@ -1805,6 +1808,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( XML_TEXT_NODE === $child->nodeType ) {
                 $text = trim($child->textContent ?? '');
                 if ( '' !== $text ) {
+                    $converted[] = array( $child, count($blocks) );
                     $blocks = array_merge($blocks, $this->text($text));
                     $lineIndex = Elements\StandaloneBreakLowering::inlineParagraphIndex($blocks);
                 }
@@ -1814,6 +1818,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
+            $converted[] = array( $child, count($blocks) );
             if ( 'br' === strtolower($child->tagName) && null !== $lineIndex && $this->styleResolver->breakEndsInlineLine($child) ) {
                 $blocks[$lineIndex] = Elements\StandaloneBreakLowering::endLine($blocks[$lineIndex]);
                 continue;
@@ -1891,6 +1896,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                     }
                 }
             }
+        }
+
+        if ( $parent instanceof DOMElement ) {
+            $blocks = $this->inlineFlows->joinPhrasingRuns($parent, $converted, $blocks);
         }
 
         return $preserveLinkContainers ? $blocks : ($this->overlaidImageLinks?->fold($parent, $blocks) ?? $blocks);
