@@ -386,6 +386,10 @@ final class ContentDecisions
                 // These dates describe listed entries, not this document.
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array(array('source' => 'json-ld:CollectionPage'));
+            } elseif (self::isProfilePage($document)) {
+                // The articles a profile states are its person's posts.
+                $evidenceByIndex[$index] = array();
+                $pageEvidenceByIndex[$index] = array(array('source' => 'json-ld:ProfilePage'));
             } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && !self::hasOwnPublicationDate($evidenceByIndex[$index]) && count(self::microdataEntries($document, $routes[$index]) ?? array()) >= 2) {
                 // Article items that each link a different entry list those
                 // entries. A document dated or typed as an article of its own
@@ -406,7 +410,7 @@ final class ContentDecisions
                 // A page type in a post's schema does not make it a page.
                 // Several articles or listed items are related entries, whose
                 // structured dates are not the post's.
-                $listsEntries = in_array($pageEvidenceByIndex[$index][0]['source'], array('json-ld:CollectionPage', 'microdata:listed-entries'), true);
+                $listsEntries = in_array($pageEvidenceByIndex[$index][0]['source'], array('json-ld:CollectionPage', 'json-ld:ProfilePage', 'microdata:listed-entries'), true);
                 $evidenceByIndex[$index] = $listsEntries ? array_values(array_filter($ownEvidence, static fn(array $row): bool => 1 !== preg_match('/^(?:json-ld|microdata):/', $row['source']))) : $ownEvidence;
                 unset($pageEvidenceByIndex[$index]);
             }
@@ -876,12 +880,15 @@ final class ContentDecisions
         $route = $document['metadata']['route_path'] ?? PageRoute::fromSource((string) ($document['source_path'] ?? ''), PageRoute::entryRoot(array($document)));
         // A date-only suffix is an archive only when the document lists dated
         // entries elsewhere. A dated permalink or a lone article is content.
-        if (!is_string($route) || !preg_match('~/[0-9]{4}/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?/?$~', $route)) return false;
+        if (!is_string($route) || !preg_match('~/([0-9]{4})(/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?)?/?$~', $route, $period)) return false;
         $targets = array_fill_keys(array_diff(self::documentLinkedRoutes($document, $route), array(rtrim($route, '/'))), true);
-        if (count(array_filter(self::listingCardDates($document, $route, $targets), static fn(?string $date): bool => null !== $date)) >= 1) return true;
+        $listed = array_values(array_filter(self::listingCardDates($document, $route, $targets)));
         // Article microdata items, dated by datePublished or a day heading.
-        foreach (self::microdataEntries($document, '/' . trim($route, '/')) ?? array() as $dates) if (array() !== array_filter($dates)) return true;
-        return false;
+        if (array() === $listed) $listed = array_filter(array_merge(array(), ...array_values(self::microdataEntries($document, '/' . trim($route, '/')) ?? array())));
+        if (isset($period[2])) return array() !== $listed;
+        // A year alone can also name a page, such as an edition of an event.
+        // An archive lists several entries, all of them from that year.
+        return count($listed) > 1 && array() === array_filter($listed, static fn(string $date): bool => !str_starts_with($date, $period[1] . '-'));
     }
 
     /** @param array<string,mixed> $document */
@@ -921,6 +928,29 @@ final class ContentDecisions
         };
         foreach (JsonLd::records($document) as $record) $collect($record);
         return count($identities['url']) > 1 || count($identities['datePublished']) > 1;
+    }
+
+    /**
+     * Whether the document describes itself as a person's or organization's
+     * profile. Only its own nodes count: a profile nested in an article is the
+     * author's, and an article beside the profile is the document's own.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function isProfilePage(array $document): bool
+    {
+        $types = array();
+        $collect = static function (mixed $value) use (&$collect, &$types): void {
+            if (!is_array($value)) return;
+            if (array_is_list($value)) {
+                foreach ($value as $child) $collect($child);
+                return;
+            }
+            foreach ((array) ($value['@type'] ?? array()) as $type) if (is_string($type)) $types[] = (string) preg_replace('~^https?://schema\.org/~', '', $type);
+            $collect($value['@graph'] ?? null);
+        };
+        foreach (JsonLd::records($document) as $record) $collect($record);
+        return in_array('ProfilePage', $types, true) && !array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $types);
     }
 
     /** @param array<string,mixed> $document @return list<string> */

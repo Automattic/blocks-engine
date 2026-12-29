@@ -43,7 +43,29 @@ HTML;
 $conditionalBoxResult = (new HtmlTransformer())->transform($conditionalBox)->toArray();
 $conditionalBoxCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $conditionalBoxResult['assets'] ?? array()));
 
+// The class rule's indicator moves onto the carrier with the class; the
+// element rule's stays on core's summary. Both must land where the source
+// drew them, and only a row that spreads its items may fill the summary.
+$question = '<details class="item"><summary class="question"><h3>Do you deliver?</h3></summary><p>Every weekday.</p></details>';
+$row = 'display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;list-style:none';
+$indicatorRows = array();
+foreach ( array(
+    'class rule'     => array('.question{' . $row . '}.question::after{content:"+"}.item[open] .question::after{content:"-"}', $question),
+    'clipped label'  => array('.question{' . $row . '}.question::after{content:"+"}h3{min-width:0;overflow:hidden;white-space:nowrap}', str_replace('Do you deliver?', str_repeat('Do you deliver? ', 12), $question)),
+    'element rule'   => array('.item summary{' . $row . '}.item summary::after{content:"+"}', $question),
+    'packed at start' => array('.item summary{' . str_replace('space-between', 'flex-start', $row) . '}.item summary::after{content:"+"}', $question),
+    'list item'      => array('.question{padding:8px;background:#eee}.question::after{content:" +"}h3{display:inline}', $question),
+    'inline-flex'    => array('.question{' . $row . ';display:inline-flex;background:#eee}.question::after{content:"+"}', $question),
+    'fitted button'  => array('.question{' . $row . ';border:0;font:inherit;color:inherit;background:#eee}.question::after{content:"+"}', '<div class="item"><button class="question" aria-expanded="false" aria-controls="answer"><span>Do you deliver?</span></button><div id="answer" hidden><p>Every weekday.</p></div></div>'),
+) as $name => [$rules, $markup] ) {
+    $rowSource = '<style>*{box-sizing:border-box}body{margin:0;font:16px/24px Arial}.faq{max-width:600px;margin:0 auto}h3{margin:0;font-size:16px}' . $rules . '</style><div class="faq">' . $markup . '</div>';
+    $rowResult = (new HtmlTransformer())->transform($rowSource)->toArray();
+    $rowCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $rowResult['assets'] ?? array()));
+    $indicatorRows[$name] = array('source' => $rowSource, 'candidate' => '<style>' . $rowCss . '</style>' . $rowResult['serialized_blocks']);
+}
+
 echo json_encode(array(
+    'indicatorRows' => $indicatorRows,
     'conditionalBoxSource' => $conditionalBox,
     'conditionalBoxCandidate' => '<style>' . $conditionalBoxCss . '</style>' . $conditionalBoxResult['serialized_blocks'],
     'conditionalBoxValidity' => $conditionalBoxResult['source_reports']['wp_block_validity'] ?? null,

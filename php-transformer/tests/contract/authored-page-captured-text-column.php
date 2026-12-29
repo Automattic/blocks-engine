@@ -58,9 +58,9 @@ $compile = static function (bool $evidence) use ($css, $routes, $desktop): array
     return array_column($plan['templates'], 'canonical_block_markup', 'slug');
 };
 
-// Without a capture nothing proves the column; page.html stays as it was.
+// Without a capture nothing proves the column; a new page takes the plain one.
 $static = $compile(false);
-if (isset($static['authored-page'])) apctc_fail('without captured boxes no column is inferred', $static);
+if (!str_contains($static['authored-page'] ?? '', '"contentSize":"720px"') || str_contains($static['authored-page'], '630')) apctc_fail('without captured boxes no column is inferred', $static);
 
 $templates = $compile(true);
 $authored = $templates['authored-page'] ?? apctc_fail('new pages need their own template', $templates);

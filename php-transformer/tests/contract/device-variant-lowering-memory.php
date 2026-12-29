@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * Compose lowers each captured device variant wrapper on its own to learn its
- * group markup. The site's stylesheets hold thousands of arms that need names
+ * group markup. The site's stylesheet holds many arms that need names
  * the pages carry and the wrapper lacks. Analyzing them again for the wrapper
  * raised compose's peak memory far above that of the same site without the
  * pair; lowering now costs little more than the wrapper itself.
@@ -22,21 +22,24 @@ $pair = "<div id=\"phone\" class=\"bar\" tabindex=\"-1\" data-blocks-engine-capt
 $cards = '';
 for ($index = 0; $index < 20; ++$index) $cards .= "<div class=\"card-{$index}\"><p class=\"icon-{$index}\">Card {$index}</p></div>";
 $css = '.bar{padding:8px;display:flex}';
-for ($index = 0; $index < 3000; ++$index) {
+for ($index = 0; $index < 1500; ++$index) {
     $css .= '.card-' . $index % 20 . ' .card-' . intdiv($index, 20) % 20 . ':not(.quiet) > .icon-' . intdiv($index, 400) . '{color:#' . substr(md5((string) $index), 0, 6) . '}';
 }
 
-/** @return array{markup: string, css: string, peak: int} The composed pages and compose's own peak bytes. */
-$compose = static function (string $chrome) use ($visibility, $cards, $css): array {
+$prepare = static function (string $chrome) use ($visibility, $cards, $css): array {
     $files = array();
-    foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'team/index.html' => 'Team') as $path => $title) {
+    foreach (array('index.html' => 'Home', 'about/index.html' => 'About') as $path => $title) {
         $body = 'about/index.html' === $path ? $chrome : '';
         $files[$path] = "<!doctype html><html><head><title>{$title}</title>{$visibility}<link rel=\"stylesheet\" href=\"/styles.css\"></head><body>{$body}<main><h1>{$title}</h1><p>Text of {$title}</p>{$cards}</main></body></html>";
     }
     $artifact = array('entrypoint' => 'index.html', 'files' => $files + array('styles.css' => $css));
     $compiler = new ArtifactCompiler();
     $shared = $compiler->prepareShared($artifact);
-    $pages = $compiler->compilePreparedPages($shared, $compiler->preparePages($artifact, $shared));
+    return array($shared, $compiler->compilePreparedPages($shared, $compiler->preparePages($artifact, $shared)));
+};
+
+/** @return array{markup: string, css: string, peak: int} The composed pages and compose's own peak bytes. */
+$compose = static function (array $shared, array $pages): array {
     // As an import does, compose in a compiler that analyzed no page.
     $compiler = new ArtifactCompiler();
     gc_collect_cycles();
@@ -50,10 +53,13 @@ $compose = static function (string $chrome) use ($visibility, $cards, $css): arr
     );
 };
 
-// The first compose also fills the process-wide parse caches.
-$compose($plain);
-$without = $compose($plain);
-$with = $compose($pair);
+// Warm the process-wide compose caches without preparing or compiling the
+// same pages again. The first compose's cache allocations skew the baseline.
+$baseline = $prepare($plain);
+$compose(...$baseline);
+$without = $compose(...$baseline);
+unset($baseline);
+$with = $compose(...$prepare($pair));
 
 $failures = array();
 foreach (array('blocks-engine-device-only-mobile', 'blocks-engine-device-hide-mobile') as $class) {

@@ -11,7 +11,7 @@ declare(strict_types=1);
  * lowers to one paragraph that holds them as RichText, so the span stays a
  * RichText run. Source analysis classified the `display:block` span as an
  * inline-layout carrier and scoped its rule behind
- * `p.blocks-engine-inline-layout-carrier > …`, a paragraph that is never
+ * `:where(p.blocks-engine-inline-layout-carrier) > …`, a paragraph that is never
  * emitted. The mark then ran inline into the quote text, so the copy lost a
  * line break and the mark's own line.
  */

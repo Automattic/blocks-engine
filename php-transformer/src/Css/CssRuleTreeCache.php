@@ -133,6 +133,19 @@ final class CssRuleTreeCache
         return (self::$current ?? $fallback ?? new self())->tree($stylesheet);
     }
 
+    /** Drop derived syntax at a phase boundary; keep explicitly retained author trees. */
+    public static function releaseWorkingSet(): void
+    {
+        $cache = self::$current;
+        if (null === $cache) return;
+        $cache->trees = array_intersect_key($cache->trees, $cache->retained);
+        $cache->counts = array_intersect_key($cache->counts, $cache->retained);
+        $cache->treeBytes = 0;
+        $memo = $cache->shared ?? $cache;
+        $memo->strings = array();
+        $memo->memoEntries = $memo->memoScalars = $memo->memoBytes = 0;
+    }
+
     public function run(callable $operation): mixed
     {
         if (self::$current?->shared === $this) return $operation();

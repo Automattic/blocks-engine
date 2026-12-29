@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
@@ -64,7 +65,7 @@ final class SharedTagTemplate
             // Identical markup is not enough: the same provider entities must
             // own the same occurrences on every captured member.
             $signature = hash('sha256', serialize(array_map(static fn(array $claim): array => array($claim['declaration'], $claim['key'], $claim['anchor']['position']['length'], $claim['anchor']['leaf'] ?? null), $claims)));
-            $groups[$design][$signature][$index] = array('archive' => array('slug' => $archive['slug'], 'source_path' => $template['source_path'], 'page_size' => $size), 'claims' => $claims);
+            $groups[$design][$signature][$index] = array('archive' => array('slug' => $archive['slug'], 'source_path' => $template['source_path'], 'page_size' => $size), 'claims' => $claims, 'routes' => $routes, 'name' => $term['name']);
         }
         $design = '';
         $members = array();
@@ -86,6 +87,18 @@ final class SharedTagTemplate
         if (array() === $members) return $templates;
         $first = array_key_first($members);
         $shared = $templates[$first];
+        // A single representative does not have to discard any of its card's
+        // attributes to serve new tags. Keep them, including the fallback
+        // excerpt length if a newly authored post has no captured excerpt.
+        if (1 === count($members)) {
+            $member = $members[$first];
+            $presentation = self::design($shared['canonical_block_markup'], $member['name'], $shared['taxonomy_archive']['source_route'], $member['routes'], normalizeCard: false);
+            if (null === $presentation) return $templates;
+            $claims = self::claims($bindings[$shared['source_path']] ?? array(), $shared['canonical_block_markup'], $presentation);
+            if (null === $claims) return $templates;
+            $design = $presentation;
+            $members[$first]['claims'] = $claims;
+        }
         unset($shared['taxonomy_archive']);
         $shared['slug'] = 'tag';
         $shared['target_path'] = 'templates/tag.html';
@@ -109,16 +122,17 @@ final class SharedTagTemplate
      *
      * @param array<string,array<string,array<int,array<string,mixed>>>> $groups
      * @param list<string> $markups Every template of the site.
-     * @param bool $ignoreCardObservations Only after the stricter comparison finds no donor.
+     * @param bool $ignoreObservations Only after the stricter comparison finds no donor.
      * @return array{string,array<int,array<string,mixed>>} Its design, and the capture by template index.
      */
-    private static function representative(array $groups, array $markups, bool $ignoreCardObservations = false): array
+    private static function representative(array $groups, array $markups, bool $ignoreObservations = false): array
     {
         $families = array();
         foreach ($groups as $design => $variants) {
             $design = (string) $design;
             [$body, $chrome, $parts] = self::withoutSiteChrome($design);
-            $family = hash('sha256', EngineMarker::withoutDocumentSeeds($ignoreCardObservations ? self::withoutCardObservations($body) : $body));
+            if ($ignoreObservations) $body = self::withoutSelectedImageSource(self::withoutCardObservations($body));
+            $family = hash('sha256', EngineMarker::withoutDocumentSeeds($body));
             $chrome = hash('sha256', EngineMarker::withoutDocumentSeeds($chrome));
             $siteUses = 0;
             foreach ($parts as $part) $siteUses += count(array_filter($markups, static fn(string $markup): bool => str_contains($markup, $part)));
@@ -218,6 +232,37 @@ final class SharedTagTemplate
         }, $body) ?? $body;
     }
 
+    /** Compare an image's candidate set, not which member a capture used as its src. */
+    private static function withoutSelectedImageSource(string $markup): string
+    {
+        return preg_replace_callback('~(<!-- wp:image \{[^\n]*?\} -->)(.*?)(<!-- /wp:image -->)~s', static function (array $image): string {
+            $attrs = PostBlocks::sourceAttributes($image[1]);
+            $selection = $attrs['metadata']['blocksEngineImageSelection'] ?? array();
+            // A picture can select a different image rather than another
+            // rendition of this one. Require the plain img's own candidate set.
+            $src = $selection['src'] ?? null;
+            $srcset = $selection['srcset'] ?? null;
+            if (!is_string($src) || !is_string($srcset) || isset($selection['picture']) || isset($selection['sources'])) return $image[0];
+            $candidates = SrcsetParser::parse($srcset);
+            if (!in_array($src, array_column($candidates, 'url'), true)) return $image[0];
+            // With density descriptors, src can supply an implicit 1x. It is
+            // redundant only if the set already supplies it (or uses widths).
+            $descriptors = array_column($candidates, 'descriptor');
+            $widths = array() === array_filter($descriptors, static fn(string $d): bool => !preg_match('/^[1-9]\d*w$/D', $d));
+            $densities = array() === array_filter($descriptors, static fn(string $d): bool => '' !== $d && !preg_match('/^\d*\.?\d+x$/D', $d));
+            if (!$widths && !($densities && (in_array('', $descriptors, true) || in_array('1x', $descriptors, true)))) return $image[0];
+            $tags = HtmlTagScanner::scan($image[2], 'img');
+            if (1 !== count($tags)) return $image[0];
+            $saved = HtmlTagScanner::attributes($tags[0]['tag']);
+            if (($saved['src'] ?? null) !== $src) return $image[0];
+            unset($saved['src']);
+            $tag = '<img' . HtmlSerialization::attributes($saved, array_keys($saved)) . ' />';
+            unset($attrs['metadata']['blocksEngineImageSelection']['src']);
+            $body = substr_replace($image[2], $tag, $tags[0]['offset'], strlen($tags[0]['tag']));
+            return '<!-- wp:image ' . BlockAttributes::encode($attrs) . ' -->' . $body . $image[3];
+        }, $markup) ?? $markup;
+    }
+
     /** Index complete, disjoint claims by their byte offsets in the shared design. */
     private static function claims(array $bindings, string $markup, string $design): ?array
     {
@@ -298,7 +343,7 @@ final class SharedTagTemplate
     }
 
     /** @param list<string> $postRoutes */
-    private static function design(string $markup, string $name, string $route, array $postRoutes): ?string
+    private static function design(string $markup, string $name, string $route, array $postRoutes, bool $normalizeCard = true): ?string
     {
         if ('' === $name || strlen($markup) > ArchiveEntities::PRESENTATION_MAX_BYTES) return null;
         // The title is outside the listing. Never replace a matching card title
@@ -319,7 +364,8 @@ final class SharedTagTemplate
         $after = substr($markup, $offset + strlen($opening));
         $end = strpos($after, '<!-- /wp:post-template -->');
         if (false === $end) return null;
-        $card = preg_replace_callback('/<!-- wp:([a-z-]+) \{.*?\} (\/)?-->/s', static function (array $match): string {
+        $card = substr($after, 0, $end);
+        if ($normalizeCard) $card = preg_replace_callback('/<!-- wp:([a-z-]+) \{.*?\} (\/)?-->/s', static function (array $match): string {
             $attrs = PostBlocks::sourceAttributes($match[0]);
             if (isset($attrs['metadata']['name'])) {
                 unset($attrs['metadata']['name']); // The sample card's editor label is not presentation.
@@ -330,7 +376,7 @@ final class SharedTagTemplate
                 unset($attrs['excerptLength']);
             }
             return '<!-- wp:' . $match[1] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . ' ' . ($match[2] ?? '') . '-->';
-        }, substr($after, 0, $end));
+        }, $card);
         $postPaths = array_fill_keys(array_map(static fn(string $path): string => rtrim($path, '/'), $postRoutes), true);
         $card = preg_replace_callback('~(<a\b[^<>]*?\bhref=")(/[^"?#]+)#comments(")~', static function (array $link) use ($postPaths): string {
             return isset($postPaths[rtrim($link[2], '/')]) ? $link[1] . '#blocks-engine-archive-post-comments' . $link[3] : $link[0];

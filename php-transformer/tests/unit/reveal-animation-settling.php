@@ -242,6 +242,57 @@ foreach ( array_merge($manyIds, array('driven-re-encoded')) as $id ) {
     $assert(str_starts_with($id, 'undriven') === $settles, 'only entrances the replay does not drive settle', $id);
 }
 
+// A phone sheet can name another entrance than the desktop sheet for one
+// element. Its repair must not cancel the desktop entrance the replay drives.
+$otherDeviceCss = $revealFrames . '#card:not([data-entered="done"]){animation:reveal 1s backwards paused}';
+$otherDeviceCard = static fn (string $after): string => '<div id="card" data-blocks-engine-capture-viewport-entrance="'
+    . htmlspecialchars((string) json_encode(array('attributes' => array('data-entered' => array('before' => null, 'after' => $after)), 'threshold' => array(0.1), 'cssAnimations' => array(array('name' => 'fade')))), ENT_QUOTES) . '">Card</div>';
+foreach ( array(
+    'a replayed entrance keeps its animation when another device names a different one' => array($otherDeviceCard('done'), false),
+    'a rule the final pose does not release still settles' => array($otherDeviceCard('seen'), true),
+    'an element without replay still settles' => array('<div id="card">Card</div>' . str_replace('id="card"', 'id="other"', $otherDeviceCard('done')), true),
+) as $label => [ $cardHtml, $settles ] ) {
+    $rules = $settler->settleRules($otherDeviceCss, '', $cardHtml);
+    $cardDocument = new DOMDocument();
+    $cardDocument->loadHTML($cardHtml);
+    $selector = CssSelectorMatcher::parse(substr($rules[0] ?? '', 0, (int) strrpos($rules[0] ?? '', '{')));
+    $assert(1 === count($rules) && $settles === (bool) ( CssSelectorMatcher::matches($cardDocument->getElementById('card'), $selector)['matches'] ?? false ), $label, implode('', $rules));
+}
+
+// A different device's rule may be released by several recorded bindings.
+// The container tests should not be repeated for every animation name.
+$sharedGuardHtml = '';
+$sharedGuardIds = array('slide', 'glow', 'lift', 'unrelated');
+foreach ( $sharedGuardIds as $binding ) {
+    $record = array(
+        'attributes' => array('data-entered' => array('before' => null, 'after' => 'unrelated' === $binding ? 'seen' : 'done')),
+        'threshold' => array(0.1),
+        'cssAnimations' => array(array('name' => $binding)),
+    );
+    $sharedGuardHtml .= '<p id="' . $binding . '" class="tile" data-blocks-engine-capture-viewport-entrance="'
+        . htmlspecialchars((string) json_encode($record), ENT_QUOTES) . '">Replay tile</p>';
+}
+$sharedGuardResult = ( new HtmlTransformer() )->transform($sharedGuardHtml, array(
+    'static_css' => $revealFrames . '.tile:not([data-entered="done"]){animation:reveal 1s backwards paused}',
+))->toArray();
+$sharedGuardCss = $collect($sharedGuardResult['assets'], static fn (array $asset): bool => 'engine-support' === ($asset['source'] ?? '') && 'after-author' === ($asset['stylesheet_placement'] ?? ''));
+$assert(1 === substr_count($sharedGuardCss, '"cssAnimations":'), 'the repair shares the container tests across differently named bindings');
+$sharedGuardDocument = new DOMDocument();
+$sharedGuardDocument->loadHTML($sharedGuardHtml);
+$sharedGuardMatches = array();
+( new CssStylesheetTransformer() )->visitStyleRules($sharedGuardCss, static function (string $selector, string $body) use ($sharedGuardDocument, $sharedGuardIds, &$sharedGuardMatches): void {
+    if ( ! str_contains($body, 'animation:none!important') || ! str_contains($selector, '"cssAnimations":') ) {
+        return;
+    }
+    $parsed = CssSelectorMatcher::parse($selector);
+    foreach ( $sharedGuardIds as $id ) {
+        if ( CssSelectorMatcher::matches($sharedGuardDocument->getElementById($id), $parsed)['matches'] ?? false ) {
+            $sharedGuardMatches[] = $id;
+        }
+    }
+});
+$assert(array('unrelated') === $sharedGuardMatches, 'the compact guard still excludes all and only the replayed bindings', implode(', ', $sharedGuardMatches));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "reveal animation settling: {$failures} failed, {$passes} passed\n");
     exit(1);

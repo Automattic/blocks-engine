@@ -1592,6 +1592,7 @@ final class NavigationToggleSuppressor
                 || SourceDom::documentVariantRoot($toggle) !== $navigationVariantRoot
                 || $this->isCapturedDialogControl($toggle)
                 || null === ($recognition = $this->toggleRecognizer->recognize($toggle))?->opener
+                || $this->belongsToUnusedLayout($toggle, $navigation)
             ) {
                 continue;
             }
@@ -1651,6 +1652,30 @@ final class NavigationToggleSuppressor
         }
 
         return array(null, $mirror);
+    }
+
+    /**
+     * Whether no width shows the control and none hides the menu: a menu
+     * component ships the hamburger its inline layout leaves out. A menu some
+     * rule hides as well, or that the control names, opens from a control only
+     * a script shows.
+     */
+    private function belongsToUnusedLayout(DOMElement $control, DOMElement $navigation): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        if ( '' !== SourceDom::attr($control, 'aria-controls') ) {
+            return false;
+        }
+        $hidden = false;
+        for ( $node = $control; ! $hidden && $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
+            $hidden = $conditional->computesDisplayNoneAtEveryViewport($node);
+        }
+        for ( $node = $navigation; $hidden && $node instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($node); $node = $node->parentNode ) {
+            $displays = $conditional->authorDeclaredValuesAtAnyViewport($node, array( 'display' ))['display'] ?? array();
+            $hidden = ! in_array('none', array_map(static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $displays), true);
+        }
+
+        return $hidden;
     }
 
     /** @return list<DOMElement> Stable control candidates in source order. */

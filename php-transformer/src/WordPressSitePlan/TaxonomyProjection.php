@@ -57,6 +57,10 @@ final class TaxonomyProjection
             if ('post' !== ($document['metadata']['post_type'] ?? null) || !is_string($document['source_path'] ?? null)) continue;
             foreach ($linksBySource[$document['source_path']] ?? array() as $link) if (null !== $postAt($link['href'])) $chromeSlots[$link['slot']] = true;
         }
+        // A term menu says which archives exist, not which of them hold the post.
+        $termMenus = self::termMenus($documents, $linksBySource, $routeByLinkPath);
+        $claimsBySource = array();
+        foreach ($linksBySource as $linkSource => $links) $claimsBySource[$linkSource] = array_filter($links, static fn(array $link): bool => !isset($termMenus['slots'][$link['slot']]));
         $declared = self::declaredTerms($documents, $routeBySource, self::linkedTags($documents, $routeBySource, $linksBySource, $chromeSlots, $postAt));
 
         $siteName = self::sharedTitleSuffix($documents);
@@ -86,7 +90,7 @@ final class TaxonomyProjection
             // Keep exact-heading proof, but allow a descriptive heading when
             // CollectionPage names corroborate one consistent reciprocal label.
             $name = $heading;
-            $labels = array();
+            $labels = $termMenus['labels'][$route] ?? array();
             foreach ($listed as $article) foreach ($linksBySource[$article['source_path']] ?? array() as $link) {
                 if ($route === ($routeByLinkPath[$link['href']] ?? $link['href'])) $labels[$link['label']] = true;
             }
@@ -107,7 +111,7 @@ final class TaxonomyProjection
             if ('' !== $name && '' !== $slug) {
                 foreach ($listed as $articleRoute => $article) {
                     $articleSource = (string) $article['source_path'];
-                    foreach ($linksBySource[$articleSource] ?? array() as $link) {
+                    foreach ($claimsBySource[$articleSource] ?? array() as $link) {
                         $linkedRoute = $routeByLinkPath[$link['href']] ?? $link['href'];
                         if ($route === $linkedRoute && $name === $link['label']) {
                             $members[] = $articleSource;
@@ -124,7 +128,7 @@ final class TaxonomyProjection
                         $listedDocument = $documentsByRoute[$listedRoute] ?? null;
                         if (!is_array($listedDocument) || 'post' !== ($listedDocument['metadata']['post_type'] ?? null)) continue;
                         $articleSource = (string) ($listedDocument['source_path'] ?? '');
-                        foreach ($linksBySource[$articleSource] ?? array() as $backlink) {
+                        foreach ($claimsBySource[$articleSource] ?? array() as $backlink) {
                             $backlinkRoute = $routeByLinkPath[$backlink['href']] ?? $backlink['href'];
                             if ($route === $backlinkRoute && $name === $backlink['label']) {
                                 $members[] = $articleSource;
@@ -149,7 +153,8 @@ final class TaxonomyProjection
                     if (array() !== $unreachable) $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_pagination_shortfall', 'severity' => 'warning', 'message' => 'The archive proves ' . count($members) . ' members, too few to fill its captured numbered pages ' . implode(', ', $unreachable) . ' at the captured page size, so WordPress will not serve those pages.', 'source_path' => $source, 'source_route' => $route);
                 }
             }
-            if (array() === $members && (!$bodyIdentity || '' === $name)) {
+            // A menu that names the archive proves a term, even one no post is filed under.
+            if (array() === $members && ('' === $name || (!$bodyIdentity && !isset($termMenus['labels'][$route][$name])))) {
                 $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_unproven', 'severity' => 'info', 'message' => 'A captured taxonomy collection lacked matching article return links, source labels, or post members.', 'source_path' => $source, 'source_route' => $route);
                 continue;
             }
@@ -324,6 +329,53 @@ final class TaxonomyProjection
         }
         unset($names, $sources);
         return $tags;
+    }
+
+    /**
+     * Link slots that hold a menu of term archives on posts, and the labels
+     * those menus give each archive. A menu prints the same two or more
+     * archives on every post that has it, while posts print their own terms
+     * elsewhere, in a slot that varies from post to post. Without such a slot
+     * the repeated links may be the posts' own terms, so they stay proof.
+     *
+     * @param array<int,array<string,mixed>> $documents @param array<string,array<int,array{href:string,label:string,slot:string}>> $linksBySource @param array<string,string> $routeByLinkPath
+     * @return array{slots:array<string,true>,labels:array<string,array<string,true>>}
+     */
+    private static function termMenus(array $documents, array $linksBySource, array $routeByLinkPath): array
+    {
+        $labels = array();
+        $termsBySlot = array();
+        foreach ($documents as $document) {
+            $source = $document['source_path'] ?? null;
+            if (!is_string($source) || 'post' !== ($document['metadata']['post_type'] ?? null)) continue;
+            foreach ($linksBySource[$source] as $link) {
+                $route = $routeByLinkPath[$link['href']] ?? (string) preg_replace('~/index\.html$~', '', $link['href']);
+                if (!self::isTermRoute($route)) continue;
+                $taxonomy = null === self::tagSegment($route) ? 'category' : 'post_tag';
+                $termsBySlot[$taxonomy][$link['slot']][$source][$route] = true;
+                $labels[$link['slot']][$route][$link['label']] = true;
+            }
+        }
+        $menus = array('slots' => array(), 'labels' => array());
+        foreach ($termsBySlot as $slots) {
+            $repeated = array();
+            $ownTerms = array();
+            foreach ($slots as $slot => $termsByPost) {
+                $terms = reset($termsByPost);
+                $same = array() === array_filter($termsByPost, static fn(array $other): bool => array() !== array_diff_key($terms, $other) || array() !== array_diff_key($other, $terms));
+                if (!$same) $ownTerms += $termsByPost;
+                elseif (count($termsByPost) > 1) $repeated[$slot] = $termsByPost;
+            }
+            // A lone link is a menu's too when a menu names its archive: an
+            // overflow list or another device's copy. Longest slots go first.
+            uasort($repeated, static fn(array $a, array $b): int => count(reset($b)) <=> count(reset($a)));
+            foreach ($repeated as $slot => $termsByPost) {
+                if (count(array_intersect_key($termsByPost, $ownTerms)) < 2 || (1 === count($labels[$slot]) && !isset($menus['labels'][array_key_first($labels[$slot])]))) continue;
+                $menus['slots'][$slot] = true;
+                foreach ($labels[$slot] as $route => $names) $menus['labels'][$route] = ($menus['labels'][$route] ?? array()) + $names;
+            }
+        }
+        return $menus;
     }
 
     /** The term segment of a tag archive route, or null for any other route. */

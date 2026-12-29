@@ -135,20 +135,30 @@ final class ListingQueryLoops
         $candidates = array();
         foreach ($pages as $index => $page) {
             if (isset($archiveSources[$page['source_path']]) || count($postsByParent) < 2) $candidates[] = array($index, null);
-            else foreach ($sections as $route => $entity) $candidates[] = array($index, $route);
+            else {
+                foreach ($sections as $route => $entity) $candidates[] = array($index, $route);
+                $candidates[] = array($index, null);
+            }
         }
-        $this->collectListedSummaries($pages, array_merge(...array_values($postsByParent)));
+        $allPosts = array_merge(...array_values($postsByParent));
+        $this->collectListedSummaries($pages, $allPosts);
         foreach ($candidates as [$index, $sectionRoute]) {
             $page = &$pages[$index];
             if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || !is_string($page['route']['path'] ?? null)) {
                 continue;
             }
-            $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
-            // A listing can page through posts that live in another folder
-            // (`/journal/` listing `/notes/...`). It lists every post when it
-            // and its numbered captures show each post exactly once.
-            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
-                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
+            // Posts in several folders (one per month) are one listing only
+            // when it shows them all.
+            $folder = $sectionRoute ?? (count($postsByParent) < 2 ? $page['route']['path'] : '');
+            $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$folder] ?? array());
+            // A listing can live apart from its posts. Require it and its
+            // numbered captures to enumerate every post, or, for a single
+            // page, to show them together in publication order.
+            $captures = $foldedListingMarkup[$page['source_path']] ?? array();
+            $completeSinglePage = false;
+            if (array() === $posts && null === $sectionRoute && !isset($archiveSources[$page['source_path']]) && count($allPosts) >= 2 && is_string($page['canonical_block_markup'] ?? null)) {
+                $posts = $this->completePostsListing($page['canonical_block_markup'], $captures, $allPosts);
+                $completeSinglePage = array() === $captures && array() !== $posts;
             }
             $isArchive = isset($postsByArchive[$page['source_path']]);
             $minimumCards = $isArchive ? 1 : 2;
@@ -159,6 +169,8 @@ final class ListingQueryLoops
             $fields = array();
             $listingIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup);
             $matchedCards = $this->cardRanges($listingIndex, $posts, $minimumCards);
+            // A loop would list the newest posts again below their own lead cards.
+            $leadApart = $completeSinglePage && count($matchedCards ?? array()) < count($posts);
             // The loop also renders the posts that only a numbered page lists.
             $captures = array(array($sourceListingMarkup, $matchedCards ?? array()));
             foreach ($foldedListingMarkup[$page['source_path']] ?? array() as $capture) $captures[] = array($capture, $this->cardRanges(new BlockMarkupIndex($capture), $posts, 1) ?? array());
@@ -186,7 +198,7 @@ final class ListingQueryLoops
             $consumedMenus = array();
             $failure = null;
             $foldedCards = null === $matchedCards || null !== $sectionRoute ? array() : $this->foldedCards($listingIndex, $matchedCards, $posts, $foldedListingMarkup[$page['source_path']] ?? array());
-            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure, foldedCards: $foldedCards);
+            $replaced = $leadApart ? null : $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure, foldedCards: $foldedCards);
             // A page can list the same posts again (a "most recent" scroller
             // beside the main list); each further list becomes its own loop.
             for ($next = $replaced; null !== $next && null === $sectionRoute;) {
@@ -194,6 +206,11 @@ final class ListingQueryLoops
                 if (null !== $next && $next !== $replaced) $replaced = $next; else break;
             }
             if (null === $replaced || $replaced === $sourceListingMarkup) {
+                if ($postChromeSettled && $completeSinglePage && null !== $matchedCards) {
+                    $page['canonical_block_markup'] = $this->prependNewPosts($listingIndex, $matchedCards[0], $posts);
+                    $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
+                    continue;
+                }
                 $decline('unsafe_card_template:' . ($failure ?? 'card_ranges'));
                 continue;
             }
@@ -268,6 +285,36 @@ final class ListingQueryLoops
     }
 
     /**
+     * Keep cards that cannot share a template. Place new entries in flow
+     * outside the frozen card layout, not in a captured card's coordinates.
+     * Each device's copy of the page shows them.
+     *
+     * @param array{offset:int,length:int} $firstCard
+     * @param array<int,array<string,mixed>> $posts
+     */
+    private function prependNewPosts(BlockMarkupIndex $index, array $firstCard, array $posts): string
+    {
+        $copies = PostDeviceDocuments::roots($index);
+        $firstCards = array();
+        foreach ($copies as $copy) {
+            $cards = $this->cardRanges(new BlockMarkupIndex(substr($index->markup, $copy['offset'], $copy['length'])), $posts);
+            if (null !== $cards) $firstCards[] = array('offset' => $copy['offset'] + $cards[0]['offset'], 'length' => $cards[0]['length']);
+        }
+        $template = '<!-- wp:post-title {"level":2,"isLink":true} /--><!-- wp:post-excerpt /-->';
+        $loop = PostBlocks::query(count($posts), $template, uncapturedOnly: true);
+        $markup = $index->markup;
+        foreach (array_reverse(array() === $firstCards ? array($firstCard) : $firstCards) as $region) {
+            while (null !== ($parent = $index->parent($region)) && !in_array($parent['offset'], array_column($copies, 'offset'), true)) {
+                $slice = substr($index->markup, $parent['offset'], $parent['length']);
+                if ('main' === (PostBlocks::sourceAttributes($slice)['tagName'] ?? null)) break;
+                $region = $parent;
+            }
+            $markup = substr_replace($markup, $loop, $region['offset'], 0);
+        }
+        return $markup;
+    }
+
+    /**
      * Unlinked card text that a post shows on more than one page is that
      * post's own: a summary written for its listings even when the post page
      * never shows it (two posts may share one). Any page that renders the
@@ -335,15 +382,40 @@ final class ListingQueryLoops
     }
 
     /**
-     * All posts when a listing and its numbered captures, a full page each but
-     * the last, show every post exactly once; else none.
+     * All posts when the listing shows every post exactly once, either in a
+     * single newest-first run or across numbered captures of consistent size.
+     * The run can start in lead cards of their own above the list.
      *
      * @param list<string> $captures
      * @param array<int,array<string,mixed>> $posts
      * @return array<int,array<string,mixed>>
      */
-    private function pagedPostsListing(string $markup, array $captures, array $posts): array
+    private function completePostsListing(string $markup, array $captures, array $posts): array
     {
+        if (array() === $captures) {
+            $cards = $this->cardRanges(new BlockMarkupIndex($markup), $posts);
+            if (null === $cards) return array();
+            $previous = null;
+            $leads = array_diff_key(array_column($posts, null, 'source_path'), array_column(array_column($cards, 'post'), null, 'source_path'));
+            foreach (array() === $leads ? array() : $this->headingPosts(substr($markup, 0, $cards[0]['offset']), $leads) as $source => $post) {
+                if (!is_string($post['publication_timestamp'] ?? null) || $post['publication_timestamp'] < ($cards[0]['post']['publication_timestamp'] ?? '')) return array();
+                unset($leads[$source]);
+            }
+            if (array() !== $leads) return array();
+            foreach ($cards as $index => $card) {
+                $date = $card['post']['publication_timestamp'] ?? null;
+                if (!is_string($date) || (null !== $previous && $date > $previous)) return array();
+                $previous = $date;
+                if (0 === $index) continue;
+                $last = $cards[$index - 1];
+                $end = $last['offset'] + $last['length'];
+                $gap = substr($markup, $end, $card['offset'] - $end);
+                foreach ((new BlockMarkupIndex($gap))->topLevel() as $range) {
+                    if (!in_array(PostBlocks::sourceBlockName(substr($gap, $range['offset'], $range['length'])), array('separator', 'spacer'), true)) return array();
+                }
+            }
+            return $posts;
+        }
         $listed = array();
         foreach (array_merge(array($markup), $captures) as $pageMarkup) {
             $cards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pageMarkup), $posts, 1);
@@ -356,6 +428,20 @@ final class ListingQueryLoops
         sort($sizes);
         if ($perPage < 2 || count($routes) !== count($posts) || count(array_unique($routes)) !== count($posts) || $sizes[0] !== count($posts) - $perPage * (count($listed) - 1) || max($sizes) !== $perPage) return array();
         return $posts;
+    }
+
+    /**
+     * The posts that a heading of the markup links to.
+     *
+     * @param array<string,array<string,mixed>> $posts
+     * @return array<string,array<string,mixed>>
+     */
+    private function headingPosts(string $markup, array $posts): array
+    {
+        preg_match_all('/<!-- wp:heading\b.*?<!-- \/wp:heading -->/s', $markup, $headings);
+        $routes = array();
+        foreach ($this->anchors(implode('', $headings[0])) as $anchor) $routes = array_merge($routes, self::routeKeys($anchor['href']));
+        return array_filter($posts, static fn(array $post): bool => in_array($post['route']['path'] ?? null, $routes, true));
     }
 
     /**
@@ -595,10 +681,21 @@ final class ListingQueryLoops
         // A further list repeats several of the listed posts; one remaining
         // post link (a sidebar archive entry) is not a list.
         $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery && !$furtherList ? 1 : 2);
+        $deviceCopy = null === $cards && $inheritQuery && $furtherList;
+        if ($deviceCopy) {
+            $cards = $this->archiveDeviceCards($documentIndex, $posts);
+        }
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
-        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards);
+        // Nothing bounds a single card but its links, so it can include the
+        // page's own controls. The loop drops ids, and a dialog outside it
+        // finds its button by id.
+        if (1 === count($cards) && $this->opensOutsideDialog($documentIndex, $cards[0])) {
+            $failure ??= 'page_dialog_control';
+            return $this->replaceArchives($markup, $posts);
+        }
+        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards, preserveCardImage: $deviceCopy);
         if (null === $template) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -617,6 +714,79 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /**
+     * A responsive copy of an archive can list only one post too. Require
+     * complementary device scopes with a query in one and a card in the other;
+     * a lone link elsewhere on the page is still not a second listing.
+     *
+     * @param array<int,array<string,mixed>> $posts
+     * @return list<array{offset:int,length:int,route:string,post:array<string,mixed>}>|null
+     */
+    private function archiveDeviceCards(BlockMarkupIndex $index, array $posts): ?array
+    {
+        $hasQuery = static fn(string $slice): bool => str_contains($slice, '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '">');
+        if (!$hasQuery($index->markup)) return null;
+        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== $this->anchors($slice);
+        foreach (array(PostDeviceDocuments::roots($index), PostDeviceDocuments::articleCopies($index, $holds)) as $copies) {
+            $rendered = false;
+            foreach ($copies as $copy) $rendered = $rendered || $hasQuery(substr($index->markup, $copy['offset'], $copy['length']));
+            if (!$rendered) continue;
+            foreach ($copies as $copy) {
+                $slice = substr($index->markup, $copy['offset'], $copy['length']);
+                if ($hasQuery($slice)) continue;
+                $cards = $this->cardRanges(new BlockMarkupIndex($slice), $posts, 1);
+                if (null === $cards) continue;
+                foreach ($cards as &$card) $card['offset'] += $copy['offset'];
+                unset($card);
+                return $cards;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a single card holds a button of the page: one that opens a
+     * dialog outside the card and stands beside a block with all the links to
+     * the post. A button among those links, or in a row with the post's own
+     * date or author, is the post's ("more actions") and repeats with it.
+     *
+     * @param array{offset:int,length:int,route:string,post:array<string,mixed>} $card
+     */
+    private function opensOutsideDialog(BlockMarkupIndex $index, array $card): bool
+    {
+        $end = $card['offset'] + $card['length'];
+        $ids = self::instanceIds(substr($index->markup, $card['offset'], $card['length']));
+        if (array() === $ids) return false;
+        $within = $leaves = $opened = array();
+        foreach ($index->ranges() as $range) {
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if ($range['offset'] < $card['offset'] || $range['offset'] >= $end) $opened = array_merge($opened, array_intersect($ids, ShellCandidateDiscovery::dialogTriggerIds($slice)));
+            elseif ($range['length'] < $card['length']) {
+                $within[] = $slice;
+                if (array() === $index->children($range)) $leaves[] = $slice;
+            }
+        }
+        if (array() === $opened) return false;
+        $links = fn(string $markup): int => count(array_filter($this->anchors($markup), static fn(array $anchor): bool => in_array($card['route'], self::routeKeys($anchor['href']), true)));
+        $all = $links(substr($index->markup, $card['offset'], $card['length']));
+        $author = $this->authors[$card['post']['source_path'] ?? ''] ?? '';
+        $names = static function (string $leaf) use ($card, $author): bool {
+            $text = ListingExcerptProjection::text($leaf);
+            return null !== PublicationDate::ownFormat($text, $card['post']) || ('' !== $author && str_contains($text, $author));
+        };
+        $facts = array_values(array_filter($leaves, $names));
+        foreach (array_unique($opened) as $id) {
+            $beside = $own = false;
+            foreach ($within as $slice) {
+                $linked = $links($slice);
+                if (!in_array($id, self::instanceIds($slice), true)) $beside = $beside || $linked === $all;
+                elseif (0 === $linked) foreach ($facts as $fact) $own = $own || str_contains($slice, $fact);
+            }
+            if ($beside && !$own) return true;
+        }
+        return false;
     }
 
     /**
@@ -717,6 +887,12 @@ final class ListingQueryLoops
             // listed post nothing else bounds the card, so a range holding a
             // menu (the archive's own category menu) is not the card either.
             if (preg_match('/<main\b|<!-- wp:search\b/i', $slice) || (1 === count($routes) && str_contains($slice, '<!-- wp:navigation'))) continue;
+            if (1 === count($routes)) {
+                $visibility = PostDeviceDocuments::deviceVisibility(PostBlocks::sourceAttributes($slice));
+                // Keep responsive switches outside the repeated card (and its
+                // pagination and no-results blocks).
+                if (null !== $visibility['only'] || array() !== $visibility['hide']) continue;
+            }
             $anchors = $this->anchors($slice);
             // Nor is a range that links to the site's home page: a status
             // bar's "show all posts", a pager's home link or a breadcrumb sits
@@ -799,7 +975,7 @@ final class ListingQueryLoops
      * @param list<array<string,mixed>> $foldedCards Cards from foldedCards(). They supply their posts' values, never a
      *        reason to decline; those that do not match the template are dropped.
      */
-    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array()): ?string
+    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array(), bool $preserveCardImage = false): ?string
     {
         $markup = $documentIndex->markup;
         $this->cardDates = self::cardDates($documentIndex, $cards);
@@ -889,7 +1065,7 @@ final class ListingQueryLoops
             $bodySlots[$card['offset']] = $this->postBodyRanges(new BlockMarkupIndex($card['markup']), $card['post'], $card['route']);
         }
         unset($card);
-        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards);
+        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards, $preserveCardImage);
         if (null === $literalFields) {
             $failure = 'card_structure';
             $foldedCards = array();
@@ -1041,7 +1217,7 @@ final class ListingQueryLoops
      *        `leaves`: its own leaf markup by the template card's leaf offset.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array()): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array(), bool $preserveCardImage = false): ?array
     {
         $rows = array();
         $trees = array();
@@ -1168,6 +1344,14 @@ final class ListingQueryLoops
             }
             if ('featured-image' === $first['name']) {
                 $bound[$first['offset']] = $first['image'];
+                if ($preserveCardImage && 1 === count($cards) && !$optional) {
+                    $key = 'blocks_engine_listing_capture_' . substr(hash('sha256', $first['markup']), 0, 12);
+                    $image = ListingFieldProjection::capturedImage($first['markup'], $first['image'], $key);
+                    if (null !== $image) {
+                        $fields[$cards[0]['post']['source_path']][$key] = '1';
+                        $bound[$first['offset']] = $image;
+                    }
+                }
                 if ($optional) {
                     $presence = array();
                     foreach ($rows as $cardIndex => $row) $presence[$cards[$cardIndex]['post']['source_path']] = null === $row[$index] ? '0' : '1';

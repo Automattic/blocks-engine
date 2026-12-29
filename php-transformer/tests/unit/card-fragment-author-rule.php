@@ -53,17 +53,17 @@ $assert(
         || str_contains($talks['css'], '.talk__body {font-size:0.97rem;line-height:1.7}'),
     'the fragment rule stays addressable on the hoisted class'
 );
-$assert(! str_contains($talks['css'], 'p.blocks-engine-inline-layout-carrier > .talk__body'), 'the fragment rule is not scoped behind a carrier the card path never emits');
+$assert(! str_contains($talks['css'], ':where(p.blocks-engine-inline-layout-carrier) > .talk__body'), 'the fragment rule is not scoped behind a carrier the card path never emits');
 
 // A genuine carrier still gets the scoped projection: the hook stays nested
 // inside the paragraph rather than being hoisted onto it.
 $carrier = $transform('<style>.bot{display:grid}.bot b{color:#176247}</style><div class="bot"><b>Label</b><p>Response</p></div>');
 $assert(str_contains($carrier['markup'], 'blocks-engine-inline-layout-carrier'), 'a nested inline hook still converts through a carrier paragraph');
-$assert(str_contains($carrier['css'], '.bot p.blocks-engine-inline-layout-carrier > b{color:#176247}'), 'a genuine carrier keeps its scoped projection');
+$assert(str_contains($carrier['css'], '.bot :where(p.blocks-engine-inline-layout-carrier) > b{color:#176247}'), 'a genuine carrier keeps its scoped projection');
 
 // One hooked fragment is ordinary inline flow, not a card.
 $single = $transform('<style>.notes{display:flex}.notes li{display:block}.note__body{line-height:1.9}</style><ul class="notes"><li><span class="note__body">Only fragment</span></li></ul>');
-$assert(! str_contains($single['css'], 'p.blocks-engine-inline-layout-carrier > .note__body') || str_contains($single['css'], '.note__body'), 'a single hooked fragment keeps an addressable rule');
+$assert(! str_contains($single['css'], ':where(p.blocks-engine-inline-layout-carrier) > .note__body') || str_contains($single['css'], '.note__body'), 'a single hooked fragment keeps an addressable rule');
 
 // The observed academic CV corpus case.
 $cvDirectory = dirname(__DIR__, 3) . '/fixtures/websites/31-personal-cv-academic';

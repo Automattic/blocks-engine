@@ -205,11 +205,29 @@ foreach (array_keys($based) as $source) {
     $sizes = array_filter($bodyDeclarations($sheets[$source] ?? array(), array('font-size')), static fn(array $row): bool => $row['specificity'] >= array(0, 1, 1));
     if (array() === $sizes) throw new RuntimeException("$source must keep the source's base above Global Styles");
 }
+// A paragraph an owner adds to a captured page reads the theme's text, and
+// no captured one does. One the capture holds without a class looks like the
+// owner's, so that page leaves its paragraphs, and only those, on the base.
+$addedText = static function (array $plan, string $source): array {
+    $css = implode('', array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && in_array($source, array_column($asset['scopes'], 'source_path'), true)), 'content'));
+    if (1 !== preg_match('/:where\((\.wp-block-[^()]*)\):where\(:not\(([^()]*)\)\)\{([^}]*)\}/', $css, $rule)) throw new RuntimeException("$source needs the theme's text on added blocks: $css");
+    $markup = array_column($plan['pages'], 'canonical_block_markup', 'source_path')[$source];
+    preg_match_all('/<!-- wp:paragraph (?:\{.*?"className":"([^"]*)".*?\} )?-->/', $markup, $paragraphs);
+    $taken = array_filter($paragraphs[1], static fn(string $classes): bool => array() === array_intersect(explode(' ', $classes), explode(',', str_replace('.', '', $rule[2]))));
+    return array(in_array('.wp-block-paragraph', explode(',', $rule[1]), true), in_array('.wp-block-list', explode(',', $rule[1]), true), count($paragraphs[1]), count($taken), $rule[3]);
+};
+[$paragraph, $list, $count, $taken, $text] = $addedText($plan, 'index.html');
+if (!$paragraph || !$list || 0 === $count || 0 !== $taken || !str_contains($text, 'font-family:var(--wp--preset--font-family--') || !str_contains($text, 'line-height:1.5')) throw new RuntimeException('only added text reads the theme: ' . json_encode(array($paragraph, $list, $count, $taken, $text)));
+[, , $plan2] = $compile(array('style.css' => $css) + array('notes/index.html' => str_replace('</main>', '<p>Bare</p></main>', $based['notes/index.html'])) + $based);
+foreach (array('index.html' => true, 'notes/index.html' => false) as $source => $expected) {
+    [$paragraph, $list, , $taken] = $addedText($plan2, $source);
+    if ($expected !== $paragraph || !$list || ($paragraph && 0 !== $taken)) throw new RuntimeException("$source must tell added text from captured text: " . json_encode(array($paragraph, $list, $taken)));
+}
 // The captured body's own wrapper restates the base inside generated
 // templates; it lets go of it there, and only there.
 $release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));
 $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
-if (1 !== count($release) || 1 !== preg_match('/if \( ! \( .*is_front_page\(\).*' . preg_quote(basename($release[0]['target_path']), '/') . '/', $bootstrap)) throw new RuntimeException('the body wrapper must follow Global Styles on every route without a captured document');
+if (1 !== count($release) || 1 !== preg_match('/if \( .*! \( .*is_front_page\(\).*' . preg_quote(basename($release[0]['target_path']), '/') . '/', $bootstrap)) throw new RuntimeException('the body wrapper must follow Global Styles on every route without a captured document');
 // Where the base equals presets, the sheets read the theme's own and keep the
 // family: a read nothing defines computes to the inherited value instead.
 $noted = array_map(static fn(string $html): string => str_replace('</main>', '<p class="note">Small</p></main>', $html), $based);
@@ -239,6 +257,22 @@ if (1 !== preg_match("/^add_action\( 'enqueue_block_assets', static function \(\
 eval($runtime[0]);
 preg_match_all("/wp_enqueue_style\( '([^']+)', get_theme_file_uri\( '[^']*engine-support-source-text-/", $bootstrap, $handles);
 if (2 !== count($handles[1])) throw new RuntimeException('captured documents and the other routes each load one base sheet');
+// A page served in a captured document's context (a store's cart) is not that
+// document: its own text follows the theme, as on any page the site adds.
+$view = array();
+function is_page(): bool { return true; }
+function is_front_page(): bool { return false; }
+function get_queried_object_id(): int { global $view; return $view['queried']; }
+function get_theme_file_uri(string $path): string { return $path; }
+function wp_enqueue_style(string $handle, string $path): void { global $view; $view['loaded'][] = $path; }
+preg_match_all('/^    \$blocks_engine_page_scope = .*$|^    if \( .*engine-support-source-text-.*$/m', $bootstrap, $selection);
+preg_match('/\'([a-f0-9]{64})\'=>/', implode($selection[0]), $identity);
+foreach (array('captured page' => array(9, 9, $identity[1], 'body:not('), 'page in its context' => array(5, 9, $identity[1], '.wp-block-template-part'), 'added page' => array(5, 5, '', '.wp-block-template-part')) as $name => list($queried, $blocks_engine_page_id, $blocks_engine_page_identity, $base)) {
+    $view = array('queried' => $queried, 'loaded' => array());
+    $blocks_engine_page_uri = '' === $blocks_engine_page_identity ? 'added' : null;
+    eval(implode("\n", $selection[0]));
+    if (1 !== count($view['loaded']) || !str_starts_with(array_column($plan['assets'], 'content', 'target_path')[$view['loaded'][0]], $base)) throw new RuntimeException("$name must load the one base its own text follows: " . json_encode($view['loaded']));
+}
 $changes = array(
     'font-family' => array('typography' => array('fontFamily' => 'monospace')),
     'font-size' => array('typography' => array('fontSize' => '21px')),

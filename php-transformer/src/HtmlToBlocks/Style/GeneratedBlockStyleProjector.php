@@ -17,6 +17,9 @@ use DOMElement;
 /** Projects unsupported block styles into deterministic generated CSS. */
 final class GeneratedBlockStyleProjector
 {
+    /** Stands an imported alignment down once the owner aligns the button's text. */
+    private const OWNER_TEXT_ALIGNMENT_GUARD = ':not([class*="has-text-align-"])';
+
     /** Prefix of the class shared by every saved `<button>` keeping one user-agent chrome family. */
     private const USER_AGENT_CHROME_CLASS = 'blocks-engine-native-button-user-agent-';
 
@@ -237,6 +240,44 @@ final class GeneratedBlockStyleProjector
         );
     }
 
+    /**
+     * The text alignment of a control whose alignment depends on a condition:
+     * the resting value first, then each conditional one in cascade order. The
+     * nearest element with a resting value decides; conditional rules on the
+     * elements below it still re-align the text. Empty when nothing on that
+     * path is conditional.
+     *
+     * @return list<array{string, string}> Condition stack joined by `{`, and alignment.
+     */
+    private function textAlignmentByCondition(DOMElement $control): array
+    {
+        $resting = 'start';
+        $conditional = array();
+        for ( $element = $control; $element instanceof DOMElement; $element = $element->parentNode ) {
+            $own = array();
+            foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($element, array( 'text-align' )) as $conditions => $declarations ) {
+                $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['text-align'] ?? '', $element));
+                if ( in_array($value, array( 'start', 'end', 'left', 'center', 'right', 'justify' ), true) ) {
+                    $own[(string) $conditions] = $value;
+                }
+            }
+            $base = $own[''] ?? '';
+            unset($own['']);
+            $conditional = array_merge(array_map(null, array_keys($own), array_values($own)), $conditional);
+            if ( '' !== $base ) {
+                $resting = $base;
+                break;
+            }
+        }
+
+        return array() === $conditional ? array() : array( array( '', $resting ), ...$conditional );
+    }
+
+    private static function conditionalRule(string $conditions, string $rule): string
+    {
+        return '' === $conditions ? $rule : $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
+    }
+
     /** @param array<string, mixed> $attrs */
     public function registerNativeButtonStyleRule(
         string $marker,
@@ -273,8 +314,11 @@ final class GeneratedBlockStyleProjector
             // unauthored font longhands to the button's UA values; inline
             // editor typography and authored font resets remain in control.
             if ( FormControlClassifier::isNativeButton($sourceControl) && ! isset($sourceDeclarations['font']) ) {
-                foreach ( array( 'font-family', 'font-size' ) as $property ) {
-                    if ( ! isset($sourceDeclarations[$property]) ) {
+                // The fallback outranks author rules, so a weight stated only
+                // under a media query leaves it out.
+                $statesWeight = array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'font', 'font-weight' ));
+                foreach ( array( 'font-family', 'font-size', 'font-weight' ) as $property ) {
+                    if ( ! isset($sourceDeclarations[$property]) && ! ( 'font-weight' === $property && $statesWeight ) ) {
                         $guardedDeclarations[':not([style*="' . $property . '"]):not([style*="font:"])'][] = $property . ':revert';
                     }
                 }
@@ -505,8 +549,11 @@ final class GeneratedBlockStyleProjector
                 $declarations[] = 'box-sizing:' . CssValueInspector::withoutImportant($sourceBoxSizing) . '!important';
             }
         }
+        $alignmentRules = array();
         if ( '' !== $inheritedTextAlignment ) {
-            $declarations[] = 'text-align:' . $inheritedTextAlignment . '!important';
+            $alignmentRules = $sourceControl instanceof DOMElement ? $this->textAlignmentByCondition($sourceControl) : array();
+            // The owner's own text alignment outranks the imported one.
+            $guardedDeclarations[self::OWNER_TEXT_ALIGNMENT_GUARD][] = 'text-align:' . ( $alignmentRules[0][1] ?? $inheritedTextAlignment ) . '!important';
         }
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
@@ -533,8 +580,7 @@ final class GeneratedBlockStyleProjector
                     if ( ! isset($properties['display']) ) continue;
                     $hidden = 'none' === CssValueInspector::comparable($properties['display']);
                     $rule = $selector . '{display:' . ($hidden ? 'none' : $shown) . '!important}';
-                    if ( '' !== $conditions ) $rule = $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
-                    $wrapperDisplayRules .= $rule;
+                    $wrapperDisplayRules .= self::conditionalRule($conditions, $rule);
                 }
             }
         }
@@ -557,7 +603,10 @@ final class GeneratedBlockStyleProjector
             $linkRules .= $linkSelector . $guard . '{' . implode(';', $guarded) . '}';
         }
         foreach ( $conditionalLinkRules as $conditions => $declaration ) {
-            $linkRules .= $conditions . '{' . $linkSelector . '{' . $declaration . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
+            $linkRules .= self::conditionalRule($conditions, $linkSelector . '{' . $declaration . '}');
+        }
+        foreach ( array_slice($alignmentRules, 1) as [$conditions, $alignment] ) {
+            $linkRules .= self::conditionalRule($conditions, $linkSelector . self::OWNER_TEXT_ALIGNMENT_GUARD . '{text-align:' . $alignment . '!important}');
         }
         $generatedStyles->registerNativeButton($marker, $outerWrapperRule . $wrapperRule . $intrinsicWrapperRule . $linkRules . $wrapperDisplayRules);
     }
@@ -903,9 +952,26 @@ final class GeneratedBlockStyleProjector
         // auto-height block wrapper. Flex rows keep the height:100% path.
         $stretchRule = $stretchesHeight
             ? $wrapper . '{display:flex!important;align-items:stretch!important}'
-                . $button . '{display:flex!important;align-items:stretch!important;width:100%;flex:1}'
+                . $button . '{display:flex!important;flex-direction:row;align-items:stretch!important;width:100%;flex:1}'
                 . $link . '{height:auto!important}'
             : '';
+        // A flex or grid item is block-level, so the source control sat on no
+        // line. A block carrier would put the inline-block link on one, whose
+        // strut adds the parent's line height below the link's baseline.
+        // Where the parent lays out as a block, the link does sit on a line.
+        $carrier = static fn (string $display): string => 1 === preg_match('/^(?:inline-)?(?:flex|grid)$/', $display)
+            ? 'display:flex!important;flex-direction:column'
+            : 'display:block!important';
+        $displays = array();
+        foreach ( $parent instanceof DOMElement ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display' )) : array() as $conditions => $declarations ) {
+            $displays[$conditions] = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['display'] ?? '', $parent));
+        }
+        $conditionalDisplays = array_diff(array_diff_key($displays, array( '' => true )), array( '', 'none' ));
+        $carrierDisplay = $carrier(array() === $conditionalDisplays ? 'flex' : ($displays[''] ?? ''));
+        $conditionalCarriers = '';
+        foreach ( $stretchesHeight ? array() : $conditionalDisplays as $conditions => $display ) {
+            $conditionalCarriers .= $conditions . '{' . $button . '{' . $carrier($display) . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
+        }
         // The wrapper stands in for the source control as its parent's flex or
         // grid item. When the source kept CSS's automatic minimum size, the
         // wrapper must keep it too: zeroing it lets the row shrink below its
@@ -924,12 +990,13 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->registerDirectFlexButton(
             $marker,
             $wrapper . '{display:block!important;gap:0!important' . $wrapperFloor . '}'
-                . $button . '{display:block!important;margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
+                . $button . '{' . $carrierDisplay . ';margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $link . '{box-sizing:border-box' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $button . '>.wp-block-button__link{word-break:normal;overflow-wrap:inherit}'
                 . ($hasWidth || ! $isFlex ? '' : $wrapper . '{width:auto!important}')
                 . ($isGrid ? $button . '{width:100%}' : '')
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
+                . $conditionalCarriers
                 . $stretchRule
         );
     }
@@ -1112,8 +1179,9 @@ final class GeneratedBlockStyleProjector
      * participates in the source layout and carries the width itself. Restating
      * `display:block` on those wrappers would reinstate boxes the source never
      * had and stop the link from stretching across its grid or flex line.
+     * A layout item's carrier display is {@see self::registerDirectFlexButton()}'s.
      */
-    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false): void
+    public function registerButtonWidth(string $marker, int $width, GeneratedSupportStylesheetState $generatedStyles, bool $wrappersNeutralized = false, bool $layoutItem = false): void
     {
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
         $button = ':where(.' . $marker . '.wp-block-buttons)>:where(.' . $marker . '.wp-block-button)';
@@ -1123,7 +1191,7 @@ final class GeneratedBlockStyleProjector
             : ( 100 !== $width
             ? $button . '{width:' . (string) $width . '%!important}' . $link . '{box-sizing:border-box;width:100%!important}'
             : $wrapper . '{display:block!important;gap:0!important;width:100%!important}'
-                . $button . '{display:block!important;margin:0!important;width:100%!important}'
+                . $button . '{' . ($layoutItem ? '' : 'display:block!important;') . 'margin:0!important;width:100%!important}'
                 . $link . '{box-sizing:border-box;width:100%!important}' );
         $generatedStyles->registerButtonWidth($marker, $rule);
     }
@@ -1256,11 +1324,10 @@ final class GeneratedBlockStyleProjector
     {
         // `display:flex` and friends are block-level too: they span the line
         // exactly like a block. Only the `inline-*` forms size to content.
-        // A `<button>` keeps its fit-content width as a flex or grid
-        // container, so only other controls span the line that way.
-        $display = CssValueInspector::declared($sourceDeclarations, 'display');
-        $blockLevel = 'button' === strtolower($sourceControl->tagName) ? array( 'block' ) : array( 'block', 'flex', 'grid', 'table' );
-        if ( ! in_array($display, $blockLevel, true) ) {
+        // The automatic width of a native button is fit-content whatever its
+        // display says, so only other controls span the line.
+        if ( FormControlClassifier::isNativeButton($sourceControl)
+            || ! in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'block', 'flex', 'grid', 'table' ), true) ) {
             return false;
         }
         $float = CssValueInspector::declared($sourceDeclarations, 'float');

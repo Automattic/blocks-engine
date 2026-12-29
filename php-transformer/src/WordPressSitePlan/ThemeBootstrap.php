@@ -67,6 +67,8 @@ final class ThemeBootstrap
      * Gutenberg's query-template editor can expose a core/post-meta key
      * before its post context resolves; the frontend binding remains live.
      */
+    private const EDITOR_UNCAPTURED_LISTING_CSS = ':root .editor-styles-wrapper .' . WordPressSitePlan::UNCAPTURED_LISTING_CLASS . ' p.wp-block-post-template{display:none}';
+
     public const EDITOR_LISTING_QUERY_CSS = ':root .editor-styles-wrapper .blocks-engine-listing-overlay{display:none}:root .editor-styles-wrapper .blocks-engine-listing-bound-meta{display:none}';
 
     /**
@@ -232,6 +234,7 @@ PHP;
             WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
+            self::EDITOR_UNCAPTURED_LISTING_CSS,
             IntrinsicFeaturedImage::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
@@ -449,7 +452,7 @@ PHP;
         if ('' !== $rootContext) $lines[] = $rootContext;
         self::serve($lines, $served, $units, 'document_attributes');
         if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
-        if (self::markupContains($documents, 'blocksEngineOptionalListingField')) $lines[] = ListingFieldProjection::optionalBootstrap();
+        if (self::markupContains($documents, 'blocksEngineOptionalListingField') || self::markupContains($documents, 'blocksEngineCapturedListingImage')) $lines[] = ListingFieldProjection::optionalBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
         self::serve($lines, $served, $units, 'listing_fields');
@@ -459,7 +462,7 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$classes = \$block['attrs']['metadata']['blocksEngineLinkClass'] ?? ''; if ( ! is_string( \$classes ) || '' === \$classes ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) foreach ( preg_split( '/\\s+/', \$classes ) ?: array() as \$class ) \$tag->add_class( \$class ); return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'post_title_link_class');
-        if (self::markupContains($documents, 'blocksEngineIcon')) {
+        if (self::rendersAccordionIcons($documents)) {
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
@@ -555,6 +558,7 @@ PHP;
             if (!empty($enqueue['fallback']) && null === $fallbackPosition) $fallbackPosition = count($lines);
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
             if (null !== $sharedTag) $condition = str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $condition);
+            if (PrevailingTextStyles::owns($asset)) $condition = PrevailingTextStyles::ownPageCondition($condition, $asset);
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
@@ -814,28 +818,44 @@ PHP, array(
         // assigned template, renders through the new-page template instead;
         // page-<slug> and page-<id> templates still outrank it. A captured page
         // whose identity was not kept is still known by its captured route.
+        // A post authored after the import renders through that template where
+        // single.html sits, unless captured posts gave that one a layout;
+        // single-<type> templates still outrank it.
         if (in_array(ThemeTemplates::AUTHORED_PAGE, array_column($templates, 'slug'), true)) {
-            $capturedPaths = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
-            $lines[] = "add_filter( 'page_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) get_page_uri( \$id ), '/' ) ] ) ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'page.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
-        }
-        // Without captured posts the theme ships no single.html: a post
-        // without an assigned template renders through the new-page template
-        // where single.html would sit; single-<type> templates still outrank it.
-        if (ThemeTemplates::authoredPageServesPosts($templates)) {
-            $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
+            $captured = array('page' => array(), 'post' => array());
+            foreach ($pages as $page) if (isset($captured[$page['post_type'] ?? 'page'], $page['route']['path'])) $captured[$page['post_type'] ?? 'page'][trim((string) $page['route']['path'], '/')] = true;
+            $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_entry = static fn( int $id, bool $captured ): bool => ! $captured && '' === get_page_template_slug( $id ) && '' === (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+$blocks_engine_new_entry_template = static function ( array $templates, string $generic, callable $is_new ): array {
+    $id = get_queried_object_id();
+    $suffix = $id ? '.php' : '';
+    $position = array_search( $generic . $suffix, $templates, true );
+    if ( false === $position ) return $templates;
+    $ids = array( $id );
+    if ( ! $id ) {
+        // The editor names the template it wants: page[-<slug>] or
+        // single-<type>[-<slug>], without a slug before the first save.
+        $base = 'page' === $generic ? $generic : ( $templates[ $position - 1 ] ?? '' );
+        if ( '' === $base ) return $templates;
+        $name = substr( $templates[0], strlen( $base ) + 1 );
+        $ids = '' === $name ? array() : get_posts( array( 'name' => $name, 'post_type' => 'page' === $generic ? $generic : substr( $base, strlen( 'single-' ) ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids' ) );
+    }
+    foreach ( $ids as $id ) if ( ! $is_new( $id ) ) return $templates;
+    array_splice( $templates, $position, 0, array( '__TEMPLATE__' . $suffix ) );
+    return $templates;
+};
+add_filter( 'page_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'page', static fn( int $id ): bool => $blocks_engine_new_entry( $id, isset( __PAGES__[ trim( (string) get_page_uri( $id ), '/' ) ] ) ) ) );
+PHP, array('__TEMPLATE__' => ThemeTemplates::AUTHORED_PAGE, '__PAGES__' => BootstrapData::literal($captured['page'])));
+            // The editor shows a post without its template, so without the
+            // column's gutters and box. A new one opens inside its template.
+            if (ThemeTemplates::authoredPageServesPosts($templates)) $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_post = static fn( int $id ): bool => $blocks_engine_new_entry( $id, __CAPTURED__ );
+add_filter( 'single_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'single', $blocks_engine_new_post ) );
+add_filter( 'block_editor_settings_all', static function ( array $settings, $context ) use ( $blocks_engine_new_post ): array {
+    if ( 'post' === ( $context->post->post_type ?? '' ) && $blocks_engine_new_post( (int) $context->post->ID ) ) $settings['defaultRenderingMode'] = 'template-locked';
+    return $settings;
+}, 10, 2 );
+PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( ' . BootstrapData::literal($captured['post']) . "[ trim( (string) wp_parse_url( (string) get_permalink( \$id ), PHP_URL_PATH ), '/' ) ] )"));
         }
         if (self::markupContains($templates, AuthoredPostColumn::MARKER)) $lines[] = AuthoredPostColumn::bootstrap($pages);
         if (array() !== $postDateMonths && self::markupContains($documents, '<!-- wp:post-date ')) $lines[] = PostDateMonths::bootstrap($postDateMonths);
@@ -982,6 +1002,11 @@ PHP, array(
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { \$queries = array(); if ( method_exists( 'WP_Theme_JSON', 'get_viewport_media_queries' ) ) { foreach ( WP_Theme_JSON::get_viewport_media_queries( wp_get_global_settings( array( 'viewport' ) ), array( 'include_desktop' => true ) ) as \$state => \$query ) { \$queries[ ltrim( \$state, '@' ) ] = preg_replace( '/^@media\\s+/', '', \$query ); } } wp_register_script( 'blocks-engine-viewport-entrances', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-viewport-entrances' ); wp_add_inline_script( 'blocks-engine-viewport-entrances', str_replace( '__BLOCKS_ENGINE_VIEWPORT_QUERIES__', (string) wp_json_encode( (object) \$queries ), " . var_export($entranceScript, true) . " ) ); } );";
         }
         self::serve($lines, $served, $units, 'viewport_entrances');
+        if (self::markupContains($documents, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER)) {
+            $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
+        }
+        self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, 'blocksEngineScrollState')) {
             $lines[] = ScrollStateRuntime::bootstrap();
         }
@@ -1028,7 +1053,7 @@ PHP, array(
         $commerceBreadcrumbTrails = BreadcrumbLabelRuntime::commerceTrails($pages);
         if ($breadcrumbLabels || $breadcrumbPostTrails || $commerceBreadcrumbTrails) $lines[] = BreadcrumbLabelRuntime::source($breadcrumbLabels, $breadcrumbPostTrails, $commerceBreadcrumbTrails);
         self::serve($lines, $served, $units, 'breadcrumb_labels');
-        if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR)) {
+        if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR) || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::TAB_ATTRIBUTES)) {
             $lines[] = RuntimeAttributesRuntime::source();
         }
         // A copy button is core/button metadata the theme publishes as runtime attributes.
@@ -1090,6 +1115,33 @@ PHP, array(
             $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
         }
+        if (self::markupContains($documents, WordPressSitePlan::UNCAPTURED_LISTING_CLASS)) {
+            // Core uses a paragraph for the empty preview and a list for results.
+            $editorCss .= self::EDITOR_UNCAPTURED_LISTING_CSS;
+            $lines[] = <<<'PHP'
+// The captured cards are already on the page. Only uncaptured posts belong
+// in this companion loop, including in the editor's REST preview.
+$blocks_engine_uncaptured_posts = static function ( array $args ): array {
+    $uncaptured = array( 'key' => '_blocks_engine_reconciliation_identity', 'compare' => 'NOT EXISTS' );
+    $args['meta_query'] = empty( $args['meta_query'] ) ? array( $uncaptured ) : array( 'relation' => 'AND', $args['meta_query'], $uncaptured );
+    return $args;
+};
+add_filter( 'query_loop_block_query_vars', static function ( array $args, WP_Block $block ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === ( $block->context['query']['blocksEngineUncapturedOnly'] ?? false ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'rest_post_collection_params', static function ( array $params ): array {
+    $params['blocksEngineUncapturedOnly'] = array( 'type' => 'boolean' );
+    return $params;
+} );
+add_filter( 'rest_post_query', static function ( array $args, WP_REST_Request $request ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === $request->get_param( 'blocksEngineUncapturedOnly' ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'render_block_core/query', static function ( string $html, array $block ): string {
+    if ( true !== ( $block['attrs']['query']['blocksEngineUncapturedOnly'] ?? false ) ) return $html;
+    return preg_match( '/^\s*<div\b[^>]*>\s*<\/div>\s*$/D', $html ) ? '' : $html;
+}, 10, 2 );
+PHP;
+        }
         if ('' !== $collectionCss) {
             $editorCss .= $collectionCss;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-collection-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-collection-transport' ); wp_add_inline_style( 'blocks-engine-collection-transport', " . var_export($collectionCss, true) . " ); } );";
@@ -1145,6 +1197,12 @@ PHP, array(
         $report = array();
         foreach ($hooks[1] as $hook) $report[] = array('hook' => $hook, 'feature' => $feature);
         $units[] = array('source' => $source . "\n", 'report' => $report);
+    }
+
+    /** @param array<int,array<string,mixed>> ...$documents Templates, parts and pages. */
+    public static function rendersAccordionIcons(array ...$documents): bool
+    {
+        return self::markupContains(array_merge(...$documents), 'blocksEngineIcon');
     }
 
     /** @param list<array<string,mixed>> $documents */

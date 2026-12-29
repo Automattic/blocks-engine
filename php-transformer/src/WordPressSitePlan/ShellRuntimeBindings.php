@@ -42,7 +42,7 @@ final class ShellRuntimeBindings
      * @param array<int,array{offset:int,length:int}> $ranges
      * @return array{refs:list<array{declaration:int|string,entity:int|string,binding:int|string,offset:int,range:array{offset:int,length:int}}>,blocked:bool}
      */
-    public function runtimeBindingsInRanges(array $declarations, array $page, array $ranges): array
+    public function runtimeBindingsInRanges(array $declarations, array $page, array $ranges, bool $recoverPosition = false): array
     {
         $refs = array();
         $blocked = false;
@@ -58,6 +58,19 @@ final class ShellRuntimeBindings
             if (!is_string($search) || '' === $search) continue;
             $documentIndex ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
             $block = BindingAnchors::positionMatches($position, $documentIndex, $search) ? ($documentIndex->ranges()[$position['block_index']] ?? null) : null;
+            // Shell extraction may already have shifted the wrapper's exact
+            // anchor. Check all matching blocks when the old position is stale.
+            if (null === $block && $recoverPosition) {
+                foreach ($documentIndex->ranges() as $candidate) {
+                    if ($candidate['length'] !== strlen($search) || $search !== substr($documentIndex->markup, $candidate['offset'], $candidate['length'])) continue;
+                    foreach ($ranges as $range) {
+                        if ($candidate['offset'] < $range['offset'] + $range['length'] && $candidate['offset'] + $candidate['length'] > $range['offset']) {
+                            $blocked = true;
+                            continue 3;
+                        }
+                    }
+                }
+            }
             foreach ($ranges as $range) {
                 if (is_array($block) && $block['offset'] >= $range['offset'] && $block['offset'] + $block['length'] <= $range['offset'] + $range['length']) {
                     if ($movable) $refs[] = array('declaration' => $declarationIndex, 'entity' => $entityIndex, 'binding' => $bindingIndex, 'offset' => $block['offset'], 'range' => $range);

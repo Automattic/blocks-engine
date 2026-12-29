@@ -51,9 +51,16 @@ function esc_attr(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
+function __(string $text): string { return 'Close' === $text ? 'Fermer' : $text; }
 function safecss_filter_attr(string $value): string { return $value; }
 eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . CapturedDialogRuntime::bootstrap());
 $rendered = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $panel);
 $assert('<dialog><p>Hi</p></dialog>' === $rendered, 'Frontend must preserve the native closed dialog and its hidden default');
+
+// A panel captured without its own close control gets one named in the site's
+// language, not an English word on the page.
+$panel['attrs']['metadata']['blocksEngineDialog']['addCloseButton'] = true;
+$rendered = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $panel);
+$assert(1 === preg_match('~<button[^>]* aria-label="Fermer">&times;</button><p>Hi</p>~', $rendered), 'the added close control follows the site language: ' . $rendered);
 
 echo "OK: closed native dialog\n";

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeviceDocumentCopies;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
@@ -17,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedNavigati
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -34,6 +36,7 @@ final class CapturedDialogProjector
      */
     private const ONE_COPY_EVIDENCE = array(BoxTree::NODE_ATTRIBUTE, CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
 
+    private const TRIGGER_COPY_DEVICES = array('mobile', 'tablet');
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
@@ -917,6 +920,13 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
         if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
+        // A panel only its triggers can open shows on the devices that show
+        // them. Say so, or a sheet the capture loaded on those devices alone
+        // is taken not to style the panel (its own position and paint).
+        $devices = '' === $modalId ? $this->devicesShowingAny($triggers) : array();
+        $hidden = array() === $devices ? array() : array_diff(EngineMarker::CORE_VIEWPORTS, $devices);
+        if (1 === count($devices)) $dialogElement->setAttribute(CaptureEvidence::DEVICE_ONLY, $devices[0]);
+        elseif (array() !== $hidden) $dialogElement->setAttribute(CaptureEvidence::DEVICE_HIDE, implode(' ', $hidden));
         // The dialog copies a source panel whose id another element of the
         // document still holds (the capture's own hidden copy), so it cannot
         // take that id. Author rules that name the panel by id (its width,
@@ -976,6 +986,17 @@ final class CapturedDialogProjector
         }
         $mount->appendChild($dialogElement);
         return $dialogElement;
+    }
+
+    /**
+     * @param array<int, DOMElement> $triggers
+     * @return list<string>
+     */
+    private function devicesShowingAny(array $triggers): array
+    {
+        $showing = array_merge(...array_map(static fn(DOMElement $trigger): array => DeviceDocumentCopies::devicesShowing($trigger, EngineMarker::CORE_VIEWPORTS), array_values($triggers)));
+
+        return array_values(array_intersect(EngineMarker::CORE_VIEWPORTS, $showing));
     }
 
     /**
@@ -1049,25 +1070,28 @@ final class CapturedDialogProjector
         if (count($scopes) > self::MAX_STATES_PER_PAGE) {
             return array('triggers' => array(), 'count' => 0);
         }
+        // Check each scope's capture wiring before another scope can add a
+        // shared opener to it.
+        $replaceable = array_map(fn(DOMElement $scope): bool => $this->canReplaceScopedDisclosure($document, $scope), $scopes);
         foreach ($scopes as $scopeIndex => $scope) {
-            $nativeScopedWiring = $this->canReplaceScopedDisclosure($document, $scope);
+            $nativeScopedWiring = $replaceable[$scopeIndex];
             $joined = $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && ! $nativeScopedWiring ? array() : $this->shareRepeatedPanels($scope);
             $groups = array();
             foreach ($xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope) ?: array() as $trigger) {
-                if (! $trigger instanceof DOMElement || $this->insideProjectedDialog($trigger)) continue;
+                if (! $trigger instanceof DOMElement || $this->insideProjectedDialog($trigger) || $this->isAdopted($adopted, $trigger)) continue;
                 if (NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger)) continue;
                 $key = trim($trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
                 if (1 === preg_match('/^[A-Za-z0-9_-]{1,64}$/', $key) && $key === trim($trigger->getAttribute('aria-controls'))) {
                     $groups[$key][] = $trigger;
                 }
             }
-            if (count($groups) > self::MAX_STATES_PER_PAGE) continue;
+            if (count($groups) > self::MAX_DIALOG_STATES_PER_PAGE) continue;
             foreach ($groups as $key => $triggers) {
                 if (count($triggers) > self::MAX_STATES_PER_PAGE) continue;
                 $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
                 $panel = $panels && 1 === $panels->length ? $panels->item(0) : null;
                 if (! $panel instanceof DOMElement || array() !== array_filter($triggers, static fn(DOMElement $trigger): bool => SourceDom::elementContains($panel, $trigger))) continue;
-                if (array() !== array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger))) continue;
+                if (! $this->holdsMoreThanItsMenu($panel) && array() !== array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger))) continue;
                 // One owner consumes both the projected panel and raw component
                 // evidence: these triggers must not be projected again below.
                 if (CapturedNavigationPanels::isSourceNavigationPanel($panel)) {
@@ -1113,6 +1137,14 @@ final class CapturedDialogProjector
                 }
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
                 $identity = self::dialogIdentity($key . "\n" . $scopeIndex . "\n" . self::identityHtml($html));
+                // Only the wired controls supply evidence for this panel.
+                $stamped = $this->stampedMarkup($document, $states, array_values(array_filter($triggers, fn(DOMElement $trigger): bool => ! $this->isAdopted($joined, $trigger))));
+                foreach ($this->unwiredDeviceCopies($xpath, $scopes, $triggers, $panel) as $copy) {
+                    if (count($triggers) >= self::MAX_STATES_PER_PAGE) break;
+                    $copy->setAttribute(CaptureEvidence::DIALOG_TRIGGER, (string) $key);
+                    $copy->setAttribute('aria-controls', (string) $key);
+                    $triggers[] = $copy;
+                }
                 $triggerIds = array();
                 $menu = false;
                 foreach ($triggers as $triggerIndex => $trigger) {
@@ -1134,8 +1166,6 @@ final class CapturedDialogProjector
                 // it (`data-blocks-engine-capture-observed-placement`); the dialog stays there.
                 $scopedPanel = array() === $resting && $nativeScopedWiring && $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && $dropdown;
                 $sourcePlace = array() !== $resting || ($dropdown && ($scopedPanel || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT))) || $this->isNativeGalleryPanel($panel) ? $panel : null;
-                // The panel kept for joined triggers is still its first trigger's evidence.
-                $stamped = $this->stampedMarkup($document, $states, array_values(array_filter($triggers, fn(DOMElement $trigger): bool => ! $this->isAdopted($joined, $trigger))));
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
                 $this->carryStateNodeIds($dialog, $stamped);
                 $anchor = json_decode($panel->getAttribute(CaptureEvidence::DIALOG_ANCHOR), true);
@@ -1174,6 +1204,43 @@ final class CapturedDialogProjector
     }
 
     /**
+     * A suffixed copy with no panel in its own scope can open the original's
+     * panel. An id and matching control name distinguish copies from unrelated
+     * controls with the same label (including buttons on other cards).
+     *
+     * @param list<DOMElement> $scopes
+     * @param list<DOMElement> $triggers
+     * @return list<DOMElement>
+     */
+    private function unwiredDeviceCopies(DOMXPath $xpath, array $scopes, array $triggers, DOMElement $panel): array
+    {
+        $copies = array();
+        foreach ($triggers as $trigger) {
+            $id = trim($trigger->getAttribute('id'));
+            if ('' === $id || str_contains($id, CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX) || ! $this->isInteractiveControl($trigger)) continue;
+            $originals = $xpath->query('//*[@id=' . $this->xpathLiteral($id) . ']');
+            if (! $originals || 1 !== $originals->length) continue;
+            foreach (self::TRIGGER_COPY_DEVICES as $device) {
+                $matches = $xpath->query('//*[@id=' . $this->xpathLiteral($id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $device) . ']');
+                $copy = $matches && 1 === $matches->length ? $matches->item(0) : null;
+                if (! $copy instanceof DOMElement || $this->isAdopted($triggers, $copy) || SourceDom::elementContains($panel, $copy)
+                    || $this->insideProjectedDialog($copy) || ! $this->isInteractiveControl($copy)
+                    || $this->accessibleName($trigger) !== $this->accessibleName($copy)
+                    || NavigationDiscovery::ownsCapturedSubmenuTrigger($copy) || SourceDom::isBoundCapturedDialogTrigger($copy)) continue;
+                $key = trim($copy->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) ?: trim($copy->getAttribute('aria-controls'));
+                foreach ($scopes as $scope) {
+                    if (!SourceDom::elementContains($scope, $copy)) continue;
+                    $panels = '' !== $key ? $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral($key) . ']', $scope) : null;
+                    if ($panels && $panels->length > 0) break;
+                    $copies[] = $copy;
+                    break;
+                }
+            }
+        }
+        return $copies;
+    }
+
+    /**
      * The capture opens every control on its own and saves what it saw beside
      * it, so one source popup with several buttons arrives as one panel per
      * button. Point the later buttons at the first panel, as the capture does
@@ -1200,6 +1267,11 @@ final class CapturedDialogProjector
             $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
             $panel = $panels && 1 === $panels->length ? $panels->item(0) : null;
             if (1 !== count($triggers) || ! $panel instanceof DOMElement || $trigger->getAttribute('aria-controls') !== (string) $key || ! $this->isPlacelessModalPanel($panel, $trigger)) continue;
+            // A responsive copy with its own capture keeps that panel, even
+            // when its content happens to match another viewport's panel.
+            foreach (self::TRIGGER_COPY_DEVICES as $device) {
+                if (str_ends_with($trigger->getAttribute('id'), CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $device)) continue 2;
+            }
             $markup = $this->keylessPanelMarkup($panel, (string) $key) . "\n" . strtolower(trim($trigger->getAttribute('aria-haspopup')));
             $ancestors = $trigger->getAttribute(CaptureEvidence::DIALOG_ANCESTOR_STATE);
             foreach ($kept[$markup] ?? array() as $index => $first) {
@@ -1279,7 +1351,7 @@ final class CapturedDialogProjector
         }
         $xpath = new DOMXPath($document);
         $triggers = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope);
-        if (!$triggers || $triggers->length > self::MAX_STATES_PER_PAGE) return false;
+        if (!$triggers || $triggers->length > self::MAX_DIALOG_STATES_PER_PAGE) return false;
         $snapshots = array();
         foreach ($triggers as $trigger) {
             if (!$trigger instanceof DOMElement) return false;
@@ -1302,6 +1374,8 @@ final class CapturedDialogProjector
             foreach (array_merge(array($trigger, $panel), iterator_to_array($panel->getElementsByTagName('*'))) as $node) {
                 if (array() !== SourceDom::eventMetadata($node) || $node->hasAttribute('jsaction')) return false;
             }
+            // A source panel opens from its own snapshot, whatever each trigger saw.
+            if ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL)) continue;
             $snapshot = $trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
             if (isset($snapshots[$key]) && $snapshots[$key] !== $snapshot) return false;
             $snapshots[$key] = $snapshot;
@@ -1311,18 +1385,23 @@ final class CapturedDialogProjector
 
     /**
      * A script the capture itself adds to select a device document, resolve
-     * fragments or replay entrances. It is not author code and does not drive
+     * fragments, replay entrances, turn cards or pick from a list. It is not author code and does not drive
      * panels. The marker alone does not prove that, so a body that names the
      * disclosure wiring still counts as a possible driver.
      */
     private static function isUninvolvedCaptureScript(DOMElement $script): bool
     {
-        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR);
-        if (array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
+        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR, CaptureEvidence::TRANSFORM_TOGGLE_RUNTIME);
+        $body = $script->textContent ?? '';
+        // The capture's list picker opens and closes the lists it marked, and
+        // finds them only by their own key.
+        $listbox = $script->hasAttribute(CaptureEvidence::LISTBOX_RUNTIME) && str_contains($body, CaptureEvidence::LISTBOX_TRIGGER);
+        if (! $listbox && array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
 
         // Every dialog wiring attribute starts with the dialog marker.
         foreach (array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DROPDOWN_CLASS, 'aria-controls', 'aria-expanded') as $wiring) {
-            if (str_contains($script->textContent ?? '', $wiring)) return false;
+            if ($listbox && 'aria-expanded' === $wiring) continue;
+            if (str_contains($body, $wiring)) return false;
         }
 
         return true;
@@ -1443,7 +1522,7 @@ final class CapturedDialogProjector
             // Keep both observed states editable. CSS selects the closed copy
             // again after replay instead of leaving the opened content behind.
             $openedContent = $document->createElement('div');
-            $openedContent->setAttribute('class', 'captured-dialog-open-content');
+            $openedContent->setAttribute('class', RenderMetadataVocabulary::DIALOG_OPEN_CONTENT);
             $opened = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true);
             if (is_string($opened['html'] ?? null)) {
                 $fragment = $this->safeDialogFragment('<div>' . $opened['html'] . '</div>');
@@ -1455,7 +1534,7 @@ final class CapturedDialogProjector
                 while ($copy->firstChild) $openedContent->appendChild($copy->firstChild);
             }
             $closedContent = $document->createElement('div');
-            $closedContent->setAttribute('class', 'captured-dialog-closed-content');
+            $closedContent->setAttribute('class', RenderMetadataVocabulary::DIALOG_CLOSED_CONTENT);
             $fragment = $this->safeDialogFragment('<div>' . $closedHtml . '</div>');
             if (null !== $fragment) {
                 foreach ($fragment['nodes'] as $child) {
@@ -1575,7 +1654,7 @@ final class CapturedDialogProjector
     private function openedContent(DOMElement $dialog): DOMElement
     {
         foreach ($dialog->childNodes as $child) {
-            if ($child instanceof DOMElement && 'captured-dialog-open-content' === $child->getAttribute('class')) return $child;
+            if ($child instanceof DOMElement && RenderMetadataVocabulary::DIALOG_OPEN_CONTENT === $child->getAttribute('class')) return $child;
         }
 
         return $dialog;
@@ -1829,6 +1908,31 @@ final class CapturedDialogProjector
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a source panel shows words of its own beside its menu, such as a
+     * sign-in button above the links. A native navigation overlay holds the
+     * links alone, so handing it such a panel would lose the rest. The panel's
+     * close control does not count: the overlay brings its own.
+     */
+    private function holdsMoreThanItsMenu(DOMElement $panel): bool
+    {
+        if (! $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL)) return false;
+        foreach ((new DOMXPath($panel->ownerDocument))->query('.//text()[normalize-space()][not(ancestor::nav or ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]', $panel) ?: array() as $text) {
+            for ($node = $text->parentNode; $node instanceof DOMElement && ! $node->isSameNode($panel); $node = $node->parentNode) {
+                if ($node->hasAttribute(CaptureEvidence::DIALOG_CLOSE) || $this->isNamedClose($node)) continue 2;
+            }
+            if (1 === preg_match('/\p{L}/u', (string) $text->nodeValue)) return true;
+        }
+
+        return false;
+    }
+
+    private function isNamedClose(DOMElement $control): bool
+    {
+        return ('button' === strtolower($control->tagName) || 'button' === SourceDom::role($control))
+            && (str_contains(strtolower($control->getAttribute('aria-label')), 'close') || in_array(strtolower(trim($control->textContent)), array('close', 'x', '×'), true));
     }
 
     private function isCapturedNavigationOverlayTrigger(DOMElement $trigger): bool

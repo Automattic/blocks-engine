@@ -95,13 +95,13 @@ foreach ($plan['pages'] as $route) {
     (new CssStylesheetTransformer())->transform($css, static function (string $prelude, string $body) use (&$arms, $instance): string {
         if ('' !== $instance && str_contains($body, 'display:inline-block')
             && preg_match('/\.' . preg_quote($instance, '/') . '(?![\w-])/', $prelude)) {
-            foreach (array('-n+4', '5') as $position) {
+            foreach (array('-n+4', 'n+5') as $position) {
                 if (str_contains($prelude, ':nth-child(' . $position . ')')) $arms[$position] = true;
             }
         }
         return $prelude;
     });
-    $assert(isset($arms['-n+4'], $arms[5]), "$source loads both nth-child arms for its rendered navigation instance.");
+    $assert(isset($arms['-n+4'], $arms['n+5']), "$source loads both nth-child arms for its rendered navigation instance.");
     preg_match_all('/\.wp-block-navigation\.([\w-]+)\s+\.wp-block-navigation__container>\.wp-block-navigation-item:nth-child\(-n\+4\)/', $localCss, $localInstances);
     $assert(array($instance) === array_values(array_unique($localInstances[1])), "$source's route stylesheet scopes its first-four override only to the rendered instance.");
     if ('index.html' !== $source) {

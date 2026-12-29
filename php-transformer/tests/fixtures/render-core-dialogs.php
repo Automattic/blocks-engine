@@ -44,7 +44,7 @@ function render_core_dialogs(string $markup): string
                 $opening = '<' . $shell['tagName'];
                 foreach ($shell['attributes'] as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 $opening .= '>';
-                if (!empty($shell['addCloseButton'])) $opening .= '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">Close</button>';
+                if (!empty($shell['addCloseButton'])) $opening .= '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">&times;</button>';
                 $content = preg_replace('/^<div\b[^>]*>(.*)<\/div>$/s', $opening . '$1</' . $shell['tagName'] . '>', $content);
             }
             $box = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;
@@ -57,6 +57,12 @@ function render_core_dialogs(string $markup): string
                 $opening = '<' . $tag;
                 foreach ($box as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 $content = preg_replace_callback('/^<div\b[^>]*>(.*)<\/div>$/s', static fn (array $match): string => $opening . '>' . $match[1] . '</' . $tag . '>', $content) ?? $content;
+            }
+            // The runtime attributes filter publishes a Core Button's
+            // dialog target on its outer wrapper, independently of its id.
+            $target = $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['aria-controls'] ?? null;
+            if ('core/button' === ($block['blockName'] ?? '') && is_string($target)) {
+                $content = preg_replace_callback('/^<div\b/', static fn(array $match): string => $match[0] . ' aria-controls="' . htmlspecialchars($target, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"', $content) ?? $content;
             }
             $html .= $content;
         }

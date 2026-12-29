@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderedAccordionIcon;
 
 /** Per-transform CSS generated to bridge source styling into valid blocks. */
 final class GeneratedSupportStylesheetState
@@ -97,13 +98,16 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, list<array{condition: string, value: string}>> */
     private array $navigationRowBackgrounds = array();
 
-    /** @var array<string, array{marker: string, declarations: string, conditions: list<string>}> Editor-only inheritance across omitted label boxes. */
+    /** @var array<string, array{marker: string, declarations: string, conditions: list<string>, inLabel: bool}> Editor-only inheritance across omitted label boxes. */
     private array $navigationEditorTypography = array();
 
-    /** @param list<string> $conditions */
-    public function registerNavigationEditorTypography(string $marker, string $declarations, array $conditions = array()): void
+    /**
+     * @param list<string> $conditions
+     * @param bool $inLabel Whether an element inside the link declares the values.
+     */
+    public function registerNavigationEditorTypography(string $marker, string $declarations, array $conditions = array(), bool $inLabel = false): void
     {
-        $this->navigationEditorTypography[$marker . serialize($conditions)] = compact('marker', 'declarations', 'conditions');
+        $this->navigationEditorTypography[$marker . serialize(array($conditions, $inLabel))] = compact('marker', 'declarations', 'conditions', 'inLabel');
     }
 
     /** @var array<string, array{marker: string, declarations: string}> Editor-only resting state of navigation items. */
@@ -159,8 +163,10 @@ final class GeneratedSupportStylesheetState
         foreach ($this->navigationEditorTypographyScopes as $scope) {
             foreach ($this->navigationEditorTypography as $entry) {
                 if (!in_array($entry['marker'], $scope['subjects'], true)) continue;
+                // A label that keeps its own markup is styled by the source's rules.
                 $rule = '.wp-block-navigation.' . $scope['marker'] . ' .wp-block-navigation-item.' . $entry['marker']
-                    . ' .wp-block-navigation-item__content{' . $entry['declarations'] . '}';
+                    . ' .wp-block-navigation-item__content' . ($entry['inLabel'] ? '>.wp-block-navigation-item__label[contenteditable]:not(:has(*))' : '')
+                    . '{' . $entry['declarations'] . '}';
                 foreach (array_reverse($entry['conditions']) as $condition) $rule = $condition . '{' . $rule . '}';
                 $rules[] = $rule;
             }
@@ -754,40 +760,46 @@ final class GeneratedSupportStylesheetState
             $parts[] = $title . '{display:list-item;list-style:inside disclosure-closed}';
             $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-title{list-style-type:disclosure-open}';
         }
+        // Kind by kind, so headings that share a presentation state it in
+        // neighbouring rules, which the theme's stylesheet folds into one.
+        $icons = array();
         foreach ($this->accordionIconPresentation as $className => $states) {
             if (!str_contains($serializedBlocks, $className)) continue;
             $toggle = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle';
             // An indicator the source control generated itself has no slot: the
             // toggle generates it again.
             $slot = isset($states['closed']) ? '>.wp-block-accordion-heading__toggle-icon' : '';
+            // A rendered source SVG owns the state transform; the slot keeps
+            // only its box. Where nothing renders one, the slot paints it.
+            $rendered = isset($states['artwork'], $states['vector_closed'], $states['vector_open']);
             if ( '' !== $slot ) {
-                $parts[] = $toggle . $slot . '{' . $states['closed'] . '}';
-                $parts[] = $toggle . '[aria-expanded="true"]' . $slot . '{' . $states['open'] . '}';
+                $icons['closed'][] = $toggle . $slot . '{' . $states['closed'] . '}';
+                $icons['open'][] = $toggle . '[aria-expanded="true"]' . ( $rendered ? RenderedAccordionIcon::EMPTY_SLOT : $slot ) . '{' . $states['open'] . '}';
             }
             if ( '' !== ( $states['heading'] ?? '' ) ) {
-                $parts[] = '.wp-block-accordion-heading.' . $className . '{' . $states['heading'] . '}';
+                $icons['heading'][] = '.wp-block-accordion-heading.' . $className . '{' . $states['heading'] . '}';
             }
             foreach ( array('before', 'after') as $pseudo ) {
                 // A painted source indicator's generated boxes, per state.
                 if ( '' !== ( $states[ $pseudo . '_closed' ] ?? '' ) ) {
-                    $parts[] = $toggle . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_closed' ] . '}';
+                    $icons[$pseudo . '_closed'][] = $toggle . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_closed' ] . '}';
                 }
                 if ( '' !== ( $states[ $pseudo . '_open' ] ?? '' ) ) {
-                    $parts[] = $toggle . '[aria-expanded="true"]' . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_open' ] . '}';
+                    $icons[$pseudo . '_open'][] = $toggle . '[aria-expanded="true"]' . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_open' ] . '}';
                 }
                 if ( isset($states[ $pseudo . '_heading' ]) ) {
                     // An author rule by tag can still draw it on core's heading.
-                    $parts[] = '.wp-block-accordion-heading.' . $className . '::' . $pseudo . '{' . $states[ $pseudo . '_heading' ] . '}';
+                    $icons[$pseudo . '_heading'][] = '.wp-block-accordion-heading.' . $className . '::' . $pseudo . '{' . $states[ $pseudo . '_heading' ] . '}';
                 }
             }
-            if ( isset($states['vector_closed'], $states['vector_open']) ) {
-                // A rendered source SVG replaces the editor's background artwork
-                // and owns the state transform; the slot keeps only its box.
-                $parts[] = $toggle . '[aria-expanded]>.wp-block-accordion-heading__toggle-icon:has(>svg){background-image:none;transform:none;rotate:none;translate:none;scale:none;transition:none}';
-                $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_closed'] . '}';
-                $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_open'] . '}';
+            if ( $rendered ) {
+                $icons['artwork'][] = $toggle . RenderedAccordionIcon::EMPTY_SLOT . '{' . $states['artwork'] . '}';
+                $icons['slot'][] = $toggle . '[aria-expanded]>.wp-block-accordion-heading__toggle-icon:has(>svg){transform:none;rotate:none;translate:none;scale:none;transition:none}';
+                $icons['vector_closed'][] = $toggle . '>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_closed'] . '}';
+                if ( ! str_ends_with($states['vector_closed'], ';' . $states['vector_open']) ) $icons['vector_open'][] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_open'] . '}';
             }
         }
+        array_push($parts, ...array_merge(...array_values($icons)));
         foreach ($this->navigationSpacing as $className => $declarations) {
             if (str_contains($serializedBlocks, $className)) {
                 $parts[] = '.wp-block-navigation.' . $className . '{' . $declarations . '}';

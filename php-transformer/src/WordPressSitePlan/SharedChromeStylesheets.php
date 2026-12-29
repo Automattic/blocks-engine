@@ -723,7 +723,9 @@ final class SharedChromeStylesheets
             array_push($ids, ...(array) ($part['ancestor_context']['ids'] ?? array()));
         }
         if (array() === $classes && array() === $ids) return array();
-        $documents = $branching = array();
+        $classSet = array_fill_keys($classes, true);
+        $idSet = array_fill_keys($ids, true);
+        $candidates = $branching = array();
         foreach ($pages as $page) {
             $document = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
             // Rules conditioned on the document root (`body:not(.responsive) …`)
@@ -732,23 +734,27 @@ final class SharedChromeStylesheets
                 $root = $document->getElementsByTagName($tag)->item(0);
                 foreach ((array) ($page['document_metadata'][$key] ?? array()) as $name => $value) $root?->setAttribute((string) $name, (string) $value);
             }
-            $candidates = array();
-            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) if ($element instanceof \DOMElement) $candidates[] = $element;
+            $routeCandidates = array();
+            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) {
+                if (!$element instanceof \DOMElement) continue;
+                $hooks = array_intersect_key(array_fill_keys(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), true), $classSet);
+                $id = $element->getAttribute('id');
+                if (array() === $hooks && ('' === $id || !isset($idSet[$id]))) continue;
+                $routeCandidates[] = $element;
+            }
             // The generated rules apply to every route, so a class that fails
             // to identify the ancestors on one route is no hook on any route.
-            if ($rejectBranchingHooks) array_push($branching, ...self::branchingClasses($candidates, array_diff($classes, $branching)));
-            $documents[] = array($document, $candidates);
+            if ($rejectBranchingHooks) array_push($branching, ...self::branchingClasses($routeCandidates, array_diff($classes, $branching)));
+            foreach ($routeCandidates as $element) $candidates[] = $element;
         }
         $elements = array();
-        foreach ($documents as [, $candidates]) {
-            foreach ($candidates as $element) {
-                $hooks = array_diff(array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes), $branching);
-                $id = $element->getAttribute('id');
-                if ('' !== $id && in_array($id, $ids, true)) $hook = '#' . CssIdent::escape($id);
-                elseif (array() !== $hooks) $hook = '.' . CssIdent::escape((string) reset($hooks));
-                else continue;
-                $elements[] = array($element, $hook);
-            }
+        foreach ($candidates as $element) {
+            $hooks = array_diff(array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes), $branching);
+            $id = $element->getAttribute('id');
+            if ('' !== $id && isset($idSet[$id])) $hook = '#' . CssIdent::escape($id);
+            elseif (array() !== $hooks) $hook = '.' . CssIdent::escape((string) reset($hooks));
+            else continue;
+            $elements[] = array($element, $hook);
         }
         return $elements;
     }

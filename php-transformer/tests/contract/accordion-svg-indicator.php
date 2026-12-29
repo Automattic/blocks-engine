@@ -34,13 +34,15 @@ $convert = static function (string $css, string $summary, string $open = ' open'
     }
     preg_match_all('/toggle-title">(.*?)<\/span><span class="wp-block-accordion-heading__toggle-icon"/', (string) $result['serialized_blocks'], $titles);
     preg_match('/__toggle>\.wp-block-accordion-heading__toggle-icon\{([^}]*)\}/', $styles, $closed);
-    preg_match('/__toggle\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon\{([^}]*)\}/', $styles, $opened);
+    // Artwork a theme also renders as an SVG is painted only in an empty slot.
+    preg_match('/__toggle>\.wp-block-accordion-heading__toggle-icon:not\(:has\(>svg\)\)\{([^}]*)\}/', $styles, $artwork);
+    preg_match('/__toggle\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon(?::not\(:has\(>svg\)\))?\{([^}]*)\}/', $styles, $opened);
 
     return array(
         'blocks' => (string) $result['serialized_blocks'],
         'css' => $styles,
         'titles' => implode("\n", $titles[1]),
-        'closed' => rawurldecode($closed[1] ?? ''),
+        'closed' => rawurldecode(($closed[1] ?? '') . ($artwork[1] ?? '')),
         'open' => rawurldecode($opened[1] ?? ''),
         'lost' => count(array_filter($result['fallbacks'] ?? array(), static fn (array $fallback): bool => str_contains(json_encode($fallback) ?: '', 'inline_svg'))),
         'valid' => 'pass' === ( $result['source_reports']['wp_block_validity']['status'] ?? null ),

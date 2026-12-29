@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConv
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
@@ -60,7 +61,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
         private readonly RuntimeIslandAnalyzer $runtimeIslands,
         private readonly CustomImageHostLowering $customImageHosts,
         /** @var \Closure(DOMElement, array<string, mixed>, list<string>): (array<string, mixed>|null) */
-        private readonly \Closure $foldedLinkWrapper
+        private readonly \Closure $foldedLinkWrapper,
+        private readonly EmptyVisualRetention $emptyVisualRetention,
+        private readonly EmptyElementFootprint $emptyElementFootprint
     ) {
     }
 
@@ -71,6 +74,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
             return null;
         }
         if ( '' === $href ) {
+            $overlaid = $this->overlaidImageGroup($anchor);
+            if ( null !== $overlaid ) {
+                return $overlaid;
+            }
             $picture = SourceDom::firstChildElement($anchor, 'picture');
             if ( $picture instanceof DOMElement ) {
                 $image = SourceDom::firstChildElement($picture, 'img');
@@ -93,6 +100,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
             || SourceDom::hasRouteBearingDataAttributes($anchor)
         ) {
             return $this->imageLowering->responsiveMediaBlock($anchor);
+        }
+        $overlaid = $this->overlaidImageGroup($anchor);
+        if ( null !== $overlaid ) {
+            return $overlaid;
         }
         $picture = SourceDom::firstChildElement($anchor, 'picture');
         $image = $picture instanceof DOMElement
@@ -206,6 +217,48 @@ final class AnchorLowering implements ButtonLinkLeftovers
             return $this->imageLowering->responsiveMediaBlock($anchor);
         }
         return $image instanceof DOMElement ? $this->imageLowering->convertImage($image, null, null, $anchor) : null;
+    }
+
+    /**
+     * core/image has no place for a box drawn over it, such as the play button
+     * of a video thumbnail. The link's own box becomes a group around the
+     * linked image and that overlay.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function overlaidImageGroup(DOMElement $anchor): ?array
+    {
+        $image = $anchor->getElementsByTagName('img')->item(0);
+        if ( ! $image instanceof DOMElement || ! $this->hasPaintedOverlay($anchor) ) {
+            return null;
+        }
+        $fallbacks = array();
+
+        return $this->convertLinkWrapperGroup($anchor, $fallbacks, $image);
+    }
+
+    /** Whether an image link also holds an empty element the author's styles draw at rest. */
+    public function hasPaintedOverlay(DOMElement $anchor): bool
+    {
+        foreach ( SourceDom::elementElementChildren($anchor) as $child ) {
+            if ( '' === trim($child->textContent)
+                && ! in_array(strtolower($child->tagName), array( 'img', 'picture', 'svg' ), true)
+                && 0 === $child->getElementsByTagName('img')->length
+                && $this->emptyVisualRetention->shouldPreserveEmptyVisualElement($child)
+                && $this->emptyElementFootprint->subtreeIsDrawnByStyles($child)
+                && ! $this->isTransparentAtRest($child) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isTransparentAtRest(DOMElement $element): bool
+    {
+        $opacity = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'opacity' ))['opacity'] ?? array();
+
+        return array() !== $opacity && array() === array_filter($opacity, CssValueInspector::isNonZero(...));
     }
 
     /** @return array<string, mixed>|null */
@@ -656,7 +709,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
      * need a separate visual region; direct-image listings keep their
      * specialized lowering paths.
      */
-    private function isStretchedLinkCard(DOMElement $anchor): bool
+    private function isStretchedLinkCard(DOMElement $anchor, ?DOMElement &$mediaTitle): bool
     {
         if ( '' === LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'))
             || ! $this->sourceElementClassifier->isFlowContentAnchor($anchor)
@@ -726,7 +779,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 }
             }
         }
-        $hasSummary = false;
+        if ( $hasImage && ! $hasHeading ) {
+            $mediaTitle = $this->mediaCardTitle($anchor);
+        }
+        $hasSummary = null !== $mediaTitle;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
             // A control role names a separate hitbox only on an element the
             // keyboard can reach. Without tabindex it is a label inside the
@@ -765,6 +821,51 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 && null !== SourceDom::firstChildElement($anchor, 'p'))
             || $this->wrapsSingleLabel($anchor)
             || $this->labelsNestedDetails($anchor);
+    }
+
+    /**
+     * A media card can put its title and excerpt in sibling plain-text divs
+     * instead of using a heading and paragraph. Use the first of that pair,
+     * not an earlier metadata row with dates, badges or reading time.
+     */
+    private function mediaCardTitle(DOMElement $anchor): ?DOMElement
+    {
+        $regions = SourceDom::elementElementChildren($anchor);
+        if ( count($regions) < 2 || 'div' !== $regions[0]->tagName || 'div' !== $regions[1]->tagName
+            || SourceDom::isAriaHidden($anchor) || $anchor->hasAttribute('aria-label') || $anchor->hasAttribute('aria-labelledby')
+            || $anchor->hasAttribute('aria-current') || $anchor->hasAttribute('role')
+            || array() !== $this->sourceElementDescription->interactiveAttributes($anchor)
+            || $this->runtimeIslands->isRuntimeDomTarget($anchor) || SourceDom::hasRouteBearingDataAttributes($anchor) ) {
+            return null;
+        }
+        $visual = $regions[0];
+        if ( '' !== trim($visual->textContent) || 1 !== $visual->getElementsByTagName('img')->length ) {
+            return null;
+        }
+        foreach ( $regions[1]->getElementsByTagName('div') as $box ) {
+            $lines = SourceDom::elementElementChildren($box);
+            if ( 2 !== count($lines) || SourceDom::hasDirectText($box) ) {
+                continue;
+            }
+            foreach ( $lines as $line ) {
+                if ( 'div' !== $line->tagName || 0 !== $line->childElementCount || '' === trim($line->textContent) ) {
+                    continue 2;
+                }
+            }
+            // The link overlay must be positioned against the card, not a
+            // nearer positioned or transformed text box.
+            for ( $node = $lines[0]; $node instanceof DOMElement && $node !== $anchor; $node = $node->parentNode ) {
+                $placed = $this->authoredValues($node, array('position', 'transform', 'filter', 'perspective', 'contain'));
+                if ( SourceDom::isAriaHidden($node) || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($node)
+                    || array() !== array_diff($placed['position'] ?? array(), array('static'))
+                    || array() !== array_diff(array_merge(...array_values(array_diff_key($placed, array('position' => true)))), array('none')) ) {
+                    continue 2;
+                }
+            }
+            return $lines[0];
+        }
+
+        return null;
     }
 
     /**
@@ -970,21 +1071,28 @@ final class AnchorLowering implements ButtonLinkLeftovers
      * inner block can carry that link, emit the existing structured finding.
      *
      * @param array<int, array<string, mixed>> $fallbacks
+     * @param DOMElement|null $overlaidImage The link's one image, when all else in the link is drawn over it.
      * @return array<string, mixed>|null
      */
-    public function convertLinkWrapperGroup(DOMElement $anchor, array &$fallbacks): ?array
+    public function convertLinkWrapperGroup(DOMElement $anchor, array &$fallbacks, ?DOMElement $overlaidImage = null): ?array
     {
-        $eligible = WrapperDecision::linkWrapper($anchor, fn (): bool => $this->isStretchedLinkCard($anchor))->isFold();
+        $isFlowContent = null === $overlaidImage && $this->sourceElementClassifier->isFlowContentAnchor($anchor);
+        $mediaTitle = null;
+        $eligible = WrapperDecision::linkWrapper($anchor, function () use ($anchor, &$mediaTitle): bool {
+            return $this->isStretchedLinkCard($anchor, $mediaTitle);
+        })->isFold();
         $preserveContainers = ! $eligible;
-        $children = $this->tree->children($anchor, $fallbacks, true, $preserveContainers && $this->sourceElementClassifier->isFlowContentAnchor($anchor));
-        if ( array() === $children && $this->sourceElementClassifier->isFlowContentAnchor($anchor) ) {
+        $children = $this->tree->children($anchor, $fallbacks, true, $preserveContainers && $isFlowContent);
+        if ( array() === $children && $isFlowContent ) {
             $children = $this->tree->children($anchor, $fallbacks, true, true);
         }
         if ( array() === $children ) {
             return null;
         }
 
-        $linkAttrs = $this->linkWrapperPropagator->linkPropagationAttributes($anchor);
+        $linkAttrs = null === $overlaidImage
+            ? $this->linkWrapperPropagator->linkPropagationAttributes($anchor)
+            : $this->imageLinkPropagationAttributes($anchor, $overlaidImage);
         // A gallery thumbnail wraps its image, and often a caption overlay, in
         // a lightbox trigger. That link is the viewer, not a destination, so
         // core's native lightbox replaces it rather than propagating an href
@@ -996,11 +1104,14 @@ final class AnchorLowering implements ButtonLinkLeftovers
         // Retain the exact wrapper when another control needs its own hitbox,
         // or when there is no editable text that can own the destination.
         $stretched = false;
-        if ( $this->sourceElementClassifier->isFlowContentAnchor($anchor) ) {
+        if ( $isFlowContent ) {
+            $provenance = $this->session->transformationProvenanceState();
+            $matchesTitle = null === $mediaTitle ? null : static fn (array $block): bool =>
+                $mediaTitle === $provenance->sourceElement((int) ($block['_source_provenance_id'] ?? 0));
             $stretched = $eligible && array() !== $linkAttrs
-                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs);
+                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs, $matchesTitle);
         }
-        if ( $this->sourceElementClassifier->isFlowContentAnchor($anchor) && ! $stretched ) {
+        if ( $isFlowContent && ! $stretched ) {
             if ( ! $preserveContainers ) {
                 $children = $this->tree->children($anchor, $fallbacks, true, true);
             }
@@ -1033,6 +1144,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         $attrs = $this->styleResolver->presentationAttributes($anchor);
+        if ( null !== $overlaidImage ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS);
+        }
         if ( $stretched ) {
             $this->session->authorSelectorProjectionState()->recordStretchedLinkCard($anchor->getNodePath() ?? '');
             $id = SourceDom::safeAnchor(SourceDom::attr($anchor, 'id'));

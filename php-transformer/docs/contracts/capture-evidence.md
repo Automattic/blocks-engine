@@ -131,6 +131,7 @@ Two audiences read this vocabulary:
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-listbox-trigger` | attribute on `<button>` | binding key | Opens a captured listbox. |
 | `data-blocks-engine-capture-listbox-panel` | attribute | binding key | The option panel; equals its trigger's key. |
+| `data-blocks-engine-capture-listbox-runtime` | attribute on `<script>` | `true` | The script that opens a captured listbox and picks from it. It drives no dialog wiring. |
 
 ### Slideshows and galleries
 
@@ -183,7 +184,7 @@ See [Native control state](../native-control-state.md).
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-choice-group` | attribute | integer | Config key of a choice group; its transitions are in the choice runtime. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-index` | attribute | integer | Capture-internal option index; stripped from projected choice markup. |
-| `data-blocks-engine-capture-choice-scroller` | attribute | integer | On a scroll container: config key of the choice group that moves it. `configs[key].scrollChildren[index]` in the choice runtime is the zero-based element child choice `index` scrolls it to. The container's content stays native. Stripped from projected markup. |
+| `data-blocks-engine-capture-choice-scroller` | attribute | integer | On a scroll container: config key of the choice group that moves it. `configs[key].scrollChildren[index]` in the choice runtime is the zero-based element child choice `index` scrolls it to; the interaction report repeats that list as `choiceGroup.scroller.children`, which applies when an importer drops the runtime. The container's content stays native. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-runtime` | attribute (flag) on `<script>` | ignored | The capture's choice-group runtime. Its `configs[key].transitions[index]` is the group's markup after selecting choice `index`. Retired when its body is the recognized runtime (below) and every marked group projects. |
 | `data-blocks-engine-capture-inert-control` | attribute on a control | `true` | Activation had no observable effect during capture. Treat as static markup, not lost behavior; stripped from output. Other values do not establish inertness. |
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
@@ -206,6 +207,9 @@ non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 | `data-blocks-engine-capture-anchor-target` | attribute | fragment | On an empty placeholder: the fragment a route's link scrolls to. Inside route chrome it moves to just before the chrome landmark, so it stays with that route rather than the shared part. |
 | `data-blocks-engine-capture-viewport-entrance` | attribute | JSON object; optional `customProperties` array of CSS custom property name strings | Recorded entrance states of an element the source reveals as it scrolls into view; layout shells carrying it are labelled "Scroll reveal". Shared source-shell identity ignores this evidence and attributes matching its recorded `after` states. The emitted shared part prefers a member with observed entrance evidence and retains it for replay. Native leaf blocks carry the evidence in render metadata so their saved markup remains Gutenberg-valid. One engine-owned front-end runtime replays the capture activator's attribute poses, observer options and repeat semantics; it is not loaded in the editor. Saved markup stays in its final state without JavaScript, with reduced motion, or without IntersectionObserver. |
 | `data-blocks-engine-capture-viewport-entrances` | attribute | presence | Marks the capture's own entrance activator `<script>`. It addresses entrance evidence, not source behavior, so runtime-selector analysis excludes it. |
+| `data-blocks-engine-capture-transform-toggle` | attribute | JSON object `{"poses": [resting, activated]}` of two CSS `transform` values | An element a press turns between two resting transforms, showing content that faced away (`backface-visibility: hidden`). It and both faces stay native blocks; the evidence is restored on the rendered block root, where one engine-owned front-end runtime sets the poses inline. The runtime is not loaded in the editor. |
+| `data-blocks-engine-capture-transform-toggle-trigger` | attribute | presence | The element that is pressed: the toggled element itself or an ancestor of it. Its `role`, `tabindex` and ARIA name are restored on render. Pointer, Enter and Space turn it; links and controls inside keep their own activation. |
+| `data-blocks-engine-capture-transform-toggle-runtime` | attribute | marker on `<script>` | The capture's own toggle script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
 
@@ -275,7 +279,7 @@ body has to be the exact published script.
 
 Any other executable script on the page may drive a captured panel, so it stops
 that replacement. The capture's own device-selection, device-body,
-responsive-fragment and viewport-entrance scripts do not, unless their body names
+responsive-fragment, viewport-entrance and transform-toggle scripts do not, unless their body names
 the dialog wiring.
 
 **Producer requirement.** Emit each helper as one inline `<script>` that

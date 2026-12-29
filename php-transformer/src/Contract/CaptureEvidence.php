@@ -191,6 +191,9 @@ final class CaptureEvidence
 
     /** Listbox binding key on the button that opens a captured listbox. */
     public const LISTBOX_TRIGGER = 'data-blocks-engine-capture-listbox-trigger';
+
+    /** The script that opens a captured list and picks from it. */
+    public const LISTBOX_RUNTIME = 'data-blocks-engine-capture-listbox-runtime';
     /** Listbox binding key on the captured option panel; equals its trigger's key. */
     public const LISTBOX_PANEL = 'data-blocks-engine-capture-listbox-panel';
 
@@ -294,6 +297,12 @@ final class CaptureEvidence
     public const VIEWPORT_ENTRANCE = 'data-blocks-engine-capture-viewport-entrance';
     /** Marks the capture's viewport-entrance activator script; engine-owned, not source behavior. */
     public const VIEWPORT_ENTRANCE_ACTIVATOR = 'data-blocks-engine-capture-viewport-entrances';
+    /** JSON `{poses: [resting, activated]}`: the two CSS transforms a press turns the element between, showing content that faced away. */
+    public const TRANSFORM_TOGGLE = 'data-blocks-engine-capture-transform-toggle';
+    /** Marks the element whose activation turns the transform toggle it is or contains. */
+    public const TRANSFORM_TOGGLE_TRIGGER = 'data-blocks-engine-capture-transform-toggle-trigger';
+    /** Marks the capture's transform-toggle script; the theme ships its own runtime. */
+    public const TRANSFORM_TOGGLE_RUNTIME = 'data-blocks-engine-capture-transform-toggle-runtime';
     /** On a runtime-owned region's root: the id of its record in the runtime-owned-regions sidecar. */
     public const RUNTIME_OWNER = 'data-blocks-engine-capture-runtime-owner';
     /** On an inline JSON `<script>`: names the capture sidecar it carries. */

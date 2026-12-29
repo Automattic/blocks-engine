@@ -232,16 +232,37 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             return false;
         }
 
-        if ( $this->appShellRuntimeTargetCount($element, 2) < 2 ) {
+        // Every container asks this about its whole subtree. Few carry a
+        // signal, so read those before matching descendants against every
+        // runtime selector.
+        if ( ! $this->hasRuntimeAppRootToken($element)
+            && ( in_array($tagName, array( 'body', 'main' ), true) || ! $this->hasWorkspaceSurface($element) )
+        ) {
             return false;
         }
 
-        $signals = $this->runtimeAppShellSignals($element);
-        if ( in_array($tagName, array( 'body', 'main' ), true) && ! in_array('app_root_token', $signals, true) ) {
-            return false;
+        // A frame around the site's own navigation is the page layout. Its
+        // chrome and content convert natively, and the script surfaces inside
+        // it are judged on their own.
+        return $this->appShellRuntimeTargetCount($element, 2) >= 2 && ! $this->holdsSiteNavigation($element);
+    }
+
+    /** Whether a subtree holds a navigation landmark with links of its own. */
+    private function holdsSiteNavigation(DOMElement $element): bool
+    {
+        foreach ( SourceDom::descendantElements($element) as $descendant ) {
+            if ( 'nav' !== strtolower($descendant->tagName) && 'navigation' !== SourceDom::role($descendant) ) {
+                continue;
+            }
+            $links = 0;
+            foreach ( $descendant->getElementsByTagName('a') as $link ) {
+                if ( '' !== trim(SourceDom::attr($link, 'href')) && 2 <= ++$links ) {
+                    return true;
+                }
+            }
         }
 
-        return in_array('app_root_token', $signals, true) || in_array('workspace_surface', $signals, true);
+        return false;
     }
 
     /**
@@ -901,6 +922,10 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     {
         foreach ( SourceDom::descendantElements($element) as $descendant ) {
             $tagName = strtolower($descendant->tagName);
+            // Only these can be a surface; skip the ancestor walk for the rest.
+            if ( ! in_array($tagName, array( 'canvas', 'iframe', 'textarea' ), true) && ! $descendant->hasAttribute('contenteditable') ) {
+                continue;
+            }
             // Templates and their contents are inert, not visitor workspaces.
             if ( 'template' === $tagName || SourceDom::hasNonAuthoredAncestor($descendant) ) {
                 continue;

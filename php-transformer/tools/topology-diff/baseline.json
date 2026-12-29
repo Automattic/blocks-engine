@@ -806,10 +806,30 @@
             "retagged svg>img": 1
         },
         "46-mdx-design-system": {
-            "added figure [blocks-engine-synthetic-image-figure]": 1,
-            "added img": 1,
-            "added p [blocks-engine-inline-layout-carrier]": 3,
-            "removed svg": 1
+            "added a": 9,
+            "added div [blocks-engine-control]": 2,
+            "added div [blocks-engine-layout-child-button]": 6,
+            "added div [blocks-engine-layout-neutral-buttons]": 6,
+            "added div [wp-block-tab-panels]": 1,
+            "added figure [blocks-engine-synthetic-image-figure]": 2,
+            "added img": 3,
+            "added mark": 11,
+            "added p [blocks-engine-inline-layout-carrier]": 4,
+            "added p [blocks-engine-synthetic-paragraph]": 5,
+            "added section [blocks-engine-tab-panel-60efef9761]": 2,
+            "added section [blocks-engine-zero-core-tab-panel-padding-rbl]": 1,
+            "removed a": 8,
+            "removed span": 1,
+            "removed svg": 2,
+            "removed-wrapper div": 3,
+            "retagged a>div [blocks-engine-semantic]": 4,
+            "retagged div>p [blocks-engine-lowered-paragraph]": 5,
+            "retagged div>p [blocks-engine-synthetic-paragraph]": 5,
+            "retagged nav>div [blocks-engine-zero-core-group-padding]": 3,
+            "retagged span>div [blocks-engine-empty-visual-group]": 1,
+            "retagged span>div [blocks-engine-semantic]": 1,
+            "retagged span>mark": 1,
+            "retagged span>p [blocks-engine-synthetic-paragraph]": 14
         },
         "47-digital-garden": {
             "added div [blocks-engine-semantic]": 1,
@@ -890,7 +910,21 @@
             "retagged p>div [wp-block-group]": 4,
             "retagged span>mark": 2
         },
-        "53-live-ops-dashboard": [],
+        "53-live-ops-dashboard": {
+            "added div [blocks-engine-layout-child-button]": 4,
+            "added div [blocks-engine-layout-neutral-buttons]": 4,
+            "added mark": 1,
+            "added p [blocks-engine-inline-layout-carrier]": 1,
+            "retagged div>p [blocks-engine-lowered-paragraph]": 3,
+            "retagged div>p [blocks-engine-synthetic-paragraph]": 3,
+            "retagged label>p [blocks-engine-synthetic-paragraph]": 2,
+            "retagged span>div [blocks-engine-semantic]": 1,
+            "retagged span>mark": 3,
+            "retagged span>p [blocks-engine-inline-layout-carrier]": 1,
+            "retagged span>p [blocks-engine-synthetic-paragraph]": 1,
+            "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1,
+            "retagged svg>img": 1
+        },
         "54-physics-sandbox": {
             "added div [blocks-engine-control]": 8,
             "added mark": 2,
@@ -1001,8 +1035,33 @@
             "retagged div>p [blocks-engine-synthetic-paragraph]": 1,
             "retagged svg>img": 6
         },
-        "63-map-explorer": [],
-        "64-kanban-board": [],
+        "63-map-explorer": {
+            "added figure [blocks-engine-synthetic-image-figure]": 1,
+            "added img": 1,
+            "added p [blocks-engine-inline-layout-carrier]": 1,
+            "added p [blocks-engine-synthetic-paragraph]": 10,
+            "removed button": 1,
+            "removed nav": 1,
+            "removed svg": 1,
+            "removed ul": 1,
+            "retagged div>p [blocks-engine-lowered-paragraph]": 1,
+            "retagged span>div [blocks-engine-semantic]": 10,
+            "retagged span>mark": 3,
+            "retagged svg>img": 1
+        },
+        "64-kanban-board": {
+            "added figure [blocks-engine-synthetic-image-figure]": 2,
+            "added img": 2,
+            "added mark": 2,
+            "added p [blocks-engine-inline-layout-carrier]": 4,
+            "added p [blocks-engine-synthetic-paragraph]": 2,
+            "removed input": 1,
+            "removed svg": 2,
+            "removed ul": 1,
+            "retagged div>p [blocks-engine-lowered-paragraph]": 3,
+            "retagged span>mark": 3,
+            "retagged svg>img": 1
+        },
         "65-terminal-emulator": {
             "added p [blocks-engine-inline-layout-carrier]": 1,
             "removed nav": 1,

@@ -80,6 +80,43 @@ final class CssSelectorListCompactor
         });
     }
 
+    /** A support rule folded from several carriers, with their shared text written once. */
+    public static function nativeParts(string $prelude): string
+    {
+        return self::compact(self::mergeWhereLists($prelude, true));
+    }
+
+    /**
+     * Final spelling of a list pairing every carrier with every native part:
+     * `:is(.a.m1,.a.m2,.b.m1,.b.m2)` as `:is(.a,.b):is(.m1,.m2)`, and
+     * `:is(.a.m1,.a.m2)` as `.a:is(.m1,.m2)`. Matched elements and
+     * specificity are unchanged.
+     */
+    public static function factorClassPairs(string $css): string
+    {
+        $class = '\.-?[a-zA-Z_][a-zA-Z0-9_-]*';
+
+        return (string) preg_replace_callback(
+            '/:is\((' . $class . $class . '(?:,' . $class . $class . ')+)\)/',
+            static function (array $list): string {
+                $first = $second = $pairs = array();
+                foreach ( explode(',', $list[1]) as $pair ) {
+                    [, $left, $right] = explode('.', $pair);
+                    $first[ '.' . $left ] = $second[ '.' . $right ] = $pairs[ $pair ] = true;
+                }
+                // Every listed pair is in the product, so equal counts prove
+                // that the product adds none.
+                if ( count($pairs) !== count($first) * count($second) ) {
+                    return $list[0];
+                }
+                $spell = static fn (array $classes): string => 1 === count($classes) ? (string) key($classes) : ':is(' . implode(',', array_keys($classes)) . ')';
+
+                return $spell($first) . $spell($second);
+            },
+            $css
+        );
+    }
+
     /** One arm with the shared tails of its compound-leading `:is()` lists spelled once. */
     private static function withSharedTails(string $arm): string
     {
@@ -757,7 +794,28 @@ final class CssSelectorListCompactor
         return $result;
     }
 
-    private static function compactUncached(string $prelude): string
+    /** Final spelling, after consumers that inspect individual selector arms. */
+    public static function factorDeliveredStylesheet(string $css): string
+    {
+        if ( ! str_contains($css, ',') || preg_match('/@namespace\b/i', $css) ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transform($css, static function (string $prelude): string {
+            if ( ! str_contains($prelude, ',') || str_contains($prelude, '/*') ) {
+                return $prelude;
+            }
+            return CssRuleTreeCache::memo('delivered-selector-factoring', $prelude, static function () use ($prelude): array {
+                $factored = self::compactUncached(self::mergeMarkerLists($prelude), true);
+                $arms = CssStylesheetTransformer::splitSelectorList($factored);
+                if ( null !== $arms ) {
+                    $factored = implode(',', array_map(self::withSharedTails(...), $arms));
+                }
+                return array( strlen($factored) < strlen($prelude) ? $factored : $prelude );
+            })[0];
+        });
+    }
+
+    private static function compactUncached(string $prelude, bool $delivery = false): string
     {
         // Projection may already have wrapped per-node alternatives in :is().
         // Normalize those lists too: identical projected markers otherwise grow
@@ -788,7 +846,7 @@ final class CssSelectorListCompactor
                 if ( preg_match(self::PSEUDO_ELEMENT, $compound) ) {
                     continue;
                 }
-                $weight = self::plainCompoundWeight($compound);
+                $weight = self::plainCompoundWeight($compound, $delivery);
                 if ( null === $weight ) {
                     continue;
                 }
@@ -904,21 +962,22 @@ final class CssSelectorListCompactor
     /** @var array<string, string|null> Bounded syntax-only cache; never holds document state. */
     private static array $weights = array();
 
-    private static function plainCompoundWeight(string $compound): ?string
+    private static function plainCompoundWeight(string $compound, bool $delivery = false): ?string
     {
-        if ( array_key_exists($compound, self::$weights) ) {
-            return self::$weights[ $compound ];
+        $key = $delivery ? "\0" . $compound : $compound;
+        if ( array_key_exists($key, self::$weights) ) {
+            return self::$weights[ $key ];
         }
         if ( count(self::$weights) >= 4096 ) {
             self::$weights = array();
         }
-        return self::$weights[ $compound ] = self::computeCompoundWeight($compound);
+        return self::$weights[ $key ] = self::computeCompoundWeight($compound, $delivery);
     }
 
-    private static function computeCompoundWeight(string $compound): ?string
+    private static function computeCompoundWeight(string $compound, bool $delivery): ?string
     {
         // Deliberately a small, universally valid grammar. Unknown
-        // pseudos, namespaces, escapes, attributes and nesting are NOT moved
+        // pseudos, namespaces, escapes and nesting are NOT moved
         // into a forgiving list: doing so could turn an invalid rule into a
         // matching one. Shared context remains outside :is() byte-for-byte.
         $identifier = '(?:[a-zA-Z_][a-zA-Z0-9_-]*|-[a-zA-Z_][a-zA-Z0-9_-]*|--[a-zA-Z0-9_-]+)';
@@ -926,15 +985,21 @@ final class CssSelectorListCompactor
             return null;
         }
         if ( ! preg_match('/^(?:(' . $identifier . '|\*))?((?:[.#]' . $identifier . ')*)$/D', $compound, $match) ) {
-            // Single-argument logical pseudos over the same strict grammar
-            // are valid in every supported target, including specificity shims.
-            // No forgiving alternatives or unknown pseudo syntax are admitted.
-            $grammar = '~^(?&compound)$(?(DEFINE)(?<compound>(?:' . $identifier . '|\\*)?(?:(?:[.#]' . $identifier . ')|:(?:where|is|not)\\((?&compound)\\))+))~D';
+            // Admit simple attribute tests and logical lists only when every
+            // argument is in the same strict grammar. Never move a selector
+            // that could become valid only by entering a forgiving list.
+            $attribute = $delivery ? '|\\[' . $identifier . '(?:=(?:' . $identifier . '|"[a-zA-Z0-9_-]+"))?\\]' : '';
+            $alternatives = $delivery ? '(?:,(?&compound))*' : '';
+            $grammar = '~^(?&compound)$(?(DEFINE)(?<compound>(?:' . $identifier . '|\\*)?(?:(?:[.#]' . $identifier . ')' . $attribute . '|:(?:where|is|not)\\((?&compound)' . $alternatives . '\\))+))~D';
             if ( ! preg_match($grammar, $compound) ) {
                 return null;
             }
-            $parsed = CssSelectorMatcher::parse($compound);
-            return $parsed['supported'] ? implode(':', CssSelectorMatcher::specificityCounts($parsed)) : null;
+            if ( ! $delivery ) {
+                $parsed = CssSelectorMatcher::parse($compound);
+                return $parsed['supported'] ? implode(':', CssSelectorMatcher::specificityCounts($parsed)) : null;
+            }
+            $specificity = CssSpecificity::of($compound);
+            return null === $specificity ? null : implode(':', $specificity);
         }
         $simples = $match[2] ?? '';
         return substr_count($simples, '#') . ':' . substr_count($simples, '.') . ':' . (isset($match[1]) && '' !== $match[1] && '*' !== $match[1] ? '1' : '0');

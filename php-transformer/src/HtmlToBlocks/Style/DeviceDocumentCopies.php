@@ -44,18 +44,16 @@ final class DeviceDocumentCopies
     }
 
     /**
-     * Whether a sheet limited to these devices styles the element where its
-     * static cascade is read: on the device whose document holds it, on the
-     * desktop for markup the devices share, or on a device that shows it when
-     * neither does.
+     * The devices the element's static cascade is read on: the device whose
+     * document holds it, the desktop for markup the devices share, or the
+     * devices that show it when neither does. A sheet limited to none of them
+     * does not style the element there. The answer walks every ancestor and
+     * is the same for every rule, so ask once per element.
      *
-     * @param list<string> $sheetDevices Empty when the sheet applies to every device.
+     * @return list<string>
      */
-    public static function sheetApplies(DOMElement $element, array $sheetDevices): bool
+    public static function devicesReading(DOMElement $element): array
     {
-        if ( array() === $sheetDevices ) {
-            return true;
-        }
         $showing = self::devicesShowing($element, EngineMarker::CORE_VIEWPORTS);
         $reading = 'desktop';
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
@@ -65,9 +63,7 @@ final class DeviceDocumentCopies
             }
         }
 
-        return in_array($reading, $showing, true) || array() === $showing
-            ? in_array($reading, $sheetDevices, true)
-            : array() !== array_intersect($showing, $sheetDevices);
+        return in_array($reading, $showing, true) || array() === $showing ? array( $reading ) : $showing;
     }
 
     /**

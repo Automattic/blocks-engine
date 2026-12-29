@@ -1321,16 +1321,22 @@ final class NavigationPatternContext
         // Equally styled sibling runs share one structural address, which
         // survives menu consolidation even when placement markers differ.
         $targets = $levelCounts = array();
-        $collect = static function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
+        $collect = function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
             $position = 0;
             // Core renders other items, such as a social icons row, as list
             // items too. They take a position but carry no item subject.
             $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
             $levelCounts[$parent] = count($listItems);
+            // A link an owner adds after the last item renders with that item's
+            // classes. The item's rules reach it when the author classes it as
+            // another link of the level, not as a design of its own.
+            $designs = array_map($this->authorNavigationItemClasses(...), $listItems);
+            $last = array_pop($designs);
+            $open = null !== $last && in_array($last, $designs, true) ? 'n+' : '';
             foreach ($listItems as $block) {
                 ++$position;
                 if (!in_array($block['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
-                $item = $parent . '>.wp-block-navigation-item:nth-child(' . $position . ')';
+                $item = $parent . '>.wp-block-navigation-item:nth-child(' . ($position === count($listItems) ? $open : '') . $position . ')';
                 foreach (SourceDom::tokens($block['attrs']['className'] ?? '') as $marker) {
                     if (!str_starts_with($marker, 'blocks-engine-navigation-')) continue;
                     $targets[$marker][$item] = true;
@@ -1363,7 +1369,7 @@ final class NavigationPatternContext
                 // whether a complete level can use an unindexed address.
                 $paths = array_keys($pathSet);
                 foreach (array_reverse($levelCounts, true) as $parent => $count) {
-                    $pattern = '/^' . preg_quote($parent, '/') . '>\\.wp-block-navigation-item:nth-child\\([0-9]+\\)(.*)$/';
+                    $pattern = '/^' . preg_quote($parent, '/') . '>\\.wp-block-navigation-item:nth-child\\((?:n\\+)?[0-9]+\\)(.*)$/';
                     $groups = array();
                     foreach ($paths as $path) {
                         if (preg_match($pattern, $path, $match)) $groups[$match[1]][] = $path;
@@ -1432,6 +1438,33 @@ final class NavigationPatternContext
             }
         }
         unset($block);
+    }
+
+    /**
+     * The classes the author gave an item's anchor and its list item, or null
+     * when the block has no recorded source anchor.
+     *
+     * @param array<string, mixed> $block
+     */
+    private function authorNavigationItemClasses(array $block): ?string
+    {
+        $markers = SourceDom::tokens($block['attrs']['className'] ?? '');
+        foreach ($this->pendingNavigationSubjects as $path => $subject) {
+            if (!in_array($subject['marker'], $markers, true)) continue;
+            $anchor = $this->session->authorStyleAnalysis()->sourceElementAtPath($path);
+            if (!$anchor instanceof DOMElement || 'a' !== strtolower($anchor->tagName)) continue;
+            $classes = array();
+            for ($element = $anchor; $element instanceof DOMElement; $element = $element->parentNode) {
+                $tag = strtolower($element->tagName);
+                if ('a' !== $tag && 'li' !== $tag) continue;
+                $own = array_filter(SourceDom::tokens($element->getAttribute('class')), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-'));
+                sort($own);
+                $classes[] = $tag . ' ' . implode(' ', $own);
+                if ('li' === $tag) break;
+            }
+            return implode('>', $classes);
+        }
+        return null;
     }
 
     /**
@@ -1672,12 +1705,17 @@ final class NavigationPatternContext
     /**
      * An item's own content, through any retained boxes, but not the links in
      * its submenu: those are other items. The exclusion adds no specificity,
-     * and a menu without submenus has nothing to exclude.
+     * and a menu without submenus has nothing to exclude. A top-level item is
+     * in no submenu, so any submenu around its content is its own; naming the
+     * item again would double the length of every rule for it.
      */
     private static function itemContentTarget(string $item, bool $hasSubmenus = true): string
     {
         $content = $item . ' :where(.wp-block-navigation-item__content)';
-        return $hasSubmenus ? $content . ':not(:where(' . $item . ' .wp-block-navigation__submenu-container *))' : $content;
+        if ( ! $hasSubmenus ) return $content;
+        $topLevel = str_contains($item, '.wp-block-navigation__container>') && !str_contains($item, 'submenu-container');
+        $owner = $topLevel ? '' : $item . ' ';
+        return $content . ':not(:where(' . $owner . '.wp-block-navigation__submenu-container *))';
     }
 
     /** The source anchor remains a distinct CSS subject inside Core's item. */
@@ -2023,32 +2061,69 @@ final class NavigationPatternContext
             $marker = $this->navigationSubjectMarker($node, 'box');
             $boxes[] = array('tag' => $tag, 'marker' => $marker, 'style' => SourceDeclarations::attributeText($node->getAttribute('style')), 'className' => SourceDom::mergeClassNames($node->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($node))));
         }
-        // Each box renders again, so the node below it keeps its own box.
-        if (array() !== $boxes) {
-            // These carriers exist only at frontend render time. Resolve the
-            // link's own cascade too, so a link override beats box inheritance.
-            foreach (array_merge(array(array()), $this->styleResolver->typography()->navigationEditorTypographyConditions($anchor)) as $conditions) {
-                $typography = array();
-                foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
-                    $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    if ('' !== $value) $typography[$property] = $value;
-                }
-                $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
-                if (array() !== $typography) {
-                    $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
-                        $this->navigationSubjectMarker($anchor, 'anchor'),
-                        $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
-                        $conditions
-                    );
-                }
-            }
-        }
+        // Each box renders again, so the node below it keeps its own box. These
+        // carriers exist only at frontend render time, so the editor resolves the
+        // link's own cascade: a link override beats box inheritance.
+        if (array() !== $boxes) $this->registerEditorTypography($anchor, $anchor);
+        // A shared saved menu holds plain labels, and each reference restores
+        // its own label markup at render time only.
+        $label = self::soleTextElement($anchor);
+        if (!$label->isSameNode($anchor)) $this->registerEditorTypography($anchor, $label);
         $node = $anchor->parentNode;
         foreach ($boxes as $box) {
             $this->pendingNavigationSubjects[$node->getNodePath() ?? ''] = array('marker' => $box['marker'], 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $box['marker']);
             $node = $node->parentNode;
         }
         return array_reverse($boxes);
+    }
+
+    /** The innermost element that alone holds all of an anchor's text. */
+    private static function soleTextElement(DOMElement $anchor): DOMElement
+    {
+        $element = $anchor;
+        while (1 === $element->childElementCount && $element->firstElementChild instanceof DOMElement
+            && trim($element->textContent) === trim($element->firstElementChild->textContent)) {
+            $element = $element->firstElementChild;
+        }
+
+        return $element;
+    }
+
+    /**
+     * Give the editor the typography `$source` has at every screen condition.
+     * For an element inside the anchor, only the resting values it does not
+     * take from the anchor, on the label: current paint follows the served page.
+     */
+    private function registerEditorTypography(DOMElement $anchor, DOMElement $source): void
+    {
+        $resolver = $this->styleResolver->typography();
+        $inLabel = !$source->isSameNode($anchor);
+        $properties = array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align');
+        if ($inLabel) {
+            $properties = array_filter($properties, function (string $property) use ($resolver, $anchor, $source): bool {
+                $resting = '';
+                for ($box = $source; '' === $resting && $box instanceof DOMElement && !$box->isSameNode($anchor); $box = $box->parentNode) {
+                    $resting = $this->restingDeclaration($box, $property);
+                }
+                return '' !== $resting && CssValueInspector::comparable($resting) === CssValueInspector::comparable($resolver->authoredInheritedPropertyWinner($source, $property, true, array()));
+            });
+        }
+        foreach (array_merge(array(array()), $resolver->navigationEditorTypographyConditions($source)) as $conditions) {
+            $typography = array();
+            foreach ($properties as $property) {
+                $value = $resolver->authoredInheritedPropertyWinner($source, $property, true, $conditions);
+                if ('' === $value || ($inLabel && $value === $resolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions))) continue;
+                $typography[$property] = $value;
+            }
+            $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
+            if (array() === $typography) continue;
+            $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
+                $this->navigationSubjectMarker($anchor, 'anchor'),
+                $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
+                $conditions,
+                $inLabel
+            );
+        }
     }
 
     /**

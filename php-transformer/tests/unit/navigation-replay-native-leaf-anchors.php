@@ -18,7 +18,8 @@ $failures = array();
 $project = static fn (string $css): string => (new WordPressCompatCss())->projectNavigationStylesheet($css, array());
 
 $leaves = array(
-    'p.blocks-engine-inline-layout-carrier > a > *',
+    ':where(p.blocks-engine-inline-layout-carrier) > a > *',
+    ':where(p.blocks-engine-inline-layout-carrier,p.blocks-engine-inline-layout-carrier>a) > *',
     ':where(.blocks-engine-image).wp-block-image > a > img',
     ':is(:where(.blocks-engine-image).wp-block-image:where(.x)) > a > img',
     ':where(:where(.blocks-engine-image).wp-block-image > a > img)',

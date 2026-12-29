@@ -109,15 +109,25 @@ final class UnreferencedEngineClasses
     {
         if (null === $references) return array();
         $referenced = self::referenced($references) + self::editorCanvasAnchors($markups);
-        $lists = array();
-        foreach ($markups as $markup) foreach (self::classLists($markup) as $list) $lists[] = $list;
-        $candidates = array();
-        foreach ($lists as $list) foreach (self::tokens($list['value']) as $token) {
-            if (EngineMarker::isSelectorHook($token) && !in_array(EngineMarker::markerKind($token), self::IDENTITY_KINDS, true) && 1 === preg_match(self::ENGINE_CLASS, $token) && !self::isReferenced($token, $referenced)) $candidates[$token] = true;
-        }
+        $richText = array();
         foreach ($markups as $markup) {
-            if (preg_match_all(self::RICHTEXT_VALUE, $markup, $matches)) foreach ($matches[2] as $marker) if (!self::isReferenced($marker, $referenced)) $candidates[$marker] = true;
+            if (preg_match_all(self::RICHTEXT_VALUE, $markup, $matches)) foreach ($matches[2] as $marker) if (!self::isReferenced($marker, $referenced)) $richText[$marker] = true;
         }
+        $lists = array();
+        $candidates = array();
+        foreach ($markups as $markup) foreach (self::classLists($markup) as $list) {
+            // Only a list carrying a removable hook participates in the
+            // fixed-point pass below. Keep no scratch row for other lists.
+            $relevant = false;
+            foreach (self::tokens($list['value']) as $token) {
+                if (isset($richText[$token])) $relevant = true;
+                if (!isset($candidates[$token]) && (!EngineMarker::isSelectorHook($token) || in_array(EngineMarker::markerKind($token), self::IDENTITY_KINDS, true) || 1 !== preg_match(self::ENGINE_CLASS, $token) || self::isReferenced($token, $referenced))) continue;
+                $candidates[$token] = true;
+                $relevant = true;
+            }
+            if ($relevant) $lists[] = $list;
+        }
+        $candidates += $richText;
         $predicates = self::predicates($references);
         do {
             $before = count($candidates);

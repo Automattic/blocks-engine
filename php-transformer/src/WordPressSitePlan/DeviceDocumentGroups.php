@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -13,7 +14,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * reaches the plan as a layout shell: shell discovery pairs device variants
  * and moves shared chrome by that wrapper. Once the documents are final, a
  * wrapper carrying nothing but its classes and the device-document gate is
- * written as a core/group instead. The gate attributes travel in
+ * written as a core/group instead. Custom properties nothing reads are left
+ * out, as on any group. The gate attributes travel in
  * `metadata.blocksEngineRuntimeAttributes`, which the front end renders back
  * on the group (RuntimeAttributesRuntime) and the editor restates on the
  * block element (EditorRestingStateRuntime), so every rule and script keyed
@@ -33,13 +35,14 @@ final class DeviceDocumentGroups
 
     /**
      * @param array<int,array<string,mixed>> $documents
+     * @param array<int,array<string,mixed>> $assets Stylesheets and scripts the documents are delivered with.
      * @return array<int,array<string,mixed>>
      */
-    public static function documents(array $documents): array
+    public static function documents(array $documents, array $assets): array
     {
         foreach ($documents as &$document) {
             if (!is_array($document) || !is_string($document['canonical_block_markup'] ?? null)) continue;
-            $markup = self::markup($document['canonical_block_markup']);
+            $markup = self::markup($document['canonical_block_markup'], $assets);
             if ($markup === $document['canonical_block_markup']) continue;
             $document['canonical_block_markup'] = $markup;
             if (isset($document['content_hash'])) $document['content_hash'] = WordPressSitePlan::contentHash($markup);
@@ -48,15 +51,16 @@ final class DeviceDocumentGroups
         return $documents;
     }
 
-    public static function markup(string $markup): string
+    /** @param array<int,array<string,mixed>> $assets */
+    private static function markup(string $markup, array $assets): string
     {
-        if (!str_contains($markup, '/layout-shell ') || (!str_contains($markup, EngineMarker::DEVICE_SCOPE_ATTRIBUTE) && !str_contains($markup, CaptureEvidence::DEVICE_DOCUMENT))) return $markup;
+        if (!str_contains($markup, '/layout-shell ') || array() === array_filter(self::GATE_ATTRIBUTES, static fn(string $gate): bool => str_contains($markup, $gate))) return $markup;
         $edits = array();
         $stack = array();
         foreach ((new BlockMarkupIndex($markup))->tokens() as $token) {
             if ($token['self_closing']) continue;
             if (!$token['closing']) {
-                $stack[] = $token + array('group' => self::opening($markup, $token));
+                $stack[] = $token + array('group' => self::opening($markup, $token, $assets));
                 continue;
             }
             $open = array_pop($stack);
@@ -77,9 +81,10 @@ final class DeviceDocumentGroups
      * null when the shell carries anything a group could not.
      *
      * @param array{token:string,offset:int,name:string,attributes:string} $token
+     * @param array<int,array<string,mixed>> $assets
      * @return array{markup:string,length:int}|null
      */
-    private static function opening(string $markup, array $token): ?array
+    private static function opening(string $markup, array $token, array $assets): ?array
     {
         if (!str_ends_with($token['name'], '/layout-shell')) return null;
         $attrs = json_decode($token['attributes'], true);
@@ -87,7 +92,8 @@ final class DeviceDocumentGroups
         $wrappers = $attrs['wrappers'] ?? null;
         if (!is_array($wrappers) || 1 !== count($wrappers) || 'div' !== ($wrappers[0]['tagName'] ?? null)) return null;
         $attributes = $wrappers[0]['attributes'] ?? null;
-        if (!is_array($attributes) || !isset($attributes[CaptureEvidence::DEVICE_DOCUMENT]) && !isset($attributes[EngineMarker::DEVICE_SCOPE_ATTRIBUTE])) return null;
+        if (!is_array($attributes) || array() === array_intersect_key($attributes, array_flip(self::GATE_ATTRIBUTES))) return null;
+        if (is_string($attributes['style'] ?? null) && self::onlyUnreadVariables($attributes['style'], $markup, $assets)) unset($attributes['style']);
         // Captured runtime state classes stay identity evidence, as on any group.
         $runtime = array_intersect_key($attributes, array_flip(array_merge(self::GATE_ATTRIBUTES, array(CaptureEvidence::RUNTIME_STATE_CLASSES))));
         if (array() !== array_diff_key($attributes, $runtime, array('class' => true))) return null;
@@ -105,5 +111,18 @@ final class DeviceDocumentGroups
             'markup' => '<!-- wp:group ' . BlockAttributes::encode($group) . ' --><div class="' . htmlspecialchars(trim('wp-block-group ' . implode(' ', $classes)), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">',
             'length' => strlen($token['token']) + strlen($wrapper[0]),
         );
+    }
+
+    /** @param array<int,array<string,mixed>> $assets */
+    private static function onlyUnreadVariables(string $style, string $markup, array $assets): bool
+    {
+        $markup = str_replace('\\u002d', '-', $markup);
+        foreach (CssValueSplitter::splitTopLevel($style, array(';')) as $declaration) {
+            $name = trim(explode(':', $declaration, 2)[0]);
+            if ('' === $name) continue;
+            if (!str_starts_with($name, '--') || 1 === preg_match('/var\(\s*' . preg_quote($name, '/') . '(?![\w-])/', $markup)) return false;
+            foreach ($assets as $asset) if (is_string($asset['content'] ?? null) && str_contains($asset['content'], $name)) return false;
+        }
+        return true;
     }
 }

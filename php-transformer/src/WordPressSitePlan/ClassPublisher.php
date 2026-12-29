@@ -113,7 +113,13 @@ final class ClassPublisher
     public static function publish(array $plan, string $namespace): array
     {
         try {
-            $published = self::published($plan, $namespace);
+            $rewritten = false;
+            $published = self::published($plan, $namespace, $rewritten);
+            gc_collect_cycles();
+            gc_mem_caches();
+            if ($rewritten) {
+                $published['quality']['metrics'] = array_merge($published['quality']['metrics'], UnreferencedEngineClasses::metrics($published));
+            }
             $published['plan_identity'] = WordPressSitePlan::planIdentity($published);
             WordPressSitePlan::assertValid($published);
             unset($published['plan_identity']);
@@ -127,7 +133,7 @@ final class ClassPublisher
      * @param array<string,mixed> $plan
      * @return array<string,mixed>
      */
-    private static function published(array $plan, string $namespace): array
+    private static function published(array $plan, string $namespace, bool &$rewritten): array
     {
         $units = array();
         foreach (self::UNIT_GROUPS as $group) if (is_array($plan[$group] ?? null)) $units[$group] = array_values($plan[$group]);
@@ -153,10 +159,19 @@ final class ClassPublisher
         // read on its own: an unterminated string or comment ends with its
         // sheet instead of swallowing the sheets after it.
         $sheets = array_merge(array_values($stylesheets), $themeCss);
-        $cssText = implode("\n", $sheets);
-        $publishedCss = implode("\n", array_merge(array_diff_key($stylesheets, array_filter($plan['assets'], static fn (array $asset): bool => isset($published[$asset['source_path'] ?? '']))), $themeCss));
+        $guard = '/' . ClassAttributeSelectorProjection::ENGINE_FREE_GUARD . '/';
+        $publishedGuards = 0;
+        foreach ($stylesheets as $index => $sheet) {
+            if (!isset($published[$plan['assets'][$index]['source_path'] ?? ''])) $publishedGuards += preg_match_all($guard, $sheet);
+        }
+        foreach ($themeCss as $sheet) $publishedGuards += preg_match_all($guard, $sheet);
         $cssClasses = self::selectorClasses($sheets);
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
+        $outsideMarkup = implode("\n", array_merge($sheets, array($runtimeText)));
+        $predicates = self::predicates(ClassAttributeSelectorProjection::withoutEngineFree($outsideMarkup));
+        $guarded = array_values(array_filter(UnreferencedEngineClasses::predicates($outsideMarkup), static fn (array $predicate): bool => array() !== $predicate['excluded']));
+        $rewritableGuards = preg_match_all($guard, $outsideMarkup) === $publishedGuards;
+        unset($outsideMarkup);
         $pinned = self::idents((string) json_encode(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Single-template slots replay route-owned HTML from protected post
         // metadata. Its stylesheet hooks must keep their original names.
@@ -164,8 +179,6 @@ final class ClassPublisher
             $fragments = $page['metadata']['post_meta'][EntryContentTemplates::META] ?? null;
             if (is_string($fragments)) $pinned += self::idents($fragments);
         }
-        $predicates = self::predicates(ClassAttributeSelectorProjection::withoutEngineFree($cssText . "\n" . $runtimeText));
-
         // What block content carries.
         $occurrences = array();
         $order = array();
@@ -178,16 +191,25 @@ final class ClassPublisher
             // Include block attributes as well as rendered elements: dynamic
             // blocks may have no saved HTML. Each document has its own IDs.
             foreach (self::classLists($markup) as $list) {
-                foreach (array_unique(self::tokens($list['value'])) as $token) $carriers[$token][] = $element;
+                foreach (array_unique(self::tokens($list['value'])) as $token) {
+                    if (1 === preg_match(self::ENGINE_CLASS, $token)) $carriers[$token][] = $element;
+                    else $taken[$token] = true;
+                }
                 ++$element;
             }
             foreach (self::occurrences($markup) as $occurrence) {
                 $token = $occurrence['token'];
                 $listed[$token] = true;
                 $order[$token] ??= count($order);
-                $occurrences[$token][] = $occurrence;
+                $level = $occurrence['level'];
+                if (!isset($occurrences[$token]) || $level < $occurrences[$token]['level']) {
+                    $occurrences[$token] = array('level' => $level, 'counts' => array());
+                }
+                $semantic = $occurrence['semantic'];
+                if ($level === $occurrences[$token]['level'] && '' !== $semantic) {
+                    $occurrences[$token]['counts'][$semantic] = ($occurrences[$token]['counts'][$semantic] ?? 0) + 1;
+                }
             }
-            foreach (self::classLists($markup) as $list) foreach (self::tokens($list['value']) as $token) if (1 !== preg_match(self::ENGINE_CLASS, $token)) $taken[$token] = true;
             $outside += self::idents(self::withoutClassLists($markup));
             $pinned += self::saveOwnedClasses($markup);
         }
@@ -204,13 +226,11 @@ final class ClassPublisher
         }
         $referenced = $cssClasses + self::idents($runtimeText) + $outside + $pinned;
         $drop = self::droppable($markups, array_diff_key($listed, $referenced));
-        $guarded = array_values(array_filter(UnreferencedEngineClasses::predicates($cssText . "\n" . $runtimeText), static fn (array $predicate): bool => array() !== $predicate['excluded']));
         $before = count($pinned);
-        $guard = '/' . ClassAttributeSelectorProjection::ENGINE_FREE_GUARD . '/';
         // Bound only the prefix in class names. Semantic naming and PHP
         // bootstrap function names still use the caller's full namespace.
         $classNamespace = self::classNamespace($namespace);
-        $prefixes = self::engineFreeGuard($markups, $guarded, $classNamespace, $order, preg_match_all($guard, $cssText . "\n" . $runtimeText) === preg_match_all($guard, $publishedCss), $drop, $pinned);
+        $prefixes = self::engineFreeGuard($markups, $guarded, $classNamespace, $order, $rewritableGuards, $drop, $pinned);
         $pins['engine_free_guard'] = count($pinned) - $before;
         $publishCss = static fn (string $css, array $map): string => ClassAttributeSelectorProjection::publishedEngineFree(self::renamedSelectors($css, $map), $prefixes);
 
@@ -238,7 +258,7 @@ final class ClassPublisher
                 $map[$token] = $map[$leader];
                 continue;
             }
-            $semantic = isset($occurrences[$token]) ? self::semantic($occurrences[$token], $namespace) : '';
+            $semantic = isset($occurrences[$token]) ? self::semantic($occurrences[$token]['counts'], $namespace) : '';
             if ('' === $semantic) $semantic = self::internalSemantic($token, $namespace);
             $name = $classNamespace . '-' . $semantic;
             // Classes that share evidence read apart by their own role first.
@@ -248,6 +268,8 @@ final class ClassPublisher
             $taken[$name] = true;
             $map[$token] = $name;
         }
+        unset($carriers, $occurrences, $folds, $sheets, $runtimeText, $cssClasses, $taken, $order, $listed, $outside, $pinned, $referenced, $units, $shimNames, $shims);
+        gc_mem_caches();
         $plan['quality']['metrics'][self::PIN_METRIC] = $pins;
         if (array() === $map && array() === $drop) return $plan + array(self::MAP_KEY => array());
 
@@ -258,23 +280,31 @@ final class ClassPublisher
         foreach ($plan['quality']['fallbacks'] ?? array() as $index => $fallback) {
             if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null)) $plan['quality']['fallbacks'][$index] = EntityMarkup::map($fallback, $rewrite);
         }
+        $originalByTarget = array();
         foreach ($plan['assets'] as $index => $asset) {
             if (isset($published[$asset['source_path'] ?? ''])) continue;
             if (isset($stylesheets[$index])) $content = $publishCss($asset['content'], $map);
             elseif (isset($scripts[$index])) $content = self::renamed($asset['content'], $map);
             else continue;
-            if ($content !== $asset['content']) $plan['assets'][$index] = CompiledAssets::withRewrittenTextContent($asset, $content);
+            if ($content !== $asset['content']) {
+                $originalByTarget[$asset['target_path']] = $asset['content'];
+                $plan['assets'][$index] = CompiledAssets::withRewrittenTextContent($asset, $content);
+            }
         }
-        $kinds = array_column($plan['assets'], 'kind', 'target_path');
+        $assetByTarget = array_column($plan['assets'], null, 'target_path');
         foreach ($plan['writes'] as $index => $write) {
             if ('utf8' !== ($write['payload']['encoding'] ?? null) || !is_string($write['payload']['data'] ?? null)) continue;
             $data = $write['payload']['data'];
             $target = (string) $write['target_path'];
+            $asset = $assetByTarget[$target] ?? array();
+            // A write that carries the original asset bytes can share the
+            // rewritten asset string instead of allocating a second copy.
             $published_data = match (true) {
                 in_array($write['kind'] ?? null, array('theme_template', 'theme_template_part'), true) => $rewrite($data),
                 'theme_asset' === ($write['kind'] ?? null) && isset($published[$write['source_path'] ?? '']) => $data,
-                'theme_asset' === ($write['kind'] ?? null) && 'css' === ($kinds[$target] ?? null) => $publishCss($data, $map),
-                'theme_asset' === ($write['kind'] ?? null) && 'js' === ($kinds[$target] ?? null) => self::renamed($data, $map),
+                'theme_asset' === ($write['kind'] ?? null) && isset($asset['content']) && $data === ($originalByTarget[$target] ?? null) => $asset['content'],
+                'theme_asset' === ($write['kind'] ?? null) && 'css' === ($asset['kind'] ?? null) => $publishCss($data, $map),
+                'theme_asset' === ($write['kind'] ?? null) && 'js' === ($asset['kind'] ?? null) => self::renamed($data, $map),
                 'theme.json' === $target => self::publishedThemeJson($data, static fn (string $css): string => $publishCss($css, $map)),
                 'functions.php' === $target => self::publishedBootstrap($data, $map, $namespace),
                 default => $data,
@@ -283,12 +313,13 @@ final class ClassPublisher
             $plan['writes'][$index]['payload']['data'] = $published_data;
             $plan['writes'][$index]['payload_hash'] = WordPressSitePlan::contentHash($published_data);
         }
+        unset($originalByTarget, $assetByTarget, $stylesheets, $scripts, $writes);
         $plan = self::withIntegrity($plan);
         $runtimeRecords = $plan['runtime_records'] ?? array();
         $plan['pages'] = WholePageCandidates::attach(array_map(static function (array $page): array { unset($page['whole_page_candidates']); return $page; }, $plan['pages']), RuntimeDeclarations::materialize($plan['runtime_declarations'], $runtimeRecords), $plan['runtime_entity_records']);
         ksort($map, SORT_STRING);
         $plan[self::MAP_KEY] = $map;
-        $plan['quality']['metrics'] = array_merge($plan['quality']['metrics'], UnreferencedEngineClasses::metrics($plan));
+        $rewritten = true;
         return $plan;
     }
 
@@ -510,13 +541,10 @@ final class ClassPublisher
      * The semantic a class's occurrences agree on: the strongest evidence,
      * then the most frequent, then the first.
      *
-     * @param list<array{token:string,level:int,semantic:string}> $occurrences
+     * @param array<int|string,int> $counts Counts in markup order at the strongest evidence level.
      */
-    private static function semantic(array $occurrences, string $namespace): string
+    private static function semantic(array $counts, string $namespace): string
     {
-        $best = min(array_column($occurrences, 'level'));
-        $counts = array();
-        foreach ($occurrences as $occurrence) if ($best === $occurrence['level'] && '' !== $occurrence['semantic']) $counts[$occurrence['semantic']] = ($counts[$occurrence['semantic']] ?? 0) + 1;
         if (array() === $counts) return '';
         $top = max($counts);
         foreach ($counts as $semantic => $count) if ($top === $count) return self::bounded((string) $semantic, $namespace);
@@ -708,7 +736,7 @@ final class ClassPublisher
         $index = null;
         foreach ($groups as $tokens) {
             if (count($tokens) < 2) continue;
-            $index ??= self::cascadeIndex($sheets);
+            $index ??= self::cascadeIndex($sheets, $eligible);
             $candidate = array_fill_keys($tokens, $tokens[0]);
             if (self::foldPreservesCascade($index, $candidate)) $folds += $candidate;
         }
@@ -721,11 +749,13 @@ final class ClassPublisher
      * it. Specificity is weighed lazily by foldPreservesCascade().
      *
      * @param list<string> $sheets
-     * @return array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}}
+     * @param array<string,int> $eligible
+     * @return array{selectors:list<string>,classCounts:list<int>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}}
      */
-    private static function cascadeIndex(array $sheets): array
+    private static function cascadeIndex(array $sheets, array $eligible): array
     {
-        $index = array('selectors' => array(), 'tokens' => array(), 'weights' => array());
+        // Keep these columns packed instead of allocating a PHP array per selector.
+        $index = array('selectors' => array(), 'classCounts' => array(), 'tokens' => array(), 'weights' => array());
         $prelude = '';
         foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
@@ -733,8 +763,11 @@ final class ClassPublisher
                     foreach (CssValueSplitter::splitTopLevel($prelude, array(',')) as $selector) {
                         $id = count($index['selectors']);
                         $classes = preg_match_all(self::CLASS_SELECTOR, $selector, $matches);
-                        $index['selectors'][] = array($selector, (int) $classes);
-                        foreach (array_unique($matches[1]) as $token) $index['tokens'][$token][] = $id;
+                        $index['selectors'][] = $selector;
+                        $index['classCounts'][] = (int) $classes;
+                        foreach (array_unique($matches[1]) as $token) {
+                            if (isset($eligible[$token])) $index['tokens'][$token][] = $id;
+                        }
                     }
                 }
                 $prelude = '';
@@ -757,11 +790,11 @@ final class ClassPublisher
     /**
      * Memoized specificity of one indexed selector.
      *
-     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}} $index
+     * @param array{selectors:list<string>,classCounts:list<int>,weights:array<int,?int>} $index
      */
     private static function indexedWeight(array &$index, int $id): ?int
     {
-        if (!array_key_exists($id, $index['weights'])) $index['weights'][$id] = self::selectorWeight($index['selectors'][$id][0]);
+        if (!array_key_exists($id, $index['weights'])) $index['weights'][$id] = self::selectorWeight($index['selectors'][$id]);
         return $index['weights'][$id];
     }
 
@@ -782,7 +815,7 @@ final class ClassPublisher
      * holds exactly when before-weight -> after-weight is a strictly
      * increasing function, which one sort over the distinct pairs checks.
      *
-     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}} $index
+     * @param array{selectors:list<string>,classCounts:list<int>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}} $index
      * @param array<string,string> $candidate
      */
     private static function foldPreservesCascade(array &$index, array $candidate): bool
@@ -792,7 +825,8 @@ final class ClassPublisher
         $touched = array();
         foreach ($candidate as $token => $_) foreach ($index['tokens'][$token] ?? array() as $id) $touched[$id] = true;
         foreach ($touched as $id => $_) {
-            [$selector, $classes] = $index['selectors'][$id];
+            $selector = $index['selectors'][$id];
+            $classes = $index['classCounts'][$id];
             ++self::$cascadeEvaluations;
             if (isset($folded['renamed'][$id])) {
                 self::countPair($folded, $folded['renamed'][$id], -1);
@@ -986,11 +1020,10 @@ final class ClassPublisher
      * (`[data-a=\"b\"]`, `.a\{b`) is text and never opens a string or a
      * block, and no piece's length is bounded by a regex stack.
      *
-     * @return list<string>
+     * @return iterable<string>
      */
-    private static function cssPieces(string $css): array
+    private static function cssPieces(string $css): iterable
     {
-        $pieces = array();
         $state = CssSyntaxScanner::state();
         $length = strlen($css);
         $start = 0;
@@ -1000,23 +1033,22 @@ final class ClassPublisher
             $character = $css[$offset];
             $inert = '' !== $state['quote'] || $state['comment'];
             if (!$inert && !$state['url'] && ('{' === $character || '}' === $character || ';' === $character)) {
-                if ($offset > $start) $pieces[] = substr($css, $start, $offset - $start);
-                $pieces[] = $character;
+                if ($offset > $start) yield substr($css, $start, $offset - $start);
+                yield $character;
                 $start = ++$offset;
                 continue;
             }
             if (!$inert && !$state['url'] && ('"' === $character || "'" === $character || ('/' === $character && '*' === ($css[$offset + 1] ?? '')))) {
-                if ($offset > $start) $pieces[] = substr($css, $start, $offset - $start);
+                if ($offset > $start) yield substr($css, $start, $offset - $start);
                 $start = $offset;
             }
             $offset = CssSyntaxScanner::consume($css, $offset, $state) ?? $offset + 1;
             if ($inert && '' === $state['quote'] && !$state['comment']) {
-                $pieces[] = substr($css, $start, $offset - $start);
+                yield substr($css, $start, $offset - $start);
                 $start = $offset;
             }
         }
-        if ($start < $length) $pieces[] = substr($css, $start);
-        return $pieces;
+        if ($start < $length) yield substr($css, $start);
     }
 
     /** Whether a cssPieces() piece is a string or a comment. */

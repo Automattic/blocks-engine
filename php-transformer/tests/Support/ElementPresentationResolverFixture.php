@@ -53,6 +53,7 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function conditionalStyle(): ConditionalPresentation
     {
         return new class implements ConditionalPresentation {
+            public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array { return array(); }
             public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
             { return DeclaredPresentation::none(); }
 
@@ -60,6 +61,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
             { return false; }
 
             public function authoredControlPresentation(DOMElement $element, array $properties): array
+            { return array(); }
+
+            public function restatableConditionalValues(DOMElement $element, string $property, array $carried, ?callable $excludeSelector = null): array
             { return array(); }
 
             public function isDisplayNoneAtEveryViewport(DOMElement $element): bool

@@ -124,4 +124,21 @@ foreach (array('tie', 'responsive', 'unstyled') as $case) {
         $assert(!isset($negative['styles']['blocks']['core/button']['variations']), $case . ': no variation');
     }
 }
+// Buttons that get their height from a box, not from padding, state no padding
+// an added button could use: the theme leaves it WordPress's own, and each
+// source button keeps its zero.
+$boxed = $fixture;
+foreach ($boxed['files'] as &$html) $html = str_replace('padding:13px 22px', 'padding:0 22px;height:40px;line-height:40px', $html);
+unset($html);
+$boxedPlan = $compile($boxed);
+$boxedButton = json_decode(array_column($boxedPlan['writes'], 'payload', 'target_path')['theme.json']['data'], true, 512, JSON_THROW_ON_ERROR)['styles']['elements']['button'] ?? array();
+$assert('9px' === ($boxedButton['border']['radius'] ?? null) && !isset($boxedButton['spacing']['padding']), 'a zero-height padding is not the default of added buttons: ' . json_encode($boxedButton));
+preg_match_all('/<!-- wp:button (\{.*?\}) -->/', $publishedMarkup($boxedPlan), $boxedMatches);
+$ownZero = 0;
+foreach ($boxedMatches[1] as $json) {
+    $own = json_decode($json, true, 512, JSON_THROW_ON_ERROR)['style']['spacing']['padding']['top'] ?? null;
+    $assert(null !== $own, 'a source button states its own padding: ' . $json);
+    if (0.0 === (float) $own && str_starts_with($own, '0')) ++$ownZero;
+}
+$assert($ownZero >= 5, 'source buttons keep their zero padding');
 echo "Dominant button element regression passed\n";

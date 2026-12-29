@@ -42,6 +42,11 @@ final class ScrollStripPresentation
         foreach ( $images as $index => $image ) {
             $width = self::pixels((string) ($converted[$index]['width'] ?? ''));
             $height = self::pixels((string) ($converted[$index]['height'] ?? ''));
+            if ( ( null === $width || null === $height ) && isset($tiles[0]) && $this->stepsEvenly($images, $index) ) {
+                // A slider sizes a slide's image only once it comes into view.
+                $width = (float) $tiles[0]['width'];
+                $height = (float) $tiles[0]['height'];
+            }
             if ( null === $width || null === $height || $width <= 0.0 || $height <= 0.0 ) {
                 return null;
             }
@@ -49,7 +54,7 @@ final class ScrollStripPresentation
                 'width'     => $width . 'px',
                 'height'    => $height . 'px',
                 'scale'     => 'cover',
-                'className' => trim($this->captionClassName($image) . ' ' . $this->phoneSizeClassName($phone[$index] ?? null)),
+                'className' => trim($this->captionClassName($image) . ' ' . $this->phoneSizeClassName($phone, $index)),
             ), static fn (string $value): bool => '' !== $value);
         }
 
@@ -71,8 +76,29 @@ final class ScrollStripPresentation
     }
 
     /**
+     * Whether an image's tile and the one after it start whole steps from the
+     * first, so the tile is as wide as the first.
+     *
+     * @param list<DOMElement> $images
+     */
+    private function stepsEvenly(array $images, int $index): bool
+    {
+        $first = $this->positionedLeft($images[0]);
+        $second = $this->positionedLeft($images[1]);
+        $left = $this->positionedLeft($images[$index]);
+        if ( null === $first || null === $second || null === $left || $second <= $first ) {
+            return false;
+        }
+        $step = $second - $first;
+        $next = isset($images[$index + 1]) ? $this->positionedLeft($images[$index + 1]) : $left + $step;
+
+        return null !== $next && abs($left - $first - $index * $step) < 1.0 && abs($next - $left - $step) < 1.0;
+    }
+
+    /**
      * The same tiles in a phone-only copy of the strip, keyed like $images.
-     * Copies can use other image files, so tiles pair by link and caption.
+     * Copies can use other image files, so tiles pair by link and caption, or
+     * by order in a strip without either.
      *
      * @param list<DOMElement> $images
      * @return array<int, DOMElement>
@@ -80,11 +106,20 @@ final class ScrollStripPresentation
     private function phoneImages(DOMElement $root, array $images): array
     {
         $copies = array();
+        $unnamed = array();
         foreach ( $root->getElementsByTagName('img') as $image ) {
             $key = $this->tileKey($image);
-            if ( '' !== $key && ! isset($copies[$key]) && $this->isPhoneOnly($image, $root) ) {
+            if ( isset($copies[$key]) || ! $this->isPhoneOnly($image, $root) ) {
+                continue;
+            }
+            if ( '' === $key ) {
+                $unnamed[] = $image;
+            } else {
                 $copies[$key] = $image;
             }
+        }
+        if ( array() === $copies && array() === array_filter(array_map($this->tileKey(...), $images)) ) {
+            return array_slice($unnamed, 0, count($images));
         }
 
         return array() === $copies ? array() : array_filter(array_map(fn (DOMElement $image): ?DOMElement => $copies[$this->tileKey($image)] ?? null, $images));
@@ -108,16 +143,26 @@ final class ScrollStripPresentation
         return false;
     }
 
-    private function phoneSizeClassName(?DOMElement $image): string
+    /** @param array<int, DOMElement> $phone */
+    private function phoneSizeClassName(array $phone, int $index): string
     {
-        $width = null === $image ? null : $this->inlinePixels($image, 'width');
-        $height = null === $image ? null : $this->inlinePixels($image, 'height');
+        if ( ! isset($phone[$index]) ) {
+            return '';
+        }
+        $width = $this->inlinePixels($phone[$index], 'width');
+        $height = $this->inlinePixels($phone[$index], 'height');
+        if ( ( null === $width || null === $height ) && isset($phone[0], $phone[1]) && $this->stepsEvenly($phone, $index) ) {
+            $width = $this->inlinePixels($phone[0], 'width');
+            $height = $this->inlinePixels($phone[0], 'height');
+        }
         if ( null === $width || null === $height || $width <= 0.0 || $height <= 0.0 ) {
             return '';
         }
-        $size = 'width:' . $width . 'px!important;height:' . $height . 'px!important';
+        // A tile as wide as the captured phone narrows with a narrower one.
+        $size = 'width:' . $width . 'px!important;max-width:100%!important;height:auto!important;aspect-ratio:' . $width . '/' . $height . '!important';
         $className = $this->geometry->allocateCarrier("slideshow-strip-phone-size\n" . $size);
-        $this->geometry->registerRule($className, self::phoneRule('.wp-block-gallery.' . self::CLASS_NAME . '>figure.wp-block-image.' . $className . ' img', $size));
+        $figure = '.wp-block-gallery.' . self::CLASS_NAME . '>figure.wp-block-image.' . $className;
+        $this->geometry->registerRule($className, self::phoneRule($figure, 'max-width:100%!important') . "\n" . self::phoneRule($figure . ' img', $size));
 
         return $className;
     }

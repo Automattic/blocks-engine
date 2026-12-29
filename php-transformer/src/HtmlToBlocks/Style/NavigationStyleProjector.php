@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -550,9 +551,13 @@ final class NavigationStyleProjector
         // transform retains non-style rules (fonts, keyframes, imports) and
         // even returns malformed input unchanged. None belongs in this asset.
         $repairs = array();
+        // The page drops a definition-only clip carrier for its native shape,
+        // so the canvas must not restate a reference to the missing element.
+        $clips = SvgDefinitionClips::replacements($this->session->authorStyleAnalysis()->sourceBody(), $this->styleResolver);
         ( new CssStylesheetTransformer() )->visitStyleRules(
             $stylesheet,
-            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $skipPseudoElements, $stateMarkers, &$repairs): void {
+            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $skipPseudoElements, $stateMarkers, $clips, &$repairs): void {
+                $body = SvgDefinitionClips::rewrite($body, $clips);
                 $projected = array();
                 $transported = array();
                 foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {

@@ -7,6 +7,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDialogProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
 
 $failures = 0;
@@ -32,6 +33,44 @@ $captureFiles = static function (string $html, array $state): array {
         array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => captured_components(array($state))))), JSON_UNESCAPED_SLASHES)),
     );
 };
+
+$case = 'wired trigger device copies';
+$mobileId = 'card-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'mobile';
+$tabletId = 'card-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'tablet';
+$button = static fn(string $id, string $device, string $panel = ''): string => '<button type="button" class="' . $device . '" id="' . $id . '"'
+    . ('' === $panel ? '' : ' aria-controls="' . $panel . '" ' . CaptureEvidence::DIALOG_TRIGGER . '="' . $panel . '"') . '>Card actions</button>';
+$dropdownPanel = static fn(string $id, string $label): string => '<div hidden id="' . $id . '" class="data-blocks-engine-capture-dropdown action-menu" '
+    . CaptureEvidence::DIALOG_PANEL . '="' . $id . '" ' . CaptureEvidence::OBSERVED_PLACEMENT . '="true" '
+    . CaptureEvidence::DIALOG_ANCHOR . "='{\"x\":0,\"y\":30}'" . '><a href="#item">' . $label . '</a></div>';
+$desktopPanel = $dropdownPanel('card-panel', 'Shared action');
+foreach (array(false, true) as $separateTabletPanel) {
+    $deviceHtml = '<main><article>' . $button('card-menu', 'desktop', 'card-panel') . $button($mobileId, 'mobile')
+        . $button($tabletId, 'tablet', $separateTabletPanel ? 'tablet-panel' : '') . '</article>' . $desktopPanel
+        . ($separateTabletPanel ? $dropdownPanel('tablet-panel', 'Tablet action') : '')
+        . $button('other-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'mobile', 'unrelated') . '</main>';
+    $deviceFiles = $captureFiles($deviceHtml, array(
+        'status' => 'captured',
+        'trigger' => array('selector' => '#card-menu', 'tag' => 'button', 'label' => 'Card actions'),
+        'dialog' => array('presentation' => 'dropdown', 'html' => $desktopPanel, 'htmlBytes' => strlen($desktopPanel), 'htmlTruncated' => false),
+    ));
+    $deviceProjection = $projector->project($deviceFiles);
+    $projectedDeviceHtml = $deviceProjection['files'][0]['content'];
+    $assert(($separateTabletPanel ? 2 : 1) === $deviceProjection['projected_count'], 'device copies do not duplicate dialogs', $projectedDeviceHtml);
+    $sharedIds = 'card-menu ' . $mobileId . ($separateTabletPanel ? '' : ' ' . $tabletId);
+    $assert(str_contains($projectedDeviceHtml, 'data-blocks-engine-triggers="' . $sharedIds . '"'), 'the shared panel names exactly its responsive openers', $projectedDeviceHtml);
+    if ($separateTabletPanel) {
+        $assert(str_contains($projectedDeviceHtml, 'data-blocks-engine-triggers="' . $tabletId . '"'), 'a device with its own wired panel keeps it', $projectedDeviceHtml);
+        $document = new DOMDocument();
+        $document->loadHTML($projectedDeviceHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $mobile = $document->getElementById($mobileId);
+        $target = $document->getElementById('card-menu')?->getAttribute('aria-controls');
+        $assert($mobile?->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && $mobile->getAttribute('aria-controls') === $target, 'the mobile control still names the shared panel if its id is lost', $projectedDeviceHtml);
+        $compiledDeviceHtml = render_core_dialogs($compiler->compile(array('entrypoint' => 'website/index.html', 'files' => $deviceFiles))->toArray()['serialized_blocks']);
+        $document->loadHTML($compiledDeviceHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $assert('' !== (string) $target && $target === $document->getElementById($mobileId)?->getAttribute('aria-controls'), 'the published Core Button wrapper retains the mobile target independently of its id', $compiledDeviceHtml);
+        $browserDropdown['deviceCopies'] = $compiledDeviceHtml;
+    }
+}
 
 $nativePanel = static function () use ($captureFiles): array {
     $dialog = '<dialog class="box" aria-labelledby="t" open="" style="display: block !important; visibility: visible !important;">'
@@ -433,6 +472,14 @@ $panelCases = array(
     array('positioned without rest rule', $openPanelFiles('#panel{position:fixed;top:0;left:10px;width:200px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $positioned = $openingTag($result);
         $assert(str_contains($positioned, 'data-blocks-engine-placement="source"') && ! str_contains($positioned, 'style='), 'an id-positioned panel with no rest state places itself and gets no open values', $positioned);
+    }),
+    // A phone-only control opens the panel, and only the phone's sheet styles it.
+    array('panel of a phone-only trigger', array_map(static fn(array $file): array => array('content' => str_replace('<style>', '<style data-blocks-engine-capture-device-style="mobile" data-blocks-engine-capture-source-media="all">', $file['content'])) + $file, $openPanelFiles(
+        '.panel{position:fixed;top:0;left:0;width:320px}',
+        ' data-blocks-engine-capture-device-only="mobile"'
+    )), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $phone = $openingTag($result);
+        $assert(str_contains($phone, 'data-blocks-engine-placement="source"'), 'a panel positioned by the sheet of the device that opens it places itself', $phone);
     }),
     array('script-moved drawer parked by its insets', $openPanelFiles($parkedDrawerCss), $stagedOptions, static function (array $result) use ($assert, $openingTag, $parkedDrawerCss, &$browserDropdown): void {
         $drawer = $openingTag($result);

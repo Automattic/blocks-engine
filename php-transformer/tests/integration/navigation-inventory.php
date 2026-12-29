@@ -43,6 +43,7 @@ foreach ($resolved['pages'] as $page) {
     $existing = get_page_by_path($slug, OBJECT, 'page');
     $id = wp_insert_post(array('ID' => $existing?->ID ?? 0, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => $page['title'], 'post_name' => $slug, 'post_content' => wp_slash(strtr($page['resolved_block_markup'], $references))), true);
     if (is_wp_error($id)) throw new RuntimeException($id->get_error_message());
+    update_post_meta($id, '_blocks_engine_reconciliation_identity', $page['reconciliation_identity']);
     $pages[$page['source_path']] = $id;
 }
 update_option('show_on_front', 'page');

@@ -1405,6 +1405,12 @@ final class DesignSystem
             if ('color' === $kind) {
                 $words = trim((string) preg_replace('/\b(?:hsl|rgb|rgba|hex)\b/', '', $words));
                 $words = trim((string) preg_replace('/\bcolor$/', '', $words));
+                // Design systems namespace their tokens with abbreviations
+                // (md-sys-color-line): the name starts after them.
+                $words = (string) preg_replace('/^(?:(?!red\b|tan\b)[a-z]{2,3} )+color (?=[a-z])/', '', $words);
+                // A token for one part or state of a component, or a numbered
+                // custom slot, says where a colour is used, not which it is.
+                if (1 === preg_match('/\b(?:button|btn|border|fill|hover|focus|active|disabled|pressed|custom)\b/', $words)) continue;
                 $family = strtolower(self::colorTraits($value)['family']);
                 // Include common hue synonyms, but leave descriptive names
                 // such as Warm Sand untouched when their family agrees.
@@ -2370,6 +2376,11 @@ final class DesignSystem
                 if ($weight * 2 > $total) $look[$field] = (string) $value;
             }
         }
+        // Source buttons with no padding above and below take their height from
+        // a box around them. An added button has no such box: as a default the
+        // zero would leave it one text line high, so WordPress's own stays.
+        $sides = preg_split('/\s+(?![^()]*\))/', $look['padding'] ?? '');
+        if (array() === preg_grep('/^0(?:\.0+)?(?:[a-z]+|%)?$/i', array($sides[0], $sides[2] ?? $sides[0]), PREG_GREP_INVERT)) unset($look['padding']);
         ksort($look, SORT_STRING);
         return $look;
     }

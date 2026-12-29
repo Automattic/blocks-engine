@@ -59,6 +59,38 @@ final class ContentOnlySectionProjection
         return $pages;
     }
 
+    /** Whether the normal structural projection would lock the sole root group. */
+    public static function wouldLockRoot(string $markup): bool
+    {
+        return isset(self::lockableSections($markup, array(), null)[0]);
+    }
+
+    /**
+     * Carry an enclosing main's content-only lock onto its section containers.
+     *
+     * @return array{0:string,1:list<array{offset:int,length:int}>} Markup and the original ranges whose comments changed.
+     */
+    public static function inherit(string $markup): array
+    {
+        $ranges = array();
+        $edits = array();
+        $pair = substr(BlockAttributes::encode(array(self::ATTRIBUTE => self::VALUE)), 1, -1);
+        $index = new BlockMarkupIndex($markup);
+        $starts = array_fill_keys(array_column($index->topLevel(), 'offset'), true);
+        foreach ($index->tokens() as $token) {
+            if (!isset($starts[$token['offset']]) || !in_array(self::name($token['name']), array('group', 'cover'), true) || $token['self_closing']) continue;
+            $attributes = self::attributes($token['attributes']);
+            if (null === $attributes || array_key_exists(self::ATTRIBUTE, $attributes)) continue;
+            $ranges[] = array('offset' => $token['offset'], 'length' => strlen($token['token']));
+            $json = $token['attributes'];
+            $edits[$token['offset']] = '' === $json
+                ? '<!-- wp:' . $token['name'] . ' {' . $pair . '} -->'
+                : substr_replace($token['token'], (array() === $attributes ? '' : ',') . $pair, (int) strpos($token['token'], $json) + strlen($json) - 1, 0);
+        }
+        foreach (array_reverse($ranges) as $range) $markup = substr_replace($markup, $edits[$range['offset']], $range['offset'], $range['length']);
+        return array($markup, $ranges);
+    }
+
     /** Top-level sections that carry the lock, counted across documents. */
     public static function count(array $documents): int
     {

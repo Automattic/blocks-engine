@@ -29,6 +29,19 @@ foreach ($pages as $row) {
     }
 }
 
+// A parent page that only gives its children an address has no layout of its
+// own. It still makes the shared key ambiguous for the captured page, but it
+// renders through the generic page template instead of a bare one of its own.
+$pages = TemplateSlugs::qualifyColliding(array(
+    $page('/members', 'members', array('synthetic' => true)),
+    $page('/members/one/members', 'members'),
+    $page('/members/two/members', 'members'),
+));
+$templates = array_map(static fn(array $row): ?string => $row['route_template'] ?? null, $pages);
+if (array(null, 'page-members-one-members', 'page-members-two-members') !== $templates || isset($pages[0]['metadata']['post_meta']['_wp_page_template'])) {
+    throw new RuntimeException('Unexpected templates around a parent page without content: ' . var_export($templates, true));
+}
+
 // An article design copies the single template's markup. Its route slug must
 // not opt it into the blog page's footer unless single already binds it.
 $derived = 'single-post-article-28437348af8d';

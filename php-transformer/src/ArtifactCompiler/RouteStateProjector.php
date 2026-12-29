@@ -814,6 +814,23 @@ final class RouteStateProjector
     }
 
     /**
+     * The device copies of one landmark stand next to each other and are shared
+     * as one part. A target placed between them would part them, and only one
+     * would be shared. Every device hides one of the two, so ahead of both the
+     * target has the position it has between them.
+     */
+    private static function firstDeviceCopy(DOMElement $landmark): DOMElement
+    {
+        $previous = $landmark->previousElementSibling;
+        if (!$previous instanceof DOMElement || $previous->tagName !== $landmark->tagName) return $landmark;
+        foreach (array(array($previous, $landmark), array($landmark, $previous)) as [$only, $other]) {
+            $device = $only->getAttribute(CaptureEvidence::DEVICE_ONLY);
+            if ('' !== $device && $device === $other->getAttribute(CaptureEvidence::DEVICE_HIDE)) return $previous;
+        }
+        return $landmark;
+    }
+
+    /**
      * Only a site with several routes has chrome to share; a single document
      * keeps its authored bytes.
      *
@@ -844,9 +861,10 @@ final class RouteStateProjector
             }
             foreach ($landmarks as $landmark) {
                 // Each target keeps its document order ahead of the landmark.
+                $first = self::firstDeviceCopy($landmark);
                 foreach (iterator_to_array($xpath->query('.//*[@' . CaptureEvidence::ANCHOR_TARGET . ']', $landmark) ?: array()) as $target) {
                     if (!$target instanceof DOMElement || null !== $target->firstElementChild || '' !== trim($target->textContent) || !$landmark->parentNode instanceof \DOMNode) continue;
-                    $landmark->parentNode->insertBefore($target, $landmark);
+                    $landmark->parentNode->insertBefore($target, $first);
                     $changed[$index] = true;
                 }
                 $nodes = array_merge(array($landmark), iterator_to_array($xpath->query('.//*[@id]', $landmark) ?: array()));

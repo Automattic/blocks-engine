@@ -56,6 +56,9 @@ final class EngineSupportCss
 
     private const LAYOUT_TABLE_COLUMNS_CLASS = LayoutTableLowering::LAYOUT_TABLE_COLUMNS_CLASS;
 
+    /** Marks text whose own alignment must outrank the author's rules. */
+    public const OWN_TEXT_ALIGNMENT_CLASS = 'blocks-engine-own-text-align';
+
     private const SLIDESHOW_GALLERY_CLASS = 'blocks-engine-slideshow-gallery';
 
     private const CSS_OWNED_LAYOUT_CLASS = AuthorLayoutOwnership::CSS_OWNED_LAYOUT_CLASS;
@@ -124,6 +127,14 @@ final class EngineSupportCss
         if (str_contains($serializedBlocks, 'blocks-engine-stacked-buttons')) {
             // Preserve normal block flow even when the authored bar is inline-block.
             $parts[] = '.wp-block-buttons.blocks-engine-stacked-buttons>.wp-block-button{display:block;margin:0}';
+        }
+        if ( str_contains($serializedBlocks, self::OWN_TEXT_ALIGNMENT_CLASS) ) {
+            // An inline alignment outranks every normal author rule. Core's
+            // class for it, which the editor control also writes, does not.
+            $marker = self::OWN_TEXT_ALIGNMENT_CLASS;
+            foreach ( array( 'left', 'center', 'right' ) as $alignment ) {
+                $parts[] = '.has-text-align-' . $alignment . ':is(.' . $marker . ',' . str_repeat('#' . $marker, 4) . '){text-align:' . $alignment . '}';
+            }
         }
         if (str_contains($serializedBlocks, 'blocks-engine-decorated-text')) {
             $parts[] = '.blocks-engine-decorated-text{position:relative}.blocks-engine-decorated-text>[data-type$="/svg-artwork"]{position:static;margin:0}';
@@ -1044,6 +1055,11 @@ final class EngineSupportCss
     public function generatedMarkupRepairCss(string $serializedBlocks, bool $layeredProviderFormBoxMargin = false): array
     {
         $parts = array();
+        if (str_contains($serializedBlocks, ButtonLabelColorGuard::GROUP_COLOR_CLASS)) {
+            // Beat the theme's default button colour without giving the group
+            // or button wrapper extra weight against authored link rules.
+            $parts[] = ':where(.has-text-color .' . ButtonLabelColorGuard::GROUP_COLOR_CLASS . ')>.wp-block-button__link:not(.has-text-color){color:inherit}';
+        }
         if (str_contains($serializedBlocks, AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS)) {
             // The source gave the button the colour of the text around it, so
             // inheriting shows the same until an owner recolours the block. The
@@ -1103,7 +1119,7 @@ final class EngineSupportCss
             // One scrolling row of source-sized tiles; Core wraps a gallery
             // into columns and caps each image at its column.
             $strip = ':root .wp-block-gallery.' . ScrollStripPresentation::CLASS_NAME . '.has-nested-images';
-            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overflow-y:hidden}'
+            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;min-width:0;overflow-x:auto;overflow-y:hidden}'
                 . "\n" . $strip . '>figure.wp-block-image:not(#individual-image){flex:0 0 auto;width:auto;max-width:none;margin:0}'
                 . "\n" . $strip . '>figure.wp-block-image img{max-width:none!important}';
         }
@@ -1162,6 +1178,11 @@ final class EngineSupportCss
                 . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
+        }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
+            // The overlay was part of the source link; now it covers it.
+            $group = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) .' . LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS;
+            $parts[] = $group . '{pointer-events:none}' . $group . ' :is(a,img,button){pointer-events:auto}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
             // A propagated card link wraps all of the block's source children.

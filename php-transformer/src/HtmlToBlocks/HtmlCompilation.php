@@ -34,6 +34,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StateColorOwnershi
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StaticClassPromotions;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DesignUsageCollector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\HostBlockGapEncoder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextInlinePolicy;
@@ -571,7 +572,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $namePriceRows = new Elements\NamePriceRowLowering($this, $this, $this->styleResolver, $this->sourceElementDescription);
         $mediaGalleries = new Elements\MediaGalleryLowering($this->sourceElementClassifier, $this->styleResolver, $this->imageLowering, $this);
         $customImageHosts = new Elements\CustomImageHostLowering($this, $this->blockFactory, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->layoutShells, $this->runtimeIslands, $this->authorLayoutOwnership, $this->imageDimensions, $this->imageUrls, $this->renderNeutral);
-        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...));
+        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...), $this->emptyVisualRetention, $this->emptyElementFootprint);
         $this->layoutTables = new Elements\LayoutTableLowering(
             $this,
             $this->session,
@@ -680,6 +681,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             fn (DOMElement $button): string => NativeButtonChrome::userAgentTextClasses($button, $this->styleResolver)
         );
+        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
             $this->styleResolver,
@@ -688,7 +690,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this,
             $this,
             $this->runtimeIslands,
-            $this->svgMaterializer->inlineSvgMarkup(...)
+            $this->svgMaterializer->inlineSvgMarkup(...),
+            $this->blockMaterializer->withDeviceVisibility(...)
         );
         $this->patternContext = $this->createPatternContext();
         $navigationContext = $this->patternContext->navigationContext();
@@ -729,7 +732,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceVisibility
         );
         $this->fallbackBindings = new Diagnostics\FallbackBindingFinalizer($this, $this->session, $this->commerceReporter);
-        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
         $runtimeResourceConverter = new RuntimeResourceElementConverter(
             $this->session,
             $this,
@@ -806,6 +808,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $mediaGalleries->mediaGalleryBlockFromElement(...),
             $this,
             $this->imageLowering->figureLinkedMediaAnchor(...),
+            fn (DOMElement $anchor): bool => $this->anchors->hasPaintedOverlay($anchor),
             $this->imageLowering->convertPicture(...),
             fn (DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null): ?array => $this->imageLowering->convertImage($image, $figure, $picture, $link),
             $this->figureMediaElement(...),
@@ -1386,7 +1389,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
-            QuirksModeSource::normalize($body, $authorDeclares);
+            QuirksModeSource::normalize($body, $this->styleResolver->authorDeclaredPropertyValues(...));
         }
         Support\PageLayoutBlockquote::normalize($body, $authorDeclares);
 
@@ -1528,8 +1531,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // which containers hold the form that prints these ids itself.
         $projections = $this->session->authorSelectorProjectionState();
         $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        Elements\AccordionPanelIds::release($blocks, $projections);
         foreach ( $shellArtifacts as &$shellArtifact ) {
             $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            Elements\AccordionPanelIds::release($shellBlocks, $projections);
             if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
                 $shellArtifact['_binding_blocks'] = $shellBlocks;
                 $shellArtifact['block_markup'] = $this->runtime->serializeBlocks($shellBlocks);
@@ -2041,7 +2046,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private function tabTriggerPresentation(): \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation
     {
-        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session);
+        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session, $this->styleResolver->authorViewport);
     }
 
     /**
@@ -2432,6 +2437,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $textAlign = $this->styleResolver->typography()->inheritedTextAlignmentDeclaration($sourceElement);
             if ( in_array($textAlign, array( 'left', 'center', 'right' ), true) ) {
                 $attrs['style']['typography']['textAlign'] = $textAlign;
+            }
+            if ( $this->styleResolver->ownAlignmentLosesAsBlockAttribute($sourceElement, (string) ($attrs['style']['typography']['textAlign'] ?? '')) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineSupportCss::OWN_TEXT_ALIGNMENT_CLASS);
             }
         }
 

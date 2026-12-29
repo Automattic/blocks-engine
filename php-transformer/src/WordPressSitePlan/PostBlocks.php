@@ -353,7 +353,7 @@ final class PostBlocks
      * @param 'asc'|'desc' $order The date order the source listed its posts in.
      * @param bool $excludeCurrent Whether the list leaves out the post it is shown on.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false, bool $uncapturedOnly = false): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -378,6 +378,10 @@ final class PostBlocks
             $attrs['query']['taxQuery'] = array('include' => array($relatedTerm['taxonomy'] => array('{{wordpress-site-plan:term:' . $relatedTerm['taxonomy'] . ':' . $relatedTerm['slug'] . '}}')));
         }
         if (null !== $relatedTerm || $excludeCurrent) $attrs['query']['excludeCurrent'] = true;
+        if ($uncapturedOnly) {
+            $attrs['query']['blocksEngineUncapturedOnly'] = true;
+            $attrs['className'] = WordPressSitePlan::UNCAPTURED_LISTING_CLASS;
+        }
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
             ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
@@ -385,7 +389,7 @@ final class PostBlocks
         // An inherited archive query can match no posts; core renders this
         // block only then, whichever pagination the loop carries.
         if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
-        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
+        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . $attrs['className'] . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
     }
 
     public static function defaultQueryLoop(bool $inherit, bool $preserveParagraphMargin = false): string
