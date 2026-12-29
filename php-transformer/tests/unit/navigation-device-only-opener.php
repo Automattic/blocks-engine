@@ -32,6 +32,16 @@ if ( ! in_array('blocks-engine-device-only-mobile', $classes['always'] ?? array(
 if ( ! isset($classes['never']) || in_array('blocks-engine-device-only-mobile', $classes['never'], true) ) {
     $failures[] = 'the desktop menu must stay visible on every device';
 }
+
+// The desktop header has its own button for the same links, in its own wrapper.
+$toggle = static fn (string $id, string $limit): string => '<div class="slot" ' . $limit . '><button aria-label="Menu" aria-haspopup="dialog" data-blocks-engine-capture-dialog-trigger="' . $id . '"><svg width="22" height="20" viewBox="0 0 22 20"><rect width="22" height="2"/><rect y="9" width="22" height="2"/></svg></button>'
+    . '<div id="' . $id . '" class="panel hamburger-menu" role="dialog" aria-modal="true" hidden data-blocks-engine-capture-dialog-panel="' . $id . '"><nav aria-label="Site"><ul><li><a href="/home">Home</a></li><li><a href="/about">About</a></li><li><a href="/contact">Contact</a></li></ul></nav></div></div>';
+$pair = '<style>.panel{display:none}</style><style data-blocks-engine-capture-device-visibility>html[data-blocks-engine-capture-selected-document="desktop"] [data-blocks-engine-capture-device-only="mobile"]{display:none!important}html[data-blocks-engine-capture-selected-document="mobile"] [data-blocks-engine-capture-device-hide~="mobile"]{display:none!important}</style>'
+    . '<header>' . $toggle('p1', 'data-blocks-engine-capture-device-only="mobile"') . '<div class="logo"><p>Name</p></div>' . $toggle('p2', 'data-blocks-engine-capture-device-hide="mobile"') . '</header><main><p>Text</p></main>';
+$blocks = (string) ((new HtmlTransformer())->transform($pair)->toArray()['serialized_blocks'] ?? '');
+if ( 2 !== substr_count($blocks, '<!-- wp:navigation {') ) {
+    $failures[] = 'a phone-only menu must not replace the button that opens the menu on desktop';
+}
 foreach ( $failures as $failure ) {
     fwrite(STDERR, 'FAIL: ' . $failure . PHP_EOL);
 }
