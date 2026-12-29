@@ -42,6 +42,8 @@ final class CoverPattern implements PatternRecognizerInterface
     public const FILL_CLASS = 'blocks-engine-cover-fill';
     /** A flex/grid hero with an authored gap: the wrapper group lays out its children with that gap. */
     public const GAP_CLASS = 'blocks-engine-cover-gap';
+    /** The group a flex/grid hero lays its children out in: the engine's own box, not a source child. */
+    public const LAYOUT_CLASS = 'blocks-engine-cover-layout';
     /**
      * Prefix of the class carrying a source child's stacking order onto the
      * inner container (`blocks-engine-cover-stack-<z-index>`).
@@ -241,7 +243,7 @@ final class CoverPattern implements PatternRecognizerInterface
             // Flex items retain UA/authored margins rather than Core's layout
             // resets, just like a plain source stack. Keep the default gap at
             // zero; an authored gap is inherited below.
-            $groupAttrs = AuthorLayoutOwnership::withCssOwnedFlow(array('layout' => $layout));
+            $groupAttrs = AuthorLayoutOwnership::withCssOwnedFlow(array('className' => self::LAYOUT_CLASS, 'layout' => $layout));
             $children = array($createBlock('core/group', $groupAttrs, $children, null));
             // The stacked children are laid out by the wrapper group inside
             // the inner container, not by the cover wrapper that keeps the
