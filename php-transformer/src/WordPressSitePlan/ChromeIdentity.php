@@ -675,7 +675,9 @@ final class ChromeIdentity
             if (!is_array($attrs)) return $match[0];
             unset($attrs['config'], $attrs['metadata']['blocksEngineScrollState'], $attrs['metadata']['blocksEngineNavigationOpener'], $attrs['metadata'][AlternateLanguageLinks::LINKS_KEY]);
             if (isset($attrs['metadata']) && array() === $attrs['metadata']) unset($attrs['metadata']);
-            if (in_array($attrs['metadata']['name'] ?? null, array('Header', 'Footer'), true) && 1 === count($attrs['metadata'])) unset($attrs['metadata']);
+            // The List View name a landmark gets by default repeats its tag, and a
+            // landmark that shares its wrapper with another element has none.
+            if (in_array($attrs['metadata']['name'] ?? null, ShellLandmarkPolicy::LANDMARK_LABELS, true) && 1 === count($attrs['metadata'])) unset($attrs['metadata']);
             if (array('typography' => array('lineHeight' => '1')) === ($attrs['style'] ?? null)) unset($attrs['style']);
             foreach (array('margin', 'padding') as $box) {
                 if (!is_array($attrs['style']['spacing'][$box] ?? null)) continue;
