@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * The same footer at two positions is one shared part. The part carries one
  * page's icon classes, so the rules painting those icons must reach every page
- * that renders it. A page with its own icon at the same position keeps its own.
+ * that renders it. A page with another icon at the same position keeps its own.
  */
 
 require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -58,16 +58,18 @@ foreach (array_diff(array_keys($routes), array('index.html')) as $source) {
     $assert($painted($plan, $icons[0], $source, 'in') && $painted($plan, $icons[1], $source, 'ig'), 'The shared icons are painted on ' . $source);
 }
 
-// Same position, other icon and other footer: its class is its own.
-$routes = array_slice($routes, 0, 3, true) + array('terms/index.html' => $page('Terms', ' Partners.', 'other.avif'));
+$used = array();
+foreach ($plan['assets'] as $asset) if ('css' === ($asset['kind'] ?? null)) $used += array_flip($markers((string) $asset['content']));
+$assert(2 === count($used), 'Links drawn alike share one class wherever they sit: ' . json_encode(array_keys($used)));
+
+// The same footer with another icon at that position is another footer.
+$routes = array_slice($routes, 0, 3, true) + array('terms/index.html' => $page('Terms', '', 'other.avif'), 'legal/index.html' => $page('Legal', '', 'other.avif'));
 $plan = $compile($routes);
-$named = array();
-foreach ($plan['assets'] as $asset) {
-    if ('css' !== ($asset['kind'] ?? null)) continue;
-    foreach (explode('}', (string) $asset['content']) as $rule) foreach ($markers($rule) as $marker) foreach (array('in', 'other') as $icon) {
-        if (str_contains($rule, base64_encode('icon-' . $icon))) $named[$icon][$marker] = true;
-    }
+$drawn = array();
+foreach ($footers($plan) as $part) foreach ($part['placement']['source_paths'] ?? array() as $source) {
+    foreach (array('in', 'other') as $icon) if ($painted($plan, $markers($part['canonical_block_markup'])[0], $source, $icon)) $drawn[$source][] = $icon;
 }
-$assert(!empty($named['in']) && !empty($named['other']) && array() === array_intersect_key($named['in'], $named['other']), 'Different icons at one position keep different classes: ' . json_encode($named));
+ksort($drawn);
+$assert(array('about/index.html' => array('in'), 'legal/index.html' => array('other'), 'team/index.html' => array('in'), 'terms/index.html' => array('other')) === $drawn, 'Each page draws its own icon: ' . json_encode($drawn));
 
 echo "Shared footer social icon rules: passed\n";

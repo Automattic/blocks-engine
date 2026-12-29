@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 use DOMText;
@@ -44,6 +45,10 @@ final class SocialSourceStyleProjector
     /** The classes core gives a social list whose icon size preset is chosen. */
     public const SIZE_PRESETS = '.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size';
 
+    private const MARKER_PREFIX = 'blocks-engine-social-source-item-';
+    /** Stands for the link's class until its rules are known. */
+    private const UNNAMED_MARKER = self::MARKER_PREFIX . '000000000000';
+
     private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
     private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
     /** Outline geometry the mask needs to draw a stroke at its source weight. */
@@ -54,20 +59,34 @@ final class SocialSourceStyleProjector
         private readonly SourceStyleResolutionState $sourceStyles
     ) {}
 
-    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    /**
+     * The link's class is named by the rules written for it. They can follow a
+     * shared footer to every page, so links drawn alike share one class, and
+     * another page's icon at the same position does not take this one's.
+     *
+     * @param array<string,mixed> $attrs @return array<string,mixed>
+     */
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
+        $recorded = new SourceTargetProjectionState();
+        $attrs = $this->projectUnnamed($attrs, $anchor, $author, $recorded, $fontOnly);
+        // Specificity shims are named per document and do not change a rule's effect.
+        $rules = preg_replace('/' . EngineMarker::specificityPatternBody() . '/', 'shim', implode("\n", $recorded->rules()));
+        $marker = self::MARKER_PREFIX . substr(hash('sha256', (string) $rules), 0, 12);
+        $targets->recordRenamed($recorded, self::UNNAMED_MARKER, $marker);
+        if (isset($attrs['className'])) $attrs['className'] = str_replace(self::UNNAMED_MARKER, $marker, (string) $attrs['className']);
+        return $attrs;
+    }
+
+    /** @param array<string,mixed> $attrs @return array<string,mixed> */
+    private function projectUnnamed(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly): array
+    {
+        $marker = self::UNNAMED_MARKER;
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
         $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
         $labelled = !empty($attrs[self::VISIBLE_LABEL]);
         unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::VISIBLE_LABEL]);
-        // Its rules can follow a shared footer to every page, so the name states
-        // what they depend on: another page's icon at this position is not this one.
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', implode("\0", array(
-            $anchor->getNodePath() ?? '', $author->contextIdentity($anchor), (string) $anchor->ownerDocument?->saveHTML($anchor),
-            $artworkPaint, (string) $imageSize, $imageArtwork,
-        ))), 0, 12);
         $attrs = $this->projectBox($attrs, $anchor, $marker, $labelled, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);

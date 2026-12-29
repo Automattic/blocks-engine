@@ -53,6 +53,7 @@ foreach (array(
     $assert(2 === substr_count($markup, '<!-- wp:social-link '), $case . ': image icons are native social links: ' . $markup);
     $assert((null === $exact) === str_contains($markup, '"size":"has-'), $case . ': only an icon a preset can size takes one: ' . $markup);
     preg_match_all('/:not\(\.has-small-icon-size,[^{}]*>svg\{width:([\d.]+px);height:\1\}/', $styles, $match);
-    $assert((null === $exact ? array() : array($exact, $exact)) === $match[1], $case . ': icons keep the size they were drawn at: ' . json_encode($match[1]) . $styles);
+    // Both icons are drawn alike, so one rule sizes them.
+    $assert((null === $exact ? array() : array($exact)) === $match[1], $case . ': icons keep the size they were drawn at: ' . json_encode($match[1]) . $styles);
 }
 echo "social-links-alignment-size: ok\n";
