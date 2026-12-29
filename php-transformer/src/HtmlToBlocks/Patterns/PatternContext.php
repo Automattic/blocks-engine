@@ -72,6 +72,14 @@ final class PatternContext
         return $this->tabTriggers?->withTabListLook($attributes, $triggers, $activeIndex, $row) ?? $attributes;
     }
 
+    /** Whether author CSS makes the element a flex or grid container at some width. */
+    public function mayLayOutChildren(DOMElement $element): bool
+    {
+        $display = $this->styles?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array();
+
+        return array() !== preg_grep('/\b(?:flex|grid)\b/i', $display);
+    }
+
     /** Class giving a tab panel its source hides at rest the display of the panel it shows. */
     public function tabPanelShownClass(DOMElement $panel, DOMElement $shown): string
     {

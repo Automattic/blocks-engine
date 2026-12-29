@@ -25,6 +25,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\TabsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MediaTextPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationResponsiveProjection;
@@ -1570,6 +1571,12 @@ final class EngineSupportCss
     public function secondaryBlockRenderRepairCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, TabsPattern::CONTENT_BETWEEN_CLASS) ) {
+            $between = ':root .' . TabsPattern::CONTENT_BETWEEN_CLASS;
+            $parts[] = $between . '{display:grid;grid-template-columns:minmax(0,1fr)}'
+                . $between . '>.wp-block-tabs{display:contents}'
+                . $between . '>.wp-block-tabs>.wp-block-tab-panels{order:1}';
+        }
         if ( str_contains($serializedBlocks, 'blocks-engine-inline-navigation') ) {
             $parts[] = '.wp-block-navigation.blocks-engine-native-responsive-navigation.blocks-engine-inline-navigation{display:inline-flex!important}';
         }
