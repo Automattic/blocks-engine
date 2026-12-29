@@ -609,9 +609,28 @@ final class ArtifactPageCompiler
         // tell the routes loading it from those that do not.
         $shared = array_values(array_filter($shared, fn(string $style): bool => $counts[$style] === count($members)
             || !$this->stylesheetLeavesLandmark($style, array_filter($members, static fn(string $path): bool => isset($loaded[$path][$style]), ARRAY_FILTER_USE_KEY), $members, $area, $variant, $files)));
-        $conforming = array_filter($members, static fn(string $path): bool => array() === array_diff_key(array_flip($shared), $loaded[$path]), ARRAY_FILTER_USE_KEY);
+        // A page's own inline style can hold a shared one's whole text among rules of its own.
+        $loads = static function (string $path, string $style) use ($loaded): bool {
+            if (isset($loaded[$path][$style])) return true;
+            foreach (array_keys($loaded[$path]) as $own) if (self::inlineStyleHolds($own, $style)) return true;
+            return false;
+        };
+        $conforming = array_filter($members, static fn(string $path): bool => array() === array_filter($shared, static fn(string $style): bool => !$loads($path, $style)), ARRAY_FILTER_USE_KEY);
         $sharing = $conforming;
         return array($conforming, $sharing);
+    }
+
+    /** Whether an inline style of the same kind (tag and attributes) holds all of another's rules, unconditionally and in one run. */
+    private static function inlineStyleHolds(string $holder, string $style): bool
+    {
+        $parts = static fn(string $tag): array => 1 === preg_match('/^(<style\b[^>]*+>)(.*)<\/style\s*>$/is', $tag, $match) ? array($match[1], trim($match[2])) : array('', '');
+        [$holderTag, $holderCss] = $parts($holder);
+        [$tag, $css] = $parts($style);
+        if ('' === $css || $tag !== $holderTag || !str_ends_with($css, '}') || str_contains($holderCss, '/*')) return false;
+        $at = strpos($holderCss, $css);
+        if (false === $at) return false;
+        $before = rtrim(substr($holderCss, 0, $at));
+        return ('' === $before || str_ends_with($before, '}')) && substr_count($before, '{') === substr_count($before, '}');
     }
 
     /**

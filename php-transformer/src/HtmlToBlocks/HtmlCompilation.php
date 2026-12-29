@@ -160,6 +160,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeclarativeCount
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DefaultCommentAttributes;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NonRenderedMetadata;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\HeadMetadataReport;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceProvenance;
@@ -2371,6 +2372,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             // which core's default white cover text would otherwise replace.
             if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // Core lays a cover out as a flex box, which holds the margins of
+            // the content. They collapse through a source block that only its
+            // content sizes, so that cover stays a block.
+            $layout = array_filter($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'display', 'height', 'block-size', 'min-height', 'min-block-size', 'aspect-ratio' )));
+            if ( ! isset($attrs['contentPosition']) && array() === array_diff_key($layout, array( 'display' => true ))
+                && array() === array_filter($layout['display'] ?? array(), static fn (string $value): bool => 'block' !== CssValueInspector::comparable($value)) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::BLOCK_FLOW_CLASS);
             }
             // The cover's positioned media follows the authored ::before in
             // tree order; keep it beneath the generated content, as a source

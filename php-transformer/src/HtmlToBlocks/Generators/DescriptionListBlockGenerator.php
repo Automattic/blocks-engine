@@ -137,7 +137,7 @@ final class DescriptionListBlockGenerator
         return array(
             'blockName' => $namespace . '/' . self::LOCAL_NAME,
             'attrs' => array_filter(array(
-                'className' => $list->getAttribute('class'),
+                'className' => $this->classWithTagMarker($list),
                 'style' => $list->getAttribute('style'),
                 'groups' => $groups,
             ), static fn (mixed $value): bool => '' !== $value),
@@ -260,13 +260,8 @@ final class DescriptionListBlockGenerator
     /** @return array<string, mixed> */
     private function wrapper(DOMElement $element): array
     {
-        // Author type selectors such as `dl div` are rewritten to the source
-        // tag marker; persist it on the row so the projected rule still matches.
         $wrapper = array_filter(array(
-            'className' => SourceDom::mergeClassNames(
-                $element->getAttribute('class'),
-                $this->session?->authorSelectorProjectionState()->tagMarker($element->tagName) ?? ''
-            ),
+            'className' => $this->classWithTagMarker($element),
             'style' => $element->getAttribute('style'),
         ), static fn (mixed $value): bool => '' !== $value);
         $attributes = array();
@@ -282,6 +277,18 @@ final class DescriptionListBlockGenerator
         return $wrapper;
     }
 
+    /**
+     * Author type selectors such as `dl div` are rewritten to source tag
+     * markers; the list and its rows persist theirs so the rule still matches.
+     */
+    private function classWithTagMarker(DOMElement $element): string
+    {
+        return SourceDom::mergeClassNames(
+            $element->getAttribute('class'),
+            $this->session?->authorSelectorProjectionState()->tagMarker($element->tagName) ?? ''
+        );
+    }
+
     private function wrapperAttributeIsSafe(string $name): bool
     {
         if ( in_array($name, array( 'id', 'role' ), true) || str_starts_with($name, 'aria-') ) {
@@ -295,7 +302,7 @@ final class DescriptionListBlockGenerator
     private function markup(DOMElement $list, array $groups): string
     {
         $markup = '<dl' . $this->markupAttributes(array(
-            'className' => $list->getAttribute('class'),
+            'className' => $this->classWithTagMarker($list),
             'style' => $list->getAttribute('style'),
         )) . '>';
         foreach ( $groups as $group ) {

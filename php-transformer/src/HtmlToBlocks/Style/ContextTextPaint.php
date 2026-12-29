@@ -54,11 +54,12 @@ final class ContextTextPaint
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
         $group = 'core/group' === $name;
         $paragraph = 'core/paragraph' === $name;
+        $quote = 'core/quote' === $name;
         // A list owns the colour its items inherit. A `<select>` also imports as
         // a list, but its colour belongs to the form control.
         $list = 'core/list-item' === $name
             || ( 'core/list' === $name && in_array(strtolower($sourceElement->tagName), array( 'ul', 'ol' ), true) );
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $list )
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $list && ! $quote )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
@@ -87,7 +88,8 @@ final class ContextTextPaint
         // var(--serif)`) stays whole, so it has no family longhand.
         // The paragraphs made of a wrapper's loose text have no class to be
         // observed by, so the wrapper is the only owner their font can have.
-        $ownsFont = $paragraph || $looseText;
+        // A quote's paragraphs inherit its font, so the quote owns it for them.
+        $ownsFont = $paragraph || $looseText || $quote;
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
@@ -108,7 +110,7 @@ final class ContextTextPaint
             || ( isset($resting['color']) && $this->styleResolver->deviceSheetSets($sourceElement, 'color') )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
             || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
-        if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
+        if ( ! $quote && isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateValueBlockSettingOverrides($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }

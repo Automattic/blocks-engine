@@ -25,7 +25,7 @@ $cases = array(
     'painted wrapper around a paragraph'  => array('.col{padding:20px;background:#eee}p{margin:0}', '<section class="host"><p>x</p><div class="col" lang="fr"><p class="inner">One</p></div></section>', 'col inner', array('lang' => 'fr')),
     'wrapper without a class'             => array('.inner{padding:10px;background:#eee}', '<section class="host"><p>x</p><div lang="fr"><div class="inner">' . $text . '</div></div></section>', 'inner', array('lang' => 'fr')),
     'padding band'                        => array($band, '<section class="stripe" lang="fr"><div class="container"><h2>Q</h2>' . $text . '</div></section>', 'stripe container', array('lang' => 'fr')),
-    'unwrapped figure'                    => array('', '<figure lang="fr"><div class="inner">' . $text . '</div></figure>', 'inner', array('lang' => 'fr')),
+    'unwrapped figure'                    => array('figure{margin:0}', '<figure lang="fr"><div class="inner">' . $text . '</div></figure>', 'inner', array('lang' => 'fr')),
     'child sets its own'                  => array($navy, $neutral('lang="fr" dir="rtl"', 'lang="de" dir="ltr"'), 'col inner', array('lang' => 'de', 'dir' => 'ltr')),
     'child returns to the page language'  => array($navy, $neutral('lang="fr"', 'lang="en"'), 'col inner', array('lang' => 'en')),
     'back to the page language inside another' => array($navy, '<div class="outer" lang="fr"><p>x</p>' . $neutral('lang="en"') . '</div>', 'col inner', array('lang' => 'en')),

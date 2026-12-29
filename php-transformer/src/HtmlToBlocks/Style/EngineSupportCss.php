@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreak
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
@@ -104,6 +105,8 @@ final class EngineSupportCss
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
         SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
         FormFieldFrame::PARAGRAPH_CLASS,
+        UserAgentMarginBox::FIGURE_CLASS,
+        UserAgentMarginBox::DESCRIPTION_LIST_CLASS,
     );
 
     /**
@@ -965,12 +968,17 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
         }
-        if ( str_contains($serializedBlocks, FormFieldFrame::PARAGRAPH_CLASS) ) {
-            // The div stands for a source <p>, whose user-agent margins it
-            // lacks. Same weight as the flow resets above, below author rules.
-            $parts[] = ':root :where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+        $userAgentMargins = array( FormFieldFrame::PARAGRAPH_CLASS => 'margin-block-start:1em;margin-block-end:1em' ) + UserAgentMarginBox::MARGINS;
+        foreach ( $userAgentMargins as $marker => $margins ) {
+            if ( ! str_contains($serializedBlocks, $marker) ) {
+                continue;
+            }
+            // The div stands for a source <p>, <figure> or <dl>, whose
+            // user-agent margins it lacks. Same weight as the flow resets
+            // above, below author rules.
+            $parts[] = ':root :where(.' . $marker . '){' . $margins . '}';
             if ( AuthorLayoutOwnership::emitsCssOwnedFlex($serializedBlocks) ) {
-                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(.' . $marker . '){' . $margins . '}';
             }
         }
         // A painted source box has no padding of its own: Core's 1em cover
@@ -1545,6 +1553,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, CoverPattern::SOURCE_SIZED_CLASS) ) {
             // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
+        }
+        if ( str_contains($serializedBlocks, CoverPattern::BLOCK_FLOW_CLASS) ) {
+            $parts[] = ':root .wp-block-cover.' . CoverPattern::BLOCK_FLOW_CLASS . '{display:block}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
             // A source background paints beneath the element's ::before and

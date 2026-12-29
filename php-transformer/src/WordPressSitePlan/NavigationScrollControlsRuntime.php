@@ -84,7 +84,7 @@ PHP
             var viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
             // Distance of the item from the row's start, at rest.
             var start = rtl ? viewLeft + scroller.clientWidth - box.right - scroller.scrollLeft : box.left - viewLeft + scroller.scrollLeft;
-            var offset = start + box.width <= scroller.clientWidth + 1 ? 0 : Math.max( 0, Math.floor( start ) - controlWidth() );
+            var offset = start + box.width <= scroller.clientWidth + 1 ? 0 : Math.max( 0, Math.round( start ) - controlWidth() );
             // Only the menu moves, never the page, and without animation.
             scroller.scrollTo( { left: rtl ? -offset : offset, behavior: 'instant' } );
             // The browser may stop short of the offset while the row is still narrow.
