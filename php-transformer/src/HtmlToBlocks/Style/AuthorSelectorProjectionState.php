@@ -334,6 +334,11 @@ final class AuthorSelectorProjectionState
      */
     private array $selfAddressedInnerSubjects = array();
 
+    public function hasSelfAddressedInnerSubjects(): bool
+    {
+        return array() !== $this->selfAddressedInnerSubjects;
+    }
+
     /**
      * A source element whose presentation a native block renders on one of
      * its inner parts (optionally a pseudo-element of it). Author precedence
