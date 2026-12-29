@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredSelec
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredTextareaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelColorGuard;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -618,12 +619,13 @@ final class AuthoredFormControlBlockConverter
 
     /**
      * Return an editable native form action. Plain labels use core/button's
-     * native button tag; controls needing unsupported attributes or their
-     * original containing block retain the authored representation.
+     * native button tag in a box published as the control itself, so relative
+     * sizes keep their containing block. Controls needing unsupported
+     * attributes retain the authored representation.
      *
      * @return array<string, mixed>|null
      */
-    public function button(DOMElement $button, bool $forceNative = false, bool $preserveContainingBlock = false): ?array
+    public function button(DOMElement $button, bool $forceNative = false): ?array
     {
         if ( ! $forceNative && array() === ($this->authoredPresentationDeclarations)($button) ) {
             return null;
@@ -632,7 +634,7 @@ final class AuthoredFormControlBlockConverter
         // Core/button supports native form actions. Plain labels do not need
         // a companion merely because their source has authored presentation.
         // Let the normal source projection own the wrapper/control selectors.
-        if (!$preserveContainingBlock && $this->hasPlainCoreButtonLabel($button)) {
+        if ($this->hasPlainCoreButtonLabel($button)) {
             return $this->plainCoreButton($button);
         }
 
@@ -750,7 +752,7 @@ final class AuthoredFormControlBlockConverter
         // pipeline. Captured native forms, however, already retain their fields
         // and need an editable, source-shaped action, like captured choices.
         foreach ($button->attributes as $attribute) {
-            if (!in_array(strtolower($attribute->nodeName), array('type', 'class', 'style', CaptureEvidence::CHOICE_INDEX), true)) return false;
+            if (!in_array(strtolower($attribute->nodeName), array('type', 'id', 'class', 'style', CaptureEvidence::CHOICE_INDEX), true)) return false;
         }
         for ($ancestor = $button->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
             if ('form' === strtolower($ancestor->tagName)) {
@@ -774,6 +776,9 @@ final class AuthoredFormControlBlockConverter
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
         if (!isset($attributes['type'])) $attributes['type'] = 'submit';
+        // The group's anchor saves the id, so id rules reach the control in the editor too.
+        $anchor = $attributes['id'] ?? '';
+        unset($attributes['id']);
         $labelAttrs = array(
             'tagName' => 'button',
             'type' => $attributes['type'],
@@ -781,11 +786,15 @@ final class AuthoredFormControlBlockConverter
         );
         $textColor = $this->sourceClassTextColor($button);
         if ('' !== $textColor) $labelAttrs['style'] = array('color' => array('text' => $textColor));
+        if ('100%' === CssValueInspector::declared(($this->authoredPresentationDeclarations)($button), 'width')) {
+            $labelAttrs['className'] = SourceBlockAttributeProjector::FULL_WIDTH_CONTROL_LABEL_CLASS;
+        }
         $label = $this->createBlock->createBlock('core/button', $labelAttrs, array());
-        return $this->createBlock->createBlock('core/group', array(
+        return $this->createBlock->createBlock('core/group', array_filter(array(
             'tagName' => 'div',
+            'anchor' => $anchor,
             'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button', 'blocksEngineControlLabel' => true),
-        ), array($label), $button);
+        ), static fn(mixed $value): bool => '' !== $value), array($label), $button);
     }
 
     /**
