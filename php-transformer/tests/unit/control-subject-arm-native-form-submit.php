@@ -13,11 +13,10 @@ $assert = static function (bool $ok, string $message): void {
 };
 
 // A utility class shared by several standalone buttons and by the submit
-// button of a retained native form. The form keeps its own control, so the
-// utility rule's control projection is not routed to the submit carrier, but a
-// compound such as `.small` still reaches it through its subject classes.
-// That one unrouted carrier must not make the projection enumerate an arm per
-// standalone button: the subject arm excludes it instead.
+// button of a captured native form. The form keeps its own control, but a form
+// provider may publish the submit as a button, which carries the source's
+// subject classes like any other. One subject arm reaches them all, without
+// naming a carrier marker per button.
 $state = htmlspecialchars('{"version":1,"kind":"input","rendered":false,"type":"text","value":"","defaultValue":"","checked":false,"defaultChecked":false,"indeterminate":false}', ENT_QUOTES);
 $css = 'body{margin:0;font:16px/1.5 sans-serif}.btn{border-radius:8px;background:#064e3b;color:#fff}.small{font-size:12px;line-height:16px}'
     . '.field{border:1px solid #999}.a{margin:1px}.b{margin:2px}.c{margin:3px}.d{margin:4px}';
@@ -38,22 +37,19 @@ $selectors = CssStylesheetTransformer::splitSelectorList((string) $prelude) ?? a
 $projection = array_values(array_filter($selectors, static fn (string $selector): bool => str_contains($selector, 'wp-block-button__link')));
 $assert(1 === count($projection), 'The .small rule has one native button projection arm');
 $arm = trim($projection[0]);
-$assert(1 === preg_match_all('/blocks-engine-control-[a-f0-9]+-\d+/', $arm), 'The projection names one carrier marker, not one per standalone button: ' . $arm);
+$assert(! str_contains($arm, 'blocks-engine-control-'), 'The projection names no carrier marker: ' . $arm);
 $assert(str_contains($arm, '.' . EngineMarker::subjectClassClass('small')), 'The projection targets the .small subject class');
 
-// Semantics: the projection reaches every standalone button's link and never
-// the retained form's submit control, whichever classes that carrier exports.
+// Semantics: the projection reaches every standalone button's link and the
+// submit's, through the classes its carrier exports.
 $finding = array_values(array_filter($result['fallbacks'], static fn (array $row): bool => 'html_form_fallback' === ($row['diagnostic_code'] ?? '')))[0] ?? array();
 $submitClasses = array();
 foreach ($finding['controls'] ?? array() as $control) {
     if (is_array($control['control_carrier_classes'] ?? null)) $submitClasses = $control['control_carrier_classes'];
 }
-$assert(1 === preg_match('/^blocks-engine-control-[a-f0-9]+-\d+$/', $submitClasses[0] ?? ''), 'The retained submit exports its control marker');
-// The exported list may also name the submit's subject classes (see
-// form-submit-control-projection.php); test the carrier that has them all.
-$submitClasses = array_values(array_unique(array_merge($submitClasses, array('blocks-engine-role-control', 'blocks-engine-subject', 'blocks-engine-subject-tag-button', EngineMarker::subjectClassClass('btn'), EngineMarker::subjectClassClass('small')))));
+$assert(1 === preg_match('/^blocks-engine-control-[a-f0-9]+-\d+$/', $submitClasses[0] ?? ''), 'The submit exports its control marker');
 $candidate = \Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner::candidateHtmlFromSerializedBlocks((string) $result['serialized_blocks']);
-$candidate .= '<div class="' . implode(' ', $submitClasses) . '" id="retained-submit"><button class="wp-block-button__link">Send</button></div>';
+$candidate .= '<div class="' . implode(' ', $submitClasses) . '" id="published-submit"><button class="wp-block-button__link">Send</button></div>';
 $dom = new DOMDocument();
 $previous = libxml_use_internal_errors(true);
 $dom->loadHTML('<?xml encoding="utf-8" ?><body>' . $candidate . '</body>');
@@ -65,9 +61,9 @@ $reached = array();
 foreach ((new DOMXPath($dom))->query('//*[contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]') ?: array() as $link) {
     if (!$link instanceof DOMElement) continue;
     $carrier = $link->parentNode;
-    $label = $carrier instanceof DOMElement && 'retained-submit' === $carrier->getAttribute('id') ? 'Send' : trim($link->textContent);
+    $label = $carrier instanceof DOMElement && 'published-submit' === $carrier->getAttribute('id') ? 'Send' : trim($link->textContent);
     $reached[$label] = CssSelectorMatcher::matches($link, $parsed)['matches'];
 }
-$assert(array('One' => true, 'Two' => true, 'Three' => true, 'Four' => true, 'Send' => false) === $reached, 'The projection reaches exactly the standalone buttons: ' . json_encode($reached));
+$assert(array('One' => true, 'Two' => true, 'Three' => true, 'Four' => true, 'Send' => true) === $reached, 'The projection reaches every button: ' . json_encode($reached));
 
-echo "Control subject arm unrouted carrier exclusion passed\n";
+echo "Control subject arm shared with a native form submit passed\n";

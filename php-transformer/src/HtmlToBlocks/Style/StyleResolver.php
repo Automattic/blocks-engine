@@ -1223,6 +1223,12 @@ final class StyleResolver implements ElementPresentationResolver
         return false;
     }
 
+    /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        return $this->session->authorStyleAnalysis()->mayTakeOtherTextColor($element, $color);
+    }
+
     /**
      * Every family an interaction-state rule matching the element declares,
      * found once per element through the state rules' resting-selector index.

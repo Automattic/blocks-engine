@@ -1271,6 +1271,8 @@ final class SitePlanRun
         $pages = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
         // Headers apart only by a subtree no route can show become one.
         ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations, 'assets' => $assets] = (new HiddenShellSubtrees($assets, new ShellRuntimeBindings()))->shared($pages, $runtimeDeclarations);
+        // Headers apart only by their closed modal dialogs become one, too.
+        ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations] = (new RouteHeaderDialogs($assets))->separated($pages, $runtimeDeclarations);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);
         $reservedPartSlugs += array_fill_keys(array_column($inlineShells['parts'], 'slug'), true);
         $edgeShells = $this->shellExtraction->routeVariants->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);

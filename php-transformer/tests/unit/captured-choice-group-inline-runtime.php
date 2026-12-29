@@ -134,6 +134,22 @@ foreach (array(
     $assert(substr_count($copies, '<img') === substr_count($scrolledMarkup, '<!-- wp:image') && ! str_contains($scrolledMarkup, 'wp:html') && ! str_contains($scrolledMarkup, 'data-blocks-engine-capture-choice'), "{$name}: the photos stay core images and no capture marker ships");
 }
 
+// Elements outside the group that its choices change; the rendered behavior is
+// checked in captured-choice-group-effects-browser.mjs.
+$noted = static fn (string $device, array $texts): string => str_replace('<div class="row" tabindex="0" data-blocks-engine-capture-choice-scroller="0">', '<div class="row">', $gallery(null, $device)) . "<p class=\"note\" data-blocks-engine-capture-choice-effect='" . json_encode(array('group' => 0, 'text' => $texts)) . "'>Front</p>";
+$front = array(array('class' => 'captured-choice-effect-0-0', 'text' => array('Front', 'Back'), 'rest' => 'Front'));
+foreach (array(
+    'one copy' => array($noted('', array('Front', 'Back')), array($front)),
+    'one copy per viewport' => array($noted('data-blocks-engine-capture-desktop-only', array('Front', 'Back')) . $noted('data-blocks-engine-capture-mobile-only', array('Front', 'Back')), array($front, $front)),
+    'a text for only one of two choices' => array($noted('', array('Front')), array()),
+) as $name => [$copies, $expected]) {
+    $markup = (string) ($compile($scrollPage(array(), $copies))['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:[a-z]+ (\{.*?\}) -->/', $markup, $matches);
+    $shells = array_column(array_column(array_map(static fn (string $json): array => json_decode($json, true), $matches[1]), 'metadata'), 'blocksEngineChoiceGroup');
+    $assert($expected === array_column(array_map(static fn (array $shell): array => json_decode($shell['attributes']['data-blocks-engine-choice-config'], true), $shells), 'effects'), "{$name}: each group lists the elements its choices change");
+    $assert(count($expected) === substr_count($markup, 'class="note captured-choice-effect-0-0"') && ! str_contains($markup, 'data-blocks-engine-capture-choice'), "{$name}: each changed element is named, and no capture marker ships");
+}
+
 // A valid producer runtime can still describe a group the engine cannot replay.
 $ineligibleState = array(
     'status' => 'captured',
