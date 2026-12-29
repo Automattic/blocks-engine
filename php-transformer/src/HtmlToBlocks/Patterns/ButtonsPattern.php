@@ -197,9 +197,10 @@ final class ButtonsPattern
             $buttons->retainSourceDescendants($button, $button, false, $text);
         }
 
-        // The glyph of a dialog's close control ("×") would become its
-        // accessible name: core/button saves the label only as a title.
-        if ( '' !== trim($button->getAttribute('aria-label')) && SourceDom::isNamedDialogCloseControl($button) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {
+        // The glyph of a dialog's close control ("×"), or the one a trigger
+        // swaps in while its panel is open, would become its accessible name:
+        // core/button saves the label only as a title.
+        if ( '' !== trim($button->getAttribute('aria-label')) && ( SourceDom::isNamedDialogCloseControl($button) || $button->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_LABEL) ) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {
             $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-label'] = $accessibleTitle;
         }
 
