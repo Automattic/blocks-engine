@@ -53,4 +53,13 @@ foreach ( array(
     $assert($expected['after'] === CssSelectorMatcher::matches($after, $parsed)['matches'], $case . ': following sibling match is ' . var_export($expected['after'], true));
 }
 
+// `mark` is a tag the converter generates too, so its rule is rewritten to a
+// marker the highlighted text must carry, in plain and wrapped lists (#10429).
+$html = '<style>.report mark{background:#ffb9ca}</style><main class="report"><h1>Report</h1>'
+    . '<dl><dt>Fix</dt><dd>Plain <mark>pink</mark></dd></dl><dl><div><dt>Fix</dt><dd>Wrapped <mark>pink</mark></dd></div></dl></main>';
+$result = ( new HtmlTransformer() )->transform($html)->toArray();
+$css = implode('', array_column($result['assets'], 'content'));
+$assert(1 === preg_match('/\.(blocks-engine-source-mark-[\w-]+)/', $css, $marker), 'The mark rule is rewritten to its source marker');
+$assert(2 === substr_count($result['serialized_blocks'], '<mark class="' . $marker[1] . '">pink</mark>'), 'Highlighted text in both lists carries the marker: ' . $result['serialized_blocks']);
+
 echo "Description-list source tag selector passed\n";

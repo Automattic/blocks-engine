@@ -251,10 +251,27 @@ final class DescriptionListBlockGenerator
     private function item(DOMElement $element): array
     {
         return array_filter(array(
-            'content' => SourceDom::innerHtml($element),
+            'content' => $this->content($element),
             'className' => $element->getAttribute('class'),
             'style' => $element->getAttribute('style'),
         ), static fn (mixed $value): bool => '' !== $value);
+    }
+
+    /**
+     * A type selector whose tag the converter also generates (`mark`) is
+     * rewritten to the source tag marker, so the text carries it too.
+     */
+    private function content(DOMElement $element): string
+    {
+        $content = $element->cloneNode(true);
+        foreach ( $content->getElementsByTagName('*') as $descendant ) {
+            $class = $this->classWithTagMarker($descendant);
+            if ( '' !== $class ) {
+                $descendant->setAttribute('class', $class);
+            }
+        }
+
+        return SourceDom::innerHtml($content);
     }
 
     /** @return array<string, mixed> */
