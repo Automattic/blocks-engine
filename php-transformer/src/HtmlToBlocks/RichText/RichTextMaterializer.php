@@ -420,7 +420,7 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */
-    private function preservesInlineSpaces(DOMElement $element): bool
+    public function preservesInlineSpaces(DOMElement $element): bool
     {
         if ( '' === $element->textContent ) {
             return false;
