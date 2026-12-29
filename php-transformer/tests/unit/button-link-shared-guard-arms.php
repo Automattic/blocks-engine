@@ -10,7 +10,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 /**
- * Submit buttons sharing a class reach their link through one carrier each.
+ * Submit buttons a rule finds through an ancestor reach their link through one
+ * carrier each.
  * The delivered author sheet spells their guarded link selector once; carriers
  * whose guards or specificity differ keep their own, and every button keeps
  * the declarations that win on it.
@@ -26,25 +27,26 @@ $input = '<input type="text" class="field" data-blocks-engine-capture-native-con
 // names, one entry per arm. `winners`: the value of `property` on each button.
 $cases = array(
     'carriers sharing guards and specificity share one selector' => array(
-        'css' => '.s{line-height:16px}.a{padding:4px}.b{padding:6px}.c{padding:8px}', 'buttons' => array('s a', 's b', 's c'),
+        'css' => 'main .s{line-height:16px}main .a{padding:4px}main .b{padding:6px}main .c{padding:8px}', 'buttons' => array('s a', 's b', 's c'),
         'declaration' => 'line-height:16px', 'lists' => array(3), 'property' => 'line-height', 'winners' => array('16px', '16px', '16px'),
     ),
     'a later rule still wins on the carriers it names' => array(
-        'css' => '.s{padding:4px}.t{padding:9px}.u{padding:5px}', 'buttons' => array('s', 's t', 'u', 't u'),
-        // `.u` always wins on the last button's carrier, so it is not named here.
-        'declaration' => 'padding:9px', 'lists' => array(1), 'property' => 'padding', 'winners' => array('4px', '9px', '5px', '5px'),
+        'css' => 'main .s{padding:4px}main .t{padding:9px}main .u{padding:5px}', 'buttons' => array('s', 's t', 'u', 't u'),
+        // `.u` always wins on the last button's carrier, so the second, stronger arm leaves it out.
+        'declaration' => 'padding:9px', 'lists' => array(2, 1), 'property' => 'padding', 'winners' => array('4px', '9px', '5px', '5px'),
     ),
     'a more specific carrier stays separate and still wins' => array(
-        'css' => '.s{line-height:16px}.w .t{line-height:16px}.a{line-height:20px}.b{padding:6px}', 'buttons' => array('s', 's a', 't', 't a b'),
-        'declaration' => 'line-height:16px', 'lists' => array(1, 2), 'property' => 'line-height', 'winners' => array('16px', '20px', '16px', '16px'),
+        'css' => 'main .s{line-height:16px}.w .t{line-height:16px}main .a{line-height:20px}main .b{padding:6px}', 'buttons' => array('s', 's a', 't', 't a b'),
+        // `.a` wins on two of them, so the stronger arm of `main .s` names one carrier.
+        'declaration' => 'line-height:16px', 'lists' => array(2, 1, 2, 2), 'property' => 'line-height', 'winners' => array('16px', '20px', '16px', '16px'),
     ),
     'carriers with different state guards stay separate' => array(
-        'css' => '.s:hover{color:red}.t:focus{color:red}', 'buttons' => array('s', 't'),
-        'declaration' => 'color:red', 'lists' => array(1, 1), 'property' => 'color', 'winners' => array(null, null),
+        'css' => 'main .s:hover{color:red}main .t:focus{color:red}', 'buttons' => array('s', 't'),
+        'declaration' => 'color:red', 'lists' => array(1, 1, 1, 1), 'property' => 'color', 'winners' => array(null, null),
     ),
     'a lone carrier keeps its rule' => array(
-        'css' => '.s{padding:4px}', 'buttons' => array('s'),
-        'declaration' => 'padding:4px', 'lists' => array(1), 'property' => 'padding', 'winners' => array('4px'),
+        'css' => 'main .s{padding:4px}', 'buttons' => array('s'),
+        'declaration' => 'padding:4px', 'lists' => array(1, 1), 'property' => 'padding', 'winners' => array('4px'),
     ),
 );
 
