@@ -5,7 +5,8 @@ declare(strict_types=1);
  * A headingless page whose only shell reference sits at the edge of a
  * sole-child wrapper chain moves that chain to the templates when every route
  * repeats it: a footer ending the chain (#5213), or a header leading it. Blocks
- * beside the chain that every route repeats (a background video) move with it.
+ * beside the chain that every route repeats (a background video) move with it,
+ * and a route that keeps a header of its own does not hold the others back.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -34,6 +35,7 @@ $cases = array(
         'wrappers' => array('site-frame'),
         'beside' => 'backdrop',
         'document' => $framed,
+        'own_header' => $framed('Members', '', '<li><a href="/join.html">Join</a></li><li><a href="/rules.html">Rules</a></li>'),
     ),
 );
 foreach ($cases as $name => $case) {
@@ -56,6 +58,15 @@ foreach ($cases as $name => $case) {
         $markup = $templates[$slug] ?? '';
         foreach ($case['wrappers'] as $wrapper) if (!str_contains($markup, $wrapper)) throw new RuntimeException($name . ': the template owns the wrapper chain: ' . $slug);
         if (!str_contains($markup, '"slug":"' . $case['slug'] . '"') || (in_array($slug, array('front-page', 'page'), true) && !str_contains($markup, WordPressSitePlan::FRAME_CONTENT_CLASS))) throw new RuntimeException($name . ': the template owns the shell part and neutral content slot: ' . $slug);
+    }
+    if (isset($case['own_header'])) {
+        $mixed = $compile($files + array('members.html' => $case['own_header']));
+        $pages = array_column($mixed['pages'], 'canonical_block_markup', 'source_path');
+        foreach (array_keys($files) as $path) if (str_contains($pages[$path], 'wp:template-part') || str_contains($pages[$path], 'site-frame')) throw new RuntimeException($name . ': a route with its own header does not keep the shared frame in ' . $path . '.');
+        $templates = array_column($mixed['templates'], 'canonical_block_markup', 'slug');
+        if (!str_contains($templates['page'], '"slug":"header"')) throw new RuntimeException($name . ': a new page shows the shared header.');
+        // The route's header stays in its content, once.
+        if (1 !== substr_count($pages['members.html'], 'Harbour Lights') || str_contains($templates['page-members'], 'wp:template-part')) throw new RuntimeException($name . ': the route with its own header shows only that header.');
     }
     // Route-varying chains cannot use cross-route structure as content evidence.
     $files['contact.html'] = $document('Contact', ' different');

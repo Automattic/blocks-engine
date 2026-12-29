@@ -2114,15 +2114,19 @@ final class ShellExtraction
         }
         // Without a heading/main landmark, repeated wrapper structure can
         // still prove the content boundary. Require the exact frame on every
-        // captured route; a route-specific chain retains in-place transport.
+        // route that references a shared part; a route-specific chain retains
+        // in-place transport. A route without a reference (it keeps a header
+        // of its own) has no such boundary, so it does not count.
         $invariant = array();
+        $referencing = 0;
         foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
-            $candidate = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, true);
+            $markup = (string) ($page['canonical_block_markup'] ?? '');
+            if (!empty($page['synthetic']) || !preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $markup, $slugs) || array() === array_intersect_key($areas, array_flip($slugs[1]))) continue;
+            ++$referencing;
+            $candidate = $this->shellFrame($markup, $areas, true);
             if (null !== $candidate) $invariant[$index] = self::withContentDialogs($candidate);
         }
-        $capturedCount = count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])));
-        $invariant = $capturedCount >= 2 && count($invariant) === $capturedCount && 1 === count(array_unique(array_map(RouteShellVariants::frameIdentity(...), $invariant))) ? $invariant : array();
+        $invariant = $referencing >= 2 && count($invariant) === $referencing && 1 === count(array_unique(array_map(RouteShellVariants::frameIdentity(...), $invariant))) ? $invariant : array();
         // A header that some routes render bare at the top level and others
         // inside a wrapper is inline only because of that wrapper. On those
         // routes the header leading the page or its sole-child wrapper chain
