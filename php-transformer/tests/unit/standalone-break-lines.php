@@ -25,6 +25,8 @@ $cases = array(
     'trailing break' => array($address . $phone . '<br>', '', 1, null),
     'text on the next line' => array($address . '<br>Tel: 555', '', 1, null),
     'two breaks before inline content' => array($address . '<br><br><b>Tel: 555</b>', '', 2, null),
+    'break after an empty span' => array($address . '<span class="i"></span><br>' . $phone, '', 1, null),
+    'break after a padded span' => array($address . '<span class="i"></span><br>' . $phone, '.i{padding:4px;background:red}', 0, null),
     'inline paragraph break' => array($address . $phone, '', 0, null),
     'adjacent inline content' => array('<span>Before</span><br><span>After</span>', '', 0, null),
 );

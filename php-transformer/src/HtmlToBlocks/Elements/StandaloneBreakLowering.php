@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 use DOMNode;
 
@@ -37,7 +38,7 @@ final class StandaloneBreakLowering
         foreach ( array( 'previousSibling', 'nextSibling' ) as $direction ) {
             $node = $break->$direction;
             while ( null !== $node ) {
-                if ( XML_COMMENT_NODE === $node->nodeType || (XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '')) ) {
+                if ( XML_COMMENT_NODE === $node->nodeType || (XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '')) || $this->isEmptySpan($node) ) {
                     $node = $node->$direction;
                     continue;
                 }
@@ -97,6 +98,18 @@ final class StandaloneBreakLowering
     {
         $display = strtolower($this->styleResolver->resolvedPresentationDeclarations($element)['display'] ?? '');
         return in_array($display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true);
+    }
+
+    /** An empty inline span, which puts nothing on a line. */
+    private function isEmptySpan(DOMNode $node): bool
+    {
+        if ( ! $node instanceof DOMElement || 'span' !== strtolower($node->tagName) || ! SourceDom::isEmptyInlineBox($node) || $this->styleResolver->generatesPseudoElementBox($node) ) return false;
+        $declarations = $this->styleResolver->resolvedPresentationDeclarations($node);
+        if ( ! in_array(strtolower($declarations['display'] ?? 'inline'), array( '', 'inline' ), true) ) return false;
+        foreach ( $declarations as $property => $value ) {
+            if ( 1 === preg_match('/^(?:padding|margin|border)/', $property) && 1 !== preg_match('/^(?:none|0[a-z%]*(?: 0[a-z%]*)*)$/i', trim($value)) ) return false;
+        }
+        return true;
     }
 
     /**
