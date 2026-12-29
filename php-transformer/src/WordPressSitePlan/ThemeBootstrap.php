@@ -471,6 +471,12 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$classes = \$block['attrs']['metadata']['blocksEngineLinkClass'] ?? ''; if ( ! is_string( \$classes ) || '' === \$classes ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) foreach ( preg_split( '/\\s+/', \$classes ) ?: array() as \$class ) \$tag->add_class( \$class ); return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'post_title_link_class');
+        if (self::markupContains($documents, '<!-- wp:post-title')) {
+            // Core's title sheet resets a title link's font, spacing and
+            // underline at class weight, over the source's own `a` rules.
+            $lines[] = "add_action( 'init', static function (): void { \$style = wp_styles()->query( 'wp-block-post-title' ); if ( \$style ) \$style->src = false; }, 20 );";
+        }
+        self::serve($lines, $served, $units, 'post_title_core_style');
         if (self::rendersAccordionIcons($documents)) {
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
