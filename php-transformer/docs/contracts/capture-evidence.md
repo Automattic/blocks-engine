@@ -462,7 +462,12 @@ Automattic/data-liberation-agent#1039.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`) | Captured non-native disclosure binding. |
+| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`), or `clipped-<n>` | Captured non-native disclosure binding. |
+
+`clipped-<n>` marks a button that expands a visible, clipped panel in place. Several
+copies share a value: its panel is the only element with the id in `aria-controls`
+within their nearest shared ancestor. It stays a native button, and the theme replays
+the class change on that panel.
 
 Its presence identifies a bounded disclosure, not
 an application-shell runtime target. A single-item native accordion additionally
