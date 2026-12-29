@@ -100,6 +100,15 @@ final class ButtonElementConverter implements ElementConverter
             }
         }
 
+        // A picture placeholder is a filled tile around one icon, with no
+        // label. The tile gives the picture its size and colour.
+        if ( '' === trim($element->textContent) && $this->hasPaintedArtworkBox($element) ) {
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) {
+                return ConversionOutcome::handled($container);
+            }
+        }
+
         if ( $this->sourceElementClassifier->isImageCarrierButton($element) || $this->hasContentScaleImage($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks, true);
             if ( array() !== $children ) {
@@ -145,6 +154,18 @@ final class ButtonElementConverter implements ElementConverter
 
         foreach ( $element->getElementsByTagName('div') as $box ) {
             if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a generic box inside the control paints its own surface around an inline SVG. */
+    private function hasPaintedArtworkBox(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( 0 < $box->getElementsByTagName('svg')->length && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
                 return true;
             }
         }
