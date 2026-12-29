@@ -141,6 +141,13 @@ final class SourceBlockAttributeProjector
     /** A group standing in for an inline wrapper around flow content; it generates no box. */
     public const INLINE_FLOW_WRAPPER_CLASS = 'blocks-engine-inline-flow-wrapper';
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
+    /** What core's `elements.button` style sets, apart from the text decoration. */
+    private const CORE_BUTTON_ELEMENT_PROPERTIES = array(
+        'color', 'background', 'background-color', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-width',
+        'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+        'font', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'text-transform', 'line-height',
+    );
 
     /** What an element may declare, at any viewport, and still flow inline with its siblings. */
     private const INLINE_FLOW_DECLARATIONS = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
@@ -1618,15 +1625,18 @@ final class SourceBlockAttributeProjector
                 $attrs
             ));
         }
-        if ( 'core/button' === $name && 'a' === strtolower($logicalControl->tagName) && ! isset($attrs['style']['typography']['textDecoration']) ) {
-            $decoration = $this->buttonLinkDecoration($logicalControl);
-            if ( array() !== $decoration ) {
+        if ( 'core/button' === $name ) {
+            $presentation = $this->buttonTypeRulePresentation($logicalControl);
+            if ( 'a' === strtolower($logicalControl->tagName) && ! isset($attrs['style']['typography']['textDecoration']) ) {
+                $presentation = array_merge_recursive($this->buttonLinkDecoration($logicalControl), $presentation);
+            }
+            if ( array() !== $presentation ) {
                 $marker = $context->selectorProjections->controlMarker($logicalControlPath);
                 if ( '' === $marker ) {
                     $marker = $context->authorStyles->allocateMarker('native-button');
                 }
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
-                $this->generatedStyleProjector->registerButtonLinkDecoration($marker, $decoration, $context->generatedStyles);
+                $this->generatedStyleProjector->registerButtonLinkPresentation($marker, $presentation, $context->generatedStyles);
             }
         }
         return $attrs;
@@ -1906,6 +1916,38 @@ final class SourceBlockAttributeProjector
         }
 
         return $drawsLine ? $decoration : array();
+    }
+
+    /**
+     * What tag rules (`article a{font-size:16px}`) give a control, for the
+     * properties they also change under a condition, per condition stack.
+     * Core's button element style outranks a tag rule. A constant value is
+     * saved on the block and wins there; one that varies has no block
+     * attribute and is restated above core's.
+     *
+     * @return array<string, list<string>> Declarations, weakest first.
+     */
+    private function buttonTypeRulePresentation(DOMElement $control): array
+    {
+        $family = static fn (string $property): string => preg_match('/^(?:background|border|padding)/', $property, $match) ? $match[0] : $property;
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($control, self::CORE_BUTTON_ELEMENT_PROPERTIES, true);
+        $varying = array();
+        foreach ( $groups as $conditions => $declarations ) {
+            if ( '' !== $conditions ) {
+                $varying += array_flip(array_map($family, array_keys($declarations)));
+            }
+        }
+        $presentation = array();
+        foreach ( $groups as $conditions => $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                // A URL would resolve against the generated stylesheet.
+                if ( isset($varying[ $family($property) ]) && 1 !== preg_match('/[{}<>;]|url\(/i', $value) ) {
+                    $presentation[ $conditions ][] = $property . ':' . $value;
+                }
+            }
+        }
+
+        return $presentation;
     }
 
     /**
