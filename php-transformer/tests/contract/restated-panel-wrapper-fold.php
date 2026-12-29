@@ -54,8 +54,11 @@ rpwf_assert(! $folded($compile($padded, $css . '.one{position:absolute;top:0}', 
 rpwf_assert(! $folded($compile($padded, $css . '@media(max-width:600px){.one{position:absolute;top:0}}', $nodes), 'shell', 'tabs'), 'a box placed against the child at another width should keep the wrapper');
 rpwf_assert(! $folded($compile($padded, $css . '@media(max-width:600px){.tabs::after{content:"";position:absolute;inset:0}}', $nodes), 'shell', 'tabs'), 'a generated box placed against the child at another width should keep the wrapper');
 
-// 2. The overruled `z-index` moves only when it is overruled at every width.
-rpwf_assert(! $folded($compile($padded, str_replace('.shell.wide{z-index:auto}', '@media(min-width:700px){.shell.wide{z-index:auto}}', $css), $nodes), 'shell', 'tabs'), 'a z-index that applies at some width should keep the wrapper');
+// 2. A `z-index` that applies at some width moves with the position, unless
+//    the child has one of its own at some width.
+$sometimes = str_replace('.shell.wide{z-index:auto}', '@media(min-width:700px){.shell.wide{z-index:auto}}', $css);
+rpwf_assert($folded($compile($padded, $sometimes, $nodes), 'shell', 'tabs'), 'a z-index should move onto a child without one');
+rpwf_assert(! $folded($compile($padded, $sometimes . '@media(max-width:600px){.tabs{z-index:2}}', $nodes), 'shell', 'tabs'), 'a z-index around another one at some width should keep the wrapper');
 
 // 3. A hidden panel folds as the shown one does.
 $panel = static fn (string $id, string $class): string => '<div class="panel' . $class . '" role="tabpanel" aria-labelledby="tab-' . $id . '" data-blocks-engine-node-id="w' . $id . '">'

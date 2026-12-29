@@ -142,12 +142,14 @@ $replaced = $compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}', $neutr
 rwf_assert($folded($replaced['markup']) && str_contains($replaced['markup'], '"anchor":"a"'), 'a referenced wrapper id should replace an unreferenced child id: ' . $replaced['markup']);
 rwf_assert($wrapperKept($compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}#b{color:blue}', $neutral)['markup']), 'a wrapper whose id cannot move should be kept');
 
-// 10. A float that fills its parent's content box, as its child does, is neutral.
+// 10. A float that fills its parent's content box, as its child does, is neutral;
+//     any other float lands on a child with its box (24), not on one with a margin.
 $floatPage = str_replace('<main>', '<main data-blocks-engine-node-id="m">', $html);
 $floating = array_replace($neutral, array('m' => array('box' => $box), 'w' => array('box' => $box, 'styles' => array('float' => 'left'))));
 rwf_assert($folded($compile($floatPage, '.col{float:left}.col .inner{padding:1px}', $floating)['markup']), 'a full-width float should fold');
 $narrowParent = array_replace($floating, array('m' => array('box' => array(8, 120, 1424, 400))));
-rwf_assert($wrapperKept($compile($floatPage, '.col{float:left}.col .inner{padding:1px}', $narrowParent)['markup']), 'a float that does not fill its parent should be kept');
+$narrowParent['c'] = array('box' => $box, 'styles' => array('margin-left' => '4px'));
+rwf_assert($wrapperKept($compile($floatPage, '.col{float:left}.col .inner{padding:1px;margin-left:4px}', $narrowParent)['markup']), 'a float that does not fill its parent should be kept around a child with a margin');
 
 // 11. A universal pseudo-element rule that already reached the child does not keep the wrapper.
 rwf_assert($folded($compile($html, '*::selection{background:yellow}' . $css, $neutral)['markup']), 'a universal ::selection rule should not keep the wrapper');
@@ -806,5 +808,35 @@ $boundedChainCost = static fn (int $items): int => $boundedChainReads($items, tr
 $shortChainProof = $boundedChainCost(2);
 $longChainProof = $boundedChainCost(40);
 rwf_assert($longChainProof <= $shortChainProof + 4, "a bounded child chain should not be checked beyond its reach ({$shortChainProof} reads with 2, {$longChainProof} with 40)");
+
+// 24. A listing card: a flat wrapper around a floated card, and a float or a
+//     stacking order that lands on a child with the wrapper's own box. Each
+//     stays when the child would be placed or ordered differently.
+$card = array(8, 120, 385, 350);
+$flat = array('w' => array('box' => array(8, 120, 1424, 0)), 'c' => array('box' => $card, 'styles' => array('float' => 'left', 'margin-right' => '15px', 'margin-bottom' => '15px')), 'p1' => array(), 'p2' => array());
+$flatCss = '.col{border:0;padding-bottom:0}.inner{float:left;width:385px;margin:0 15px 15px 0;border-radius:0}';
+$float = array('w' => array('box' => $card, 'styles' => array('float' => 'left')), 'c' => array('box' => $card), 'p1' => array(), 'p2' => array());
+$order = array('w' => array('box' => $box, 'styles' => array('position' => 'relative', 'z-index' => '3')), 'c' => array('box' => $box), 'p1' => array(), 'p2' => array());
+$with = static fn (array $nodes, string $id, array $edit): array => array_replace($nodes, array($id => array_replace_recursive($nodes[$id], $edit)));
+foreach (array(
+    'a flat wrapper around a float' => array($flatCss, $flat, true),
+    'a wrapper with a height around a float' => array($flatCss, $with($flat, 'w', array('box' => array(8, 120, 1424, 40))), false),
+    'a wrapper that clears around a float' => array($flatCss . '.col{clear:both}', $with($flat, 'w', array('styles' => array('clear' => 'both'))), false),
+    'a float around a block with its box' => array('.col{float:left}', $float, true),
+    'a float around a child with a margin' => array('.col{float:left}.inner{margin-left:10px}', $with($float, 'c', array('styles' => array('margin-left' => '10px'))), false),
+    'a shrunk float around a child sized by it' => array('.col{float:left}.inner{width:100%}', $float, false),
+    'a float around a float to the other side' => array('.col{float:left}.inner{float:right}', $with($float, 'c', array('styles' => array('float' => 'right'))), false),
+    'a float around a child that clears' => array('.col{float:left}.inner{clear:both}', $float, false),
+    'a float around a child floated to the other side at another width' => array('.col{float:left}@media(max-width:300px){.inner{float:right}}', $float, false),
+    'a shrunk float around a child limited by it at another width' => array('.col{float:left}@media(max-width:300px){.inner{max-width:50%}}', $float, false),
+    'a stacking order on the child\'s box' => array('.col{position:relative;z-index:3}', $order, true),
+    'a stacking order around another one' => array('.col{position:relative;z-index:3}.inner{position:relative;z-index:1}', $with($order, 'c', array('styles' => array('position' => 'relative', 'z-index' => '1'))), false),
+    'a stacking order around a lower one' => array('.col{position:relative;z-index:3}.inner{background:#eee}.inner p{position:relative;z-index:-1}', $order, false),
+    'a stacking order around a lower generated box' => array('.col{position:relative;z-index:3}.inner{background:#eee}.inner::before{content:"";position:absolute;z-index:-1}', $order, false),
+    'a border the child also declares' => array('.col{border:0}.inner{border:2px solid red}', $neutral, false),
+) as $case => [$caseCss, $caseNodes, $folds]) {
+    $markup = $compile($floatPage, $caseCss . '.col .inner{color:navy}', $caseNodes + array('m' => array('box' => array(8, 0, 1424, 900))))['markup'];
+    rwf_assert($folds ? $folded($markup) : $wrapperKept($markup), "{$case} should " . ($folds ? 'fold' : 'stay') . ": {$markup}");
+}
 
 echo "restated-wrapper-fold: ok\n";
