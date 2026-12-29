@@ -72,4 +72,20 @@ if (! str_contains($markup, 'font-size:14px')) {
     throw new RuntimeException('default heading size: span size dropped: ' . $markup);
 }
 
+// The host's own font and colour only reach the text through the span, so the
+// span's values are the ones to keep when both move onto one block.
+foreach (array(
+    'font-family' => array('Georgia,serif', 'Arial,sans-serif'),
+    'font-weight' => array('700', '400'),
+    'font-style' => array('italic', 'normal'),
+    'letter-spacing' => array('2px', '1px'),
+    'text-transform' => array('uppercase', 'none'),
+    'color' => array('#c00', '#00c'),
+) as $property => [$host, $span]) {
+    $markup = (string) (new HtmlTransformer())->transform("<p style=\"{$property}:{$host}\"><span style=\"{$property}:{$span}\">Step nine</span></p>")->toArray()['serialized_blocks'];
+    if (! str_contains($markup, "{$property}:{$span}") || str_contains($markup, "{$property}:{$host}")) {
+        throw new RuntimeException("host {$property} replaced the span's own: " . $markup);
+    }
+}
+
 echo "Hoisted font sizes passed.\n";
