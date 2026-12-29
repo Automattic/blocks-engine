@@ -1272,7 +1272,8 @@ final class ImageLowering
             // following siblings wrapped beside it; an inline-block anchor
             // would contain the float and push that text below the image.
             // An inline image's percentage width reads that container too; an
-            // inline-block anchor would first give up the link's side margins.
+            // inline-block anchor would shrink to the image's own width, and
+            // would first give up the link's side margins.
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_IMAGE_LINK_CLASS);
         }
         if ( array() !== $figureMarkers ) {
@@ -1483,13 +1484,14 @@ final class ImageLowering
     {
         return 'inline' === $this->sourceDisplay($link)
             && ('block' === $this->sourceDisplay($image) || $this->isFloatedSourceImage($image)
-                || ('inline' === $this->sourceDisplay($image) && $this->isSizedByContainer($image) && $this->hasSideMargin($link)));
+                || ('inline' === $this->sourceDisplay($image) && ($this->hasPercentage($image, 'width')
+                    || ($this->hasPercentage($image, 'max-width') && $this->hasSideMargin($link)))));
     }
 
-    private function isSizedByContainer(DOMElement $image): bool
+    private function hasPercentage(DOMElement $image, string $property): bool
     {
         return array() !== array_filter(
-            $this->styleResolver->authorViewport->reference($image, array( 'width', 'max-width' )),
+            $this->styleResolver->authorViewport->reference($image, array( $property )),
             static fn (string $value): bool => str_contains($value, '%')
         );
     }

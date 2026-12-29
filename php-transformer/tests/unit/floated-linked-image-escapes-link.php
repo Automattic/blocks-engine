@@ -89,6 +89,14 @@ foreach ( array(
 [ $blocks ] = $convert('<style>.icons a{margin-left:10px}.icons img{width:51px;height:51px}</style><div class="icons"><a href="/a"><img src="/a.png" alt="A"></a></div>');
 $assert(! str_contains($blocks, INLINE_LINK_CLASS), 'an image with a fixed width keeps core\'s anchor box: ' . $blocks);
 
+// An inline-block anchor shrinks to a small image's own width, so the image's
+// `width:100%` would fill the anchor instead of the link's container.
+foreach ( array( 'width:100%' => true, 'max-width:100%' => false, 'width:auto' => false ) as $imageCss => $inline ) {
+    [ $blocks ] = $convert('<style>.thumb{width:360px;height:152px;overflow:hidden}.thumb img{' . $imageCss . '}</style>'
+        . '<div class="thumb"><a href="/soup"><img src="/soup-small.jpg" alt="Soup"></a></div>');
+    $assert($inline === str_contains($blocks, INLINE_LINK_CLASS), "image styled `{$imageCss}` in a plain link " . ( $inline ? 'stays inline: ' : 'keeps core\'s anchor box: ' ) . $blocks);
+}
+
 if ( 0 < $failures ) {
     exit(1);
 }
