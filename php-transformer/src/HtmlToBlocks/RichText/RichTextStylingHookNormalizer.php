@@ -715,6 +715,11 @@ final class RichTextStylingHookNormalizer
 
         if ( array() !== $hoistedDeclarations ) {
             $mapped = $this->styleResolver->styleAttributeMapper()->map($hoistedDeclarations)['style'];
+            // Core pads a block that has a background. A host with no source
+            // element gets no padding from its source box, so state the span's.
+            if ( null === $sourceElement && isset($mapped['color']) && array() !== array_intersect_key($mapped['color'], array( 'background' => true, 'gradient' => true )) ) {
+                $mapped['spacing']['padding'] = array_merge(array_fill_keys(array( 'top', 'right', 'bottom', 'left' ), '0'), $mapped['spacing']['padding'] ?? array());
+            }
             if ( array() !== $mapped ) {
                 $existing       = ArrayField::array($attrs, 'style');
                 $attrs['style'] = array_replace_recursive($mapped, $existing);
