@@ -1087,6 +1087,7 @@ final class AuthorStylesheetProjector
             }
             return $css;
         }
+        $authoredBody = $body;
         $projection = $this->ruleBodyProjector->projectWithDeclarations(
             $prelude,
             $body,
@@ -1107,7 +1108,13 @@ final class AuthorStylesheetProjector
         $margins = array_filter($declarations, static fn (string $name): bool => 'margin' === $name || str_starts_with($name, 'margin-') || ($hasButtonSubjects && in_array($name, array('align-self', 'justify-self', 'place-self'), true)), ARRAY_FILTER_USE_KEY);
         $mediaTextImagePrelude = $this->projectMediaTextImagePrelude($prelude, $context);
         if ( '' !== $mediaTextImagePrelude ) {
-            return $mediaTextImagePrelude . '{' . $body . '}';
+            // The other subjects of the rule are not the photo: they keep it.
+            $others = array_filter(
+                CssStylesheetTransformer::splitSelectorList($prelude) ?? array(),
+                fn (string $selector): bool => '' === $this->projectMediaTextImagePrelude($selector, $context)
+            );
+            return $mediaTextImagePrelude . '{' . $body . '}'
+                . (array() === $others ? '' : $this->emitProjectedStyleRule(implode(',', $others), $authoredBody, $context, $inConditional, $conditions));
         }
         $imagePrelude = $this->projectAuthorImageSelectorPrelude($prelude, $context);
         $imagePlacement = $this->imageLeafPlacementProjection($prelude, $body, $declarations, $imagePrelude, $context);
