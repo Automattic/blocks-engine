@@ -73,14 +73,16 @@ final class ContextTextPaint
         // A text wrapper is an intermediate paint owner, not a layout group.
         // Don't pin inherited color on a page section or a mixed-content card.
         $looseText = $group && self::wrapsLooseText($sourceElement);
-        if ( $group && ! $looseText && ! $this->wrapsParagraphText($sourceElement) ) {
-            return $attrs;
-        }
+        // Its font is still its own to give: the text and buttons inside inherit it.
+        $ownsColor = ! $group || $looseText || $this->wrapsParagraphText($sourceElement);
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
+        if ( ! $ownsColor ) {
+            unset($resting['color']);
+        }
         // Media rules that together cover every width with one colour leave
         // no resting rule behind, but the colour is as static as one.
-        $everyWidthColor = isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        $everyWidthColor = ! $ownsColor || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
         }
@@ -89,8 +91,8 @@ final class ContextTextPaint
         // The paragraphs made of a wrapper's loose text have no class to be
         // observed by, so the wrapper is the only owner their font can have.
         // A quote's paragraphs inherit its font, so the quote owns it for them,
-        // as a list item does for the link or text it holds.
-        $ownsFont = $paragraph || $looseText || $quote || 'core/list-item' === $name;
+        // as a list item or a group does for the text and buttons it holds.
+        $ownsFont = $paragraph || $group || $quote || 'core/list-item' === $name;
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
