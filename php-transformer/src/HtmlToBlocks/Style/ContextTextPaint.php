@@ -88,8 +88,9 @@ final class ContextTextPaint
         // var(--serif)`) stays whole, so it has no family longhand.
         // The paragraphs made of a wrapper's loose text have no class to be
         // observed by, so the wrapper is the only owner their font can have.
-        // A quote's paragraphs inherit its font, so the quote owns it for them.
-        $ownsFont = $paragraph || $looseText || $quote;
+        // A quote's paragraphs inherit its font, so the quote owns it for them,
+        // as a list item does for the link or text it holds.
+        $ownsFont = $paragraph || $looseText || $quote || 'core/list-item' === $name;
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
