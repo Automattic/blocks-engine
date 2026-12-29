@@ -2875,8 +2875,10 @@ final class ShellExtraction
                 && (isset($positions['footer']) ? $positions['footer'] === count($siblings) - 1 : 0 === $positions['header']);
             // So does a header leading the page or such a chain, where allowed.
             $chain = $chain || ($allowLeadingHeader && isset($positions['header']) && !isset($positions['footer']) && 0 === $positions['header']);
+            // Blocks beside the outermost wrapper (a fixed background video)
+            // belong to a frame every route repeats: they compare with it.
             for ($up = $parent; $chain && null !== $up; $up = $nodes[$up]['parent']) {
-                $peers = null === $nodes[$up]['parent'] ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$nodes[$up]['parent']]['children'];
+                $peers = null !== $nodes[$up]['parent'] ? $nodes[$nodes[$up]['parent']]['children'] : ($allowInvariantChain ? array($up) : ShellCandidateDiscovery::topLevelNodeIds($nodes));
                 if (1 !== count($peers) || 'group' !== $nodes[$up]['name']) $chain = false;
             }
             if ($from <= $to && ($chain || count($refs) > 1 || self::nodesHoldPageHeading($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)) || ShellCandidateDiscovery::nodesHoldMain($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)))) break;

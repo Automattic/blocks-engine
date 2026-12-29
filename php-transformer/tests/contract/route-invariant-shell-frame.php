@@ -4,7 +4,8 @@ declare(strict_types=1);
 /**
  * A headingless page whose only shell reference sits at the edge of a
  * sole-child wrapper chain moves that chain to the templates when every route
- * repeats it: a footer ending the chain (#5213), or a header leading it.
+ * repeats it: a footer ending the chain (#5213), or a header leading it. Blocks
+ * beside the chain that every route repeats (a background video) move with it.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -13,6 +14,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $compile = static fn(array $files): array => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+// A fixed video comes before the site frame, and the header is a plain box.
+$framed = static fn(string $copy, string $extra = '', string $items = ''): string => '<!doctype html><html><head><style>.backdrop{position:fixed;min-width:100%;min-height:100%;z-index:-1}.site-frame{margin:20px}.masthead{padding:20px}.menu{display:flex;gap:24px;list-style:none}.body{padding:30px}</style></head><body><video class="backdrop" autoplay muted loop src="/waves.webm"></video><div class="site-frame' . $extra . '"><div class="masthead" id="header"><p>Harbour Lights</p><ul class="menu"><li><a href="/index.html">Home</a></li><li><a href="/about.html">About</a></li><li><a href="/contact.html">Contact</a></li>' . $items . '</ul></div><div class="body"><p>' . $copy . '</p></div></div></body></html>';
 $cases = array(
     'footer ending the chain' => array(
         'slug' => 'footer',
@@ -26,6 +29,12 @@ $cases = array(
         'wrappers' => array('site-records'),
         'document' => static fn(string $copy, string $extra = ''): string => '<!doctype html><html><head><style>.site-records{display:block}.rec{padding:40px 0;background:#fff3ec}.menu{display:flex;gap:24px;list-style:none}</style></head><body><div id="all-records" class="site-records' . $extra . '"><header id="site-header" class="site-records"><div class="rec"><ul class="menu"><li><a href="/index.html">Home</a></li><li><a href="/about.html">About</a></li><li><a href="/contact.html">Contact</a></li></ul></div></header><div class="rec"><p>' . $copy . '</p></div></div></body></html>',
     ),
+    'header leading a chain beside a background video' => array(
+        'slug' => 'header',
+        'wrappers' => array('site-frame'),
+        'beside' => 'backdrop',
+        'document' => $framed,
+    ),
 );
 foreach ($cases as $name => $case) {
     $document = $case['document'];
@@ -35,6 +44,10 @@ foreach ($cases as $name => $case) {
     foreach ($plan['pages'] as $page) {
         if (str_contains($page['canonical_block_markup'], 'wp:template-part')) throw new RuntimeException($name . ': page content carries no shell reference: ' . $page['source_path']);
         foreach ($case['wrappers'] as $wrapper) if (str_contains($page['canonical_block_markup'], $wrapper)) throw new RuntimeException($name . ': only page-specific sections belong in post content: ' . $page['source_path']);
+    }
+    if (isset($case['beside'])) {
+        foreach ($plan['pages'] as $page) if (str_contains($page['canonical_block_markup'], $case['beside'])) throw new RuntimeException($name . ': the block beside the chain leaves post content: ' . $page['source_path']);
+        if (1 !== count(array_filter($plan['template_parts'], static fn(array $part): bool => str_contains($part['canonical_block_markup'], $case['beside'])))) throw new RuntimeException($name . ': one shared part holds the block beside the chain.');
     }
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
     foreach (array('front-page', 'page', 'single', 'index', '404') as $slug) {

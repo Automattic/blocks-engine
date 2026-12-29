@@ -24,7 +24,9 @@ items rather than acquiring another layout box. This addresses #5213 without
 reviving slug-based template-part unwrapping. A headingless, header-only page
 whose header leads such a chain (a page-wide records wrapper holding the header
 and every content section) moves the chain the same way, so every template
-references the header and post content keeps only the sections. The public
+references the header and post content keeps only the sections. Blocks beside
+the outermost wrapper (a fixed background video) are part of the frame, so
+every route must repeat them too. The public
 compiler contract is `route-invariant-shell-frame.php`.
 
 A shared header and footer nested in a site wrapper beside `main` (Squarespace's
