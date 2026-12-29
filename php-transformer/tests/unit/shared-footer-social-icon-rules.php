@@ -19,20 +19,21 @@ $page = static fn (string $title, string $note, string $icon): string => '<!doct
     . '<header><p class="brand">Brand</p><nav><a href="/">Home</a><a href="/about/">About</a><a href="/terms/">Terms</a></nav></header>'
     . '<main><h1>' . $title . '</h1><p>Body text for ' . $title . '.</p></main>'
     . '<footer class="site-footer"><p>&copy; 2035 by Example.' . $note . '</p><ul class="social"><li><a href="https://www.linkedin.com/company/example"><img src="/' . $icon . '" alt="LinkedIn" width="24" height="24" data-blocks-engine-capture-glyph-color="#000000"></a></li>'
-    . '<li><a href="https://www.instagram.com/example"><img src="/ig.avif" alt="Instagram" width="24" height="24" data-blocks-engine-capture-glyph-color="#000000"></a></li></ul></footer></body></html>';
-$compile = static function (array $pages): array {
+    . '<li><a href="https://www.instagram.com/example"><img src="/ig.svg" alt="Instagram" width="24" height="24" data-blocks-engine-capture-glyph-color="#000000"></a></li></ul></footer></body></html>';
+$shapes = array('in' => 'M1 1h20v20z', 'ig' => 'M2 1h20v20z', 'other' => 'M3 1h20v20z');
+$compile = static function (array $pages) use ($shapes): array {
     $files = array();
     foreach ($pages as $path => $content) $files[] = array('path' => $path, 'content' => $content);
-    foreach (array('in', 'ig', 'other') as $name) $files[] = array('path' => $name . '.avif', 'content_base64' => base64_encode('icon-' . $name), 'mime_type' => 'image/avif');
+    foreach ($shapes as $name => $shape) $files[] = array('path' => $name . '.svg', 'content' => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="' . $shape . '"/></svg>', 'mime_type' => 'image/svg+xml');
     return (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 };
 $markers = static fn (string $markup): array => preg_match_all('/blocks-engine-social-source-item-[a-f0-9]{12}/', $markup, $matches) ? array_values(array_unique($matches[0])) : array();
 $footers = static fn (array $plan): array => array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'footer' === ($part['area'] ?? null)));
-$painted = static function (array $plan, string $marker, string $source, string $icon): bool {
+$painted = static function (array $plan, string $marker, string $source, string $icon) use ($shapes): bool {
     foreach ($plan['assets'] as $asset) {
         if ('css' !== ($asset['kind'] ?? null) || !RouteShellVariants::stylesheetAppliesToPages($asset, array($source))) continue;
         foreach (explode('}', (string) $asset['content']) as $rule) {
-            if (str_contains($rule, $marker) && str_contains($rule, base64_encode('icon-' . $icon))) return true;
+            if (str_contains($rule, $marker) && str_contains($rule, rawurlencode($shapes[$icon]))) return true;
         }
     }
     return false;
@@ -43,11 +44,11 @@ $painted = static function (array $plan, string $marker, string $source, string 
 $shell = static fn (string $page): string => str_replace(array('<body>', '</body>', '<p>&copy;'), array('<body><div class="shell">', '</div></body>', '<p data-seen="1">&copy;'), $page);
 // The entry page has no footer: its stylesheet serves every route and would hide a missing rule.
 $routes = array(
-    'index.html' => (string) preg_replace('/<footer.*<\/footer>/s', '', $page('Welcome', '', 'in.avif')),
-    'about/index.html' => $page('About', '', 'in.avif'),
-    'team/index.html' => $page('Team', '', 'in.avif'),
-    'terms/index.html' => $shell($page('Terms', '', 'in.avif')),
-    'legal/index.html' => $shell($page('Legal', '', 'in.avif')),
+    'index.html' => (string) preg_replace('/<footer.*<\/footer>/s', '', $page('Welcome', '', 'in.svg')),
+    'about/index.html' => $page('About', '', 'in.svg'),
+    'team/index.html' => $page('Team', '', 'in.svg'),
+    'terms/index.html' => $shell($page('Terms', '', 'in.svg')),
+    'legal/index.html' => $shell($page('Legal', '', 'in.svg')),
 );
 $plan = $compile($routes);
 $shared = $footers($plan);
@@ -63,7 +64,7 @@ foreach ($plan['assets'] as $asset) if ('css' === ($asset['kind'] ?? null)) $use
 $assert(2 === count($used), 'Links drawn alike share one class wherever they sit: ' . json_encode(array_keys($used)));
 
 // The same footer with another icon at that position is another footer.
-$routes = array_slice($routes, 0, 3, true) + array('terms/index.html' => $page('Terms', '', 'other.avif'), 'legal/index.html' => $page('Legal', '', 'other.avif'));
+$routes = array_slice($routes, 0, 3, true) + array('terms/index.html' => $page('Terms', '', 'other.svg'), 'legal/index.html' => $page('Legal', '', 'other.svg'));
 $plan = $compile($routes);
 $drawn = array();
 foreach ($footers($plan) as $part) foreach ($part['placement']['source_paths'] ?? array() as $source) {
