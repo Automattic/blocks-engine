@@ -31,7 +31,13 @@ add_filter( 'render_block_core/navigation', static function ( string $content, a
         }, $content, 1 ) ?? $original;
     }
     $svg = $presentation['svg'] ?? null;
-    if ( ! is_string( $svg ) || '' === $svg ) return $content;
+    if ( ! is_string( $svg ) || '' === $svg ) {
+        $label = $presentation['label'] ?? null;
+        if ( ! is_string( $label ) || '' === $label ) return $content;
+        return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $label ): string {
+            return $match[1] . esc_html( $label ) . $match[3];
+        }, $content, 1 ) ?? $original;
+    }
     $attributes = array_fill_keys( array( 'xmlns', 'width', 'height', 'viewbox', 'fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'points', 'transform', 'class', 'style' ), true );
     $allowed = array_fill_keys( array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon' ), $attributes );
     $svg = wp_kses( $svg, $allowed );
