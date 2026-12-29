@@ -1129,7 +1129,7 @@ final class NavigationPatternContext
             if ( $child instanceof DOMElement ) $targets[] = $child;
         }
         foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
-            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
+            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! MediaCondition::allTargetScreen((array) ($rule['conditions'] ?? array())) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
             foreach ( $targets as $target ) {
                 if ( $this->session->sourceStyleResolutionState()->matches($target, (string) ($rule['selector'] ?? '')) ) {
                     $this->submenuToggleIndicators[$toggle->getNodePath() ?? ''] = true;
