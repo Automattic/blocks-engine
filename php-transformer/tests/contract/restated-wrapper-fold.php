@@ -651,16 +651,19 @@ foreach (array(
 //     against an arm for one fold is not checked again for the next. Rules
 //     that can name neither the wrapper nor its child add no reads, and one
 //     that names the wrapper is not read for an element it cannot style.
-$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}'): int {
+$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}', bool $keyedSubjects = false): int {
     $body = '';
     $nodes = array();
     for ($i = 0; $i < $peers; $i++) {
-        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '">'
+        $key = $keyedSubjects ? ' data-card="card-' . $i . '"' : '';
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '"' . $key . '>'
             . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
         $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
     }
     $css = '.col{margin:0}.col .inner{padding:1px}.col .inner .item{color:red}';
-    for ($i = 0; $i < $unrelatedRules; $i++) $css .= $unrelatedRule;
+    for ($i = 0; $i < $unrelatedRules; $i++) {
+        $css .= $keyedSubjects ? '@media (max-width:640px){:is(#card-hook-' . $i . ',[data-card="card-' . $i . '"]){padding:1px}}' : $unrelatedRule;
+    }
     $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
     $options = array('source' => 'peer-reads', 'static_css' => $css);
     if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
@@ -677,6 +680,13 @@ rwf_assert($unrelated <= $tenPeers, "rules naming neither the wrapper nor its ch
 // Per fold and rule: the wrapper and its child are read, the six items are not.
 $otherSubject = $proofCost(10, 50, '.col .inner main{color:blue}') - $tenPeers;
 rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not be read for each descendant it cannot style ({$otherSubject} more reads for 50 rules and 10 folds)");
+
+// Each child shares the attribute name but matches only its own generated
+// media rule. Doubling both folds and rules must not quadruple proof reads.
+$keyedCost = static fn (int $peers): int => $peerReads($peers, $peers, true, keyedSubjects: true) - $peerReads($peers, $peers, false, keyedSubjects: true);
+$keyedSmall = $keyedCost(20);
+$keyedLarge = $keyedCost(40);
+rwf_assert($keyedLarge <= 2.6 * max(1, $keyedSmall), "value-keyed media rules should scale with the folds ({$keyedSmall} reads for 20, {$keyedLarge} for 40)");
 
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,

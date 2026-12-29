@@ -208,7 +208,7 @@ final class AuthorViewportDeclarations
         // look before matching every rule that does.
         $varies = false;
         $declaring = array();
-        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+        foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
             $declarations = array_intersect_key($rule['declarations'], $requested);
             if ( array() !== $declarations ) {
                 $declaring[] = array( $rule, $declarations );

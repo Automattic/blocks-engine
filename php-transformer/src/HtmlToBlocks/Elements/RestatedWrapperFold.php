@@ -196,6 +196,11 @@ final class RestatedWrapperFold
     /** Matches in the folded document, for the proof under way. */
     private ?CssSelectorMatchCache $foldedMatches = null;
 
+    /** @var array<string, mixed>|null */
+    private ?array $authorRuleIndex = null;
+
+    private ?string $authorRuleCollection = null;
+
     /** @var array<int, array<string, array{string, bool}>> Per state assignment, {@see self::elementSelector()} and whether it read a state. */
     private array $elementSelectors = array();
 
@@ -2449,7 +2454,22 @@ final class RestatedWrapperFold
      */
     private function matched(DOMElement $node, CssSelectorMatchCache $cache, array $tokenIndex): array
     {
-        return $this->matching($node, $cache, array_merge($this->session->authorStyleRuleCandidates($node, $cache), self::indexed($node, $tokenIndex, $cache)));
+        return $this->matching($node, $cache, array_merge($this->authorRuleCandidates($node, $cache), self::indexed($node, $tokenIndex, $cache)));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function authorRuleCandidates(DOMElement $node, CssSelectorMatchCache $cache): array
+    {
+        // A projected variant can match even where the authored attribute
+        // test fails. Keep the original candidate order for those proofs.
+        if (array() !== $this->variants) return $this->session->authorStyleRuleCandidates($node, $cache);
+        $index = $this->authorRuleIndex ??= $this->session->authorStyleAnalysis()->buildStyleRuleCandidateIndex(
+            // State substitution works on selector text, so it could also
+            // rewrite a state-like string in an attribute value.
+            static fn (string $selector): bool => 0 === preg_match(self::statePattern(), $selector)
+        );
+        $collection = $this->authorRuleCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('wrapper-author-rules');
+        return $cache->styleRuleCandidates($node, $collection, $index);
     }
 
     /**
@@ -2475,7 +2495,7 @@ final class RestatedWrapperFold
     private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries, array $tokenIndex): array
     {
         $entries = array();
-        foreach ($this->session->authorStyleRuleCandidates($node, $cache) as $entry) {
+        foreach ($this->authorRuleCandidates($node, $cache) as $entry) {
             if (null !== $this->only && ! isset($this->only[$entry['key']])) continue;
             if (isset($tokenEntries[$entry['key']]) || $this->foldReaches($entry)) $entries[] = $entry;
         }

@@ -64,8 +64,10 @@ final class AuthorStyleAnalysis
     /** @var array<string, mixed>|null */
     private ?array $styleRuleCandidateIndex = null;
     /** @var array<string, mixed>|null */
-    private ?array $subjectRuleCandidateIndex = null;
-    private ?string $subjectRuleCandidateCollection = null;
+    /** @var array<int, array<string, mixed>> */
+    private array $subjectRuleCandidateIndexes = array();
+    /** @var array<int, string> */
+    private array $subjectRuleCandidateCollections = array();
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
     /** @var list<string>|null */
@@ -252,8 +254,8 @@ final class AuthorStyleAnalysis
         $this->dataAttributeSelectorCompoundsByName = null;
         $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
-        $this->subjectRuleCandidateIndex = null;
-        $this->subjectRuleCandidateCollection = null;
+        $this->subjectRuleCandidateIndexes = array();
+        $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
@@ -471,20 +473,23 @@ final class AuthorStyleAnalysis
     /**
      * Whole author rules in source order whose subjects could name the element.
      * Unlike the projection index, retain all conditions and unsupported selectors.
+     * Use value keys only when the caller matches the selectors as authored.
      *
      * @return list<array<string, mixed>>
      */
-    public function subjectRuleCandidates(DOMElement $element): array
+    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false): array
     {
-        $this->subjectRuleCandidateIndex ??= CssSubjectIndex::buildForSelectorLists(
+        $mode = (int) $attributeValues;
+        $index = $this->subjectRuleCandidateIndexes[$mode] ??= CssSubjectIndex::buildForSelectorLists(
             $this->styleRules,
             static fn (array $rule): array => array_map(
                 static fn (array $selector): array => $selector['parsed'] ?? array(),
                 $rule['selectors']
-            )
+            ),
+            $attributeValues
         );
-        $this->subjectRuleCandidateCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
-        return $this->selectorMatchCache()->styleRuleCandidates($element, $this->subjectRuleCandidateCollection, $this->subjectRuleCandidateIndex);
+        $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
+        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
     }
 
     /**
@@ -1568,9 +1573,18 @@ final class AuthorStyleAnalysis
     /** @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int} */
     public function styleRuleCandidateIndex(): array
     {
-        if ( null !== $this->styleRuleCandidateIndex ) {
-            return $this->styleRuleCandidateIndex;
-        }
+        return $this->styleRuleCandidateIndex ??= $this->buildStyleRuleCandidateIndex();
+    }
+
+    /**
+     * Value keys are safe only for selectors whose attribute predicates the
+     * caller matches unchanged. Other selectors retain name-based buckets.
+     *
+     * @param (callable(string): bool)|null $canIndexAttributeValues
+     * @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int}
+     */
+    public function buildStyleRuleCandidateIndex(?callable $canIndexAttributeValues = null): array
+    {
         $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => 0);
         $sequence = 0;
         foreach ( $this->styleRules as $rule ) {
@@ -1585,7 +1599,7 @@ final class AuthorStyleAnalysis
                 if ( ! ($parsed['supported'] ?? false) && ! ($selector['direct_child_parsed']['supported'] ?? false) ) {
                     continue;
                 }
-                $buckets = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::buckets($parsed, true);
+                $buckets = CssSubjectIndex::buckets($parsed, true, null !== $canIndexAttributeValues && $canIndexAttributeValues($selector['selector']));
                 $entry = array(
                     'order' => $rule['order'],
                     'sequence' => $sequence++,
@@ -1595,7 +1609,7 @@ final class AuthorStyleAnalysis
                 ++$index['total'];
             }
         }
-        return $this->styleRuleCandidateIndex = $index;
+        return $index;
     }
 
     /**
