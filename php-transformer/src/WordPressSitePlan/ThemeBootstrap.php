@@ -503,7 +503,7 @@ PHP;
             $lines[] = ImageMapRuntime::source();
         }
         self::serve($lines, $served, $units, 'image_selection');
-        $iframeEmbeds = IframeEmbedRuntime::source($documents);
+        $iframeEmbeds = IframeEmbedRuntime::source($documents, $tokens);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;
         self::serve($lines, $served, $units, 'iframe_embeds');
         if (self::markupContains($documents, 'blocks-engine-image')) {

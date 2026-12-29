@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
@@ -144,7 +145,16 @@ final class ArtifactNormalizer
             }
         }
 
-        $rawFiles = $this->rawFiles($artifact);
+        // Quarantine the reserved namespace before any HTML intake pass.
+        $rawFiles = $embeddedFiles = array();
+        foreach ($this->rawFiles($artifact) as $file) {
+            if (EmbeddedDocument::isSourcePath((string) $file['path'])) {
+                $embeddedFiles[] = $file;
+            } else {
+                $rawFiles[] = $file;
+            }
+        }
+        $entrypoints = array_values(array_filter($entrypoints, static fn(string $path): bool => !EmbeddedDocument::isSourcePath($path)));
         // Box-tree sidecars bind the bytes the capture saw: hash each document
         // now, before include expansion or any projector rewrites it.
         $intakeScriptlessHashes = array();
@@ -163,6 +173,7 @@ final class ArtifactNormalizer
         }
         $rawFiles = array_values(self::reportsBeforeSidecars($rawFiles));
         $documentPaths = self::documentPaths($rawFiles);
+        $rawFiles = array_merge($rawFiles, $embeddedFiles);
         $safeEntrypoints = array();
         foreach ( array_unique($entrypoints) as $entrypoint ) {
             $path = ArtifactPath::safeRelativePath($entrypoint);
@@ -204,7 +215,21 @@ final class ArtifactNormalizer
                 continue;
             }
 
+            $embedded = EmbeddedDocument::isSourcePath($path);
+            $documentHash = EmbeddedDocument::hashAtPath($path, EmbeddedDocument::SOURCE_DIRECTORY);
+            if ($embedded && (null === $documentHash || $file['path'] !== $path || isset($seenPaths[$path]))) {
+                ++$rejected;
+                $this->recordRejection($rejectionCounts, $rejectionSamples, 'embedded_document_invalid_file', $file, $path, null);
+                $diagnostics[] = ArtifactDiagnostics::make('embedded_document_invalid_file', 'warning', 'An embedded document does not have a unique canonical capture path.', array('path' => $path));
+                continue;
+            }
             $payload = $this->payload($file, $path);
+            if ($embedded && $payload['accepted'] && ($payload['bytes'] > EmbeddedDocument::MAX_BYTES || ($payload['payload_reference']['sha256'] ?? hash('sha256', $payload['content'])) !== $documentHash)) {
+                ++$rejected;
+                $this->recordRejection($rejectionCounts, $rejectionSamples, 'embedded_document_invalid_file', $file, $path, $payload['bytes']);
+                $diagnostics[] = ArtifactDiagnostics::make('embedded_document_invalid_file', 'warning', 'An embedded document exceeds its byte limit or does not match its capture digest.', array('path' => $path));
+                continue;
+            }
             $diagnostics = array_merge($diagnostics, $payload['diagnostics']);
             if ( ! $payload['accepted'] ) {
                 ++$rejected;
@@ -220,7 +245,7 @@ final class ArtifactNormalizer
             $referenceMedia = self::isReferenceBackedBinary(array('path' => $path) + $file);
             // A declared capture report is hydrated but never converted, so it
             // is bounded on the report budget rather than the parse budget.
-            $capturedReport = ! $referenceMedia && (isset($declaredReports[$path]) || \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath($path));
+            $capturedReport = ! $embedded && ! $referenceMedia && (isset($declaredReports[$path]) || \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath($path));
 
             // The report total bounds evidence every stage holds at once. A
             // sidecar that belongs to one document is read with that document
@@ -258,7 +283,7 @@ final class ArtifactNormalizer
                 continue;
             }
 
-            if ( ! $referenceMedia && ! $capturedReport && $payload['bytes'] > $limits['max_file_bytes'] ) {
+            if ( ! $embedded && ! $referenceMedia && ! $capturedReport && $payload['bytes'] > $limits['max_file_bytes'] ) {
                 ++$rejected;
                 $this->recordRejection($rejectionCounts, $rejectionSamples, 'artifact_file_too_large', $file, $path, $payload['bytes']);
                 $diagnostics[] = ArtifactDiagnostics::make('artifact_file_too_large', 'warning', 'An artifact file was ignored because it exceeds the per-file byte limit.', array('path' => $path, 'bytes' => $payload['bytes'], 'max_file_bytes' => $limits['max_file_bytes']));
@@ -282,28 +307,30 @@ final class ArtifactNormalizer
             $intakePath = $path;
             $path = self::dedupePath($path, $seenPaths);
             $seenPaths[$path] = true;
-            $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
-            $kind = 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $payload['content'], $mimeType);
+            $mimeType = $embedded ? 'text/html' : $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
+            $kind = $embedded || 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $payload['content'], $mimeType);
             if ( 'css' === $kind && ! $capturedReport && ! $payload['binary'] ) {
                 $payload['content'] = MediaCondition::withoutAlwaysMetConditions($payload['content']);
                 $payload['bytes'] = strlen($payload['content']);
             }
             $declaredRole = ArtifactPath::sanitizeKey((string) ($file['role'] ?? ''));
-            $role = $capturedReport ? self::CAPTURE_REPORT_ROLE : $this->role($declaredRole, $kind, $mimeType, $path);
+            $role = $embedded ? EmbeddedDocument::ROLE : ($capturedReport ? self::CAPTURE_REPORT_ROLE : $this->role($declaredRole, $kind, $mimeType, $path));
             $intent = $this->intent((string) ($file['intent'] ?? ''), $kind, $role);
             $binary = $payload['binary'] || ( ! $this->isTextKind($kind) && $this->isBinaryMimeType($mimeType) );
             $contentBase64 = $payload['content_base64'];
             if ( $binary && '' === $contentBase64 && !is_array($payload['payload_reference'] ?? null) ) {
                 $contentBase64 = base64_encode($payload['content']);
             }
-            $entrypoint = in_array($path, $safeEntrypoints, true) || ! empty($file['entrypoint']) || 'entry' === $declaredRole;
+            $entrypoint = !$embedded && (in_array($path, $safeEntrypoints, true) || ! empty($file['entrypoint']) || 'entry' === $declaredRole);
+            $transportHash = '' !== $contentBase64 ? hash('sha256', $contentBase64) : null;
+            $hash = $documentHash ?? $transportHash ?? hash('sha256', $payload['content']);
             if ( $entrypoint && ! in_array($path, $safeEntrypoints, true) ) {
                 $safeEntrypoints[] = $path;
             }
 
             $normalized = array(
                 'path'       => $path,
-                'content'    => $payload['content'],
+                'content'    => $embedded ? '' : $payload['content'],
                 'kind'       => $kind,
                 'bytes'      => $payload['bytes'],
                 'source'     => (string) ($file['source'] ?? 'artifact'),
@@ -315,20 +342,21 @@ final class ArtifactNormalizer
                 'provenance' => array(
                     'source_path' => $path,
                     'source'      => (string) ($file['source'] ?? 'artifact'),
-                    'hash'        => hash('sha256', '' !== $contentBase64 ? $contentBase64 : $payload['content']),
+                    'hash'        => $hash,
                 ),
             );
-            $rawSha256 = is_array($payload['payload_reference'] ?? null)
+            $rawSha256 = $documentHash ?? (is_array($payload['payload_reference'] ?? null)
                 ? $payload['payload_reference']['sha256']
-                : hash('sha256', '' !== $contentBase64 ? (string) base64_decode($contentBase64, true) : $payload['content']);
+                : hash('sha256', '' !== $contentBase64 ? (string) base64_decode($contentBase64, true) : $payload['content']));
             if ($binary) {
                 $normalized['raw_sha256'] = $rawSha256;
                 // The established wire digest hashes canonical base64. A raw-byte
                 // digest alone cannot yield it without hydrating the payload.
-                if ('' !== $contentBase64) $normalized['transport_sha256'] = hash('sha256', $contentBase64);
+                if (null !== $transportHash) $normalized['transport_sha256'] = $transportHash;
             }
-            if ( '' !== $contentBase64 ) {
+            if ( '' !== $contentBase64 || ($embedded && !isset($payload['payload_reference'])) ) {
                 $normalized['content_base64'] = $contentBase64;
+                $normalized['transport_sha256'] ??= hash('sha256', $contentBase64);
             }
             if ( is_array($payload['payload_reference'] ?? null) ) {
                 $normalized['payload_reference'] = $payload['payload_reference'];
@@ -355,7 +383,7 @@ final class ArtifactNormalizer
                     $normalized[BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD] = $scriptlessHash;
                 }
             }
-            if ( is_array($file['metadata'] ?? null) ) {
+            if ( !$embedded && is_array($file['metadata'] ?? null) ) {
                 $metadata = array();
                 if (is_array($file['metadata']['structured_data'] ?? null)) {
                     $structured = array();
@@ -433,6 +461,9 @@ final class ArtifactNormalizer
             $files[] = $normalized;
         }
 
+        if ($expandInlineFiles) {
+            array_push($diagnostics, ...CapturedEmbeddedDocuments::diagnostics($files));
+        }
         $runtimeDeclarations = RuntimeDeclarations::bindAssetPublications($runtimeDeclarations, $files);
         $layoutGeometryProof = LayoutGeometryProof::normalize(is_array($artifact['layout_geometry_proof'] ?? null) ? $artifact['layout_geometry_proof'] : LayoutGeometryProof::declaredReport($files), $files);
         $diagnostics = array_merge($diagnostics, $layoutGeometryProof['diagnostics']);
@@ -475,6 +506,7 @@ final class ArtifactNormalizer
     public static function isReferenceBackedBinary(array $file): bool
     {
         if (!isset($file['payload_reference'])) return false;
+        if (EmbeddedDocument::isSourcePath((string) ($file['path'] ?? ''))) return true;
         $mime = strtolower((string) ($file['mime_type'] ?? $file['type'] ?? ''));
         if ('image/svg+xml' === $mime || str_ends_with(strtolower((string) ($file['path'] ?? '')), '.svg')) return false;
         $extension = strtolower(pathinfo((string) ($file['path'] ?? ''), PATHINFO_EXTENSION));
@@ -563,7 +595,7 @@ final class ArtifactNormalizer
         $paths = array();
         foreach ($files as $file) {
             $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
-            if (1 === preg_match('/\.html?$/i', $path)) $paths[$path] = true;
+            if (!EmbeddedDocument::isSourcePath($path) && 1 === preg_match('/\.html?$/i', $path)) $paths[$path] = true;
         }
         return $paths;
     }
@@ -1049,6 +1081,7 @@ final class ArtifactNormalizer
             }
             return array('accepted' => true, 'content' => '', 'content_base64' => '', 'encoding' => 'reference', 'binary' => true, 'bytes' => $reference['bytes'], 'diagnostics' => array(), 'payload_reference' => array('schema' => $reference['schema'], 'id' => $reference['id'], 'bytes' => $reference['bytes'], 'sha256' => $reference['sha256']));
         }
+        $embedded = EmbeddedDocument::isSourcePath($path);
         if ( is_string($file['content_base64'] ?? null) ) {
             $base64 = preg_replace('/\s+/', '', $file['content_base64']) ?? '';
             $decoded = base64_decode($base64, true);
@@ -1056,6 +1089,9 @@ final class ArtifactNormalizer
                 return array('accepted' => false, 'content' => '', 'content_base64' => '', 'encoding' => 'base64', 'binary' => false, 'bytes' => 0, 'diagnostics' => array(ArtifactDiagnostics::make('invalid_base64_content', 'warning', 'An artifact file was ignored because content_base64 is not valid base64.', array('path' => $path))));
             }
 
+            if ($embedded) {
+                return array('accepted' => true, 'content' => $decoded, 'content_base64' => $base64, 'encoding' => 'base64', 'binary' => true, 'bytes' => strlen($decoded), 'diagnostics' => array());
+            }
             $binary = $this->looksBinary($decoded);
             $diagnostics = array();
             if ( ! $binary ) {
@@ -1077,6 +1113,9 @@ final class ArtifactNormalizer
             return array('accepted' => false, 'content' => '', 'content_base64' => '', 'encoding' => 'text', 'binary' => false, 'bytes' => 0, 'diagnostics' => array(ArtifactDiagnostics::make('missing_file_payload', 'warning', 'An artifact file was ignored because it has no explicit text or base64 payload.', array('path' => $path))));
         }
         $content = $file[$contentKey];
+        if ($embedded) {
+            return array('accepted' => true, 'content' => $content, 'content_base64' => '', 'encoding' => 'base64', 'binary' => true, 'bytes' => strlen($content), 'diagnostics' => array());
+        }
         $text = $this->utf8Text($file, $path, $content);
         if ( null !== $text ) {
             $content = $this->normalizeContent($text);
@@ -1361,7 +1400,8 @@ final class ArtifactNormalizer
         $context = hash_init('sha256');
         foreach ( $files as $file ) {
             // A page sidecar can still be behind its reference: name it by its digest either way.
-            if ( isset($file[BoxTree::SIDECAR_SOURCE_FIELD]) ) $content = (string) ($file['payload_reference']['sha256'] ?? hash('sha256', (string) ($file['content'] ?? '')));
+            if ( EmbeddedDocument::isSourcePath($file['path']) ) $content = (string) $file['raw_sha256'];
+            elseif ( isset($file[BoxTree::SIDECAR_SOURCE_FIELD]) ) $content = (string) ($file['payload_reference']['sha256'] ?? hash('sha256', (string) ($file['content'] ?? '')));
             else $content = isset($file['content_base64']) ? (string) $file['content_base64'] : (isset($file['payload_reference']) ? (string) $file['payload_reference']['sha256'] : (string) ($file['content'] ?? ''));
             hash_update($context, $file['path'] . "\0" . $file['kind'] . "\0" . ($file['mime_type'] ?? '') . "\0");
             hash_update($context, $content);

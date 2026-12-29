@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\FontMaterializationPlanBuilder;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
@@ -193,6 +194,14 @@ final class CompiledAssets
     public static function allows(string $target, array $asset): bool
     {
         $mime = $asset['mime_type'] ?? null;
+        if (str_starts_with($target, EmbeddedDocument::TARGET_DIRECTORY)) {
+            $hash = EmbeddedDocument::hashAtPath($target, EmbeddedDocument::TARGET_DIRECTORY);
+            $source = $asset['source_path'] ?? $asset['path'] ?? null;
+            return null !== $hash && $source === EmbeddedDocument::SOURCE_DIRECTORY . $hash . '.html'
+                && $hash === ($asset['raw_sha256'] ?? null) && ($asset['bytes'] ?? PHP_INT_MAX) <= EmbeddedDocument::MAX_BYTES
+                && EmbeddedDocument::ROLE === ($asset['role'] ?? null) && 'text/html' === $mime
+                && !empty($asset['binary']) && !isset($asset['content']);
+        }
         if (!str_starts_with($target, 'assets/') || !CarriedAsset::allows($target, $mime, allowVariantDirectory: true)) {
             return false;
         }

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
@@ -443,6 +444,13 @@ final class ArtifactAssets
     public function assetMetadataForSource(string $sourcePath, array $files, string $html): array
     {
         $metadata = array();
+        if (false !== stripos($html, CaptureEvidence::EMBEDDED_DOCUMENT)) {
+            foreach ($files as $file) {
+                if (EmbeddedDocument::ROLE === $file['role'] && str_starts_with($file['path'], EmbeddedDocument::SOURCE_DIRECTORY)) {
+                    $metadata['/' . substr($file['path'], strlen('website/'))] = array('path' => $file['path'], 'role' => EmbeddedDocument::ROLE);
+                }
+            }
+        }
         [$capturedGlyphPaths, $annotatedGlyphPaths] = $this->glyphCapturePaths($html, $sourcePath, $files);
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
@@ -874,7 +882,8 @@ final class ArtifactAssets
             $asset = array(
                 'source'           => $file['source'] ?? 'artifact',
                 'path'             => $file['path'],
-                'target_path'      => $portableTargets[$file['path']] ?? $file['path'],
+                'target_path'      => EmbeddedDocument::ROLE === $file['role'] && EmbeddedDocument::isSourcePath($file['path'])
+                    ? substr($file['path'], strlen('website/')) : ($portableTargets[$file['path']] ?? $file['path']),
                 'kind'             => $file['kind'],
                 'bytes'            => $file['bytes'],
                 'media_type'       => $file['mime_type'],
@@ -890,7 +899,7 @@ final class ArtifactAssets
             );
             if (isset($file['inline_references'])) $asset['inline_references'] = $file['inline_references'];
             $unsafeSvg = $this->isUnsafeSvgAsset($file);
-            if ( ! $unsafeSvg && ! empty($file['content_base64']) ) {
+            if ( ! $unsafeSvg && isset($file['content_base64']) && ('' !== $file['content_base64'] || EmbeddedDocument::ROLE === $file['role']) ) {
                 $asset['content_base64'] = $file['content_base64'];
             }
             if ( is_string($file['raw_sha256'] ?? null) ) {
