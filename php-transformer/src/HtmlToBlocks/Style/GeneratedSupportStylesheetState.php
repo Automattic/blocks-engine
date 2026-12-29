@@ -273,11 +273,11 @@ final class GeneratedSupportStylesheetState
     }
 
     /** @var array<string, string> Source link decorations core's button style hides. */
-    private array $buttonLinkDecorationRules = array();
+    private array $buttonLinkPresentationRules = array();
 
-    public function registerButtonLinkDecoration(string $marker, string $rules): void
+    public function registerButtonLinkPresentation(string $marker, string $rules): void
     {
-        $this->buttonLinkDecorationRules[$marker] = $rules;
+        $this->buttonLinkPresentationRules[$marker] = $rules;
     }
 
     public function registerNativeNavigationToggle(string $marker, string $rule): void
@@ -601,7 +601,7 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $rule;
             }
         }
-        foreach ($this->buttonLinkDecorationRules as $marker => $rules) {
+        foreach ($this->buttonLinkPresentationRules as $marker => $rules) {
             if (str_contains($serializedBlocks, $marker)) {
                 $parts[] = $rules;
             }
