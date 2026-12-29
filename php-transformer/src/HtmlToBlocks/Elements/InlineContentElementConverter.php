@@ -132,7 +132,9 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         if ( 0 < $element->getElementsByTagName('svg')->length && $this->runtime->hasVisibleText(SourceDom::outerHtml($element)) ) {
-            $content = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, SourceDom::outerHtml($element));
+            // Resolved while the element still has its ancestors: a detached
+            // copy would miss the author rules that name one of them.
+            $content = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, $this->richTextMaterializer->content($element, array(), true));
             if ( null === $content || $this->richTextMaterializer->requiresHtmlFallbackWithoutNativeSvgImageObjects($content) ) {
                 return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
             }
