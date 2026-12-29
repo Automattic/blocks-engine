@@ -97,6 +97,13 @@ foreach ( array( 'width:100%' => true, 'max-width:100%' => false, 'width:auto' =
     $assert($inline === str_contains($blocks, INLINE_LINK_CLASS), "image styled `{$imageCss}` in a plain link " . ( $inline ? 'stays inline: ' : 'keeps core\'s anchor box: ' ) . $blocks);
 }
 
+// A copy shown on one device only is hidden at the other reference width. It
+// still lays out as the inline link it is where it shows.
+[ $blocks ] = $convert('<style>.thumb{width:360px;height:152px;overflow:hidden}.thumb img{width:100%}'
+    . '@media(min-width:403px){.phone{display:none!important}}@media(max-width:402px){.wide{display:none!important}}</style>'
+    . '<div class="thumb"><a href="/soup" class="wide"><img src="/soup.jpg" alt="Soup"></a> <a href="/pie" class="phone"><img src="/pie-small.jpg" alt="Pie"></a></div>');
+$assert(2 === count(array_filter($figureClasses($blocks), static fn ($classes): bool => str_contains(is_array($classes) ? implode(' ', $classes) : $classes, INLINE_LINK_CLASS))), 'both device copies of a linked image stay inline: ' . $blocks);
+
 if ( 0 < $failures ) {
     exit(1);
 }

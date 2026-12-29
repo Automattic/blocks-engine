@@ -1531,6 +1531,12 @@ final class ImageLowering
     private function sourceDisplay(DOMElement $element): string
     {
         $value = SourceDeclarations::inline($element)['display'] ?? $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display')->resolvedValue();
+        // A copy for one device is hidden at the other's width; read it where it shows.
+        foreach ( array( StyleResolver::DESKTOP_REFERENCE_WIDTH, StyleResolver::MOBILE_REFERENCE_WIDTH ) as $width ) {
+            if ( 'none' === CssValueInspector::comparable($value) ) {
+                $value = $this->styleResolver->authorViewport->atViewport($element, array( 'display' ), $width)['display'] ?? '';
+            }
+        }
 
         return CssValueInspector::comparable('' !== $value ? $value : $this->styleResolver->defaultTagDisplay($element));
     }
