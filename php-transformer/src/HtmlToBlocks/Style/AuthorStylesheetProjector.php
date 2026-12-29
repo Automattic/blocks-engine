@@ -3741,8 +3741,8 @@ final class AuthorStylesheetProjector
      * compounded fades). The leaf owns them, as it owns an `<img>`'s
      * placement: keep them off the synthetic figure, and on every other box
      * the rule matches. Fill and flex/grid SVGs have their own wrapper
-     * projection. When a width rule is shared by a layout item and a flow SVG,
-     * keep that width off the flow figure only. Rules that also reach a bare
+     * projection. When a size rule is shared by a layout item and a flow SVG,
+     * keep that size off the flow figure only. Rules that also reach a bare
      * `<img>` keep their existing figure projection.
      *
      * @param array<string, string> $declarations
@@ -3764,7 +3764,6 @@ final class AuthorStylesheetProjector
         $moves = false;
         $hasFlowSvg = false;
         $hasLayoutItem = false;
-        $hasPositionedSvg = false;
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported'] ) {
@@ -3782,21 +3781,19 @@ final class AuthorStylesheetProjector
                 }
                 if ( $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
                     $hasLayoutItem = true;
-                } elseif ( in_array(CssValueInspector::declared($this->styleResolver->structuralPresentationDeclarations($element), 'position'), array( 'absolute', 'fixed' ), true) ) {
-                    $hasPositionedSvg = true;
                 } else {
                     $hasFlowSvg = true;
                 }
             }
         }
-        if ( ! $moves || ( $hasLayoutItem && ( ! $hasFlowSvg || $hasPositionedSvg ) ) ) {
+        if ( ! $moves || ( $hasLayoutItem && ! $hasFlowSvg ) ) {
             return $unchanged;
         }
         if ( $hasLayoutItem ) {
             // A shared sizing rule can match both a flex/grid SVG item and a
-            // normal-flow icon. Keep the latter's figure full width so the
+            // normal-flow icon. Keep the size off the latter's figure so the
             // image leaf has room to resolve its own horizontal auto margins.
-            $owned = array_intersect_key($owned, array_flip(array( 'width', 'min-width', 'max-width' )));
+            $owned = array_intersect_key($owned, array_flip(array( 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height' )));
             if ( array() === $owned ) {
                 return $unchanged;
             }
