@@ -18,7 +18,9 @@ use DOMElement;
 final class OffsetNavigationPanel
 {
     /** Core's own overlay level, for a panel that states none. */
-    private const CORE_OVERLAY_LEVEL = 100000;
+    public const CORE_OVERLAY_LEVEL = 100000;
+
+    private const PROPERTIES = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'max-width', 'height', 'z-index', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
 
     /** @param array<string, string> $padding */
     private function __construct(
@@ -36,10 +38,7 @@ final class OffsetNavigationPanel
     /** @param callable(DOMElement): list<string> $stateClasses Classes script adds to an open panel, when the source names them; the author's own open rule tells otherwise. */
     public static function resolve(StyleResolver $styles, DOMElement $toggle, DOMElement $navigation, callable $stateClasses): ?self
     {
-        // The list itself can be the panel, inside its landmark.
-        $list = 1 === $navigation->childElementCount ? $navigation->firstElementChild : null;
-        $innermost = null !== $list && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) ? $list : $navigation;
-        for ( $panel = $innermost; $panel instanceof DOMElement; $panel = $panel->parentNode ) {
+        for ( $panel = self::innermost($navigation, $toggle); $panel instanceof DOMElement; $panel = $panel->parentNode ) {
             if ( 'body' === strtolower($panel->tagName) || SourceDom::elementContains($panel, $toggle) ) {
                 return null;
             }
@@ -77,6 +76,19 @@ final class OffsetNavigationPanel
         );
     }
 
+    /** The innermost box that can be a menu's panel: the list inside its landmark, alone or beside the button, or the landmark. */
+    public static function innermost(DOMElement $navigation, DOMElement $toggle): DOMElement
+    {
+        $boxes = array();
+        foreach ( $navigation->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! SourceDom::elementContains($child, $toggle) ) {
+                $boxes[] = $child;
+            }
+        }
+
+        return 1 === count($boxes) && in_array(strtolower($boxes[0]->tagName), array( 'ul', 'ol' ), true) ? $boxes[0] : $navigation;
+    }
+
     /** The open panel, on Core's overlay content box. */
     public function css(string $content, string $paint): string
     {
@@ -105,13 +117,16 @@ final class OffsetNavigationPanel
     }
 
     /**
+     * An element's declarations at the collapsed viewport, in the given state,
+     * with `inset` written out as its sides.
+     *
      * @param list<string> $stateClasses
+     * @param list<string> $properties
      * @return array<string, string>
      */
-    private static function box(StyleResolver $styles, DOMElement $element, array $stateClasses): array
+    public static function box(StyleResolver $styles, DOMElement $element, array $stateClasses, array $properties = self::PROPERTIES): array
     {
         $box = array();
-        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'max-width', 'height', 'z-index', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
         foreach ( $styles->authorViewport->collapsed($element, $properties, $stateClasses) as $property => $value ) {
             $value = trim($styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $element, StyleResolver::MOBILE_REFERENCE_WIDTH));
             if ( '' === $value || preg_match('/[{}<>;]|var\(|url\(/i', $value) ) {

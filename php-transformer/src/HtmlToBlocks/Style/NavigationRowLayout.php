@@ -17,6 +17,8 @@ use DOMElement;
  */
 final class NavigationRowLayout
 {
+    private const PARENT_PROPERTIES = array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'justify-items', 'place-items', 'grid-template-columns' );
+
     private const STRETCHES = array( '', 'auto', 'normal', 'stretch' );
 
     /** @var \WeakMap<DOMElement, bool> */
@@ -43,6 +45,26 @@ final class NavigationRowLayout
         }
 
         return $this->fullRows[$list];
+    }
+
+    /**
+     * Whether a link standing directly in an open panel fills one of its rows.
+     *
+     * @param list<string> $stateClasses Classes the panel gains by opening.
+     */
+    public function hasFullLinks(DOMElement $panel, array $stateClasses): bool
+    {
+        $box = $this->values($panel, self::PARENT_PROPERTIES, $stateClasses);
+        if ( 1 !== preg_match('/(?:flex|grid)$/D', $box['display'] ?? '') ) {
+            return false;
+        }
+        foreach ( $panel->childNodes as $link ) {
+            if ( $link instanceof DOMElement && 'a' === strtolower($link->tagName) && $this->fillsBox($link, $box) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether an item is sized to its content in a menu that has full rows. */
@@ -101,9 +123,13 @@ final class NavigationRowLayout
     private function fillsParent(DOMElement $element): bool
     {
         $parent = $element->parentNode;
-        if ( ! $parent instanceof DOMElement ) {
-            return false;
-        }
+
+        return $parent instanceof DOMElement && $this->fillsBox($element, $this->values($parent, self::PARENT_PROPERTIES));
+    }
+
+    /** @param array<string, string> $box The layout of the element's parent. */
+    private function fillsBox(DOMElement $element, array $box): bool
+    {
         $own = $this->values($element, array( 'display', 'position', 'float', 'width', 'inline-size', 'max-width', 'align-self', 'justify-self', 'place-self' ));
         // A closed menu or submenu hides its list, not the row it opens as.
         if ( ! in_array($own['display'] ?? '', array( '', 'block', 'list-item', 'flow-root', 'flex', 'grid', 'none' ), true)
@@ -121,7 +147,6 @@ final class NavigationRowLayout
             return false;
         }
 
-        $box = $this->values($parent, array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'justify-items', 'place-items', 'grid-template-columns' ));
         $display = $box['display'] ?? '';
         if ( str_ends_with($display, 'flex') ) {
             return str_contains(($box['flex-flow'] ?? '') . ' ' . ($box['flex-direction'] ?? ''), 'column')
@@ -144,14 +169,16 @@ final class NavigationRowLayout
 
     /**
      * @param list<string> $properties
+     * @param list<string> $stateClasses
      * @return array<string, string>
      */
-    private function values(DOMElement $element, array $properties): array
+    private function values(DOMElement $element, array $properties, array $stateClasses = array()): array
     {
         $values = $this->styleResolver->authorViewport->atViewport(
             $element,
             $properties,
             StyleResolver::MOBILE_REFERENCE_WIDTH,
+            stateClasses: $stateClasses,
             excludeSelector: $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
             inline: ! self::carriesCurrentState($element)
         );

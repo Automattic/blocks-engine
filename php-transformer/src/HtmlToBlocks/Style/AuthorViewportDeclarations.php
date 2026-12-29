@@ -62,6 +62,12 @@ final class AuthorViewportDeclarations
         return $this->atViewport($element, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $stateClasses);
     }
 
+    /** Whether the element is hidden at rest at the collapsed viewport. */
+    public function hiddenAtRest(DOMElement $element): bool
+    {
+        return self::hides($this->collapsed($element, self::HIDING_PROPERTIES));
+    }
+
     /**
      * The class whose rules show an element that is hidden at rest at the
      * collapsed viewport (`.panel{width:0} .panel.active{width:100%}`), so the
@@ -72,7 +78,7 @@ final class AuthorViewportDeclarations
      */
     public function openingClasses(DOMElement $element): array
     {
-        if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES)) ) {
+        if ( ! $this->hiddenAtRest($element) ) {
             return array();
         }
         $own = SourceDom::tokens(SourceDom::attr($element, 'class'));
@@ -83,8 +89,12 @@ final class AuthorViewportDeclarations
             }
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $compounds = $record['parsed']['compounds'] ?? array();
-                $added = array_values(array_diff($compounds[count($compounds) - 1]['classes'] ?? array(), $own));
-                if ( 1 === count($added) ) {
+                $subject = $compounds[count($compounds) - 1] ?? array();
+                $added = array_values(array_diff($subject['classes'] ?? array(), $own));
+                // A rule for that class alone, which other elements have at
+                // rest (`.menu-button{display:block}`), is about them.
+                $namesElement = null !== ( $subject['type'] ?? null ) || array() !== ( $subject['ids'] ?? array() ) || count($subject['classes'] ?? array()) > count($added);
+                if ( 1 === count($added) && ( $namesElement || ! $this->session->authorStyleAnalysis()->hasSourceClass($added[0]) ) ) {
                     $candidates[$added[0]] = true;
                 }
             }

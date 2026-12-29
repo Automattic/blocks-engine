@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DropdownNavigationPanel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OffsetNavigationPanel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -559,6 +560,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             $offsetPanelPaint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
             $offsetPanelPaint = '' !== $offsetPanelPaint ? $offsetPanelPaint : ( $this->opaqueSurfaceBehind($navigation) ?: '#fff' );
             $offsetClose = $this->offsetPanelCloseCss($toggle, $source, $fontGlyph);
+            if ( $offsetPanel instanceof DropdownNavigationPanel ) {
+                $offsetClose .= $this->dropdownFrameCss($offsetPanel, $navigation, $slotDeclarations);
+            }
         }
         $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
@@ -646,11 +650,12 @@ final class ProjectedNavigationConverter implements ElementConverter
             $content = $openPanel . ' .wp-block-navigation__responsive-container-content';
             // The close button repeats the opener's box in the opener's own
             // flex line, so it covers the hidden opener wherever that sits.
-            $extraRules .= $this->passivePanelFrameCss($host, $openPanel, array() !== $placement)
+            $dropdown = $offsetPanel instanceof DropdownNavigationPanel;
+            $extraRules .= $this->passivePanelFrameCss($host, $openPanel, $dropdown || array() !== $placement)
                 . $openPanel . ',' . $openPanel . ' .wp-block-navigation__responsive-close,' . $openPanel . ' .wp-block-navigation__responsive-dialog{display:flex!important;flex-direction:row!important;justify-content:inherit!important;align-items:inherit!important;width:100%!important;max-width:none!important;margin:0!important;overflow:visible!important}'
                 . str_replace($host . '>.wp-block-navigation__responsive-container-open', $close, $openerBoxRules)
-                . $close . '{' . ( array() === $placement ? 'position:relative!important;inset:auto!important;' : '' ) . 'display:flex!important;flex-shrink:0!important;z-index:' . $offsetPanel->closeLevel() . '!important}'
-                . str_replace('%s', $close, $offsetClose)
+                . $close . '{' . ( array() === ( $dropdown ? $openPlacement : $placement ) ? 'position:relative!important;inset:auto!important;' : '' ) . 'display:flex!important;flex-shrink:0!important;z-index:' . $offsetPanel->closeLevel() . '!important}'
+                . str_replace(array( '%s', '%h' ), array( $close, $host ), $offsetClose)
                 . $offsetPanel->css($content, $offsetPanelPaint);
             if ( SourceDom::elementContains($navigation, $offsetPanel->element) ) {
                 // Core repeats the panel's classes, and so its closed box, on the list.
@@ -724,7 +729,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     }
 
     /** The source panel this menu opens below its header, when it is one. */
-    private function offsetPanel(DOMElement $navigation): ?OffsetNavigationPanel
+    private function offsetPanel(DOMElement $navigation): OffsetNavigationPanel|DropdownNavigationPanel|null
     {
         $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         // An always-collapsed menu also opens at desktop widths, where these
@@ -735,7 +740,8 @@ final class ProjectedNavigationConverter implements ElementConverter
             return null;
         }
 
-        return OffsetNavigationPanel::resolve($this->styleResolver, $toggle, $navigation, self::openStateClasses(...));
+        return OffsetNavigationPanel::resolve($this->styleResolver, $toggle, $navigation, self::openStateClasses(...))
+            ?? DropdownNavigationPanel::resolve($this->styleResolver, $toggle, $navigation, self::openStateClasses(...));
     }
 
     /**
@@ -748,6 +754,36 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $host . ':has(.is-menu-open) .wp-block-navigation__responsive-container-open{visibility:hidden!important}'
             . $openPanel . '{position:' . ( $inPlace ? 'static' : 'absolute' ) . '!important;' . ( $inPlace ? '' : 'inset:0!important;' ) . 'background:transparent!important;padding:0!important;transform:none!important;animation:none!important;z-index:auto!important}'
             . $openPanel . ' .wp-block-navigation__responsive-dialog{position:static!important}';
+    }
+
+    /**
+     * Place a dropped-down panel against the source's own header. Its offsets
+     * and percentages count from the box around the menu, so neither this host
+     * nor Core's wrappers may stand between the two while the menu is open.
+     *
+     * `%s` stands for the close button and `%h` for the host.
+     *
+     * @param list<string> $slotDeclarations
+     */
+    private function dropdownFrameCss(DropdownNavigationPanel $panel, DOMElement $navigation, array $slotDeclarations): string
+    {
+        // Core repeats the host's classes on its inner list, which holds no panel.
+        $openHost = '%h:has(.is-menu-open)';
+        $openPanel = '%h .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+        // The close button takes the hidden opener's place in the row.
+        $css = $openHost . '>.wp-block-navigation__responsive-container-open{display:none!important}'
+            // The page still scrolls behind a panel that covers part of it.
+            . 'html.has-modal-open:has(' . $openPanel . '){overflow:visible!important}';
+        if ( $panel->element->isSameNode($navigation) && ( new NavigationRowLayout($this->session, $this->styleResolver) )->hasFullLinks($navigation, $panel->stateClasses) ) {
+            $css .= $openPanel . ' .wp-block-navigation__responsive-container-content>.wp-block-navigation__container>.wp-block-navigation-item{align-self:stretch!important;align-items:stretch!important}';
+        }
+        if ( $panel->inFlow ) {
+            return $css . $openHost . ',' . $openPanel . ',' . $openPanel . ' .wp-block-navigation__responsive-close,' . $openPanel . ' .wp-block-navigation__responsive-dialog{display:contents!important}'
+                . ( array() === $slotDeclarations ? '' : '%s{' . implode(';', $slotDeclarations) . '}' );
+        }
+        $container = $this->collapsedContainingBlock($panel->element);
+
+        return $css . ( $container instanceof DOMElement && SourceDom::elementContains($navigation, $container) ? '' : $openHost . '{position:static!important}' );
     }
 
     /**

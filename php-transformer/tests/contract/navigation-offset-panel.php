@@ -6,7 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
-// A phone menu whose fixed panel starts below the header. The panel's closed
+// A phone menu whose panel opens below the header. The fixed panel's closed
 // state is zero wide and hidden; the source button turns into its close button.
 $assert = static function (bool $condition, string $message): void {
     if ( ! $condition ) {
@@ -68,7 +68,7 @@ if ( '' === $chrome ) {
     return;
 }
 
-/** Core's rendered navigation in place of its block comment. */
+/** Core's rendered navigation in place of its block comment, with the theme's rule that shows it on phones. */
 $render = static function (array $site, string $dir, int $count, string $bodyClass, bool $open): string {
     $items = '';
     for ( $index = 0; $index < $count; $index++ ) {
@@ -83,7 +83,7 @@ $render = static function (array $site, string $dir, int $count, string $bodyCla
     }, $site['header']);
     $core = (string) file_get_contents(dirname(__DIR__) . '/fixtures/core-navigation-style.css');
 
-    return '<!doctype html><html dir="' . $dir . '"><head><style>' . $core . $site['css'] . 'html{scrollbar-width:none}</style></head><body class="' . $bodyClass . '">' . $header . '<main></main></body></html>';
+    return '<!doctype html><html dir="' . $dir . '"><head><style>' . $core . $site['css'] . '@media(max-width:599px){nav.wp-block-navigation.is-responsive{display:flex!important}}html{scrollbar-width:none}</style></head><body class="' . $bodyClass . '">' . $header . '<main></main></body></html>';
 };
 $measure = static function (string $html, int $width) use ($chrome): array {
     $temp = tempnam(sys_get_temp_dir(), 'offset-panel-');
@@ -92,7 +92,7 @@ $measure = static function (string $html, int $width) use ($chrome): array {
     $script = 'frame.onload=()=>{const d=frame.contentDocument,q=s=>d.querySelector(s),box=s=>{const r=q(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)},'
         . 'hit=s=>{const r=q(s).getBoundingClientRect(),e=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&(q(s)===e||q(s).contains(e))};'
         . 'const p=".wp-block-navigation__responsive-container-content",c=".wp-block-navigation__responsive-container-close",o=".wp-block-navigation__responsive-container-open";'
-        . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
+        . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],link:box(p+" li a")[2],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
         . 'q(p).scrollTop=1e5;out.last=Math.round([...d.querySelectorAll(p+" li")].pop().getBoundingClientRect().bottom);document.body.dataset.result=JSON.stringify(out)};';
     file_put_contents($file, '<!doctype html><body><iframe id="frame" style="border:0;width:' . $width . 'px;height:844px"></iframe><script>' . $script . 'frame.srcdoc=' . json_encode($html, JSON_HEX_TAG | JSON_THROW_ON_ERROR) . ';</script></body>');
     try {
@@ -141,4 +141,34 @@ $phoneAdmin = $measure($render($site, 'ltr', 3, 'admin-bar', true), 390);
 $assert(80 === $phoneAdmin['panel'][1], 'A phone admin bar scrolls away, so the panel stays under the fixed header: ' . json_encode($phoneAdmin));
 $desktop = $measure($render($site, 'ltr', 3, '', false), 1440);
 $assert(0 === $desktop['opener'][2] && 80 > $desktop['list'][1], 'The desktop row stays in the header: ' . json_encode($desktop));
+
+// A panel the source drops down from its header, over the page or in the
+// header's own flow, keeps its own box. The button's class styles only the button.
+$dropdown = static fn (string $panel, string $header = '%button%<nav id="menu" class="menu">%links%</nav>'): string => '<!doctype html><html><head><title>Menu</title><style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif}'
+    . '.site-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;background:#fff}.brand{line-height:80px}'
+    . '.menu{display:flex;gap:20px;margin:0;padding:0;list-style:none}.burger{display:none}'
+    . '@media(max-width:700px){.burger{display:block;width:60px;height:40px;padding:0}.menu{display:none;padding:15px;background:#fd9;' . $panel . '}.menu.open{display:grid}}</style></head>'
+    . '<body><header class="site-head"><a class="brand" href="#top">Brand</a>' . strtr($header, array( '%button%' => '<button class="burger" aria-label="Menu" aria-expanded="false" aria-controls="menu">Menu</button>', '%links%' => '<a href="#a">One</a><a href="#b">Two</a><a href="#c">Three</a>' )) . '</header><main><h1>Menu</h1></main></body></html>';
+foreach ( array(
+    'below the header' => array( 'position:absolute;top:100%;left:0;right:0', array(0, 80, 390), 15 ),
+    'inset, with a border' => array( 'position:absolute;top:calc(100% + 8px);left:20px;right:20px;border:2px solid #c00', array(20, 88, 350), 17 ),
+    'centred by a shift' => array( 'position:absolute;top:90%;left:50%;width:80%;transform:translateX(-50%)', array(39, 72, 312), 15 ),
+    'at one edge' => array( 'position:absolute;top:100%;right:10px;width:200px', array(180, 80, 200), 15 ),
+    'in the header\'s flow' => array( 'width:100%', array(0, 80, 390), 15 ),
+    'fixed' => array( 'position:fixed;top:80px;left:0;right:0', array(0, 80, 390), 15 ),
+) as $case => [$declarations, $place, $inset] ) {
+    $open = $measure($render($compile(array('index.html' => $dropdown($declarations))), 'ltr', 3, '', true), 390);
+    $label = $case . ': ' . json_encode($open);
+    $assert($place === array_slice($open['panel'], 0, 3), 'The panel opens where the source puts it, ' . $label);
+    $assert($open['list'][3] + 2 * $inset === $open['panel'][3] && 844 / 2 > $open['panel'][3], 'The panel is as tall as its links, ' . $label);
+    $assert('fixed' === $case || $open['link'] + 2 * $inset === $open['panel'][2], 'Links fill their row, as in the source grid, ' . $label);
+    $assert(array(330, 20, 60, 40) === $open['close'] && $open['closeHit'] && $open['brandHit'], 'The header stays in place and in view, ' . $label);
+}
+$beside = $dropdown('position:absolute;top:100%;right:0;width:200px', '<nav style="position:relative">%button%<ul id="menu" class="menu"><li><a href="#a">One</a></li><li><a href="#b">Two</a></li></ul></nav>');
+$beside = $measure($render($compile(array('index.html' => $beside)), 'ltr', 2, '', true), 390);
+$assert(array(190, 60, 200) === array_slice($beside['panel'], 0, 3), 'A panel beside its button hangs from their landmark: ' . json_encode($beside));
+foreach ( array( 'position:absolute;top:0;left:0;right:0;height:100vh', 'position:absolute;top:60px;left:-100%;width:100%' ) as $sheet ) {
+    $css = $compile(array('index.html' => $dropdown($sheet)))['css'];
+    $assert(! str_contains($css, 'container-content{position:absolute'), 'A sheet or drawer keeps the regular overlay: ' . $sheet);
+}
 echo "navigation-offset-panel: ok\n";

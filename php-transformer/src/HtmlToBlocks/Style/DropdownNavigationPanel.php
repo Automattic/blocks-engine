@@ -1,0 +1,129 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
+
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use DOMElement;
+
+/**
+ * The phone panel a menu button drops down from its header: a box around the
+ * menu, not around the button, that the source places absolutely below the
+ * header or opens in the header's own flow. It is as tall as its links and
+ * leaves the header and the page in view.
+ */
+final class DropdownNavigationPanel
+{
+    private const OFFSETS = array( 'top', 'right', 'bottom', 'left' );
+
+    private const BOX = array(
+        'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'box-sizing',
+        'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-width', 'border-style', 'border-color',
+        'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+        'box-shadow', 'clip-path', 'transform', 'translate',
+    );
+
+    private const FLOW = array( 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'order', 'align-self', 'grid-column', 'grid-row', 'grid-area' );
+
+    /**
+     * @param array<string, string> $box
+     * @param list<string> $stateClasses
+     */
+    private function __construct(
+        public readonly DOMElement $element,
+        /** Whether the panel takes part in its header's layout, instead of lying over the page. */
+        public readonly bool $inFlow,
+        /** Classes the source panel gains by opening, when known. */
+        public readonly array $stateClasses,
+        private readonly array $box,
+        private readonly int $level
+    ) {
+    }
+
+    /** @param callable(DOMElement): list<string> $stateClasses Classes script adds to an open panel, when the source names them. */
+    public static function resolve(StyleResolver $styles, DOMElement $toggle, DOMElement $navigation, callable $stateClasses): ?self
+    {
+        for ( $panel = OffsetNavigationPanel::innermost($navigation, $toggle); $panel instanceof DOMElement; $panel = $panel->parentNode ) {
+            if ( 'body' === strtolower($panel->tagName) || SourceDom::elementContains($panel, $toggle) ) {
+                return null;
+            }
+            $state = $stateClasses($panel) ?: $styles->authorViewport->openingClasses($panel);
+            $box = OffsetNavigationPanel::box($styles, $panel, $state, array_merge(array( 'display', 'position', 'inset', 'z-index' ), self::OFFSETS, self::BOX, self::FLOW));
+            $position = strtolower($box['position'] ?? 'static');
+            // In the header's flow the menu has to be the button's sibling:
+            // the block stands in for both, so both keep their own place.
+            $inFlow = in_array($position, array( 'static', 'relative' ), true) && $panel->isSameNode($navigation)
+                && true === $panel->parentNode?->isSameNode($toggle->parentNode)
+                && ( array() !== $state || $styles->authorViewport->hiddenAtRest($panel) );
+            if ( $inFlow || ! in_array($position, array( 'static', 'relative' ), true) ) {
+                break;
+            }
+        }
+        // Script-measured padding already follows the live header.
+        if ( ! $panel instanceof DOMElement || $panel->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || ( ! $inFlow && ( 'absolute' !== $position || ! self::dropsDown($box) ) ) ) {
+            return null;
+        }
+        if ( array() === $state && 'none' !== strtolower($box['display'] ?? '') ) {
+            // Only the closed box is known, and it is laid out: a size of
+            // nothing and a shift or clip out of view are how it hides.
+            $box = array_diff_key($box, array( 'transform' => true, 'translate' => true, 'clip-path' => true ));
+            $box = array_filter($box, static fn (string $value, string $property): bool => ! str_contains($property, 'height') || ! CssValueInspector::isZeroLength($value), ARRAY_FILTER_USE_BOTH);
+        }
+        $level = $box['z-index'] ?? '';
+
+        return new self(
+            $panel,
+            $inFlow,
+            $state,
+            array_diff_key($box, array( 'display' => true, 'position' => true, 'z-index' => true ), array_flip($inFlow && 'relative' !== $position ? self::OFFSETS : array()), $inFlow ? array() : array_flip(self::FLOW)),
+            1 === preg_match('/^[1-9]\d{0,8}$/D', $level) ? (int) $level : OffsetNavigationPanel::CORE_OVERLAY_LEVEL
+        );
+    }
+
+    /** The open panel, on Core's overlay content box. */
+    public function css(string $content, string $paint): string
+    {
+        $box = $this->box + array( 'box-sizing' => 'content-box' );
+        if ( ! $this->inFlow ) {
+            $box += array( 'top' => 'auto', 'right' => 'auto', 'bottom' => 'auto', 'left' => 'auto' );
+        }
+        $declarations = '';
+        foreach ( $box as $property => $value ) {
+            $declarations .= $property . ':' . $value . '!important;';
+        }
+
+        return $content . '{position:' . ( $this->inFlow ? 'relative' : 'absolute' ) . '!important;width:auto!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;'
+            . $declarations . 'background:' . $paint . '!important;z-index:' . $this->level . '!important}'
+            . $content . '>.wp-block-navigation__container{margin:0!important;align-self:stretch!important;flex:0 0 auto!important;flex-wrap:nowrap!important}';
+    }
+
+    /** The level that keeps the close button above the panel. */
+    public function closeLevel(): int
+    {
+        return $this->level + 1;
+    }
+
+    /**
+     * Whether an absolute box starts below the top of its header, inside the
+     * screen. One that starts at the top is a sheet or a drawer over it.
+     *
+     * @param array<string, string> $box
+     */
+    private static function dropsDown(array $box): bool
+    {
+        $top = $box['top'] ?? 'auto';
+        if ( ! ( 0.0 < (float) CssLength::toPx($top) || 1 === preg_match('/^(?:0*[1-9]\d*(?:\.\d+)?%$|calc\()/iD', $top) ) ) {
+            return false;
+        }
+        $sides = array_filter(array( $box['left'] ?? 'auto', $box['right'] ?? 'auto' ), static fn (string $side): bool => 'auto' !== strtolower($side));
+        $moved = array_filter($sides, static fn (string $side): bool => str_starts_with($side, '-'));
+
+        // Pinned to one edge from outside it, the box waits off screen. Pinned
+        // to both, it only reaches past its container's padding.
+        return array() !== $sides && ( array() === $moved || ( 2 === count($moved) && 'auto' === strtolower($box['width'] ?? 'auto') ) );
+    }
+}
