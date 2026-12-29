@@ -675,6 +675,9 @@ final class AuthorStyleAnalysis
      * attribute that no selector names keeps its name only. CMS pages stamp per-page
      * tokens on the body and the content wrappers (`page-id-12`, `post-12`);
      * keeping them would give shared chrome a different marker on every page.
+     * A native control beside text joins its line, so a control target also
+     * hashes the siblings {@see LayoutParticipation::lineSiblingIdentity()}.
+     *
      * (`:has()` could observe any part of the document, but the source
      * matcher never evaluates it, so no marker or rule arm depends on it.)
      *
@@ -691,6 +694,7 @@ final class AuthorStyleAnalysis
                 $kind,
                 "context\0" . $kind . "\0\0" . $this->contextIdentity($element) . "\0" . $this->subtreeHash($element, in_array($kind, array('semantic', 'richtext', 'table'), true))
                     . ('table' === $kind ? "\0" . self::captionPresence($element) : '')
+                    . ('control' === $kind ? LayoutParticipation::lineSiblingIdentity($element) : '')
             );
         });
     }

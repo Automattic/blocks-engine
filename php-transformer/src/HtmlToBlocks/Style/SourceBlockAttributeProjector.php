@@ -1316,6 +1316,13 @@ final class SourceBlockAttributeProjector
         // rests inline, as the source does outside that condition.
         if ( '' === $display && array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) {
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-display';
+        } elseif ( '' === $display ) {
+            // A native control beside text keeps the browser's own display. The
+            // editor draws the control as a div, so it has to be stated.
+            $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+            if ( $participation->isInline() && 'inline-block' === $participation->sourceDisplay ) {
+                $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-display-inline-block';
+            }
         }
         // `inline-size`/`block-size` size the same axes in horizontal writing.
         // Resting presentation does not resolve them, so their own rule sizes
