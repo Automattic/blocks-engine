@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
@@ -339,6 +340,17 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $inline,
                 strtolower($sourceInline->tagName) === strtolower($targetInline->tagName)
             );
+            $checked = '' === $marker ? array() : $this->styleResolver->checkedStyleFamilies($sourceInline);
+            if ( array() !== $checked ) {
+                // The same holds for the text of a chosen radio or checkbox.
+                // The marker's rules state the unchosen look.
+                $own = SourceDeclarations::inline($sourceInline);
+                $inline = array_filter(
+                    $inline,
+                    static fn (string $property): bool => isset($own[$property]) || ! ResponsivePropertyFamily::inPlay($property, $checked),
+                    ARRAY_FILTER_USE_KEY
+                );
+            }
             $this->carryStrippedLegacyFontSize($sourceInline, $marker, $projected, $inline);
             if ( '' === $marker ) {
                 // A tag rule (`span{background:0 0}`) cannot match the mark this

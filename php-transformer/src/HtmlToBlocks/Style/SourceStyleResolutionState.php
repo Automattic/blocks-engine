@@ -389,6 +389,7 @@ final class SourceStyleResolutionState
                 'selector' => (string) ($rule['base_selector'] ?? ''),
                 'families' => array_fill_keys(array_map(static fn (int|string $property): string => ResponsivePropertyFamily::of((string) $property), array_keys($rule['declarations'] ?? array())), true),
                 'declarations' => $rule['declarations'] ?? array(),
+                'checked' => 1 === preg_match('/:checked\b/i', (string) ($rule['selector'] ?? '')),
             ), $this->navigationStateRules),
         };
         // Every reader confirms these candidates with the matcher, or (for
