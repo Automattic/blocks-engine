@@ -207,9 +207,21 @@ class CapturedDialogBlockContract
             return node ? { node: node, binding: { closed: { 'class': row.closed[ 'class' ] || '' }, opened: { 'class': row.opened[ 'class' ] || '' } } } : null;
         } ).filter( Boolean );
     }
+    // The text the trigger showed while its panel was open. The block root or
+    // the authored control carries it. Only the observed closed text is
+    // swapped, so a label edited since stays as written.
+    function boundLabel( trigger ) {
+        var root = control( trigger ), label;
+        try { label = JSON.parse( trigger.getAttribute( '__DIALOG_TRIGGER_LABEL__' ) || root.getAttribute( '__DIALOG_TRIGGER_LABEL__' ) ); } catch ( error ) { return []; }
+        if ( ! label || 'string' !== typeof label.closed || 'string' !== typeof label.opened ) return [];
+        var walker = document.createTreeWalker( root, NodeFilter.SHOW_TEXT );
+        while ( walker.nextNode() ) if ( walker.currentNode.nodeValue.replace( /\s+/g, ' ' ).trim() === label.closed ) return [ { text: walker.currentNode, closed: walker.currentNode.nodeValue, opened: label.opened } ];
+        return [];
+    }
     function applyBindings( dialog, bound ) {
         var applied = [];
         bound.forEach( function( entry ) {
+            if ( entry.text ) { entry.text.nodeValue = entry.opened; return; }
             var node = entry.node, binding = entry.binding;
             replay( node, binding.closed, binding.opened );
             var added = tokens( binding.opened[ 'class' ] ).filter( function( token ) { return tokens( binding.closed[ 'class' ] ).indexOf( token ) < 0; } );
@@ -217,6 +229,7 @@ class CapturedDialogBlockContract
         } );
         function restore() {
             dialog.removeEventListener( 'close', restore );
+            bound.forEach( function( entry ) { if ( entry.text ) entry.text.nodeValue = entry.closed; } );
             applied.forEach( function( entry ) {
                 replay( entry.node, entry.binding.opened, entry.binding.closed );
                 Object.keys( entry.lifted ).forEach( function( name ) { entry.node.style.setProperty( name, entry.lifted[ name ][ 0 ], entry.lifted[ name ][ 1 ] ); } );
@@ -356,7 +369,7 @@ class CapturedDialogBlockContract
         triggers = triggers.concat( extra );
         if ( ! triggers.length ) return;
         dialog.dataset.blocksEngineMounted = 'true';
-        var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ) ); } );
+        var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ), boundLabel( trigger ) ); } );
         // The capture observed a dropdown: it opens without making the page
         // inert, its source trigger toggles it, and Escape returns focus to
         // that trigger. Anything else keeps the modal contract.
@@ -597,7 +610,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_TRIGGER_LABEL__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_TRIGGER_LABEL, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }
