@@ -68,7 +68,9 @@ foreach (array_merge($resolved['runtime_declarations'], $resolved['runtime_entit
 if (1 !== count($forms['tag'] ?? array()) || 1 !== count($forms['tag-fieldwork'] ?? array()) || 2 !== count($forms['tag'][0]['replaced_fallback_identities'] ?? array())) {
     throw new RuntimeException('The shared form must cover both captured fallbacks without changing the form on the distinct archive.');
 }
-foreach (array('date-2026-05' => 2, 'tag-fieldwork' => 3) as $slug => $count) {
+// The date archive lists two of its three posts. The tag lists all it has, so
+// its three cards are no page size: a fourth post belongs beside them.
+foreach (array('date-2026-05' => 2, 'tag-fieldwork' => 10) as $slug => $count) {
     $template = $templates[$slug] ?? '';
     if (!str_contains($template, '"inherit":true') || !str_contains($template, '"perPage":' . $count) || !str_contains($template, 'wp:query-pagination-next')) {
         throw new RuntimeException("{$slug} must retain an inherited, paginated query for {$count} cards.");
@@ -120,10 +122,9 @@ $term = (object) array('taxonomy' => 'post_tag', 'slug' => 'waterways');
 foreach (array(
     array(new WP_Query($date, 'date'), 2, 1),
     array(new WP_Query($date + array('paged' => 2), 'date'), 2, 2),
-    array(new WP_Query(array(), 'term', $term), 1, 1),
-    array(new WP_Query(array('paged' => 2), 'term', $term), 1, 2),
-    array(new WP_Query(array('paged' => 2), 'term', (object) array('taxonomy' => 'post_tag', 'slug' => 'wetlands')), 2, 2),
-    array(new WP_Query(array(), 'term', (object) array('taxonomy' => 'post_tag', 'slug' => 'fieldwork')), 3, 1),
+    array(new WP_Query(array(), 'term', $term), 10, 1),
+    array(new WP_Query(array('paged' => 2), 'term', (object) array('taxonomy' => 'post_tag', 'slug' => 'wetlands')), 10, 1),
+    array(new WP_Query(array(), 'term', (object) array('taxonomy' => 'post_tag', 'slug' => 'fieldwork')), 10, 1),
     array(new WP_Query(array(), 'term', (object) array('taxonomy' => 'post_tag', 'slug' => 'new-term')), 10, 1),
     array(new WP_Query($date + array('day' => 1), 'date'), 10, 1),
     array(new WP_Query(array(), 'term', (object) array('taxonomy' => 'category', 'slug' => 'waterways')), 10, 1),
@@ -139,7 +140,7 @@ foreach (array(
     }
     if (2 === $page) {
         $remaining = array_slice(array_column($posts, 'title'), $actual, $actual);
-        if (array(2 => array('Stream'), 1 => array('Pond'))[$perPage] !== $remaining) throw new RuntimeException('Pagination must continue at the captured boundary.');
+        if (array('Stream') !== $remaining) throw new RuntimeException('Pagination must continue at the captured boundary.');
     }
 }
 echo "listing-archive-page-size: passed\n";

@@ -71,6 +71,15 @@ final class ListingQueryLoops
         $this->classBackgrounds = $classBackgrounds;
     }
 
+    /** @var array<string,array<string,string>> */
+    private array $cardGeometry = array();
+
+    /** @param array<string,array<string,string>> $cardGeometry Declarations by captured-geometry class. */
+    public function useCardGeometry(array $cardGeometry): void
+    {
+        $this->cardGeometry = $cardGeometry;
+    }
+
     /**
      * Projected markup around each query loop materialized so far: the
      * query and the source container it replaced the cards in.
@@ -120,7 +129,8 @@ final class ListingQueryLoops
         // Native archives inherit their own query or stay as captured; they
         // are never a section's fixed listing.
         $archiveSources = array();
-        $this->authors = array();
+        $this->authors = $this->archiveMembers = $this->fullArchives = array();
+        $this->cardDepths = null;
         foreach ($taxonomyEntities as $entity) {
             if ('author' === $entity['kind']) $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
             $source = $entity['archive']['source_path'] ?? null;
@@ -131,6 +141,10 @@ final class ListingQueryLoops
             } else {
                 foreach ($entity['membership_source_paths'] as $sourcePath) if (isset($pagesBySource[$sourcePath])) $postsByArchive[$source][] = $pagesBySource[$sourcePath];
             }
+            $archiveMarkup = $pagesBySource[$source]['canonical_block_markup'] ?? null;
+            if (is_string($archiveMarkup) && count($postsByArchive[$source] ?? array()) > 1) $this->fullArchives[$source] = array('markup' => $archiveMarkup, 'posts' => $postsByArchive[$source]);
+            $path = $pagesBySource[$source]['route']['path'] ?? null;
+            if (is_string($path)) $this->archiveMembers[$path] = array_fill_keys(array_column($postsByArchive[$source] ?? array(), 'source_path'), true);
         }
         $candidates = array();
         foreach ($pages as $index => $page) {
@@ -688,6 +702,7 @@ final class ListingQueryLoops
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
+        if (1 === count($cards) && $inheritQuery) $cards[0] = $this->withoutListBoxes($documentIndex, $cards[0]);
         // Nothing bounds a single card but its links, so it can include the
         // page's own controls. The loop drops ids, and a dialog outside it
         // finds its button by id.
@@ -703,12 +718,17 @@ final class ListingQueryLoops
         $end = $cards[count($cards) - 1]['offset'] + $cards[count($cards) - 1]['length'];
         $pager = $this->sourcePagination($documentIndex, $foldedRoutes, $start, $end);
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards));
+        $grid = ListingCardFlow::grid($documentIndex, $cards, $this->cardGeometry);
+        if (null !== $grid) $template = ListingCardFlow::card($template, $grid, $this->cardGeometry);
+        // An archive that shows every post it has, without a pager, says
+        // nothing of a page size: posts added later belong on it too.
+        $complete = $inheritQuery && '' === $pager['markup'] && count($cards) >= count($posts);
+        $query = PostBlocks::query($complete ? max(10, count($cards)) : count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards), grid: $grid);
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
         }
-        $replacements = $pager['replacements'];
+        $replacements = array_merge($pager['replacements'], null === $grid ? array() : ListingCardFlow::containers($documentIndex, $cards[0]));
         $replacements[] = array('offset' => $start, 'length' => $end - $start, 'markup' => $query);
         usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
         $replaced = $markup;
@@ -728,7 +748,8 @@ final class ListingQueryLoops
     {
         $hasQuery = static fn(string $slice): bool => str_contains($slice, '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '">');
         if (!$hasQuery($index->markup)) return null;
-        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== $this->anchors($slice);
+        $routes = array_flip(array_column(array_column($posts, 'route'), 'path'));
+        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== array_filter($this->anchors($slice), static fn(array $anchor): bool => array() !== array_intersect_key($routes, array_flip(self::routeKeys($anchor['href']))));
         foreach (array(PostDeviceDocuments::roots($index), PostDeviceDocuments::articleCopies($index, $holds)) as $copies) {
             $rendered = false;
             foreach ($copies as $copy) $rendered = $rendered || $hasQuery(substr($index->markup, $copy['offset'], $copy['length']));
@@ -860,6 +881,96 @@ final class ListingQueryLoops
         return array('markup' => $markup . '<!-- /wp:query-pagination -->', 'replacements' => $replacements);
     }
 
+    /** @var array<string,array{markup:string,posts:array<int,array<string,mixed>>}> Captured archives with several posts, by source path. */
+    private array $fullArchives = array();
+
+    /** @var array<string,int>|null Boxes each kind of card has around its content, from the archives that repeat it. */
+    private ?array $cardDepths = null;
+
+    /**
+     * The only card of a list without the list's own boxes. Its links bound a
+     * lone card from outside only, so the range found includes every box that
+     * holds nothing else. Repeating those would repeat the list per post. The
+     * site's archives with several posts show how many boxes belong to a card
+     * of this kind; without one, the card is the box its content stands in.
+     *
+     * @param array{offset:int,length:int,route:string,post:array<string,mixed>} $card
+     * @return array{offset:int,length:int,route:string,post:array<string,mixed>}
+     */
+    private function withoutListBoxes(BlockMarkupIndex $index, array $card): array
+    {
+        $boxes = self::nestedBoxes($index, $card);
+        if (count($boxes) < 2) return $card;
+        if (null === $this->cardDepths) {
+            $this->cardDepths = array();
+            foreach ($this->fullArchives as $archive) {
+                $archiveIndex = new BlockMarkupIndex($archive['markup']);
+                $copies = array(array('offset' => 0, 'length' => strlen($archive['markup'])), ...PostDeviceDocuments::roots($archiveIndex));
+                foreach ($copies as $copy) {
+                    $copyIndex = new BlockMarkupIndex(substr($archive['markup'], $copy['offset'], $copy['length']));
+                    foreach ($this->cardRanges($copyIndex, $archive['posts']) ?? array() as $known) {
+                        $nested = self::nestedBoxes($copyIndex, $known);
+                        if (array() !== $nested) $this->cardDepths[self::cardKind($copyIndex, end($nested))] ??= count($nested);
+                    }
+                }
+            }
+        }
+        $depth = $this->cardDepths[self::cardKind($index, end($boxes))] ?? 1;
+        $box = $boxes[max(0, count($boxes) - $depth)];
+        // Coordinates place a card in its list, so the placed box is the card.
+        foreach ($boxes as $candidate) if (ListingCardFlow::isPlaced($index, $candidate, $this->cardGeometry)) $box = $candidate;
+        return array_merge($card, array('offset' => $box['offset'], 'length' => $box['length']));
+    }
+
+    /**
+     * The groups around a card's content, outermost first: each holds only the
+     * next, and the last holds the content. Empty when no group holds several blocks.
+     *
+     * @param array{offset:int,length:int} $range
+     * @return list<array{offset:int,length:int}>
+     */
+    private static function nestedBoxes(BlockMarkupIndex $index, array $range): array
+    {
+        $boxes = array();
+        foreach ($index->ranges() as $own) if ($own['offset'] === $range['offset'] && $own['length'] === $range['length']) $range = $own;
+        while ('group' === PostBlocks::sourceBlockName(substr($index->markup, $range['offset'], $range['length']))) {
+            $boxes[] = $range;
+            // An empty box beside the list, such as a loading marker, is not content.
+            $children = array_values(array_filter($index->children($range), static function (array $child) use ($index): bool {
+                $slice = substr($index->markup, $child['offset'], $child['length']);
+                return 'group' !== PostBlocks::sourceBlockName($slice) || array() !== $index->children($child) || '' !== trim(strip_tags($slice));
+            }));
+            if (count($children) > 1) return $boxes;
+            if (array() === $children) break;
+            $range = $children[0];
+        }
+        return array();
+    }
+
+    /** @param array{offset:int,length:int} $box */
+    private static function cardKind(BlockMarkupIndex $index, array $box): string
+    {
+        $classes = self::sourceClasses(self::blockClasses(substr($index->markup, $box['offset'], $box['length'])));
+        sort($classes);
+        return implode(' ', $classes);
+    }
+
+    /** @var array<string,array<string,true>> Member sources of each captured archive, by its path. */
+    private array $archiveMembers = array();
+
+    /** @param list<array<string,mixed>> $anchors @param array<string,mixed> $post */
+    private function linksOtherArchive(array $anchors, array $post): bool
+    {
+        $others = array();
+        foreach ($this->archiveMembers as $path => $members) {
+            if (!isset($members[$post['source_path']])) $others[$path] = true;
+            // The listing its archives sit under: a menu's "all posts" entry.
+            else $others += array_fill_keys(PageRoute::ancestors($path), true);
+        }
+        foreach ($anchors as $anchor) if (array() !== array_intersect_key($others, array_flip(self::routeKeys($anchor['href'])))) return true;
+        return false;
+    }
+
     /**
      * @param array<int,array<string,mixed>> $posts
      * @return array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}>|null
@@ -899,6 +1010,10 @@ final class ListingQueryLoops
             // beside the card. A page without <main> has no other bound, and
             // that range would carry the sidebar beside it too.
             if (1 === count($routes) && array() !== array_filter($anchors, fn(array $anchor): bool => $this->linksHome($anchor['href']))) continue;
+            // Nor is a range that links to an archive the post is not in, or
+            // to the listing above its archives: the page's list of categories
+            // stands beside its only card.
+            if (1 === count($routes) && $this->linksOtherArchive($anchors, reset($routes))) continue;
             // A materialized query loop, and everything in it, is not a card
             // of a further listing.
             if (str_contains($slice, '<!-- wp:query ') || array_filter($queryRanges, static fn(array $query): bool => $range['offset'] >= $query['offset'] && $range['offset'] < $query['offset'] + $query['length'])) continue;
@@ -1045,7 +1160,7 @@ final class ListingQueryLoops
             $sharedText = null === $sharedText ? $texts : array_intersect_key($sharedText, $texts);
         }
         $authored = $this->authoredExcerpts($markup, $cards, $sharedText ?? array());
-        // Only summaries the listing or their ellipsis proves need the opaque slot. Existing
+        // Only summaries the listing, their ellipsis or a declared description proves need the opaque slot. Existing
         // description and clipped-text bindings still respect full-content cards.
         $excerptLeaves = ($authored['opaque'] ?? false) ? $authored['leaves'] : array();
         if (array() !== $excerptLeaves) {
@@ -1199,6 +1314,17 @@ final class ListingQueryLoops
         return $template;
     }
 
+    /**
+     * The classes the source wrote, without those the converter adds.
+     *
+     * @param array<string> $classes
+     * @return array<string>
+     */
+    private static function sourceClasses(array $classes): array
+    {
+        return array_filter($classes, static fn(string $class): bool => 1 !== preg_match('/^(?:$|blocks-engine-|be-|has-|is-)/', $class));
+    }
+
     /** @return list<string> */
     private static function blockClasses(string $slice): array
     {
@@ -1273,10 +1399,13 @@ final class ListingQueryLoops
                 $parent = $sliceIndex->parent($range);
                 if (null === $parent || !in_array($offset, $row[$parent['offset']]['children'], true)) continue;
                 $siblings = array_map(static fn(int $child): string => $row[$child]['name'], $row[$parent['offset']]['children']);
-                if (!in_array('featured-image', $siblings, true)) continue;
                 $attrs = PostBlocks::sourceAttributes($row[$offset]['markup']);
-                if (array_diff_key($attrs, array('className' => true))) continue;
+                // One card's own state (a tablet-only width) keeps apart a box
+                // that lowering merged into its parent in the other cards.
+                $only = 1 === count($siblings);
+                if (!$only && (!in_array('featured-image', $siblings, true) || array_diff_key($attrs, array('className' => true)))) continue;
                 $class = array_diff(self::blockClasses($row[$offset]['markup']), self::blockClasses($row[$parent['offset']]['markup']));
+                if ($only) $class = self::sourceClasses($class);
                 if (array() === $class || !self::hasMergedCardGroup($row[$parent['offset']]['markup'], $cards, $markup, $class, $card['offset'])) continue;
                 $siblings = &$row[$parent['offset']]['children'];
                 array_splice($siblings, (int) array_search($offset, $siblings, true), 1, $row[$offset]['children']);
@@ -1366,6 +1495,12 @@ final class ListingQueryLoops
             $line = $optional ? null : $this->datedOrBylineRow($markup, $cards, array_column($rows, $index), $foldedCards, $fields);
             if (null !== $line) {
                 $bound[$first['offset']] = $line;
+                continue;
+            }
+            $button = $optional ? null : ListingFieldProjection::button(array_column(array_column($rows, $index), 'markup'), array_column($cards, 'route'));
+            if (null !== $button) {
+                $bound[$first['offset']] = $button['markup'];
+                foreach ($cards as $cardIndex => $card) $fields[$card['post']['source_path']] = $button['values'][$cardIndex] + ($fields[$card['post']['source_path']] ?? array());
                 continue;
             }
             $values = array();
@@ -1679,7 +1814,7 @@ final class ListingQueryLoops
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
                 if ($cut || in_array($kind, array('unbound', 'body'), true)) {
-                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'opaque' => $cut ? !ListingExcerptProjection::matches($leaf, $card['post']) && ListingExcerptProjection::endsInEllipsis($text) : $listed);
+                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'opaque' => $cut ? !ListingExcerptProjection::matches($leaf, $card['post']) && (ListingExcerptProjection::endsInEllipsis($text) || ListingExcerptProjection::isCutSummary($text, $card['post'], array())) : $listed);
                 }
             }
         }
@@ -1946,7 +2081,7 @@ final class ListingQueryLoops
      */
     private static function hasMergedCardGroup(string $parent, array $cards, string $markup, array $childClasses, int $sourceOffset): bool
     {
-        $classes = array_filter(self::blockClasses($parent), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-editor-anchor-'));
+        $classes = self::sourceClasses(self::blockClasses($parent));
         if (array() === $classes) return false;
         foreach ($cards as $card) {
             if ($sourceOffset === $card['offset']) continue;
@@ -2172,10 +2307,11 @@ final class ListingQueryLoops
     private static function leafIdentity(string $leaf): string
     {
         $text = ListingExcerptProjection::text($leaf);
-        // Capture geometry is positional state, and an element id names one
-        // instance (each card's own menu button); neither is card identity.
+        // Capture geometry is positional state, a device switch hides the cards
+        // one device's list left out, and an element id names one instance
+        // (each card's own menu button); none is card identity.
         if ('' === $text) {
-            $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+            $leaf = preg_replace('/\s*(?:be-inline-geometry-[0-9a-f]+|blocks-engine-device-(?:only|hide)-[a-z]+)(?![\w-])/', '', $leaf) ?? $leaf;
             $leaf = self::withoutInstanceIds($leaf, self::instanceIds($leaf));
         }
         return '' !== $text ? $text : "\0" . $leaf;
@@ -2602,7 +2738,7 @@ final class ListingQueryLoops
         return true;
     }
 
-    private static function hrefMatchesRoute(string $href, string $route): bool
+    public static function hrefMatchesRoute(string $href, string $route): bool
     {
         return in_array($route, self::routeKeys($href), true);
     }
