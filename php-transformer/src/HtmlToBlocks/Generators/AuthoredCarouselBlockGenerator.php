@@ -1063,6 +1063,7 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
+        $shownSlide = $capturedGallery ? null : $this->revealWaitingSlides($items, $styleResolver);
         $pagingOffsets = $this->withoutSharedPagingOffset($items, $styleResolver);
         $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
         $stacked = $this->slidesShareOnePlace($items, $styleResolver);
@@ -1133,6 +1134,9 @@ JS;
         }
 
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
+        if ( null !== $shownSlide ) {
+            [$presentation, $initialSlide, $visibleSlides] = array('slideshow', $firstOriginal + $shownSlide, 0);
+        }
         // A copy shown first stands for its original.
         $initialSlide = (($initialSlide - $firstOriginal) % count($items) + count($items)) % count($items);
         // A centred looping track rests on a window that opens on a copy (the
@@ -1652,6 +1656,40 @@ JS;
             $initialSlide = min(count($items) - 1, max(0, (int) $list->getAttribute(CaptureEvidence::GALLERY_INITIAL)));
         }
         return array($presentation, $initialSlide, 'track' === $presentation ? $visibleCount : 0);
+    }
+
+    /**
+     * Show the slides a one-at-a-time slideshow keeps out of the page until
+     * their turn. The block pages its slides itself and counts only the ones
+     * that have a box. Hidden content inside a slide stays hidden.
+     *
+     * @param array<int, DOMElement> $items
+     * @return int|null The position of the one slide the source shows, or null when it is no such slideshow.
+     */
+    private function revealWaitingSlides(array $items, StyleResolver $styleResolver): ?int
+    {
+        $items = array_values($items);
+        $displays = array_map(static fn (DOMElement $item): string => $item->hasAttribute('hidden')
+            ? 'none'
+            : CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($item), 'display'), $items);
+        $shown = array_keys(array_filter($displays, static fn (string $display): bool => 'none' !== $display));
+        if ( 1 !== count($shown) || 2 > count($items) ) {
+            return null;
+        }
+        foreach ( $items as $index => $item ) {
+            if ( $index === $shown[0] ) {
+                continue;
+            }
+            $item->removeAttribute('hidden');
+            if ( 'none' !== CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($item), 'display') ) {
+                continue;
+            }
+            $declarations = SourceDeclarations::parse($item->getAttribute('style'));
+            $declarations['display'] = $displays[$shown[0]] ?: 'block';
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+        }
+
+        return $shown[0];
     }
 
     /**
