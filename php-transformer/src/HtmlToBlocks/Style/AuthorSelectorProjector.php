@@ -3167,7 +3167,7 @@ final class AuthorSelectorProjector
     {
         $tag = strtolower($element->tagName);
         // Only a table part can project here; skip the ancestor walk for the rest.
-        if ( ! in_array($tag, array( 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true) ) {
+        if ( ! in_array($tag, array( 'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true) ) {
             return null;
         }
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
@@ -3182,13 +3182,18 @@ final class AuthorSelectorProjector
                 return ':root .' . $marker . $this->projectSemanticLeafSelector($selector, $parsed, $marker, $context);
             }
         }
-        if ( ! in_array(strtolower($element->tagName), array( 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true)
-            || ! TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element)
+        // core/table saves the caption as the figure's own <figcaption>, without
+        // its source tag, class or id, so no authored caption rule still matches.
+        if ( 'caption' !== $tag
+            && ( 'table' === $tag || ! TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element) )
         ) {
             return null;
         }
-        $table = SourceDom::ancestorElement($element, 'table');
         $marker = $table instanceof DOMElement ? $context->selectorProjections->tableMarker($context->pathOf($table)) : '';
+        if ( 'caption' === $tag ) {
+            return '' === $marker ? null : '.' . $marker . '>figcaption' . $this->selectorSpecificityShims($parsed, $context)
+                . ( null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']) );
+        }
         $path = $table instanceof DOMElement ? $this->serializedTableDescendantPath($table, $element, $context) : '';
         if ( '' === $marker || '' === $path ) {
             return null;
