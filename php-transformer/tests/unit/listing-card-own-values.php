@@ -53,7 +53,7 @@ foreach ($rows as $name => [$printed, $declared, $byline, $text, $perPage, $auth
     $assert($authorBlock === str_contains($markup, 'wp:post-author-name'), $name . ': author block only for proven authors');
     if ($authorBlock) {
         $assert(!preg_match('/Ann Lee|Bo Diaz/', $markup), $name . ': no literal author name');
-        $assert(1 === preg_match('~By: </mark></p><!-- /wp:paragraph --><!-- wp:post-author-name [^>]*/--><!-- wp:paragraph --><p> \| </p><!-- /wp:paragraph --><!-- wp:post-date ~', $markup), $name . ': prefix and separator kept around the name');
+        $assert(1 === preg_match('~By: </mark></p><!-- /wp:paragraph --><!-- wp:post-author-name [^>]*/--><!-- wp:paragraph [^>]*--><p[^>]*> \| </p><!-- /wp:paragraph --><!-- wp:post-date ~', $markup), $name . ': prefix and separator kept around the name');
     }
     preg_match_all('/"key":"(blocks_engine_listing_labels_[0-9a-f]+)"/', $markup, $keys);
     $assert(count($keys[1]) === ($authorBlock ? 0 : 1) + ($excerpt ? 0 : 1), $name . ': bound card texts');

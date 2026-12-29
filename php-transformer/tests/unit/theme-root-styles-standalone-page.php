@@ -223,6 +223,21 @@ foreach (array('index.html' => true, 'notes/index.html' => false) as $source => 
     [$paragraph, $list, , $taken] = $addedText($plan2, $source);
     if ($expected !== $paragraph || !$list || ($paragraph && 0 !== $taken)) throw new RuntimeException("$source must tell added text from captured text: " . json_encode(array($paragraph, $list, $taken)));
 }
+// Copy left beside a post's dynamic date is captured text too.
+$dated = $based;
+foreach (array('one' => '05', 'two' => '06') as $slug => $day) $dated["$slug/index.html"] = strtr($based['notes/index.html'], array(
+    'Notes' => "Story $slug", '</head>' => '<meta property="article:published_time" content="2023-02-' . $day . 'T05:15:00+00:00"></head>', '<main>' => '<main><article>', '</main>' => '</article></main>',
+    '<p class="copy">' => '<div class="byline"><span class="small">Posted on <a href="/' . $slug . '/" rel="bookmark"><time datetime="2023-02-' . $day . 'T05:15:00+00:00">February ' . $day . ', 2023</time></a></span></div><p class="copy">Body ' . $slug . '. ',
+));
+[, , $plan3] = $compile(array('style.css' => $css . '.small{font-size:12px}') + $dated);
+$byline = implode('', array_column(array_merge($plan3['templates'], $plan3['pages'], $plan3['template_parts']), 'canonical_block_markup'));
+if (!str_contains($byline, 'wp:post-date') || 0 === preg_match_all('/<p(?: class="([^"]*)")?>(?=(?:<[^>]*>)*Posted on)/', $byline, $copies)) throw new RuntimeException('the byline must split around its date: ' . $byline);
+$sheets = array_filter($plan3['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains($asset['content'], '.wp-block-paragraph'));
+if (array() === $sheets) throw new RuntimeException('added paragraphs beside a byline still read the theme');
+foreach ($sheets as $sheet) foreach ($copies[1] as $classes) {
+    preg_match('/\):where\(:not\(([^()]*)\)\)/', $sheet['content'], $rule);
+    if (array() === array_intersect(explode(' ', $classes), explode(',', str_replace('.', '', $rule[1])))) throw new RuntimeException("the copy beside a post's date must not read as added text: [$classes] $rule[1]");
+}
 // The captured body's own wrapper restates the base inside generated
 // templates; it lets go of it there, and only there.
 $release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));
