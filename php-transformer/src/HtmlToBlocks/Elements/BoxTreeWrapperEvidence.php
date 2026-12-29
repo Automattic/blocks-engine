@@ -265,12 +265,21 @@ final class BoxTreeWrapperEvidence
         $node = $this->node($wrapper);
         if (null === $node) return self::answer(self::LOAD_BEARING, 'no_evidence');
         $child = null;
+        $emptyBoxes = array();
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement || isset($this->omitted[$childNode]) || $this->isEmptyZeroBox($childNode) || $this->isUnseenOverlay($childNode)) continue;
+            if (! $childNode instanceof DOMElement || isset($this->omitted[$childNode])) continue;
+            if ($this->isEmptyZeroBox($childNode)) {
+                $emptyBoxes[] = $childNode;
+                continue;
+            }
+            if ($this->isUnseenOverlay($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
+        // An empty box that is all the wrapper holds, such as one that only
+        // clears floats, is the child the wrapper folds into.
+        if (null === $child && $restate && 1 === count($emptyBoxes)) $child = $emptyBoxes[0];
         if (null === $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
         $childNode = $this->node($child);
         if (null === $childNode) return self::answer(self::LOAD_BEARING, 'child_no_evidence');
