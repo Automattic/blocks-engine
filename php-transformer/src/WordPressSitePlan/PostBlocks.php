@@ -46,7 +46,7 @@ final class PostBlocks
     }
 
     /** @param array<string,mixed> $post The viewed post, whose own date a labelled date element must name. */
-    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null, array $post = array()): string
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null, array $post = array(), bool $inCopy = false): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
@@ -66,9 +66,10 @@ final class PostBlocks
             $attrs['format'] = $format;
         }
         // A linked card date, or any unlinked date held in painted inline
-        // wrappers, renders inside its saved paragraph and wrappers.
+        // wrappers, renders inside its saved paragraph and wrappers. So does
+        // one split from the copy beside it, to share that copy's line.
         $linked = !empty($attrs['isLink']);
-        $carrier = $listingCard || !$linked ? ListingReadMoreProjection::dateCarrier($slice, $linked) : array();
+        $carrier = $listingCard || $inCopy || !$linked ? ListingReadMoreProjection::dateCarrier($slice, $linked) : array();
         if (array() !== $carrier) {
             $attrs['metadata'] = $carrier;
         } else {
@@ -211,12 +212,25 @@ final class PostBlocks
         $target = $time;
         if ($time->parentNode instanceof \DOMElement && 'a' === $time->parentNode->tagName
             && trim($time->parentNode->textContent) === trim($time->textContent)) $target = $time->parentNode;
+        $serialize = self::serializer($slice, $document);
+        $inline = $serialize($target);
+        $wrapped = false;
+        for ($ancestor = $target->parentNode; $ancestor instanceof \DOMElement && in_array($ancestor->tagName, array('mark', 'span'), true); $ancestor = $ancestor->parentNode) {
+            $shell = $serialize($ancestor->cloneNode(false));
+            $inline = substr($shell, 0, (int) strrpos($shell, '</')) . $inline . '</' . $ancestor->tagName . '>';
+            $wrapped = true;
+        }
+        if ($wrapped && $ancestor instanceof \DOMElement && 'p' === $ancestor->tagName) {
+            $source = array('className' => self::SPLIT_COPY_CLASS, 'isLink' => 'a' === $target->tagName);
+            $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($source) . ' --><p class="' . self::SPLIT_COPY_CLASS . '">' . $inline . '</p><!-- /wp:paragraph -->', $listingCard, format: $format, inCopy: true);
+            return array($target, $date);
+        }
         $dateClasses = array();
         foreach (array($target, $time) as $element) {
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . $serialize($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
         return array($target, $date);
     }
 
@@ -287,6 +301,14 @@ final class PostBlocks
         if (null !== $classes) $attrs['className'] = $classes;
         $attrs['layout'] = array('type' => 'flex', 'flexWrap' => 'wrap');
         $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph {"className":"' . self::SPLIT_COPY_CLASS . '"} --><p class="' . self::SPLIT_COPY_CLASS . '">' . $html . '</p><!-- /wp:paragraph -->';
+        // A space at either edge of a row item collapses, so the one between
+        // the copy and the block beside it is kept as a no-break space.
+        foreach ($parts as $position => $part) {
+            if (0 !== $position % 2 || '' === trim($part)) continue;
+            if ($position < count($parts) - 1) $part = preg_replace('/\s+((?:<\/[^>]+>)*)$/', "\u{00A0}$1", $part) ?? $part;
+            if ($position > 0) $part = preg_replace('/^((?:<[^>\/][^>]*>)*)\s+/', "$1\u{00A0}", $part) ?? $part;
+            $parts[$position] = $part;
+        }
         $row = '';
         foreach ($parts as $position => $part) $row .= 0 === $position % 2 ? $paragraph($part) : $part;
         return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $row . '</div><!-- /wp:group -->';
