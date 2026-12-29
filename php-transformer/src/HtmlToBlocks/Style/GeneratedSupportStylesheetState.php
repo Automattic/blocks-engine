@@ -536,6 +536,14 @@ final class GeneratedSupportStylesheetState
         $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
     }
 
+    /** @var array<string, string> */
+    private array $navigationOpenSections = array();
+
+    public function registerNavigationOpenSection(string $className, string $paint): void
+    {
+        $this->navigationOpenSections[$className] = $paint;
+    }
+
     /** @var array<string, array{place: string, menu: bool}> */
     private array $navigationPanelPlacements = array();
 
@@ -655,6 +663,13 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $menu . ' :is(.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container):has(.' . $className . '),'
                     . $menu . ' .wp-block-navigation-item.' . $className . ($placement['menu'] ? ',' . $menu . ':has(.' . $className . ')' : '') . '{position:static!important}';
                 $parts[] = $menu . ' .wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
+            }
+        }
+        foreach ($this->navigationOpenSections as $className => $paint) {
+            if (str_contains($serializedBlocks, $className)) {
+                $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
+                $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;overflow:visible!important}';
+                if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {
