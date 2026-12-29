@@ -121,12 +121,6 @@ final class RuntimeWrittenTokens
         return false;
     }
 
-    /** Whether a script names this class as one it writes. */
-    public function namesClass(string $class): bool
-    {
-        return isset($this->classes[$class]);
-    }
-
     private function read(string $script): void
     {
         if (preg_match_all('/\b(?:classList\s*\.\s*(add|remove|toggle|replace)|(addClass|removeClass|toggleClass))\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/', $script, $calls, PREG_SET_ORDER)) {

@@ -120,7 +120,7 @@ final class AuthorViewportDeclarations
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 foreach ( $record['parsed']['compounds'] ?? array() as $compound ) {
                     foreach ( $compound['classes'] ?? array() as $class ) {
-                        if ( $authorStyles->isScriptOnlyClass($class) ) $classes[$class] = true;
+                        if ( $authorStyles->isToggledClass($class) ) $classes[$class] = true;
                     }
                 }
             }
