@@ -312,6 +312,8 @@ final class CssSelectorMatchCache
     /** @var array<int, true> Selectors the matcher cannot read, whatever the element. */
     private array $unsupportedSelectors = array();
 
+    private const MAX_ANCESTOR_TOKEN_ELEMENTS = 128;
+
     /** @var WeakMap<DOMElement, array<string, true>>|null Tokens of an element and its ancestors. */
     private ?WeakMap $ancestorTokens = null;
 
@@ -330,6 +332,11 @@ final class CssSelectorMatchCache
         $tokens = CssSelectorMatcher::ancestorTokens($element);
         if ( $element->parentNode instanceof DOMElement ) {
             $tokens += $this->lineageTokens($element->parentNode);
+        }
+        // Each entry copies its whole lineage, and one cache per route can be
+        // alive at once: keep the neighbourhood being read, not the document.
+        if ( count($this->ancestorTokens) >= self::MAX_ANCESTOR_TOKEN_ELEMENTS ) {
+            $this->ancestorTokens = new WeakMap();
         }
         return $this->ancestorTokens[$element] = $tokens;
     }
