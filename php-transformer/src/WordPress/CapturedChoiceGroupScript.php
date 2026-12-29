@@ -57,6 +57,29 @@ final class CapturedChoiceGroupScript
         var choice = ( data.choices || [] )[ state.selectedIndex ] || {};
         element.setAttribute( 'data-blocks-engine-choice-selection', JSON.stringify( { observed_choice_key: choice.observed_choice_key || ( 'choice-' + state.selectedIndex ), source_value: Object.prototype.hasOwnProperty.call( choice, 'source_value' ) ? choice.source_value : null, selected_index: state.selectedIndex } ) );
     }
+    // Each viewport's copy of a group has its own elements: take the nearest.
+    function effectsOf( element, data ) {
+        return ( Array.isArray( data.effects ) ? data.effects : [] ).map( function( effect ) {
+            for ( var scope = element.parentElement; scope; scope = scope.parentElement ) {
+                var target = scope.querySelector( '.' + effect.class );
+                if ( target ) return { target: target, label: effect.text ? labelOf( target ) : null, hidden: effect.hidden, text: effect.text, rest: effect.rest };
+            }
+            return null;
+        } ).filter( Boolean );
+    }
+    // The text to relabel, inside whatever native markup the block publishes.
+    function labelOf( target ) {
+        var walker = document.createTreeWalker( target, NodeFilter.SHOW_TEXT );
+        while ( walker.nextNode() ) if ( walker.currentNode.nodeValue.trim() ) return { node: walker.currentNode, published: walker.currentNode.nodeValue };
+        return { node: target.appendChild( document.createTextNode( '' ) ), published: '' };
+    }
+    function applyEffects( effects, index ) {
+        effects.forEach( function( effect ) {
+            if ( effect.hidden ) effect.target.hidden = effect.hidden[ index ];
+            // A label edited since the import returns with the choice it rested on.
+            if ( effect.text ) effect.label.node.nodeValue = effect.text[ index ] === effect.rest ? effect.label.published : effect.text[ index ];
+        } );
+    }
     // Each viewport's copy of a group has its own container: take the nearest.
     function scrollerOf( element, data ) {
         if ( ! data.scroller || ! Array.isArray( data.scroller.children ) ) return null;
@@ -86,12 +109,14 @@ final class CapturedChoiceGroupScript
         data.states.forEach( function( state ) { states[ String( state.selectedIndex ) ] = state; } );
         var current = null;
         var scroller = scrollerOf( element, data );
+        var effects = effectsOf( element, data );
         function apply( index, focus, scrolled ) {
             var state = states[ String( index ) ];
             if ( ! state ) return;
             var offset = scroller && ! scrolled ? childOffsets( scroller )[ data.scroller.children[ index ] ] : null;
             if ( offset ) scroller.scrollTo( { left: offset.left, top: offset.top, behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth' } );
             applyBindings( element, state );
+            applyEffects( effects, index );
             // Bindings set attributes (default state); the captured selection
             // owns each native checkable's current state.
             choices( element ).forEach( function( node, index ) {

@@ -218,6 +218,12 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-choice-group-scroller-browser.mjs
 
+      - name: Verify captured choices reveal and relabel elements outside their group
+        working-directory: php-transformer
+        env:
+          WORDPRESS_ROOT: ${{ runner.temp }}/wordpress
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-choice-group-effects-browser.mjs
+
       - name: Verify a captured button reveals its panel's items by class
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-class-disclosure-browser.mjs
