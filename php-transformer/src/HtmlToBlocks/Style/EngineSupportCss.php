@@ -475,9 +475,10 @@ final class EngineSupportCss
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
                 . $inlineFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
-                // image, linked or not, sits on the source baseline. At the
-                // author image bridge's weight, a source alignment still wins.
-                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}'
+                // image, linked or not, sits on the source baseline. The box-less
+                // figure carries an inline alignment, so an unlinked image inherits
+                // it. At the author image bridge's weight, a source rule still wins.
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') img{vertical-align:inherit}'
                 // A box-less figure positions nothing, so the image is the box
                 // that its source offsets (e.g. stacked icon layers pinned by
                 // `position:absolute;inset:0`) must move. Inherit them at zero
@@ -504,8 +505,10 @@ final class EngineSupportCss
                 . ':root .' . $strutFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
                 // image sits on the source baseline and keeps its line-box strut.
-                // At the author image bridge's weight, a source alignment still wins.
-                . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:baseline}';
+                // The figure carries an inline alignment, so an unlinked image
+                // inherits it. At the author image bridge's weight, a source rule
+                // still wins.
+                . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:inherit}';
         }
         $boxlessFigures = array_values(array_filter(
             array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
