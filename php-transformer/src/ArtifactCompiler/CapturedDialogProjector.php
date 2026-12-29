@@ -1119,6 +1119,7 @@ final class CapturedDialogProjector
                     ++$count;
                     continue;
                 }
+                $this->dropAnchoredPosition($panel);
                 // Sanitize the panel envelope, retaining its content wrapper:
                 // that wrapper can own a menu's hierarchy and presentation.
                 $html = (string) $document->saveHTML($panel);
@@ -1456,6 +1457,27 @@ final class CapturedDialogProjector
         }
 
         return false;
+    }
+
+    /**
+     * A panel with a recorded offset from its trigger opens at that offset.
+     * The inline `left` and `top` its script measured hold only for the page
+     * they were captured on, so they would make the same panel differ between
+     * routes. Zero keeps the panel out of flow at its full available width.
+     */
+    private function dropAnchoredPosition(DOMElement $panel): void
+    {
+        $anchor = json_decode($panel->getAttribute(CaptureEvidence::DIALOG_ANCHOR), true);
+        $snapshot = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true);
+        $style = is_array($snapshot) ? ($snapshot['opened']['style'] ?? null) : null;
+        if (! is_int($anchor['x'] ?? null) || ! is_int($anchor['y'] ?? null) || ! is_string($style)) return;
+        foreach (array('left' => 'right', 'top' => 'bottom') as $side => $opposite) {
+            // Two opposite offsets also size the box.
+            if (1 === preg_match('/(?<![\w-])' . $opposite . '\s*:/i', $style)) continue;
+            $style = preg_replace('/(?<![\w-])(' . $side . '\s*:\s*)-?[\d.]+px/i', '${1}0px', $style) ?? $style;
+        }
+        $snapshot['opened']['style'] = $style;
+        $panel->setAttribute(CaptureEvidence::EXISTING_PANEL, json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**

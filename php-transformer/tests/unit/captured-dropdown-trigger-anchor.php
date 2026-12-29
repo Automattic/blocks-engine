@@ -35,6 +35,20 @@ $assert(str_contains($markup, 'data-blocks-engine-dialog-anchor="-205 29"'), 'th
 $assert(!str_contains($markup, CaptureEvidence::DIALOG_ANCHOR), 'the capture evidence itself is spent');
 $assert(!str_contains($render('{"x":"1;color:red","y":29}'), 'data-blocks-engine-dialog-anchor'), 'an offset that is not two integers is ignored');
 
+// The position its script measured belongs to one page. With an offset the
+// same panel is identical on every page; without one the position is all there is.
+$placed = static function (string $style, string $anchor = '{"x":0,"y":0}'): string {
+    $artifact = (require __DIR__ . '/../fixtures/source-placed-scoped-dropdown.php')();
+    $rest = '&quot;opened&quot;:{&quot;class&quot;:&quot;drawer&quot;,&quot;style&quot;:';
+    $artifact['files']['index.html'] = str_replace(array($rest . 'null', '<nav id="drawer"'), array($rest . '&quot;' . $style . '&quot;', '<nav ' . CaptureEvidence::DIALOG_ANCHOR . '="' . htmlspecialchars($anchor, ENT_QUOTES) . '" id="drawer"'), $artifact['files']['index.html']);
+    return (new ArtifactCompiler())->compile($artifact)->toArray()['serialized_blocks'];
+};
+$first = $placed('left: 24px; top: 250px; display: block');
+$assert(str_contains($first, 'left: 0px; top: 0px; display: block'), 'an anchored panel does not keep its measured position');
+$assert($first === $placed('left: 167.5px; top: 163px; display: block'), 'an anchored panel is the same on every page');
+$assert(str_contains($placed('left: 24px; right: 24px; margin-left: 8px'), 'left: 24px; right: 24px; margin-left: 8px'), 'offsets that size the panel stay');
+$assert(str_contains($placed('left: 24px; top: 250px', '{}'), 'left: 24px; top: 250px'), 'a panel without an offset keeps its position');
+
 $definition = (new CapturedDialogBlockContract())->definition('custom/captured-dialog');
 $card = static fn(int $index): string => '<article><button id="more-' . $index . '" type="button" aria-label="More" aria-expanded="false" aria-controls="panel-' . $index . '">+</button></article>';
 $panel = static fn(int $index): string => '<div id="panel-' . $index . '" class="menu" style="top:' . (322 * $index) . 'px;right:24px" data-blocks-engine-presentation="dropdown"'
