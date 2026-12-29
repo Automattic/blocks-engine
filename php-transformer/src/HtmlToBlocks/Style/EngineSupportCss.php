@@ -51,6 +51,9 @@ final class EngineSupportCss
         return ':root .' . $marker . ':has(.wp-block-navigation__responsive-container.is-menu-open){' . implode(';', $declarations) . '}';
     }
 
+    /** Serialized metadata of a Group that publishes as a native `<dialog>`. */
+    public const NATIVE_DIALOG_SHELL = '"blocksEngineDialog":{"tagName":"dialog"';
+
     private const EMPTY_FLEX_ITEM_CLASS = EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_CLASS;
 
     private const EMPTY_FLEX_ITEM_COLUMN_CLASS = EmptyVisualSpacerLowering::EMPTY_FLEX_ITEM_COLUMN_CLASS;
@@ -112,6 +115,13 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, FormFieldFrame::INLINE_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . FormFieldFrame::INLINE_CLASS . '){display:inline}';
+        }
+        if ( str_contains($serializedBlocks, self::NATIVE_DIALOG_SHELL) ) {
+            // The user agent's `margin:auto` centers an open dialog, but Core's
+            // `:where(.wp-site-blocks) > *` and `> :last-child` margins replace
+            // it. Outrank both by a type; authored margins follow with a class
+            // shim. Dropdown and source-placed dialogs reset their own box.
+            $parts[] = 'dialog:not([data-blocks-engine-presentation],[data-blocks-engine-placement]){margin-block:revert}';
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,

@@ -63,4 +63,31 @@ $panel['attrs']['metadata']['blocksEngineDialog']['addCloseButton'] = true;
 $rendered = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $panel);
 $assert(1 === preg_match('~<button[^>]* aria-label="Fermer">&times;</button><p>Hi</p>~', $rendered), 'the added close control follows the site language: ' . $rendered);
 
+// Core's `:where(.wp-site-blocks) > *` margins replace the user agent's
+// `margin:auto`, which centers an open dialog. Every authored margin still wins.
+$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$core = '<style>:where(.wp-site-blocks) > *{margin-block-start:24px;margin-block-end:0}:where(.wp-site-blocks) > :last-child{margin-block-end:0}</style>';
+foreach (array('' => 'center', '*{margin:0}' => 'top', 'dialog{margin:0}' => 'top', '.note{margin-block:30px auto}' => 'offset') as $author => $expected) {
+    $author .= 'dialog{width:300px;height:100px;padding:0;border:0}';
+    $compiled = (new HtmlTransformer())->transform('<!doctype html><html><head><style>' . $author . '</style></head><body><main><h1>Shop</h1></main><dialog class="note"><p>Hi</p></dialog></body></html>')->toArray();
+    $styles = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) $asset['content'] : '', $compiled['assets']));
+    $assert(str_contains($styles, 'dialog:not([data-blocks-engine-presentation],[data-blocks-engine-placement]){margin-block:revert}'), 'A native dialog must keep its user agent margins: ' . $styles);
+    if ('' === $chrome) continue;
+    $temporary = tempnam(sys_get_temp_dir(), 'native-dialog-');
+    $file = $temporary . '.html';
+    try {
+        $shell = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $find($compiled['blocks']));
+        file_put_contents($file, '<!doctype html><style>' . $styles . '</style>' . $core . '<div class="wp-site-blocks"><main>Shop</main>' . $shell . '</div>'
+            . '<script>const d=document.querySelector("dialog");d.showModal();const r=d.getBoundingClientRect();document.body.dataset.gaps=JSON.stringify([r.top,innerHeight-r.bottom])</script>');
+        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=1000,800 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    } finally {
+        @unlink($file);
+        @unlink($temporary);
+    }
+    $assert(1 === preg_match('/data-gaps="\[([\d.]+),([\d.]+)\]"/', $output, $gaps), 'Chrome must measure the open dialog');
+    [$top, $bottom] = array((float) $gaps[1], (float) $gaps[2]);
+    $actual = abs($top - $bottom) <= 1 ? 'center' : (0.0 === $top ? 'top' : (30.0 === $top ? 'offset' : 'other'));
+    $assert($expected === $actual, "An open dialog with `{$author}` must rest at {$expected}, not {$top}px from the top and {$bottom}px from the bottom");
+}
+
 echo "OK: closed native dialog\n";

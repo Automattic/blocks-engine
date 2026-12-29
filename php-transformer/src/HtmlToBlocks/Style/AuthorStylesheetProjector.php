@@ -1815,7 +1815,10 @@ final class AuthorStylesheetProjector
         // Linked author CSS precedes Gutenberg's inline flow resets, so authored margins cannot rely on source order.
         $shim = ':not(.' . $context->authorStyles->classSpecificityShim() . ')';
         $nativeFlex = $context->emitsCssOwnedFlex();
-        return array_map(static function (string $selector) use ($shim, $nativeFlex): string {
+        // A universal reset uncenters a native dialog, so it needs the type
+        // tier of the rule that restores the dialog's user agent margins.
+        $dialogReset = $context->emits(EngineSupportCss::NATIVE_DIALOG_SHELL) ? ',dialog' . $shim : '';
+        return array_map(static function (string $selector) use ($shim, $nativeFlex, $dialogReset): string {
             $selector = trim($selector);
             // Legacy single-colon pseudo-elements must remain last. Appending the
             // shim after :before/:after invalidates their entire selector list.
@@ -1824,7 +1827,7 @@ final class AuthorStylesheetProjector
                 // Core's inline reset and our UA-margin restoration. Apply
                 // it uniformly, so source specificity/order still arbitrate.
                 $flexItem = ':where(.wp-block-group.' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '.is-layout-flex>*)';
-                return $selector . $shim . ($nativeFlex ? ',' . $selector . $shim . $flexItem . $shim : '');
+                return $selector . $shim . ($nativeFlex ? ',' . $selector . $shim . $flexItem . $shim : '') . ('*' === $selector ? $dialogReset : '');
             }
             return preg_replace('/((?:::[A-Za-z_-][A-Za-z0-9_-]*|:(?:before|after|first-letter|first-line))(?:\([^)]*\))?)$/', $shim . '$1', $selector, 1) ?? $selector;
         }, $selectors);
