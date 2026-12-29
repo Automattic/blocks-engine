@@ -106,7 +106,8 @@ final class BlockMaterializer
             // Restore native resting state on the front end, not in the editor.
             $element = $sourceFacts->sourceElement;
             foreach (self::CORE_CARRIED_STATE_ATTRIBUTES as $stateAttribute) {
-                if ($element->hasAttribute($stateAttribute)) {
+                // core/tabs hides its unselected panels, so its tabs stay reachable.
+                if ($element->hasAttribute($stateAttribute) && ! ('hidden' === $stateAttribute && 'core/tab-list' === $name)) {
                     $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
                 }
             }
