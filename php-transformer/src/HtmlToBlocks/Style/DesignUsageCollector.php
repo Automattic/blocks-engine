@@ -570,6 +570,7 @@ final class DesignUsageCollector
         $columns = $candidates = $texts = array();
         $held = new \SplObjectStorage();
         $page = $this->capture->renderedContentBoxes($body) ?? array();
+        $viewports = array_keys($this->capture->viewportWidths() ?? array());
         foreach ($body->getElementsByTagName('*') as $element) {
             if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
             $ancestors = array();
@@ -578,13 +579,17 @@ final class DesignUsageCollector
                 if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::elementLandmarkKind($ancestor), array('header', 'nav', 'footer'), true)) continue 2;
                 array_unshift($ancestors, $ancestor);
             }
+            // A folded subtree can carry boxes from its own capture even at
+            // widths where the merged document hides that device's copy.
+            $shown = array() === $viewports ? null : DeviceDocumentCopies::devicesShowing($element, $viewports);
+            $boxes = $this->capture->renderedBoxes($element, $shown) ?? array();
+            if (array() === $boxes) continue;
             $wrappers = array();
             foreach ($ancestors as $ancestor) {
                 foreach ($this->capture->renderedContentBoxes($ancestor) ?? array() as $viewport => $box) {
                     if (null !== ($wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']))) $wrappers[$viewport][] = $wrapper;
                 }
             }
-            $boxes = $this->capture->renderedBoxes($element) ?? array();
             foreach (array($element, ...$ancestors) as $holder) {
                 $lengths = $held->offsetExists($holder) ? $held[$holder] : array();
                 foreach ($boxes as $box) $lengths[(int) round($box['viewport'])] = ($lengths[(int) round($box['viewport'])] ?? 0) + mb_strlen(trim($element->textContent), 'UTF-8');
