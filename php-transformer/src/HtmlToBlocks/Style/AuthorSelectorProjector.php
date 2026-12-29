@@ -3322,8 +3322,13 @@ final class AuthorSelectorProjector
         $projected = array();
         $rightmostType = strtolower((string) ($parsed['compounds'][count($parsed['compounds']) - 1]['type'] ?? ''));
         // Replacing the source type with a figure must not discard its source
-        // provenance guard. A generated SVG image is not a source img subject.
-        $imageGuard = 'img' === $rightmostType ? $this->sourceImageTypeGuard($context, $wrapperOnly) : '';
+        // provenance guard. A generated SVG image is not a source img subject,
+        // and a source img is not an svg subject.
+        $imageGuard = match ( $rightmostType ) {
+            'img' => $this->sourceImageTypeGuard($context, $wrapperOnly),
+            'svg' => $this->materializedSvgGuard($context, $wrapperOnly),
+            default => '',
+        };
         $linkSpan = null;
         if ( ! $wrapperOnly ) {
             foreach ( $this->matchingSourceElements($selector, $parsed, $context) as $image ) {
@@ -3404,15 +3409,24 @@ final class AuthorSelectorProjector
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
     public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
+        $guard = $this->materializedSvgGuard($context, $figure);
+
+        return '' === $guard ? '' : ':not(' . $guard . ')';
+    }
+
+    /** Limit an image arm to materialized SVGs without adding specificity. */
+    private function materializedSvgGuard(AuthorStylesheetProjectionContext $context, bool $figure): string
+    {
         if ( ! $context->emits('assets/materialized-svg/inline-svg-') ) {
             return '';
         }
         $asset = '[src*="' . AssetMaterializationState::INLINE_SVG_FILE_PREFIX . '"]';
         if ( ! $figure ) {
-            return ':not(:where(' . $asset . '))';
+            return ':where(' . $asset . ')';
         }
         $leaves = array_map(static fn (string $path): string => ':has(' . $path . $asset . ')', NativeImageLeafPresentation::LEAF_PATHS);
-        return ':not(:where(' . implode(',', $leaves) . '))';
+
+        return ':where(' . implode(',', $leaves) . ')';
     }
 
     private function typeSpecificityShim(AuthorStylesheetProjectionContext $context): string
