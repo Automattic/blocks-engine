@@ -291,6 +291,18 @@ $assert(
     $cssOf($stackedSpan)
 );
 
+// -- A lone inline span that states the colour it would inherit anyway keeps it
+// on its mark: its class rule still paints there, so the paragraph's own colour
+// control could not reach the text.
+$sameColour = (string) ($transform(
+    '<style>body{color:#fff}.byline{position:relative;z-index:3;color:#fff}</style><div class="line"><span class="byline">on 2 January</span></div>'
+)['serialized_blocks'] ?? '');
+$assert(
+    1 === preg_match('/<mark [^>]*style="[^"]*(?<!-)color:#fff[^>]*>on 2 January<\/mark>/', $sameColour),
+    'a lone inline span keeps a colour equal to the inherited one',
+    $sameColour
+);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, sprintf('inline positioning carrier contract FAILED: %d passed, %d failed%s', $passes, $failures, PHP_EOL));
     exit(1);

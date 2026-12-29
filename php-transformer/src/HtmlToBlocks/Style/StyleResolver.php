@@ -559,8 +559,9 @@ final class StyleResolver implements ElementPresentationResolver
         $style = SourceDeclarations::attributeText(SourceDom::attr($element, 'style'));
         // Lowered RichText carriers already own their effective declarations;
         // their synthetic ancestry is not the original inheritance context.
-        if ('mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role')) return $style;
         $declarations = SourceDeclarations::parse($style);
+        if ('mark' === strtolower($element->tagName)
+            && ('none' === SourceDom::attr($element, 'role') || isset($declarations['--blocks-engine-richtext-marker']))) return $style;
         $effective = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
         return $effective === $declarations ? $style : $this->stylesheetRuleAnalyzer()->cssDeclarationString($effective);
