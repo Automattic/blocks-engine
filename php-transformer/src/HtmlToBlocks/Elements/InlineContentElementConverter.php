@@ -294,7 +294,7 @@ final class InlineContentElementConverter implements ElementConverter
             return ConversionOutcome::handled(null);
         }
 
-        return ConversionOutcome::handled($this->sourceElementParagraph($element, $content));
+        return ConversionOutcome::handled($this->sourceElementParagraph($element, $this->richTextMaterializer->keptTagMarkup($element)));
     }
 
     private function isSoleContentOfParent(DOMElement $element): bool

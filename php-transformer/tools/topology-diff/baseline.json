@@ -596,7 +596,7 @@
             "added a": 27,
             "added div [blocks-engine-semantic]": 3,
             "added img": 2,
-            "added mark": 2,
+            "added mark": 6,
             "added p [blocks-engine-inline-layout-carrier]": 12,
             "added p [blocks-engine-lowered-paragraph]": 1,
             "added p [blocks-engine-synthetic-paragraph]": 34,
@@ -694,7 +694,7 @@
             "added a": 61,
             "added div [blocks-engine-control]": 46,
             "added img": 1,
-            "added mark": 1,
+            "added mark": 11,
             "added p": 1,
             "added p [blocks-engine-inline-layout-carrier]": 1,
             "added p [blocks-engine-synthetic-paragraph]": 55,
@@ -1059,6 +1059,7 @@
             "retagged svg>img": 1
         },
         "65-terminal-emulator": {
+            "added mark": 1,
             "added p [blocks-engine-inline-layout-carrier]": 1,
             "removed nav": 1,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 2,
