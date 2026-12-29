@@ -102,6 +102,16 @@ final class HtmlTransformerSession
         return $selectorCache->styleRuleCandidates($element, 'author-rules', $index);
     }
 
+    /** Candidates for callers that match the original selector, without rewriting its subject. */
+    public function authorStyleMatchCandidates(DOMElement $element): array
+    {
+        return $this->sourceStyleResolutionState()->selectorMatchCache->styleRuleCandidates(
+            $element,
+            'author-structural',
+            $this->authorStyleAnalysis()->styleRuleMatchIndex()
+        );
+    }
+
     public function installLayoutGeometryState(LayoutGeometryState $state): void
     {
         $this->layoutGeometryState = $state;

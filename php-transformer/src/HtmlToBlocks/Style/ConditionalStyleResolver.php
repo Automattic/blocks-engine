@@ -1402,7 +1402,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $wanted = null === $properties ? null : array_fill_keys(array_map('strtolower', $properties), true);
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
-        $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex());
+        $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex());
         $declarationSets = array();
         foreach ( $rules as $rule ) {
             if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array())['matches'] ) {

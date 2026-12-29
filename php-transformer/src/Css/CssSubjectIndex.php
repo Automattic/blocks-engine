@@ -84,17 +84,19 @@ final class CssSubjectIndex
     /** @return list<array{0:string,1:string}>|null */
     private static function compoundBuckets(array $subject, bool $attributeValues): ?array
     {
-        foreach (array('ids', 'classes') as $bucket) {
-            if (array() !== ($subject[$bucket] ?? array())) return array(array($bucket, (string) $subject[$bucket][0]));
+        if (array() !== ($subject['ids'] ?? array())) return array(array('ids', (string) $subject['ids'][0]));
+        if ($attributeValues) {
+            foreach ($subject['attributes'] ?? array() as $attribute) {
+                $name = (string) ($attribute['name'] ?? '');
+                if ('=' === ($attribute['operator'] ?? null) && 1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) {
+                    return array(array('attribute_values', self::attributeValueKey($name, (string) $attribute['value'])));
+                }
+            }
         }
+        if (array() !== ($subject['classes'] ?? array())) return array(array('classes', (string) $subject['classes'][0]));
         if (is_string($subject['type'] ?? null) && '' !== $subject['type']) return array(array('tags', strtolower($subject['type'])));
         $name = (string) ($subject['attributes'][0]['name'] ?? '');
-        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) {
-            if ($attributeValues && '=' === ($subject['attributes'][0]['operator'] ?? null)) {
-                return array(array('attribute_values', self::attributeValueKey($name, (string) $subject['attributes'][0]['value'])));
-            }
-            return array(array('attributes', $name));
-        }
+        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) return array(array('attributes', $name));
         foreach ($subject['any'] ?? array() as $group) {
             $buckets = array();
             foreach ($group['alternatives'] ?? array(null) as $alternative) {

@@ -2220,15 +2220,21 @@ final class AuthorSelectorProjector
     {
         $selector = trim($selector);
         $selectorMarkers = $context->selectorProjections->runtimeAttributeSelectorMarkers();
-        uksort($selectorMarkers, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
-        foreach ( $selectorMarkers as $runtimeSelector => $markers ) {
-            if ( ! str_starts_with($selector, $runtimeSelector) ) {
+        if ( array() === $selectorMarkers ) {
+            return null;
+        }
+        // Only the full selector and prefixes followed by a class or pseudo
+        // can project. Check the longest eligible prefix first.
+        for ( $end = strlen($selector); $end >= 0; --$end ) {
+            if ( isset($selector[$end]) && '.' !== $selector[$end] && ':' !== $selector[$end] ) {
                 continue;
             }
-            $suffix = substr($selector, strlen($runtimeSelector));
-            if ( '' !== $suffix && ! in_array($suffix[0], array('.', ':'), true) ) {
+            $runtimeSelector = substr($selector, 0, $end);
+            if ( ! isset($selectorMarkers[$runtimeSelector]) ) {
                 continue;
             }
+            $markers = $selectorMarkers[$runtimeSelector];
+            $suffix = substr($selector, $end);
             $parsed = $context->sourceStyles->parsedSelector($runtimeSelector);
             if ( ! $parsed['supported'] ) {
                 continue;
