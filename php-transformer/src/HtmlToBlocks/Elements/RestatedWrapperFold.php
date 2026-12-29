@@ -196,6 +196,20 @@ final class RestatedWrapperFold
     /** Matches in the folded document, for the proof under way. */
     private ?CssSelectorMatchCache $foldedMatches = null;
 
+    /** @var array<string, mixed>|null */
+    private ?array $authorRuleIndex = null;
+
+    private ?string $authorRuleCollection = null;
+
+    /** @var array<string, array{order: int, sequence: int, rule: array<string, mixed>}>|null */
+    private ?array $authorEntriesByKey = null;
+
+    /** @var array<string, mixed> Subject index for the current proof's variants only. */
+    private array $variantAuthorIndex = array();
+
+    /** @var array<string, string|null> Attribute substitutions shared by folds. */
+    private array $projectedSelectors = array();
+
     /** @var array<int, array<string, array{string, bool}>> Per state assignment, {@see self::elementSelector()} and whether it read a state. */
     private array $elementSelectors = array();
 
@@ -237,10 +251,16 @@ final class RestatedWrapperFold
     /** @var array<int, array{0: list<array<string, mixed>>, 1: array<string, array<string, mixed>>, 2: array<string, array<string, mixed>>}> */
     private array $provenNodes = array();
 
-    /** @var array<string, bool> Per selector key, {@see self::foldReaches()} for the proof under way. */
+    private const REACH_NONE = 0;
+    private const REACH_ANY_DESCENDANT = PHP_INT_MAX;
+
+    /** @var array<string, int> Per selector key, {@see self::foldReach()} for the proof under way. */
     private array $foldReaches = array();
 
-    /** @var array<string, list<list<list<string>>>> Per matched selector text, {@see CssSelectorMatcher::relativeRequirements()}; one compound requiring nothing when it cannot be told. */
+    /** @var list<array{0: array, 1: array, 2: bool}>|null */
+    private ?array $bucketedAuthorEntries = null;
+
+    /** @var array<string, list<list<list<string>>>|false> Per matched selector text, {@see CssSelectorMatcher::relativeRequirements()}. */
     private array $relatives = array();
 
     /** Where the arms of every fold match in the source document. */
@@ -492,7 +512,7 @@ final class RestatedWrapperFold
             $armTokens['[' . $projected] = true;
             foreach ($this->tokenSelectors()['[' . strtolower($name)] ?? array() as $entry) {
                 if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
-                $text = self::withProjectedAttribute($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
+                $text = $this->projectedSelector($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
                 if (null === $text) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
                 // Only negated: the authored form is the only one there is.
                 if ($text !== (string) $entry['selector']) $variants[$entry['key']] = array($text, array());
@@ -538,6 +558,7 @@ final class RestatedWrapperFold
         }
         $this->only = $only;
         $this->variants = $variants;
+        $this->variantAuthorIndex = $this->buildVariantAuthorIndex($variants);
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
         // What the child takes: these values, and names it may not have carried.
         $taken = $movedAttributes + ('' === $movedId ? array() : array('id' => $movedId));
@@ -572,7 +593,17 @@ final class RestatedWrapperFold
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
-        $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex), $descendants);
+        $depths = array(spl_object_id($child) => 0);
+        $descendantEntries = array();
+        $reachIndex = array() === $variants && count($descendants) >= 128
+            ? $this->buildReachIndex($tokenEntries)
+            : null;
+        $reachCollection = null === $reachIndex ? '' : CssSelectorMatchCache::uniqueCandidateCollection('wrapper-reachable-rules');
+        foreach ($descendants as $node) {
+            $depth = $depths[spl_object_id($node->parentNode)] + 1;
+            $depths[spl_object_id($node)] = $depth;
+            $descendantEntries[] = $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex, $depth, $reachIndex, $reachCollection);
+        }
         // A projected form is chosen per assignment, so its matches are read again.
         $proven = null === $only && array() === $variants && ! $this->stateSatisfied
             ? array_filter($this->provenNodes, static fn (array $node, int $index): bool => $node[0] === $descendantEntries[$index], ARRAY_FILTER_USE_BOTH)
@@ -695,8 +726,11 @@ final class RestatedWrapperFold
                     $unread = array();
                     if (isset($tokenEntries[$key])) {
                         if (! isset($outsideEntries[$key])) foreach ($outside as $node) $unread[spl_object_id($node)] = true;
-                    } elseif (! $this->foldReaches($entry)) {
-                        foreach ($descendants as $node) $unread[spl_object_id($node)] = true;
+                    } else {
+                        foreach ($descendants as $node) {
+                            $depth = $depths[spl_object_id($node)];
+                            if ($this->foldReach($entry) < $depth) $unread[spl_object_id($node)] = true;
+                        }
                     }
                     foreach ($checked as [$node, $matchedBefore]) {
                         if ($matchedBefore || ! $after->matches($node, $text, $parsed, true)['matches']) continue;
@@ -1091,7 +1125,14 @@ final class RestatedWrapperFold
      */
     private function mayPlaceAbsoluteBoxAt(DOMElement $node, DOMElement $element, array $viewports, BoxTreeWrapperEvidence $evidence): bool
     {
-        foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $candidates = array_filter($this->authorRuleCandidates($node, $cache), static function (array $entry): bool {
+            foreach (array_keys($entry['declarations']) as $name) {
+                if ('position' === strtolower((string) $name)) return true;
+            }
+            return false;
+        });
+        foreach ($this->matching($node, $cache, $candidates) as $entry) {
             if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
                 if ('position' !== strtolower((string) $property)) continue;
@@ -2449,7 +2490,55 @@ final class RestatedWrapperFold
      */
     private function matched(DOMElement $node, CssSelectorMatchCache $cache, array $tokenIndex): array
     {
-        return $this->matching($node, $cache, array_merge($this->session->authorStyleRuleCandidates($node, $cache), self::indexed($node, $tokenIndex, $cache)));
+        return $this->matching($node, $cache, array_merge($this->authorRuleCandidates($node, $cache), self::indexed($node, $tokenIndex, $cache)));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function authorRuleCandidates(DOMElement $node, CssSelectorMatchCache $cache): array
+    {
+        $index = $this->authorRuleIndex ??= $this->session->authorStyleAnalysis()->buildStyleRuleCandidateIndex(
+            // State substitution works on selector text, so it could also
+            // rewrite a state-like string in an attribute value.
+            static fn (string $selector): bool => 0 === preg_match(self::statePattern(), $selector)
+        );
+        $collection = $this->authorRuleCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('wrapper-author-rules');
+        if (array() === $this->variants) return $cache->styleRuleCandidates($node, $collection, $index);
+
+        // A projected form can match when its original attribute value does
+        // not. Restore the original, wider candidates for those rules only,
+        // in cascade order, ahead of the separate moved-token candidates.
+        $entries = CssSubjectIndex::entries($node, $index, $cache);
+        foreach (CssSubjectIndex::entries($node, $this->variantAuthorIndex, $cache) as $position => $entry) {
+            if (isset($entries[$position])) continue;
+            // A variant that was not an authored candidate still belongs in
+            // the moved-token pass, not ahead of the other authored rules.
+            if (CssSubjectIndex::carriesAnyBucket($node, $entry['authored_buckets'], $cache)) $entries[$position] = $entry;
+        }
+        ksort($entries, SORT_NUMERIC);
+        return array_column($entries, 'rule');
+    }
+
+    /**
+     * @param array<string, array{0: string, 1: array<string, mixed>}> $variants
+     * @return array<string, mixed>
+     */
+    private function buildVariantAuthorIndex(array $variants): array
+    {
+        if (array() === $variants) return array();
+        if (null === $this->authorEntriesByKey) {
+            $this->authorEntriesByKey = array();
+            foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
+                $this->authorEntriesByKey[$entry['rule']['key']] = $entry;
+            }
+        }
+        $index = CssSubjectIndex::build(array());
+        foreach ($variants as $key => [, $parsed]) {
+            $entry = $this->authorEntriesByKey[$key] ?? null;
+            if (null === $entry) continue;
+            $entry['authored_buckets'] = CssSubjectIndex::buckets($entry['rule']['parsed'], true);
+            CssSubjectIndex::insert($index, CssSubjectIndex::buckets($parsed, true, true), $entry);
+        }
+        return $index;
     }
 
     /**
@@ -2470,16 +2559,46 @@ final class RestatedWrapperFold
      *
      * @param array<string, array<string, mixed>> $tokenEntries
      * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of those entries.
+     * @param array<string, mixed>|null $reachIndex Author rules reachable somewhere in this fold.
      * @return list<array<string, mixed>>
      */
-    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries, array $tokenIndex): array
+    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries, array $tokenIndex, int $depth, ?array $reachIndex, string $reachCollection): array
     {
         $entries = array();
-        foreach ($this->session->authorStyleRuleCandidates($node, $cache) as $entry) {
+        $candidates = null === $reachIndex ? $this->authorRuleCandidates($node, $cache) : $cache->styleRuleCandidates($node, $reachCollection, $reachIndex);
+        foreach ($candidates as $entry) {
             if (null !== $this->only && ! isset($this->only[$entry['key']])) continue;
-            if (isset($tokenEntries[$entry['key']]) || $this->foldReaches($entry)) $entries[] = $entry;
+            if (isset($tokenEntries[$entry['key']]) || ($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
         }
         return array_merge($entries, self::indexed($node, $tokenIndex, $cache));
+    }
+
+    /**
+     * Index the author entries reachable anywhere in this fold. On a large
+     * subtree, reject an irrelevant selector once rather than at each node.
+     *
+     * @param array<string, array<string, mixed>> $tokenEntries
+     * @return array<string, mixed>
+     */
+    private function buildReachIndex(array $tokenEntries): array
+    {
+        if (null === $this->bucketedAuthorEntries) {
+            $this->bucketedAuthorEntries = array();
+            foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
+                $rule = $entry['rule'];
+                $stateless = 0 === preg_match(self::statePattern(), $rule['selector']);
+                $this->bucketedAuthorEntries[] = array($entry, CssSubjectIndex::buckets($rule['parsed'], true, $stateless), $stateless);
+            }
+        }
+        $index = CssSubjectIndex::build(array());
+        foreach ($this->bucketedAuthorEntries as [$entry, $buckets, $stateless]) {
+            $rule = $entry['rule'];
+            if (null !== $this->only && ! isset($this->only[$rule['key']])) continue;
+            if ($stateless && ! isset($tokenEntries[$rule['key']]) && self::REACH_NONE === $this->foldReach($rule)) continue;
+            CssSubjectIndex::insert($index, $buckets, $entry);
+            ++$index['total'];
+        }
+        return $index;
     }
 
     /**
@@ -2492,6 +2611,7 @@ final class RestatedWrapperFold
      */
     private function subjectIndex(array $entries): array
     {
+        if (array() === $entries) return array();
         $index = CssSubjectIndex::build(array());
         foreach (array_values($entries) as $order => $entry) {
             $matchable = $this->matchable($entry);
@@ -2513,21 +2633,33 @@ final class RestatedWrapperFold
      *
      * @param array<string, mixed> $entry
      */
-    private function foldReaches(array $entry): bool
+    private function foldReach(array $entry): int
     {
         $key = (string) $entry['key'];
         if (isset($this->foldReaches[$key])) return $this->foldReaches[$key];
         $matchable = $this->matchable($entry);
-        // An unmatchable rule is never read.
-        if (null === $matchable) return $this->foldReaches[$key] = false;
-        $relatives = $this->relatives[$matchable[0]] ??= CssSelectorMatcher::relativeRequirements($matchable[1]) ?? array(array());
-        foreach ($relatives as $required) {
-            foreach ($required as $alternatives) {
-                if (array() === array_filter($alternatives, fn (string $token): bool => isset($this->foldTokens[$token]))) continue 2;
+        if (null === $matchable) return $this->foldReaches[$key] = self::REACH_NONE;
+        $relatives = $this->relatives[$matchable[0]] ??= CssSelectorMatcher::relativeRequirements($matchable[1]) ?? false;
+        if (false === $relatives) return $this->foldReaches[$key] = self::REACH_ANY_DESCENDANT;
+
+        // Each child step before a descendant combinator (walking from
+        // the subject) can only reach its exact depth.
+        // A sibling step can read other branches; leave those proofs wide.
+        $combinators = $matchable[1]['combinators'];
+        $depth = in_array('+', $combinators, true) || in_array('~', $combinators, true)
+            ? self::REACH_ANY_DESCENDANT : self::REACH_NONE;
+        $reach = self::REACH_NONE;
+        for ($index = count($relatives) - 1; $index >= 0; --$index) {
+            $depth = ' ' === $combinators[$index] ? self::REACH_ANY_DESCENDANT : ($depth === self::REACH_ANY_DESCENDANT ? $depth : $depth + 1);
+            foreach ($relatives[$index] as $alternatives) {
+                foreach ($alternatives as $token) {
+                    if (isset($this->foldTokens[$token])) continue 2;
+                }
+                continue 2;
             }
-            return $this->foldReaches[$key] = true;
+            $reach = $depth;
         }
-        return $this->foldReaches[$key] = false;
+        return $this->foldReaches[$key] = $reach;
     }
 
     /**
@@ -2627,6 +2759,15 @@ final class RestatedWrapperFold
             }
         }
         return $this->tokenSelectors = array_map('array_values', $index);
+    }
+
+    private function projectedSelector(string $selector, string $name, string $projected): ?string
+    {
+        $key = $name . "\0" . $selector;
+        if (array_key_exists($key, $this->projectedSelectors)) return $this->projectedSelectors[$key];
+        $text = self::withProjectedAttribute($selector, $name, $projected);
+        if (count($this->projectedSelectors) < 8192) $this->projectedSelectors[$key] = $text;
+        return $text;
     }
 
     /**

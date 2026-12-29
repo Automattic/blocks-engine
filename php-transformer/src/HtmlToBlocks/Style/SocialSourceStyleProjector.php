@@ -158,7 +158,13 @@ final class SocialSourceStyleProjector
         if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
         $svgArtwork = str_starts_with($imageArtwork, 'data:') ? null : SvgDocument::parse($imageArtwork)?->documentElement;
         if (null !== $svgArtwork) $this->projectArtwork($svgArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
-        elseif ('' !== $imageArtwork) $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor');
+        elseif ('' !== $imageArtwork) {
+            // A shared template part can come from a different route than its
+            // stylesheet. Target the drawing, not the route-local DOM path.
+            $maskMarker = 'blocks-engine-social-source-mask-' . substr(hash('sha256', $imageArtwork), 0, 16);
+            $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $maskMarker);
+            $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $maskMarker, $targets, 'currentColor');
+        }
         if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize || '' !== $imageArtwork ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {

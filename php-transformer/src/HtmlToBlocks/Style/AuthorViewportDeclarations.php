@@ -208,7 +208,7 @@ final class AuthorViewportDeclarations
         // look before matching every rule that does.
         $varies = false;
         $declaring = array();
-        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+        foreach ( $authorStyles->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
             $declarations = array_intersect_key($rule['declarations'], $requested);
             if ( array() !== $declarations ) {
                 $declaring[] = array( $rule, $declarations );
@@ -489,7 +489,8 @@ final class AuthorViewportDeclarations
         return $this->rulesByViewport[ $key ]['declaring'][ $set ] = array(
             'index' => CssSubjectIndex::buildForSelectorLists(
                 $rules,
-                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors'])
+                static fn(array $rule): array => array_map(static fn(string $selector): array => $parsedBySelector[ $selector ] ?? array(), $rule['selectors']),
+                attributeValues: true
             ),
             'collection' => CssSelectorMatchCache::uniqueCandidateCollection('author-viewport'),
         );

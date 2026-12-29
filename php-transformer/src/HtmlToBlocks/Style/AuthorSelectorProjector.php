@@ -1862,7 +1862,7 @@ final class AuthorSelectorProjector
                 $elements[] = $element;
             }
             $cache = new CssSelectorMatchCache();
-            $index = $cache->subjectElementIndex($elements);
+            $index = $cache->subjectElementIndex($elements, attributeValues: true);
             $answers = array();
         }
         return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
@@ -4080,7 +4080,7 @@ final class AuthorSelectorProjector
     private function typedItemRuleOutranks(DOMElement $element, array $parsed, AuthorStylesheetProjectionContext $context): bool
     {
         $own = array_values(CssSelectorMatcher::specificityCounts($parsed));
-        foreach ($context->authorStyles->typeSubjectSelectors() as $typed) {
+        foreach ($context->authorStyles->typeSubjectSelectors(strtolower($element->tagName)) as $typed) {
             if ($typed['weight'] >= $own && CssSelectorMatcher::matches($element, $typed['parsed'])['matches']) {
                 return true;
             }

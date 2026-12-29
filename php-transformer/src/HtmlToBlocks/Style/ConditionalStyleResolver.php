@@ -366,7 +366,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $keys += $index[$run] ?? array();
         }
 
-        return array_intersect_key($rules, $keys);
+        // The index keys are positions in the source rule list. Read only
+        // those positions instead of scanning the entire list for each element.
+        ksort($keys, SORT_NUMERIC);
+        $candidates = array();
+        foreach ($keys as $key => $_) $candidates[$key] = $rules[$key];
+        return $candidates;
     }
 
     /**
@@ -483,7 +488,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $requested = array_flip($properties);
         $author = $this->session->authorStyleAnalysis();
         $order = 0;
-        foreach ($author->styleRules() as $rule) {
+        foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+            $key = self::conditionKey($rule['conditions'] ?? array());
+            $declarations = array_intersect_key($rule['declarations'] ?? array(), $requested);
+            // A matching rule can establish the order of a condition even
+            // when only a later rule in that condition declares these properties.
+            if (array() === $declarations && isset($groups[$key])) continue;
             $specificity = null;
             foreach ($rule['selectors'] ?? array() as $record) {
                 $selector = (string) ($record['selector'] ?? '');
@@ -494,10 +504,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
-            $key = self::conditionKey($rule['conditions'] ?? array());
             $groups[$key] ??= array();
-            foreach ($rule['declarations'] ?? array() as $property => $value) {
-                if (!isset($requested[$property])) continue;
+            foreach ($declarations as $property => $value) {
                 CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $rule['layer'] ?? null, 'order' => $order++, 'inline' => false));
             }
         }
