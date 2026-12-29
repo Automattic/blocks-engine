@@ -279,6 +279,11 @@ final class ImageBoxResolver
             // offset still reaches the image, where it needs that position too.
             $placement[] = 'position';
         }
+        if ( ! $sourceFigure && isset($declarations['vertical-align']) && 'a' === strtolower($image->parentNode?->nodeName ?? '') ) {
+            // An unlinked image inherits this from its figure. The link between
+            // them does not pass it on.
+            $placement[] = 'vertical-align';
+        }
         if ( array() === $placement ) {
             return '';
         }

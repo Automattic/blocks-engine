@@ -66,7 +66,8 @@ final class ParagraphImageUnwrapping
         if ( $onLine || $this->paragraphImageSetsLineBox($paragraph, $ignoreLineBreaks) ) {
             $attrs['className'] = SourceDom::mergeClassNames(
                 implode(' ', $onLine ? array_diff($classes, $boxless) : $classes),
-                SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS
+                SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
+                $image instanceof DOMElement ? (new WrapperImageLine($this->session, $this->styleResolver))->widthClass($paragraph, $image) : ''
             );
         }
 
