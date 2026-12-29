@@ -23,6 +23,8 @@ $cases = array(
     // A break run at a container edge still forms one line box per break.
     'leading break' => array('<br>' . $address . $phone, '', 1, null),
     'trailing break' => array($address . $phone . '<br>', '', 1, null),
+    'trailing break in a span' => array($address . $phone . '<span style="font-size:11px"><br></span>', '', 1, null),
+    'breaks in nested spans' => array($address . '<span style="font-size:11px"><span><br></span></span><br>' . $phone, 'section{line-height:24px}', 1, '48px'),
     'text on the next line' => array($address . '<br>Tel: 555', '', 1, null),
     'two breaks before inline content' => array($address . '<br><br><b>Tel: 555</b>', '', 2, null),
     'break after an empty span' => array($address . '<span class="i"></span><br>' . $phone, '', 1, null),
@@ -45,7 +47,7 @@ foreach ($cases as $name => [$html, $css, $expected, $height]) {
         $at = strpos($markup, $lines[0][0]);
         $assert(match ($name) {
             'leading break' => $at < strpos($markup, '1 Main St'),
-            'trailing break' => $at > strpos($markup, 'Tel:'),
+            'trailing break', 'trailing break in a span' => $at > strpos($markup, 'Tel:'),
             default => strpos($markup, 'Town') < $at && $at < strpos($markup, 'Tel:'),
         }, $name . ': blank lines where the source breaks sit');
     }

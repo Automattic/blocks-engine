@@ -42,7 +42,7 @@ final class StandaloneBreakLowering
                     $node = $node->$direction;
                     continue;
                 }
-                if ( $node instanceof DOMElement && 'br' === strtolower($node->tagName) ) {
+                if ( $this->isBreak($node) ) {
                     if ( 'previousSibling' === $direction ) $first = $node;
                     else ++$count;
                     $node = $node->$direction;
@@ -83,6 +83,29 @@ final class StandaloneBreakLowering
             'style' => array('spacing' => array('margin' => array('top' => '0', 'bottom' => '0'))),
         ));
         return $blocks;
+    }
+
+    /**
+     * A `<br>`, or one that is all an anonymous inline span holds: the span
+     * then ends the same line the bare break would.
+     */
+    public function isBreak(DOMNode $node): bool
+    {
+        while ( $node instanceof DOMElement && 'span' === strtolower($node->tagName) ) {
+            foreach ( $node->attributes as $attribute ) {
+                if ( 'style' !== $attribute->name ) return false;
+            }
+            $only = null;
+            foreach ( $node->childNodes as $child ) {
+                if ( XML_COMMENT_NODE === $child->nodeType || (XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '')) ) continue;
+                if ( null !== $only ) return false;
+                $only = $child;
+            }
+            $display = strtolower($this->styleResolver->resolvedPresentationDeclarations($node)['display'] ?? 'inline');
+            if ( null === $only || 'inline' !== $display ) return false;
+            $node = $only;
+        }
+        return $node instanceof DOMElement && 'br' === strtolower($node->tagName);
     }
 
     public function isBlock(DOMNode $node): bool
