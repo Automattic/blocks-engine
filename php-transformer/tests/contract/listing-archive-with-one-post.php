@@ -4,8 +4,8 @@ declare(strict_types=1);
 /**
  * An archive with one post: the page's list of categories stands beside the
  * only card and must not repeat with every post added later, nor must the box
- * around the list. Each device's
- * copy of the list shows those posts, whatever else the page varies by device.
+ * around the list. Each device's copy of the list shows those posts, whatever
+ * else the page varies by device.
  */
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 

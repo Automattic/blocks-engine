@@ -950,7 +950,7 @@ final class ListingQueryLoops
     /** @param array{offset:int,length:int} $box */
     private static function cardKind(BlockMarkupIndex $index, array $box): string
     {
-        $classes = array_filter(self::blockClasses(substr($index->markup, $box['offset'], $box['length'])), static fn(string $class): bool => 1 !== preg_match('/^(?:$|blocks-engine-|be-|has-|is-)/', $class));
+        $classes = self::sourceClasses(self::blockClasses(substr($index->markup, $box['offset'], $box['length'])));
         sort($classes);
         return implode(' ', $classes);
     }
@@ -1314,6 +1314,17 @@ final class ListingQueryLoops
         return $template;
     }
 
+    /**
+     * The classes the source wrote, without those the converter adds.
+     *
+     * @param array<string> $classes
+     * @return array<string>
+     */
+    private static function sourceClasses(array $classes): array
+    {
+        return array_filter($classes, static fn(string $class): bool => 1 !== preg_match('/^(?:$|blocks-engine-|be-|has-|is-)/', $class));
+    }
+
     /** @return list<string> */
     private static function blockClasses(string $slice): array
     {
@@ -1388,10 +1399,13 @@ final class ListingQueryLoops
                 $parent = $sliceIndex->parent($range);
                 if (null === $parent || !in_array($offset, $row[$parent['offset']]['children'], true)) continue;
                 $siblings = array_map(static fn(int $child): string => $row[$child]['name'], $row[$parent['offset']]['children']);
-                if (!in_array('featured-image', $siblings, true)) continue;
                 $attrs = PostBlocks::sourceAttributes($row[$offset]['markup']);
-                if (array_diff_key($attrs, array('className' => true))) continue;
+                // One card's own state (a tablet-only width) keeps apart a box
+                // that lowering merged into its parent in the other cards.
+                $only = 1 === count($siblings);
+                if (!$only && (!in_array('featured-image', $siblings, true) || array_diff_key($attrs, array('className' => true)))) continue;
                 $class = array_diff(self::blockClasses($row[$offset]['markup']), self::blockClasses($row[$parent['offset']]['markup']));
+                if ($only) $class = self::sourceClasses($class);
                 if (array() === $class || !self::hasMergedCardGroup($row[$parent['offset']]['markup'], $cards, $markup, $class, $card['offset'])) continue;
                 $siblings = &$row[$parent['offset']]['children'];
                 array_splice($siblings, (int) array_search($offset, $siblings, true), 1, $row[$offset]['children']);
@@ -2067,7 +2081,7 @@ final class ListingQueryLoops
      */
     private static function hasMergedCardGroup(string $parent, array $cards, string $markup, array $childClasses, int $sourceOffset): bool
     {
-        $classes = array_filter(self::blockClasses($parent), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-editor-anchor-'));
+        $classes = self::sourceClasses(self::blockClasses($parent));
         if (array() === $classes) return false;
         foreach ($cards as $card) {
             if ($sourceOffset === $card['offset']) continue;
