@@ -1802,8 +1802,6 @@ final class NavigationPatternContext
         $style = SourceDeclarations::parse($this->restingStyle($anchor));
         $color = (string) ($style['background-color'] ?? '');
         if ( '' === $this->solidFill($style) && ( ! isset($style['padding']) || ! $this->safeNavigationBoxValue('background-color', $color) ) ) return '';
-        // Captured rules decide for themselves which box they belong on.
-        if ( str_contains(' ' . $anchor->getAttribute('class'), ' ' . RuleMatchSelectorCompilation::CLASS_PREFIX) ) return '';
         $placement = array();
         foreach ( $style as $property => $value ) {
             if ( 'margin' === $property ) {

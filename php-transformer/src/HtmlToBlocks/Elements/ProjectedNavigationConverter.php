@@ -443,7 +443,10 @@ final class ProjectedNavigationConverter implements ElementConverter
         $fontGlyph = $isJumpMenu || null !== $source ? array() : $this->sourceFontGlyph($toggle);
         // A toggle carried by its own padding, border and an icon child keeps
         // that intrinsic box; the touch-target floor is for boxes with none.
-        $hasIntrinsicBox = ! $isJumpMenu && $this->nativeNavigationToggleHasIntrinsicBox($toggle);
+        // So does a word inside its own padding.
+        $isWord = ! $isJumpMenu && null === $source && $this->navigationToggleSuppressor->showsWord($toggle);
+        $hasIntrinsicBox = ! $isJumpMenu && ( $this->nativeNavigationToggleHasIntrinsicBox($toggle)
+            || ( $isWord && array() !== array_filter(array_intersect_key($sourceDeclarations, array( 'padding' => true, 'padding-top' => true, 'padding-bottom' => true )), CssValueInspector::isNonZero(...)) ) );
         if ($hasIntrinsicBox && null === $source) {
             foreach ($toggle->getElementsByTagName('*') as $child) {
                 $box = $this->nativeNavigationToggleChildBox($child);
@@ -551,7 +554,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'order:')));
         }
         $buttonPresentation = 'button' === strtolower($toggle->tagName)
-            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color'))
+            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color',
+                // Core's word takes the menu's type, not the button's.
+                ...( $isWord ? array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform') : array() )))
             : array();
         $offsetPanel = $this->offsetPanel($navigation);
         $offsetPanelPaint = $offsetClose = '';
