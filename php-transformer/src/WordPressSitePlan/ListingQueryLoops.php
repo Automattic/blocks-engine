@@ -714,7 +714,10 @@ final class ListingQueryLoops
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
         $grid = ListingCardFlow::grid($documentIndex, $cards, $this->cardGeometry);
         if (null !== $grid) $template = ListingCardFlow::card($template, $grid, $this->cardGeometry);
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards), grid: $grid);
+        // An archive that shows every post it has, without a pager, says
+        // nothing of a page size: posts added later belong on it too.
+        $complete = $inheritQuery && '' === $pager['markup'] && count($cards) >= count($posts);
+        $query = PostBlocks::query($complete ? max(10, count($cards)) : count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards), grid: $grid);
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
@@ -1056,7 +1059,7 @@ final class ListingQueryLoops
             $sharedText = null === $sharedText ? $texts : array_intersect_key($sharedText, $texts);
         }
         $authored = $this->authoredExcerpts($markup, $cards, $sharedText ?? array());
-        // Only summaries the listing or their ellipsis proves need the opaque slot. Existing
+        // Only summaries the listing, their ellipsis or a declared description proves need the opaque slot. Existing
         // description and clipped-text bindings still respect full-content cards.
         $excerptLeaves = ($authored['opaque'] ?? false) ? $authored['leaves'] : array();
         if (array() !== $excerptLeaves) {
@@ -1696,7 +1699,7 @@ final class ListingQueryLoops
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
                 if ($cut || in_array($kind, array('unbound', 'body'), true)) {
-                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'opaque' => $cut ? !ListingExcerptProjection::matches($leaf, $card['post']) && ListingExcerptProjection::endsInEllipsis($text) : $listed);
+                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'opaque' => $cut ? !ListingExcerptProjection::matches($leaf, $card['post']) && (ListingExcerptProjection::endsInEllipsis($text) || ListingExcerptProjection::isCutSummary($text, $card['post'], array())) : $listed);
                 }
             }
         }

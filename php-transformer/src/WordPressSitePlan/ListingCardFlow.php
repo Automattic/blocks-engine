@@ -17,7 +17,11 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
  */
 final class ListingCardFlow
 {
-    /** Marks the source boxes whose captured height only fitted the captured cards. */
+    /**
+     * Marks the source boxes whose captured height only fitted the captured
+     * cards, and inside a card the boxes its column now sizes. The author's
+     * own class rules can place those too (`.gallery .item{position:absolute}`).
+     */
     public const CONTAINER_CLASS = 'blocks-engine-listing-flow';
 
     private const GEOMETRY_CLASS = '/(?<![\w-])be-inline-geometry-[0-9a-f]{16}(?:-[0-9a-f]{16})?(?![\w-])/';
@@ -132,6 +136,7 @@ final class ListingCardFlow
                 $attrs = array_diff_key($own, array('width' => true, 'height' => true));
                 $attrs['aspectRatio'] = $ratio;
                 $attrs['scale'] ??= 'cover';
+                $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONTAINER_CLASS);
                 $edits[] = array($range['offset'], $range['length'], '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->');
                 continue;
             }
@@ -142,7 +147,9 @@ final class ListingCardFlow
             foreach ($classes[0] as $class) if (self::placesOrFills($geometry[$class] ?? array(), $grid['width'])) $drop[$class] = true;
             $devices = self::deviceStates($attrs);
             $fixed = array() !== array_filter($devices, static fn(array $state): bool => self::placesOrFills($state, $grid['width']));
-            if (array() === $drop && !$fixed) continue;
+            // An image in a box out of the flow would leave that box, and the card, without height.
+            $holdsPicture = 'group' === $name && str_contains($slice, '<!-- wp:post-featured-image ');
+            if (array() === $drop && !$fixed && !$holdsPicture) continue;
             if ($fixed) {
                 unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE]);
                 if (array() === $attrs['metadata']['blocksEngineRuntimeAttributes']) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
@@ -150,6 +157,7 @@ final class ListingCardFlow
             }
             $length = self::openingLength($slice);
             $tag = substr($slice, (int) strpos($slice, '-->') + 3, $length - (int) strpos($slice, '-->') - 3);
+            if ('group' === $name) [$attrs, $tag] = self::flowing($attrs, $tag);
             $edits[] = array($range['offset'], $length, UnreferencedEngineClasses::without('<!-- wp:' . $name . ' ' . BlockAttributes::encode($attrs) . ' -->' . $tag, $drop));
         }
         foreach (array_reverse($edits) as [$offset, $length, $markup]) $template = substr_replace($template, $markup, $offset, $length);
@@ -175,10 +183,17 @@ final class ListingCardFlow
             if ('group' !== PostBlocks::sourceBlockName($slice) || isset($attrs['wrappers'])) break;
             $length = self::openingLength($slice);
             $tag = substr($slice, (int) strpos($slice, '-->') + 3, $length - (int) strpos($slice, '-->') - 3);
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONTAINER_CLASS);
-            $edits[] = array('offset' => $range['offset'], 'length' => $length, 'markup' => '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . preg_replace('/(\sclass="[^"]*)"/', '$1 ' . self::CONTAINER_CLASS . '"', $tag, 1));
+            [$attrs, $tag] = self::flowing($attrs, $tag);
+            $edits[] = array('offset' => $range['offset'], 'length' => $length, 'markup' => '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . $tag);
         }
         return $edits;
+    }
+
+    /** @return array{0:array<string,mixed>,1:string} */
+    private static function flowing(array $attrs, string $tag): array
+    {
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONTAINER_CLASS);
+        return array($attrs, (string) preg_replace('/(\sclass="[^"]*)"/', '$1 ' . self::CONTAINER_CLASS . '"', $tag, 1));
     }
 
     private static function slice(BlockMarkupIndex $index, array $range): string
