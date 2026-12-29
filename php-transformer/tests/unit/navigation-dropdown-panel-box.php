@@ -23,5 +23,10 @@ foreach ($cases as $name => [$css, $panel, $expected]) {
     $box = preg_match('/panel-box-[a-f0-9]+:is\([^{]*__submenu-container\{([^}]*)\}/', implode("\n", array_column($result['assets'], 'content')), $match) ? $match[1] : null;
     if (null === $expected ? null !== $box : ! str_contains((string) $box, $expected)) { ++$failures; fwrite(STDERR, "FAIL: $name: " . json_encode($box) . "\n"); }
 }
+
+// Core pads the label of an entry that has its own dropdown; the source's padding stays.
+$nested = (new HtmlTransformer())->transform('<!doctype html><html><head><style>.nav a{padding:6px 20px}.dropdown,.dropdown li{position:relative}.sub{display:none;position:absolute;left:0}li:hover>.sub{display:block}</style></head><body><header><nav><ul class="nav"><li><a href="/">One</a></li><li class="dropdown"><a href="/five">Five</a><ul class="sub"><li><a href="/six">Six</a><ul class="sub"><li><a href="/inner">Inner</a></li></ul></li></ul></li></ul></nav></header></body></html>')->toArray();
+if (1 !== preg_match('/submenu-container>\.wp-block-navigation-item\.[\w-]+>\.wp-block-navigation-item__content\{padding:6px 20px\}/', implode("\n", array_column($nested['assets'], 'content')))) { ++$failures; fwrite(STDERR, "FAIL: a nested parent keeps its padding\n"); }
+
 if ($failures) exit(1);
 echo "Navigation dropdown panel box passed\n";
