@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // Longhand binding keeps its established primary-family contract, including
 // the authored stack as fallback. Exercise the public compiler.
-$source = '<style>body{font-family:"Example Face",Arial,sans-serif}.copy{font-family:"Example Face",Georgia,serif!important}</style>'
+$source = '<style>@font-face{font-family:"Example Face";src:url(data:font/woff2;base64,AAAA)}body{font-family:"Example Face",Arial,sans-serif}.copy{font-family:"Example Face",Georgia,serif!important}</style>'
     . '<p>Body copy with enough representative text to establish the ordinary body stack rather than the short exception.</p>'
     . '<p>More ordinary body copy.</p><p class="copy">Exception</p>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))
