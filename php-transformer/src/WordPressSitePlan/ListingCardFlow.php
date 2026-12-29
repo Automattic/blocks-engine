@@ -142,8 +142,11 @@ final class ListingCardFlow
                 for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) array_push($sizes, ...array_values(self::states(self::slice($index, $parent), $geometry)));
                 foreach ($sizes as $size) {
                     $height = self::pixels($size['height'] ?? null);
-                    if (null === $height || 0.0 >= $height || !self::fillsCard($size, $grid['width'])) continue;
-                    $ratio = self::pixels($size['width']) . '/' . $height;
+                    $width = self::pixels($size['width'] ?? null);
+                    // A picture beside the card's text is narrower than the card and keeps its own shape;
+                    // a box wider than the card is cropped by the one around it.
+                    if (null === $height || 0.0 >= $height || null === $width || 0.0 >= $width || $width > $grid['width'] + 2.0) continue;
+                    $ratio = $width . '/' . $height;
                     break;
                 }
                 if (null === $ratio) continue;
