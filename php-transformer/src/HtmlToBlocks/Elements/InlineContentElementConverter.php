@@ -105,7 +105,8 @@ final class InlineContentElementConverter implements ElementConverter
             }
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+                $attrs = $this->withoutBox($attrs);
+                $children = $this->withInlineTextPaint($element, $children);
             } else {
                 $children = $this->withContainerLineHeight($element, $children);
             }
@@ -273,7 +274,10 @@ final class InlineContentElementConverter implements ElementConverter
             if ( array() !== $children ) {
                 $attrs = $this->styleResolver->presentationAttributes($element);
                 $line = $this->higherContainerLineHeight($element);
-                if ( null !== $line ) {
+                if ( null !== $this->inlineTextPaint($element) && $this->generatesNoBoxAroundFlowContent($element) ) {
+                    // The container's own line then holds the images.
+                    $attrs = $this->withoutBox($attrs);
+                } elseif ( null !== $line ) {
                     $attrs['style']['typography']['lineHeight'] = $line;
                 }
                 return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
@@ -467,7 +471,9 @@ final class InlineContentElementConverter implements ElementConverter
      * resolves against the nearest block ancestor beyond it. The group that
      * replaces it would be an auto-height block in between, so it stays
      * box-transparent unless the source gives the inline its own geometry
-     * or paint, which a box-transparent group could not carry.
+     * or paint, which a box-transparent group could not carry. A background
+     * colour alone is no such paint: it covers the text of the inline box and
+     * never the blocks in it ({@see self::withInlineTextPaint()}).
      */
     private function generatesNoBoxAroundFlowContent(DOMElement $element): bool
     {
@@ -475,14 +481,67 @@ final class InlineContentElementConverter implements ElementConverter
         if ( ! $participation->isInline() || 'inline' !== $participation->sourceDisplay ) {
             return false;
         }
+        $paint = $this->inlineTextPaint($element);
         foreach ( $this->styleResolver->resolvedSourceStateDeclarations($element) as $property => $value ) {
             $property = strtolower((string) $property);
             $value = CssValueInspector::comparable((string) $value);
+            if ( null !== $paint && in_array($property, array( 'background', 'background-color' ), true) ) continue;
             if ( 'position' === $property && ! in_array($value, array( '', 'static' ), true) ) return false;
             if ( in_array($property, array( 'transform', 'filter', 'opacity', 'isolation', 'z-index', 'contain' ), true) && ! in_array($value, array( '', 'none', 'auto', '1', 'normal' ), true) ) return false;
             if ( 1 === preg_match('/^(?:padding|margin|border|background|outline|box-shadow)/', $property) && ! in_array($value, array( '', '0', '0px', 'none', 'transparent', 'initial' ), true) ) return false;
         }
         return true;
+    }
+
+    /** The colour an inline element paints behind its text, when that is its whole background. */
+    private function inlineTextPaint(DOMElement $element): ?string
+    {
+        $declarations = $this->styleResolver->resolvedSourceStateDeclarations($element);
+        $color = trim((string) ($declarations['background-color'] ?? $declarations['background'] ?? ''));
+        $image = CssValueInspector::comparable((string) ($declarations['background-image'] ?? ''));
+
+        return CssValueInspector::backgroundPaints($color) && ! str_contains($color, 'url(') && ! str_contains($color, 'gradient(') && in_array($image, array( '', 'none', 'initial' ), true) ? $color : null;
+    }
+
+    /** @param array<string, mixed> $attrs @return array<string, mixed> */
+    private function withoutBox(array $attrs): array
+    {
+        unset($attrs['backgroundColor'], $attrs['style']['color']['background']);
+        if ( array() === ($attrs['style']['color'] ?? null) ) unset($attrs['style']['color']);
+        if ( array() === ($attrs['style'] ?? null) ) unset($attrs['style']);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+
+        return $attrs;
+    }
+
+    /**
+     * The loose text of a painted inline box carries the paint itself, on a
+     * line as high as the container's.
+     *
+     * @param array<int, array<string, mixed>> $children
+     * @return array<int, array<string, mixed>>
+     */
+    private function withInlineTextPaint(DOMElement $element, array $children): array
+    {
+        $paint = $this->inlineTextPaint($element);
+        if ( null === $paint ) {
+            return $children;
+        }
+        $declarations = array( 'background-color' => $paint, 'color' => 'inherit' );
+        if ( null !== $this->higherContainerLineHeight($element) ) {
+            $declarations['line-height'] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($element, 'line-height');
+        }
+        $style = htmlspecialchars($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        foreach ( $children as $index => $child ) {
+            if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
+                continue;
+            }
+            $attrs = $child['attrs'];
+            $attrs['content'] = '<mark style="' . $style . '" role="none">' . (string) ($attrs['content'] ?? '') . '</mark>';
+            $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
+        }
+
+        return $this->withContainerLineHeight($element, $children);
     }
 
     private function hasStructuralButtonDescendant(DOMElement $element): bool
