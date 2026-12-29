@@ -95,6 +95,26 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Source markup kept whole. A menu inside it serves every route from one
+     * shared header, so it is saved at rest and the served route restores its
+     * current item.
+     *
+     * @return array<string, mixed>
+     */
+    private function retainedMarkupBlock(DOMElement $element, callable $createBlock, ?NavigationPatternContext $navigationContext): array
+    {
+        $copy = $element->cloneNode(true);
+        assert($copy instanceof DOMElement);
+        $navigationContext?->session()->reusableComponentState()->withRestingNavigationEvidence($element, $copy);
+        RouteStateProjector::withRestingNavigation($copy);
+        foreach ( array( $copy, ...iterator_to_array($copy->getElementsByTagName('*'), false) ) as $node ) {
+            $node->removeAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE);
+        }
+
+        return $createBlock('core/html', array( 'content' => SourceDom::outerHtml($copy) ), array(), $element);
+    }
+
+    /**
      * Whether chrome is the captured dialog opener of the element's only other
      * child, a dialog panel retained as raw markup because it owns its close
      * control. The pair is one opener/panel unit that only renders together.
@@ -216,10 +236,10 @@ final class NavigationItemExtractor
                 // beside it: dropping the opener as chrome would leave the
                 // retained dialog with nothing on the page to open it.
                 if ( $this->opensRetainedSiblingDialog($child, $element) ) {
-                    return array( $createBlock('core/html', array('content' => SourceDom::outerHtml($element)), array(), $element) );
+                    return array( $this->retainedMarkupBlock($element, $createBlock, $navigationContext) );
                 }
                 if ( $this->discovery->containsDialogCloseTarget($child) ) {
-                    $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
+                    $blocks[] = $this->retainedMarkupBlock($child, $createBlock, $navigationContext);
                     continue;
                 }
                 if ( ($navigationContext?->runtimeIslands()?->isRuntimeDomTarget($child) ?? false)

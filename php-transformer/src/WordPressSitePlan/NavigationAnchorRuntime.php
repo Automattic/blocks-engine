@@ -24,9 +24,9 @@ final class NavigationAnchorRuntime
     {
         return <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_route_attribute ): string {
-    // A generated component keeps a whole menu as markup: each bound item
-    // resolves against its own link rather than the block's first link.
-    $component = is_string( $block['attrs']['content'] ?? null );
+    // A generated component or an HTML block keeps a whole menu as markup: each
+    // bound item resolves against its own link rather than the block's first link.
+    $component = is_string( $block['attrs']['content'] ?? null ) || 'core/html' === ( $block['blockName'] ?? null );
     $own = $component || 'core/paragraph' === ( $block['blockName'] ?? null );
     if ( ! $own && ! isset( $block['attrs']['labelMarkup'] ) && ! isset( $block['attrs']['label'] ) && 'core/list-item' !== ( $block['blockName'] ?? null ) ) return $content;
     if ( ! str_contains( $content, 'data-blocks-engine-route-state' ) ) return $content;
