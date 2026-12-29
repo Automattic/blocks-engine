@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
@@ -392,6 +393,11 @@ final class DetailsPattern implements PatternRecognizerInterface
      */
     private function isDisclosureToggle(DOMElement $element): bool
     {
+        // Its panel shows some content at rest, which a closed details would hide.
+        if ( CapturedPanelClassProjector::keepsPanelVisible($element) ) {
+            return false;
+        }
+
         if ( $element->hasAttribute('aria-expanded') ) {
             return true;
         }

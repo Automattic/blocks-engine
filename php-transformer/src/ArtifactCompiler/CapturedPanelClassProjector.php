@@ -25,6 +25,11 @@ final class CapturedPanelClassProjector
     /** JSON `{panel, closed, open, labels?}`: the panel id and the class tokens (and labels) only that state has. */
     public const ATTRIBUTE = 'data-blocks-engine-panel-class-toggle';
 
+    /** Start of the capture's {@see CaptureEvidence::COMPONENT_DISCLOSURE} value on every copy of a control that expands a clipped panel. */
+    private const COPY_KEY_PREFIX = 'clipped-';
+    /** What the capture appends to an id repeated in another device's copy. */
+    private const DEVICE_ID_SUFFIX = '/--data-blocks-engine-capture-[\w-]+$/';
+
     /**
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>, projected_count:int}
@@ -44,7 +49,7 @@ final class CapturedPanelClassProjector
             foreach ($page['components'] ?? array() as $component) {
                 if (! is_array($component) || 'disclosure' !== ($component['kind'] ?? null) || 'captured' !== ($component['status'] ?? null)) continue;
                 $document ??= HtmlSerialization::parseDocument((string) $files[$index]['content']);
-                $count += $this->bind($document, $component);
+                $count += true === ($component['clipped'] ?? null) ? $this->bindCopies($document, $component) : $this->bind($document, $component);
             }
             if (0 === $count || null === $document) continue;
             $html = HtmlSerialization::documentHtml($document);
@@ -82,31 +87,108 @@ final class CapturedPanelClassProjector
         $id = trim($trigger->getAttribute('aria-controls'));
         if ('' === $id || ! $this->elementById($document, $id) instanceof DOMElement) return 0;
 
+        $observed = $this->observedToggle($component, $id);
+        if (null === $observed) return 0;
+        $trigger->setAttribute(self::ATTRIBUTE, self::encode($observed['toggle']));
+
+        return 1;
+    }
+
+    /**
+     * A clipped panel shows the start of its text until its button is pressed.
+     * A listing repeats both under one id, and a page holds a copy per device, so
+     * copies are recognized by the panel nearest to the button and its text.
+     *
+     * @param array<string, mixed> $component
+     */
+    private function bindCopies(DOMDocument $document, array $component): int
+    {
+        $id = '';
+        foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
+            if (! is_array($state) || 'closed' !== ($state['id'] ?? null) || ! is_string($state['html'] ?? null)) continue;
+            foreach (HtmlSerialization::parseDocument($state['html'])->getElementsByTagName('button') as $button) {
+                if ('' !== ($id = trim($button->getAttribute('aria-controls')))) break;
+            }
+        }
+        $observed = '' === $id ? null : $this->observedToggle($component, $id);
+        if (null === $observed || '' === $observed['text']) return 0;
+        $count = 0;
+        foreach ($document->getElementsByTagName('button') as $button) {
+            if (! self::isCopy($button) || $button->hasAttribute(self::ATTRIBUTE)) continue;
+            $panel = $this->nearestPanel($button);
+            if (null === $panel || $id !== preg_replace(self::DEVICE_ID_SUFFIX, '', $panel->getAttribute('id')) || self::text($panel) !== $observed['text']) continue;
+            $button->setAttribute(self::ATTRIBUTE, self::encode(array('panel' => $panel->getAttribute('id')) + $observed['toggle']));
+            ++$count;
+        }
+
+        return $count;
+    }
+
+    /** The only element with the controlled id in the nearest ancestor that holds one. */
+    private function nearestPanel(DOMElement $button): ?DOMElement
+    {
+        $id = trim($button->getAttribute('aria-controls'));
+        if ('' === $id) return null;
+        for ($root = $button->parentNode; $root instanceof DOMElement; $root = $root->parentNode) {
+            $matches = array();
+            foreach (SourceDom::descendantElements($root) as $element) {
+                if ($id === $element->getAttribute('id')) $matches[] = $element;
+            }
+            if (array() !== $matches) return 1 === count($matches) ? $matches[0] : null;
+        }
+
+        return null;
+    }
+
+    /** Whether a press leaves the button's panel in place, so no closed state may hide it. */
+    public static function keepsPanelVisible(DOMElement $button): bool
+    {
+        return $button->hasAttribute(self::ATTRIBUTE) || self::isCopy($button);
+    }
+
+    private static function isCopy(DOMElement $button): bool
+    {
+        return str_starts_with($button->getAttribute(CaptureEvidence::COMPONENT_DISCLOSURE), self::COPY_KEY_PREFIX);
+    }
+
+    /** @param array<string, mixed> $toggle */
+    private static function encode(array $toggle): string
+    {
+        return (string) json_encode($toggle, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * What the press was observed to change, when it is only class tokens (and the label).
+     *
+     * @param array<string, mixed> $component
+     * @return array{toggle:array<string, mixed>, text:string}|null
+     */
+    private function observedToggle(array $component, string $id): ?array
+    {
         $observed = array();
         foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
             if (! is_array($state) || ! in_array($state['id'] ?? null, array('closed', 'open'), true) || ! is_string($state['html'] ?? null)) continue;
             $fragment = HtmlSerialization::parseDocument($state['html']);
             $panel = $this->elementById($fragment, $id);
-            if (! $panel instanceof DOMElement) return 0;
+            if (! $panel instanceof DOMElement) return null;
             $controls = (new DOMXPath($fragment))->query('//button[@aria-controls]');
             $label = '';
             foreach ($controls ?: array() as $control) {
                 if ($control instanceof DOMElement && $id === trim($control->getAttribute('aria-controls'))) { $label = self::text($control); break; }
             }
-            $observed[$state['id']] = array('classes' => array_values(array_filter(SourceDom::tokens($panel->getAttribute('class')), static fn (string $class): bool => '' !== $class)), 'content' => self::content($panel, true), 'label' => $label);
+            $observed[$state['id']] = array('classes' => array_values(array_filter(SourceDom::tokens($panel->getAttribute('class')), static fn (string $class): bool => '' !== $class)), 'content' => self::content($panel, true), 'text' => self::text($panel), 'label' => $label);
         }
-        if (! isset($observed['closed'], $observed['open']) || $observed['closed']['content'] !== $observed['open']['content']) return 0;
+        if (! isset($observed['closed'], $observed['open']) || $observed['closed']['content'] !== $observed['open']['content']) return null;
         $toggle = array(
             'panel' => $id,
             'closed' => array_values(array_diff($observed['closed']['classes'], $observed['open']['classes'])),
             'open' => array_values(array_diff($observed['open']['classes'], $observed['closed']['classes'])),
         );
-        if (array() === $toggle['closed'] && array() === $toggle['open']) return 0;
+        if (array() === $toggle['closed'] && array() === $toggle['open']) return null;
         $labels = array($observed['closed']['label'], $observed['open']['label']);
         if (! in_array('', $labels, true) && $labels[0] !== $labels[1]) $toggle['labels'] = $labels;
-        $trigger->setAttribute(self::ATTRIBUTE, (string) json_encode($toggle, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
-        return 1;
+        return array('toggle' => $toggle, 'text' => $observed['closed']['text']);
     }
 
     private function elementById(DOMDocument $document, string $id): ?DOMElement
