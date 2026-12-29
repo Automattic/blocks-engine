@@ -227,8 +227,30 @@ final class ArtifactCompiler
     private function finalizeArtifact(array $artifact, array $reduction, ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null): TransformerResult
     {
         $timer ??= new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.artifact_assembly');
-        $timer->start('compose.artifact_assembly');
         $startedAt = hrtime(true);
+        $inline = !empty($reduction['inline_compilation']);
+        [$envelope, $runtimeParity] = $this->assembleArtifact($artifact, $reduction, $timer, $startedAt);
+        // Assembly owns projected source documents, selector evidence and other
+        // scratch data. None of those locals belong on top of site-plan composition.
+        return $timer->result((new WordPressSitePlanComposer())->compose(
+            $envelope,
+            array(
+                // Process counters are not part of the canonical reports.
+                'html_document_transform_count' => $this->pages->htmlDocumentTransformCount,
+                'normalization_count' => $inline ? 1 : 0,
+                'analysis_count' => $inline ? 1 : 0,
+                'terminal_reduction_count' => 1,
+            ),
+            $startedAt,
+            $runtimeParity,
+            $timer
+        ));
+    }
+
+    /** @return array{TransformerResult, \Closure(): array} */
+    private function assembleArtifact(array $artifact, array $reduction, \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer, int $startedAt): array
+    {
+        $timer->start('compose.artifact_assembly');
         $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
         $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         $normalized = $reduction['normalized'];
@@ -514,7 +536,7 @@ final class ArtifactCompiler
         );
         $sourceReports['conversion_report'] = ConversionReportProjection::fromResultParts('artifact', $entryBlocks['blocks'], $allFallbacks, $sourceReports, $assets, $provenance, $metrics);
 
-        return $timer->result(( new WordPressSitePlanComposer() )->compose(
+        return array(
             new TransformerResult(
                 status: ArtifactDiagnostics::status($diagnostics),
                 components: $components,
@@ -529,18 +551,14 @@ final class ArtifactCompiler
                 provenance: $provenance,
                 metrics: $metrics
             ),
-            array(
-                // These counters describe process work and intentionally remain
-                // out of canonical reports and WordPress site-plan equality.
-                'html_document_transform_count' => $this->pages->htmlDocumentTransformCount,
-                'normalization_count' => !empty($reduction['inline_compilation']) ? 1 : 0,
-                'analysis_count' => !empty($reduction['inline_compilation']) ? 1 : 0,
-                'terminal_reduction_count' => 1,
-            ),
-            $startedAt,
-            fn(): array => ( new RuntimeDependencyParityReport($this->runtimeScriptEvidenceAnalyzer) )->fromArtifact($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks),
-            $timer
-        ));
+            $this->runtimeParity($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks)
+        );
+    }
+
+    /** Capture only the evidence the deferred parity report actually reads. */
+    private function runtimeParity(array $files, string $html, string $markup, string $entryPath, array $islands, array $references, array $interactions, array $selectors, array $generated): \Closure
+    {
+        return fn(): array => (new RuntimeDependencyParityReport($this->runtimeScriptEvidenceAnalyzer))->fromArtifact($files, $html, $markup, $entryPath, $islands, $references, $interactions, $selectors, $generated);
     }
 
     /**

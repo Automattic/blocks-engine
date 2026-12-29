@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require dirname(__DIR__) . '/contract/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
@@ -55,6 +56,29 @@ foreach (array('post-title', 'post-author-name', 'post-content') as $block) {
 $rendered = ThemeTemplates::rendered($plan)['page'] ?? '';
 if (!str_contains($rendered, 'Sidebar') || !str_contains($rendered, 'Share') || str_contains($rendered, 'About Me') || str_contains($rendered, 'Ada Lovelace')) $failures[] = 'the page template renders the layout chrome and no page values';
 if (!in_array('p/about.html', array_column($plan['author_entities'], 'membership_source_paths')[0] ?? array(), true)) $failures[] = 'the byline author owns the pages';
+
+// Pages with no byline are articles too when an article element holds the
+// title and body. The capture measured their text column, yet a new page gets
+// the whole layout they share, not a bare title and body in that column.
+$layout = static fn(string $title, string $main): string => '<!doctype html><html><head><title>' . $title . '</title><style>.card{max-width:700px;padding:30px}</style></head><body><header class="site-header"><p>Shared header</p></header><main>' . $main . '</main><footer><p>Footer</p></footer></body></html>';
+$files = array(array('path' => 'index.html', 'content' => $layout('Journal', '<h1>Journal</h1>')));
+foreach (array('soup' => 'Soup', 'bread' => 'Bread', 'stew' => 'Stew') as $slug => $title) {
+    $path = 'p/' . $slug . '.html';
+    $html = $layout($title, '<div class="layout"><div class="column"><article class="card"><h3 class="post-title">' . $title . '</h3><div class="post-body entry-content" id="post-body-' . $slug . '" data-blocks-engine-node-id="body"><p data-blocks-engine-node-id="text">' . $title . ' body text, long enough to be read as prose on this page.</p></div>'
+        . '<div class="card-footer"><button class="share" type="button" aria-label="Share">Share</button></div></article></div><aside class="sidebar"><p>Sidebar</p></aside></div>');
+    $files[] = array('path' => $path, 'kind' => 'html', 'metadata' => array('post_type' => 'page', 'declared_content' => array('title' => $title, 'slug' => $slug)), 'content' => $html);
+    $files[] = box_tree_fixture_sidecar($path, $html, array('body' => array('box' => array(100, 160, 640, 200)), 'text' => array('box' => array(100, 160, 640, 60))), 'box-tree/' . $slug . '.json', array('desktop' => BOX_TREE_FIXTURE_VIEWPORTS['desktop']));
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+$used = array();
+foreach ($plan['pages'] as $page) if (str_starts_with($page['source_path'], 'p/')) $used[$page['route_template'] ?? 'page'] = true;
+if (array('page') !== array_keys($used)) $failures[] = 'titled article pages render through page.html: ' . json_encode(array_keys($used));
+$rendered = ThemeTemplates::rendered($plan);
+if (isset($rendered['authored-page'])) $failures[] = 'a new page takes page.html, not a bare text column';
+foreach (array('<!-- wp:post-title {"level":3', '<!-- wp:post-content', 'class="wp-block-group card"', 'Share', 'Sidebar') as $part) {
+    if (!str_contains($rendered['page'] ?? '', $part)) $failures[] = 'a new page keeps the article layout: ' . $part;
+}
+
 if (array() !== $failures) {
     fwrite(STDERR, 'FAIL: ' . implode("\nFAIL: ", $failures) . "\n");
     exit(1);

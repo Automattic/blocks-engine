@@ -72,6 +72,22 @@ final class ThemeTemplates
         return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || $markup['single'] === $page);
     }
 
+    /**
+     * Whether most of the given captured pages render an article template,
+     * which shows the entry's title around its body.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $templates
+     * @param list<string> $sources
+     */
+    public static function mostlyArticles(array $pages, array $templates, array $sources): bool
+    {
+        $markup = array_column($templates, 'canonical_block_markup', 'slug');
+        $articles = array_filter($pages, static fn(array $page): bool => in_array($page['source_path'] ?? null, $sources, true)
+            && str_contains((string) ($markup[TemplateSlugs::forPage($page)] ?? ''), '<!-- wp:post-title'));
+        return 2 * count($articles) > count($sources);
+    }
+
     /** @param array<int,array<string,mixed>> $templates */
     private static function authoredPageShowsTitle(array $templates): bool
     {
@@ -899,6 +915,7 @@ final class ThemeTemplates
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
                 if (null !== $frame && (!str_contains($frame, $box) || str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{'))) continue;
                 if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
+                if (!self::showsContent($box)) continue;
                 // Featured backgrounds depend on the viewed post, but are
                 // marked in block metadata rather than the binding records.
                 if (str_contains($box, '"' . FeaturedBackground::MARKER . '":true')) continue;
@@ -991,6 +1008,21 @@ final class ThemeTemplates
     private static function isCapturedArchive(array $template): bool
     {
         return isset($template['source_path']) && (isset($template['taxonomy_archive']) || isset($template['shared_tag_archives']) || isset($template['author_archive']) || isset($template['date_archive']));
+    }
+
+    /**
+     * Whether a box shows text, media, a control, an image or a block the
+     * server renders. One that does not (an empty layer, a zero-width
+     * character) gives an owner nothing to edit in one place, so its copies
+     * stay in the templates.
+     */
+    private static function showsContent(string $box): bool
+    {
+        if (str_contains($box, '/-->')) return true;
+        $html = preg_replace('/<!--.*?-->/s', '', $box) ?? $box;
+        if (1 === preg_match('/<(?:img|svg|picture|video|audio|canvas|iframe|embed|object|input|select|textarea|button|hr)\b|url\(/i', $html)) return true;
+        $text = html_entity_decode(preg_replace('/<[^>]*>/', '', $html) ?? $html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return 1 === preg_match('/[^\s\p{Z}\p{Cf}]/u', $text);
     }
 
     /** Share only when the savings justify another file in the Site Editor. */

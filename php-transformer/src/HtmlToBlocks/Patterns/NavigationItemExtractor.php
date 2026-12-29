@@ -1406,7 +1406,7 @@ final class NavigationItemExtractor
             && (null === $submenuContainer || 'a' !== strtolower($anchor->tagName) || $this->isSubmenuToggleControl($anchor) || !$anchor->parentNode?->isSameNode($item));
         $subjectMarker = $separateAnchor || array() !== $decorations
             ? ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item, array() !== $decorations) ?? '')
-            : '';
+            : (null === $submenuContainer && $item->isSameNode($anchor) ? ($navigationContext?->filledLinkSubjectMarker($anchor) ?? '') : '');
         if ('' !== $subjectMarker) {
             // Boxes that render again undo their folds before the anchor reads its box.
             $boxes = $navigationContext->navigationAnchorBoxes($anchor, $item, null !== $submenuContainer);

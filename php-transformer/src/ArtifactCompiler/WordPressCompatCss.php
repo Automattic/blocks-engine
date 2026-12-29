@@ -354,12 +354,31 @@ final class WordPressCompatCss
             $structure = $this->mapNavigationStructureSelector($selector, $body);
             $replays = array_merge($targets, array() === $structure ? $this->mapNavigationAnchorSelector($selector) : $structure);
             foreach ($replays as $index => $target) {
+                $target = $this->withSourceOwnedScope($target);
                 $weighed = $this->navigationSourceWeight($selector, $index < count($targets) ? $target : $this->withServedRouteCurrentState($target));
                 // A replay of an editor-only rule is already editor-scoped.
                 if (null !== $weighed && !array_key_exists($weighed['selector'], $mapped)) $mapped[$weighed['selector']] = str_contains($selector, '.editor-styles-wrapper') ? null : $weighed;
             }
         }
         return array_keys($mapped);
+    }
+
+    /**
+     * The classes before the menu's own compound name its source ancestors.
+     * One that WordPress also puts on the body (`home`, `single`) would match
+     * every menu of that page, so it names the source element's marker, as
+     * the author stylesheet does.
+     */
+    private function withSourceOwnedScope(string $target): string
+    {
+        if ( 1 !== preg_match('/^(.*?[\s>+~])?[^\s>+~]*\.wp-block-navigation(?![\w-])/s', $target, $match) || '' === ($match[1] ?? '') ) {
+            return $target;
+        }
+        return (string) preg_replace_callback(
+            '/\[[^\]]*\]|\.([A-Za-z_-][\w-]*)/',
+            static fn (array $class): string => SourceClassIdentity::isContextClass($class[1] ?? '') ? '.' . SourceClassIdentity::marker($class[1]) : $class[0],
+            $match[1]
+        ) . substr($target, strlen($match[1]));
     }
 
     /**

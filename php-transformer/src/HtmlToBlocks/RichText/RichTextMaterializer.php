@@ -93,6 +93,9 @@ final class RichTextMaterializer implements RichTextMaterialization
             && 0 === SourceDom::childElementCount($element) && '' === trim($element->textContent ?? '');
     }
 
+    /** Phrasing tags RichText keeps with their attributes. */
+    public const KEPT_TEXT_TAGS = array( 'abbr', 'cite', 'code', 'del', 'dfn', 'ins', 'kbd', 'q', 's', 'samp', 'time', 'u', 'var' );
+
     /**
      * Format tags RichText keeps by name only, stripping their class and
      * style, with the user-agent styling a bare tag carries.
@@ -114,8 +117,10 @@ final class RichTextMaterializer implements RichTextMaterialization
      * Its carrier nests inside the kept tag, so these values already reach it.
      * A restated parent-relative value (`bolder`, `1.5em`) would resolve
      * against the tag instead of its parent and compound, so it is dropped;
-     * absolute values restate harmlessly. A clone stands in for the source
-     * inline so the source's cached matches stay untouched.
+     * absolute inherited values restate harmlessly. A box value (a background,
+     * padding, border) is the tag's own and would be drawn a second time. A
+     * clone stands in for the source inline so the source's cached matches
+     * stay untouched.
      *
      * @param array<string, string> $declarations
      * @return array<string, string>
@@ -146,7 +151,12 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
-        return $declarations;
+        return array_filter(
+            $declarations,
+            static fn (string $value, string $property): bool => ( $kept[$property] ?? null ) !== $value
+                || 1 !== preg_match('/^(?:(?:-webkit-)?background|border|box-shadow|display|(?:max-)?(?:height|width)|margin|padding|place-items)(?:-|$)/', $property),
+            ARRAY_FILTER_USE_BOTH
+        );
     }
 
     private const BREAK_RUN_TAGS = array('br', 'span', 'font', 'em', 'i', 'strong', 'b', 'mark', 'small', 'sub', 'sup');
@@ -236,6 +246,7 @@ final class RichTextMaterializer implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
+        $this->carryKeptTagColors($element, $serialized, $includeElement);
         // Legacy libxml may put following text inside an HTML5 void <wbr>.
         foreach ( iterator_to_array($serialized->getElementsByTagName('wbr')) as $hint ) {
             while ( null !== $hint->firstChild ) {
@@ -875,6 +886,37 @@ final class RichTextMaterializer implements RichTextMaterialization
                     $mark->appendChild($target->firstChild);
                 }
                 $target->parentNode?->replaceChild($mark, $target);
+            }
+        }
+    }
+
+    public function keptTagMarkup(DOMElement $element): string
+    {
+        $copy = $element->cloneNode(true);
+        $this->carryKeptTagColors($element, $copy, true);
+
+        return SourceDom::outerHtml($copy);
+    }
+
+    /**
+     * RichText keeps these tags with their class, so a rule colour stays on
+     * them and hides one set on the block. Restate it as the text-colour
+     * format, which the editor shows and the owner can change or clear.
+     */
+    private function carryKeptTagColors(DOMElement $source, DOMElement $copy, bool $includeElement): void
+    {
+        $pairs = $includeElement && in_array(strtolower($source->tagName), self::KEPT_TEXT_TAGS, true) ? array( array( $source, $copy ) ) : array();
+        foreach ( self::KEPT_TEXT_TAGS as $tag ) {
+            $targets = iterator_to_array($copy->getElementsByTagName($tag), false);
+            $elements = iterator_to_array($source->getElementsByTagName($tag), false);
+            if ( count($targets) === count($elements) ) {
+                array_push($pairs, ...array_map(null, $elements, $targets));
+            }
+        }
+        foreach ( $pairs as [$element, $target] ) {
+            $color = $this->ownedTextColor($element);
+            if ( null !== $color ) {
+                self::wrapContentInColorMark($target, $color);
             }
         }
     }

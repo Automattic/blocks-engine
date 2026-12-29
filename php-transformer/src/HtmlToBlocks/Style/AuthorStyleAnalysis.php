@@ -213,6 +213,28 @@ final class AuthorStyleAnalysis
     /** @return list<DOMElement> */
     public function sourceElementsById(string $id): array { return $this->sourceElementsById[$id] ?? array(); }
 
+    /**
+     * Whether an element outside the matches repeats this one's id in the same
+     * device document, so the id does not name the matched element alone.
+     *
+     * @param array<array-key, DOMElement> $matches
+     */
+    public function idNamesOthers(DOMElement $element, array $matches): bool
+    {
+        foreach ( $this->sourceElementsById(trim($element->getAttribute('id'))) as $other ) {
+            if ( ! in_array($other, $matches, true) && self::deviceDocument($other) === self::deviceDocument($element) ) return true;
+        }
+        return false;
+    }
+
+    private static function deviceDocument(DOMElement $element): ?DOMElement
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) return $node;
+        }
+        return null;
+    }
+
     /** Whether an author selector names this id. A colour (`color:#add`) is not a selector. */
     public function selectsId(string $id): bool
     {
@@ -253,6 +275,7 @@ final class AuthorStyleAnalysis
     public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array()): void
     {
         $this->latentColorRules = $latentColorRules;
+        $this->neighbourReadingSelectors = null;
         $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
         $this->stateStyleRules = $stateRules;
@@ -264,6 +287,7 @@ final class AuthorStyleAnalysis
         $this->styleRuleCandidateIndex = null;
         $this->styleRuleMatchIndex = null;
         $this->subjectRuleCandidateIndexes = array();
+        $this->subjectVariantProperties = array();
         $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
@@ -599,6 +623,41 @@ final class AuthorStyleAnalysis
         );
         $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
         return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
+    }
+
+    /** @var array<string, array<string, mixed>> Properties by element key. */
+    private array $subjectVariantProperties = array();
+
+    private ?CssSelectorMatchCache $subjectVariantCache = null;
+
+    private int $subjectVariantRevision = 0;
+
+    /**
+     * The properties, as keys, a rule limited to a device or a condition
+     * declares among the element's {@see subjectRuleCandidates()}. Callers
+     * ask about one property at a time, and few elements have any.
+     *
+     * @return array<string, mixed>
+     */
+    public function subjectVariantProperties(DOMElement $element): array
+    {
+        $cache = $this->selectorMatchCache();
+        if ( $cache !== $this->subjectVariantCache || $cache->revision() !== $this->subjectVariantRevision ) {
+            $this->subjectVariantCache = $cache;
+            $this->subjectVariantRevision = $cache->revision();
+            $this->subjectVariantProperties = array();
+        }
+        $key = $cache->elementKey($element);
+        if ( isset($this->subjectVariantProperties[$key]) ) {
+            return $this->subjectVariantProperties[$key];
+        }
+        $properties = array();
+        foreach ( $this->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
+            if ( array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array()) ) {
+                $properties += $rule['declarations'];
+            }
+        }
+        return $this->subjectVariantProperties[$key] = $properties;
     }
 
     /**
@@ -1168,6 +1227,24 @@ final class AuthorStyleAnalysis
         return $this->positionalParents = $parents;
     }
 
+    /** @var list<array<string, mixed>>|null */
+    private ?array $neighbourReadingSelectors = null;
+
+    /** @return list<array<string, mixed>> Parses whose match reads more than the subject and its ancestors. */
+    private function neighbourReadingSelectors(): array
+    {
+        $reading = array();
+        foreach ( $this->styleRules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
+                if ( ($parsed['supported'] ?? false) && ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed) && $this->selectorCanMatch($parsed) ) {
+                    $reading[] = $parsed;
+                }
+            }
+        }
+        return $reading;
+    }
+
     /**
      * Whether every other element would match the same author selectors with
      * this one gone: none reads it as a neighbour, counts it or finds it inside.
@@ -1183,13 +1260,9 @@ final class AuthorStyleAnalysis
             $own[$node] = true;
         }
         $watched = array();
-        foreach ( $this->styleRules as $rule ) {
-            foreach ( $rule['selectors'] as $selector ) {
-                $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
-                if ( ! ($parsed['supported'] ?? false) || CssSelectorMatcher::dependsOnlyOnAncestors($parsed) || ! $this->selectorCanMatch($parsed) ) {
-                    continue;
-                }
-                $others = array_filter($this->selectorCandidates($parsed), static fn (DOMElement $candidate): bool => ! isset($own[$candidate]));
+        foreach ( $this->neighbourReadingSelectors ??= $this->neighbourReadingSelectors() as $parsed ) {
+            $others = array_filter($this->selectorCandidates($parsed), static fn (DOMElement $candidate): bool => ! isset($own[$candidate]));
+            if ( array() !== $others ) {
                 $watched[] = array( $parsed, $others, CssSelectorMatcher::filterMatching($others, $parsed, true) );
             }
         }

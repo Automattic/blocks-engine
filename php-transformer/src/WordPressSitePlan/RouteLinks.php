@@ -220,20 +220,26 @@ final class RouteLinks
             if (!is_array($attrs)) return $match[0];
             $linkKeys = in_array(strtolower($match[1]), WordPressSitePlan::ROUTE_URL_BLOCKS, true) ? array('url', 'href', 'action') : array('href', 'action');
             $changed = false;
-            $walk = function (array $value) use (&$walk, &$changed, $linkKeys, $origin): array {
-                foreach ($value as $key => $item) {
-                    if (is_array($item)) { $value[$key] = $walk($item); continue; }
-                    if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
-                    $resolved = $this->unresolvedNavigationReference($item, $origin);
-                    if (null === $resolved) continue;
-                    $value[$key] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                    $changed = true;
-                }
-                return $value;
-            };
-            $attrs = $walk($attrs);
+            $attrs = $this->resolveBlockAttributeLinks($attrs, $linkKeys, $origin, $changed);
             return $changed ? str_replace($match[2], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]) : $match[0];
         }, $content) ?? $content;
+    }
+
+    /** A recursive method does not leave a self-referencing closure per block. */
+    private function resolveBlockAttributeLinks(array $attributes, array $linkKeys, string $origin, bool &$changed): array
+    {
+        foreach ($attributes as $key => $item) {
+            if (is_array($item)) {
+                $attributes[$key] = $this->resolveBlockAttributeLinks($item, $linkKeys, $origin, $changed);
+                continue;
+            }
+            if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
+            $resolved = $this->unresolvedNavigationReference($item, $origin);
+            if (null === $resolved) continue;
+            $attributes[$key] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $changed = true;
+        }
+        return $attributes;
     }
 
     private function unresolvedNavigationReference(string $value, string $origin): ?string

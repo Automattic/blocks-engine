@@ -89,11 +89,17 @@ final class PatternContext
      * icon slot, and `left` as iconPosition when the source renders that icon
      * before the label.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawsOwnIcon: bool}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, drawsOwnIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
-        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawsOwnIcon' => false);
+        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawings' => array(), 'drawsOwnIcon' => false);
+    }
+
+    /** An SVG of an accordion's label as the image that label can hold, or null when it cannot. */
+    public function labelDrawingMarkup(DOMElement $svg): ?string
+    {
+        return $this->disclosure?->drawingMarkup($svg);
     }
 
     /**

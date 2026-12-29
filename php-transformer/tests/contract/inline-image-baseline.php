@@ -25,8 +25,7 @@ try {
     foreach (array('source' => $source, 'converted' => '<style>' . $core . '</style><style>' . $css . '</style>' . $out['serialized_blocks']) as $side => $page) {
         file_put_contents($dir . '/test.html', '<!doctype html>' . $page
             . '<script>onload=()=>{document.body.dataset.probe=[...document.images].map((i,n)=>getComputedStyle(i).verticalAlign+" "+Math.round(document.querySelectorAll("p")[n].getBoundingClientRect().top-i.getBoundingClientRect().bottom)).join()}</script>');
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
-            . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (1 !== preg_match('/data-probe="([^"]+)"/', $output, $match)) {
             throw new RuntimeException("The {$side} probe did not run.");
         }

@@ -35,7 +35,7 @@ try {
         $frame = $directory . '/' . $name . '-frame.html';
         file_put_contents($frame, '<!doctype html><iframe src="' . $name . '.html" style="width:390px;height:600px;border:0"></iframe><script>addEventListener("load",()=>setTimeout(()=>{document.body.innerHTML=frames[0].document.body.innerHTML},100))</script>');
         $lines = array();
-        exec(HeadlessChrome::command(HeadlessChrome::find(true)) . ' --no-proxy-server --allow-file-access-from-files --virtual-time-budget=2000 --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --dump-dom ' . escapeshellarg('file://' . $frame) . ' 2>/dev/null', $lines);
+        exec(HeadlessChrome::command(HeadlessChrome::find(true)) . ' --no-proxy-server --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $frame) . ' 2>/dev/null', $lines);
         if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
             throw new RuntimeException('The browser must report the rows of the ' . $name . ' page.');
         }

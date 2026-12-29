@@ -95,23 +95,25 @@ try {
 } catch (InvalidArgumentException $exception) {
     $fail('a box the new-page template never held stays validly bound: ' . $exception->getMessage());
 }
-// Two different article layouts repeat one modestly sized styling group.
-// Its two references cost less than the duplicate, but the net savings
-// are smaller than one reference. A shorter group stays inline.
-$painted = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color', '');
-$short = $box('small-trim', '');
+// Two different article layouts repeat one modestly sized group. Its two
+// references cost less than the duplicate, but the net savings are smaller
+// than one reference. A shorter group stays inline, and so does a longer one
+// that shows nothing: a part for it would hold nothing to edit.
+$painted = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color', '<!-- wp:paragraph --><p>New issue</p><!-- /wp:paragraph -->');
+$short = $box('small-trim', '<!-- wp:paragraph --><p>Free</p><!-- /wp:paragraph -->');
+$blank = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color', "<!-- wp:paragraph --><p><mark>\u{200B}</mark>&nbsp;</p><!-- /wp:paragraph -->");
 $pair = array(
-    array('slug' => 'single', 'canonical_block_markup' => $box('wide', $painted . $short . $slot)),
-    array('slug' => 'single-post-article-0123456789ab', 'canonical_block_markup' => $box('narrow', $slot . $short . $painted)),
+    array('slug' => 'single', 'canonical_block_markup' => $box('wide', $painted . $blank . $short . $slot)),
+    array('slug' => 'single-post-article-0123456789ab', 'canonical_block_markup' => $box('narrow', $slot . $short . $blank . $painted)),
 );
 $originalPair = array_column($pair, 'canonical_block_markup', 'slug');
 $pairParts = $pairTheme = array();
 ThemeTemplates::shareArticleChrome($pair, $pairParts, array_fill_keys(array_keys($originalPair), true), $pairTheme, array(), array());
-if (array($painted) !== array_column($pairParts, 'canonical_block_markup')) $fail('share the styling group that pays for its references, not the short group');
+if (array($painted) !== array_column($pairParts, 'canonical_block_markup')) $fail('share the group that pays for its references, not the short or the blank one');
 foreach ($pair as $template) {
     if (str_contains($template['canonical_block_markup'], $painted) || !str_contains($template['canonical_block_markup'], $short)) $fail('only the larger group moves to a part');
 }
-if ($originalPair !== ThemeTemplates::rendered(array('templates' => $pair, 'template_parts' => $pairParts))) $fail('the shared styling group must render in its original position');
+if ($originalPair !== ThemeTemplates::rendered(array('templates' => $pair, 'template_parts' => $pairParts))) $fail('the shared group must render in its original position');
 
 // Leave a distinct frame around the returns page; the surrounding wrappers
 // differ, so only the notice itself is common to the page and the article.

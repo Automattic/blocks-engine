@@ -69,7 +69,6 @@ try {
         . '<script>document.body.dataset.maxWidth=getComputedStyle(document.querySelector("figure.trace>img")).maxWidth;document.body.dataset.markWidth=getComputedStyle(document.querySelector("figure.mark>img")).width;document.body.dataset.iconWidths=[...document.querySelectorAll(".meta img")].map(e=>e.getBoundingClientRect().width)</script>');
     foreach (array(1440 => 'none', 768 => 'none', 500 => '192px') as $width => $expected) {
         $output = shell_exec(HeadlessChrome::command($chrome)
-            . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (1 !== preg_match('/data-max-width="([^"]*)"/', (string) $output, $match) || $expected !== $match[1]) {

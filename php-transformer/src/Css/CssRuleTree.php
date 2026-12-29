@@ -84,9 +84,20 @@ final class CssRuleTree
         array_push($this->rules, $start, $boundary, $end, -1);
     }
 
+    /**
+     * Whole strings, comments and balanced groups at top level, with the inert
+     * text between them. Anything the scanner treats specially (an escape, an
+     * unquoted `url(` body, an unclosed or crossed group) does not match, so
+     * it is still read unit by unit.
+     */
+    private const OPAQUE_RUN = '~\G(?:"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)'
+        . '|(?<g>(?<![uU][rR][lL])\((?<i>[^\\\\"\'/()[\]]++|"[^"\\\\]*+"|\'[^\'\\\\]*+\'|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|/(?!\*)|(?&g))*+\)|\[(?&i)*+\])'
+        . '|[^\\\\"\'/()[\]{};]++)++~';
+
     public function __construct(public readonly string $source)
     {
         $state = CssSyntaxScanner::state();
+        $atTop = true;
         $stack = array();
         $scope = -1;
         $start = 0;
@@ -97,10 +108,20 @@ final class CssRuleTree
         for ($offset = 0; $offset < $length;) {
             // Braces and semicolons can only end an inert run at top level:
             // groups omit those stops, and inertEnd ignores stops in literals.
-            $stops = 0 === $state['parens'] && 0 === $state['brackets'] ? '{};' : '';
-            $offset = CssSyntaxScanner::inertEnd($source, $offset, $state, $stops);
-            if ($offset >= $length) break;
-            $character = $source[$offset];
+            if ($atTop) {
+                $offset += strcspn($source, "\\\"'/()[]{};", $offset);
+                if ($offset >= $length) break;
+                $character = $source[$offset];
+                if ('{' !== $character && '}' !== $character && ';' !== $character && 1 === preg_match(self::OPAQUE_RUN, $source, $run, 0, $offset)) {
+                    $offset += strlen($run[0]);
+                    if ($offset >= $length) break;
+                    $character = $source[$offset];
+                }
+            } else {
+                $offset = CssSyntaxScanner::inertEnd($source, $offset, $state, 0 === $state['parens'] && 0 === $state['brackets'] ? '{};' : '');
+                if ($offset >= $length) break;
+                $character = $source[$offset];
+            }
             if ('{' === $character || '}' === $character || ';' === $character) {
                 if ('{' === $character) {
                     if ($unbalanced) $this->unbalancedPreludes[$start] = true;
@@ -139,6 +160,7 @@ final class CssRuleTree
                 $next = $offset + 1;
             }
             $offset = $next;
+            $atTop = CssSyntaxScanner::isTopLevel($state);
         }
         $this->tails = array();
         $this->recoverable = $valid && !$stack && CssSyntaxScanner::isComplete($state);

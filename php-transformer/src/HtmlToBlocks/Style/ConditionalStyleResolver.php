@@ -480,9 +480,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * transforms and logical margins. Values stay conditional when the source
      * control is replaced by a native control with different markup.
      * @param list<string> $properties
+     * @param bool $typeRulesOnly Keep only what unlayered rules without a class or id decide.
      * @return array<string, array<string, string>> Empty key is the base rule.
      */
-    public function authoredControlPresentation(DOMElement $element, array $properties): array
+    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false): array
     {
         $groups = array('' => array());
         $requested = array_flip($properties);
@@ -516,6 +517,9 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         foreach ($groups as $condition => $facts) {
             foreach ($facts as $property => $fact) {
                 if ('' !== $condition && isset($groups[''][$property]) && !CssCascade::wins($fact, $groups[''][$property])) unset($facts[$property]);
+            }
+            if ($typeRulesOnly) {
+                $facts = array_filter($facts, static fn(array $fact): bool => !$fact['inline'] && null === $fact['layer'] && 0 === $fact['specificity'][0] && 0 === $fact['specificity'][1]);
             }
             // A conditional group stating nothing, or behind a style query
             // no ancestor can satisfy, carries no presentation.
@@ -1404,8 +1408,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $selectorCache = $authorStyles->selectorMatchCache();
         $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex());
         $declarationSets = array();
-        foreach ( $rules as $rule ) {
-            if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array())['matches'] ) {
+        foreach ( $selectorCache->matchingCandidates($element, 'author-structural', $rules) as $rule ) {
+            if ( null === ($rule['parsed']['pseudo_state_suffix_span'] ?? null) ) {
                 $declarationSets[] = $rule['declarations'] ?? array();
             }
         }

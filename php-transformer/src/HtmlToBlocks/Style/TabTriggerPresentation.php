@@ -410,6 +410,10 @@ final class TabTriggerPresentation
      */
     public function withTabListLook(array $attributes, array $triggers, int $activeIndex, DOMElement $row): array
     {
+        $shown = $this->shownListClass($row);
+        if ('' !== $shown) {
+            $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), $shown);
+        }
         $declarations = $this->presentation->presentationDeclarations($row);
         $display = $this->presentation->conditionalStyle()->declaredPresentation($row, 'display');
         $values = array_map(CssValueInspector::comparable(...), array_merge(
@@ -491,6 +495,41 @@ final class TabTriggerPresentation
         }
 
         return 'nowrap';
+    }
+
+    /**
+     * Class for a tab list whose own rules hide it at every width.
+     *
+     * A source hides its tabs until a script runs, so that every panel can be
+     * read without one. core/tabs always hides the unselected panels, so its
+     * tabs are always needed. A tab list some query hides or shows keeps that.
+     */
+    private function shownListClass(DOMElement $row): string
+    {
+        $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+        foreach ($this->authorViewport->widthBreakpoints() as $breakpoint) {
+            array_push($widths, $breakpoint, $breakpoint + 1);
+        }
+        // The block does not carry the `hidden` attribute, so its rules end with it.
+        $attributeRule = static fn (string $selector): bool => str_contains($selector, '[hidden');
+        $hidden = array('display' => 'flex', 'visibility' => 'visible');
+        foreach (array_unique($widths) as $width) {
+            $values = $this->authorViewport->atViewport($row, array('display', 'visibility'), (float) $width, excludeSelector: $attributeRule);
+            if ('none' !== CssValueInspector::declared($values, 'display')) {
+                unset($hidden['display']);
+            }
+            if (! in_array(CssValueInspector::declared($values, 'visibility'), array('hidden', 'collapse'), true)) {
+                unset($hidden['visibility']);
+            }
+        }
+        if (array() === $hidden) {
+            return '';
+        }
+        $className = 'blocks-engine-tab-list-shown-' . implode('-', array_keys($hidden));
+        $body = implode(';', array_map(static fn (string $property): string => $property . ':' . $hidden[$property] . '!important', array_keys($hidden)));
+        $this->session->layoutGeometryState()->registerRule($className, ':root .wp-block-tab-list.' . $className . '{' . $body . '}');
+
+        return $className;
     }
 
     /**

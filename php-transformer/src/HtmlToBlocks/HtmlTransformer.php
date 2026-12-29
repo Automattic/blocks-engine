@@ -59,7 +59,12 @@ final class HtmlTransformer
     /** @param array<string, mixed> $options */
     private function transformHtml(string $html, array $options): TransformerResult
     {
-        return (new HtmlCompilation($this->runtime, $this->analysisCache))->transform($html, $options);
+        $compilation = new HtmlCompilation($this->runtime, $this->analysisCache);
+        try {
+            return $compilation->transform($html, $options);
+        } finally {
+            $compilation->release();
+        }
     }
 
     /**

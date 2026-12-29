@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -77,6 +78,9 @@ final class PresetCascade
     /** Whether an author rule selects `mark` elements, which a span made a mark would join. */
     private bool $markRules = false;
 
+    /** @var list<array{tokens:list<string>,negated:list<string>}> Subjects of rules that paint a background. */
+    private array $backgroundSubjects = array();
+
     /** @param array<string,array<string,mixed>> $usageBySource */
     public function __construct(array $usageBySource)
     {
@@ -122,6 +126,20 @@ final class PresetCascade
     public function selectsMarks(): bool
     {
         return $this->markRules;
+    }
+
+    /**
+     * Whether a rule that names this element's tag, class or id paints its
+     * background, so an inline transparent background would hide it.
+     *
+     * @param array<string,true> $tokens
+     */
+    public function paintsBackground(array $tokens): bool
+    {
+        foreach ($this->backgroundSubjects as $subject) {
+            if (array() === array_diff_key(array_flip($subject['tokens']), $tokens) && array() === array_intersect_key(array_flip($subject['negated']), $tokens)) return true;
+        }
+        return false;
     }
 
     /**
@@ -383,6 +401,7 @@ final class PresetCascade
         // A nested interaction state (`&:hover{…}`, or Tailwind v4's
         // `@media (hover:hover){&:hover{…}}`) restyles the parent rule's subject.
         foreach (self::families(self::nestedStateProperties($nested)) as $family) $this->indexState($prelude, $family);
+        $paintsBackground = array() !== array_filter($declared['background'] ?? array(), CssBackgroundShorthand::paints(...));
         $boxFamilies = array();
         foreach ($nested as $part) {
             if (!isset($part['declarations'])) continue;
@@ -395,6 +414,10 @@ final class PresetCascade
                 $this->indexStyleReader($selector, $matches[1]);
             }
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
+            if ($paintsBackground) {
+                $subject = self::subjectTokens($selector);
+                if (null !== $subject && array() !== $subject['tokens']) $this->backgroundSubjects[] = $subject;
+            }
             // A rule projected onto a control outranks the theme's
             // `:root :where(.wp-element-button)` look, so that look cannot
             // stand in for the control's own inline value of these families.

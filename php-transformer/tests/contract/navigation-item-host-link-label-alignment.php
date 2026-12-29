@@ -62,7 +62,6 @@ $measure = static function (string $html, bool $horizontal = false) use ($dir, $
             : 'document.body.dataset.geometry=[Math.round(nav.height),...[...document.querySelectorAll("nav a")].map(label)].join("|")')
         . '</script></body></html>');
     $output = (string) shell_exec(HeadlessChrome::command($chrome)
-        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=800,400 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     if (!preg_match('/data-geometry="([^"]*)"/', $output, $match)) {

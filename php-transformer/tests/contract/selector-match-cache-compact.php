@@ -28,9 +28,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 /**
  * Bytes one retained result may cost in the result store: packed rows plus the
  * element and selector intern tables, measured as memory_get_usage() growth
- * once the per-element selector inputs (element keys, class tokens and
- * attributes, which predate this store) are warm, divided by the results
- * retained. Packed rows cost about a quarter byte per result and the intern
+ * once the per-element selector inputs (element keys, class tokens,
+ * attributes and ancestor tokens, not part of this store) are warm, divided by
+ * the results retained. Packed rows cost about a quarter byte per result and the intern
  * tables add a few dozen bytes per element. The string-keyed store this
  * replaces cost about 350 bytes per result.
  */
@@ -76,20 +76,22 @@ foreach ( $dom->getElementsByTagName('*') as $element ) {
     $elements[] = $element;
 }
 
-// Two hundred descendant and compound selectors, plus a few subject-only ones
-// that share results through the element's subject signature.
+// 350 descendant and compound selectors, plus a few subject-only ones
+// that share results through the element's subject signature. The varying
+// ancestors are alternatives in `:is()`: a plain ancestor that is absent is
+// answered from the element's ancestor tokens and never stored.
 $selectors = array();
-for ( $index = 0; $index < 200; ++$index ) {
+for ( $index = 0; $index < 350; ++$index ) {
     $variant = intdiv($index, 5);
     $section = $variant % 10;
     $tone = $variant % 7;
     $text = $variant % 5;
     $selectors[] = match ( $index % 5 ) {
-        0 => '.s' . $section . ' .a' . $tone . ' .t' . $text,
-        1 => 'section.s' . $section . ' > article.card.a' . $tone . ' p.t' . $text,
-        2 => '.page .s' . $section . ' .a' . $tone . ':not(.t' . $text . ') a',
-        3 => '.s' . $section . ' article.a' . $tone . ' > h2 ~ span.t' . $text,
-        default => '[data-band="' . ($variant % 3) . '"] .card.a' . $tone . ' .t' . $text . ':hover',
+        0 => ':is(.a' . $tone . ', .none) .t' . $text . ':not(.s' . $section . ')',
+        1 => 'section > article.card:is(.a' . $tone . ', .none) p.t' . $text . ':not(.s' . $section . ')',
+        2 => '.page :is(.a' . $tone . ', .none):not(.t' . $text . ') a:not(.s' . $section . ')',
+        3 => 'article:is(.a' . $tone . ', .none) > h2 ~ span.t' . $text . ':not(.s' . $section . ')',
+        default => ':is([data-band="' . ($variant % 3) . '"], .none) .card:is(.a' . $tone . ', .none) .t' . $text . ':not(.s' . $section . '):hover',
     };
 }
 for ( $index = 0; $index < 10; ++$index ) {
@@ -107,14 +109,18 @@ foreach ( $selectors as $selector ) {
 $cache = new CssSelectorMatchCache();
 $lookups = 0;
 $matched = 0;
+$absentAncestor = CssSelectorMatcher::parse('.none .t0');
 $memoryCold = memory_get_usage();
 // Warm the per-element selector inputs without storing any result.
 foreach ( $elements as $element ) {
     foreach ( $parsed as $selectorParse ) {
         CssSelectorMatcher::matches($element, $selectorParse, true, $cache);
     }
+    // Ancestor tokens are an input too: this is rejected on them alone.
+    $cache->matches($element, '.none .t0', $absentAncestor, true);
 }
 $assert(0 === $cache->matchExecutions && 0 === $cache->matchBytes, 'warming selector inputs stores no result');
+$warmRejections = $cache->ancestorRejections;
 $memoryBefore = memory_get_usage();
 foreach ( $elements as $element ) {
     foreach ( $parsed as $selector => $selectorParse ) {
@@ -137,7 +143,7 @@ $assert(memory_get_usage() - $passMemory < 1024, 'a pass of cache hits allocates
 $assert(count($elements) >= 3500 && $retained >= 500000, 'the workload retains hundreds of thousands of distinct results', (string) $retained);
 $assert(0 === $cache->matchEvictions, 'the production bound retains every result of a large document', (string) $cache->matchEvictions);
 $assert($retained === $cache->matchPeakEntries && $retained === $cache->matchMisses, 'every distinct result is computed once and retained', json_encode(array( $retained, $cache->matchPeakEntries, $cache->matchMisses )));
-$assert($lookups - $retained === $cache->matchHits, 'every repeated lookup is a hit');
+$assert($lookups - $retained - ($cache->ancestorRejections - $warmRejections) === $cache->matchHits, 'every repeated lookup is a hit or a rejection');
 $assert($cache->subjectMatchLookups > 0 && $retained < count($elements) * count($parsed), 'subject-only selectors share results through the subject signature');
 $assert($cache->matchBytes <= CssSelectorMatchCache::MAX_MATCH_BYTES, 'retained results stay under the byte bound');
 

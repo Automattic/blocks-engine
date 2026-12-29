@@ -82,6 +82,15 @@ $assert(1 === $cache->candidateRuleMisses && 2 === $cache->candidateRuleHits, 'a
 $cache->styleRuleCandidates($items[3], 'rules', $index);
 $assert(1 === $cache->candidateRuleMisses && 3 === $cache->candidateRuleHits, 'class token order does not split candidate lists');
 
+$matched = $cache->matchingCandidates($items[0], 'rules', $first);
+$cache->releaseCandidateLists();
+$recollected = $cache->styleRuleCandidates($items[0], 'rules', $index);
+$executions = $cache->matchExecutions;
+$hits = $cache->matchHits;
+$assert(2 === $cache->candidateRuleMisses, 'releasing candidate lists forces the candidate list to be recollected');
+$assert($matched === $cache->matchingCandidates($items[0], 'rules', $recollected), 'the rebuilt matching list preserves rule order and matches');
+$assert($hits < $cache->matchHits && $executions === $cache->matchExecutions, 'releasing the matching list preserves individual selector results');
+
 $cache = new CssSelectorMatchCache();
 foreach ( array( '.item', '[data-kind="x"]', '.card:not(.missing)' ) as $selector ) {
     $before = $cache->matchExecutions;
@@ -92,9 +101,9 @@ foreach ( array( '.item', '[data-kind="x"]', '.card:not(.missing)' ) as $selecto
 }
 $assert(3 === $cache->matchHits, 'each shared subject-only result is a cache hit for the second element');
 $three = $cache->matches($items[2], '[data-kind="x"]', CssSelectorMatcher::parse('[data-kind="x"]'));
-$assert(! $three['matches'] && 4 === $cache->matchExecutions, 'attribute values split subject-only results');
+$assert(! $three['matches'] && 3 === $cache->matchExecutions, 'another attribute value is rejected without an execution');
 $four = $cache->matches($items[3], '[class="item card"]', CssSelectorMatcher::parse('[class="item card"]'));
-$assert(! $four['matches'] && 5 === $cache->matchExecutions, 'raw attribute values, not class tokens, key subject-only results');
+$assert(! $four['matches'] && 3 === $cache->matchExecutions, 'raw attribute values, not class tokens, decide a class attribute selector');
 
 $structural = array(
     'li:first-child' => array( $items, array( true, false, false, false ) ),
@@ -107,12 +116,12 @@ $structural = array(
 );
 foreach ( $structural as $selector => list($elements, $expected) ) {
     $assert(! CssSelectorMatcher::dependsOnlyOnSubject(CssSelectorMatcher::parse($selector)), 'structural selector is not subject-only', $selector);
-    $before = $cache->matchExecutions;
+    $before = $cache->matchExecutions + $cache->ancestorRejections;
     foreach ( $elements as $position => $element ) {
         $result = $cache->matches($element, $selector, CssSelectorMatcher::parse($selector));
         $assert($expected[$position] === $result['matches'], 'structural selector still matches per element', $selector . ' #' . $position);
     }
-    $assert(count($elements) === $cache->matchExecutions - $before, 'structural selector results stay keyed per element', $selector);
+    $assert(count($elements) === $cache->matchExecutions + $cache->ancestorRejections - $before, 'structural selectors are answered per element', $selector);
 }
 foreach ( array( '.item', 'li.item[data-kind]', '.card:not(.missing)', ':is(.item, .card)', ':where(.item)', '.item:hover' ) as $selector ) {
     $assert(CssSelectorMatcher::dependsOnlyOnSubject(CssSelectorMatcher::parse($selector)), 'single-compound selector is subject-only', $selector);
@@ -235,5 +244,19 @@ $assert($elements >= 6000 && $distinct >= 200 && $distinct <= 400, 'the fixture 
 $assert($cache->candidateRuleMisses <= $distinct, 'candidate-list misses fall to the distinct-signature count', json_encode($counters));
 $assert(0 === $cache->candidateRuleEvictions, 'every distinct signature fits the candidate bound', json_encode($counters));
 $assert($cache->matchExecutions * 3 < $lookups, 'subject-only selector results are shared across equal-signature elements', json_encode($counters));
+
+// An element's ancestor tokens copy its whole lineage, and compose keeps one
+// cache per route alive: a long document must not keep a copy per element.
+$deep = new DOMDocument();
+$deep->loadHTML('<body class="theme">' . str_repeat('<div class="row"><p><b>x</b></p></div>', 600) . '</body>');
+$lineage = new CssSelectorMatchCache();
+$present = CssSelectorMatcher::parse('.theme .row b');
+$absent = CssSelectorMatcher::parse('.other .row b');
+foreach ( $deep->getElementsByTagName('b') as $bold ) {
+    $assert($lineage->matches($bold, '.theme .row b', $present)['matches'], 'a selector whose ancestors exist matches');
+    $assert(! $lineage->matches($bold, '.other .row b', $absent)['matches'], 'a selector missing an ancestor does not');
+}
+$kept = count((new ReflectionProperty(CssSelectorMatchCache::class, 'ancestorTokens'))->getValue($lineage));
+$assert(600 === $lineage->ancestorRejections && $kept <= 128, 'ancestor tokens of a long document stay bounded', (string) $kept);
 
 fwrite(STDOUT, 'Selector match cache signature contract passed ' . json_encode($counters) . PHP_EOL);

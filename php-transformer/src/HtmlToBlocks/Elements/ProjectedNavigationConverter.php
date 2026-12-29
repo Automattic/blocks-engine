@@ -917,6 +917,12 @@ final class ProjectedNavigationConverter implements ElementConverter
             $color = $this->sharedLabelColor($navigation);
             if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
         }
+        if ( ! isset($attrs['customOverlayTextColor']) && isset($attrs['customOverlayBackgroundColor']) ) {
+            // Core paints an opened menu's text black when the block states no
+            // colour, and links that inherit theirs would turn black with it.
+            $color = $this->inheritedLabelColor($navigation);
+            if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
+        }
         if ( isset($attrs['customOverlayTextColor']) && ! isset($attrs['customOverlayBackgroundColor']) ) {
             // The source text was painted for the surface behind the menu,
             // not for Core's white overlay: open the panel on that surface.
@@ -945,6 +951,25 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) {
                 return '';
             }
+            $shared = $color;
+        }
+
+        return $shared;
+    }
+
+    /** The one colour every link in the menu takes from around it (`a{color:inherit}`), or empty. */
+    private function inheritedLabelColor(DOMElement $navigation): string
+    {
+        $shared = '';
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $value = 'inherit';
+            for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
+                // Without a colour of its own a link has the browser's, not its parent's.
+                $value = (string) ($this->styleResolver->authorViewport->collapsed($node, array('color'))['color'] ?? ($node === $anchor ? '' : 'inherit'));
+                if ( ! in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true) || $node === $anchor->ownerDocument?->documentElement ) break;
+            }
+            $color = $node === $anchor ? '' : $this->portableCollapsedPaint($node, $value);
+            if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) return '';
             $shared = $color;
         }
 

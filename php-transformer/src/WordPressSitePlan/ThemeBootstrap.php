@@ -1128,6 +1128,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
                 $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
             }
             $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
+            // Core's title sheet resets a title link's font, spacing and
+            // underline at class weight, over the source's own `a` rules.
+            $lines[] = "add_action( 'init', static function (): void { \$style = wp_styles()->query( 'wp-block-post-title' ); if ( \$style ) \$style->src = false; }, 20 );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
         }
         if (self::markupContains($documents, WordPressSitePlan::UNCAPTURED_LISTING_CLASS)) {

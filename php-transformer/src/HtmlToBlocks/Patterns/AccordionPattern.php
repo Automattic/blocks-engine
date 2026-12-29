@@ -57,7 +57,7 @@ final class AccordionPattern implements PatternRecognizerInterface
         $fallbacks = array();
         $items = array();
         foreach ( $itemElements as $child ) {
-            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...), $context->logoContext());
+            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->labelDrawingMarkup(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...), $context->logoContext());
             if ( null === $item ) {
                 return null;
             }
@@ -190,7 +190,7 @@ final class AccordionPattern implements PatternRecognizerInterface
     }
 
     /** @param list<array<string, mixed>> $fallbacks */
-    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $accordionItemBox, callable $startsHidden, callable $headingTypography, ?LogoPatternContext $svgFallback): ?array
+    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $labelDrawingMarkup, callable $accordionItemBox, callable $startsHidden, callable $headingTypography, ?LogoPatternContext $svgFallback): ?array
     {
         if ( ! $this->isAccordionItemElement($item) || $this->hasRuntimeHeavyDescendant($item) ) {
             return null;
@@ -234,8 +234,7 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
         }
 
-        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements']);
-        if ( '' === trim(strip_tags($titleHtml)) ) {
+        if ( '' === trim(strip_tags($this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements']))) ) {
             return null;
         }
 
@@ -246,8 +245,18 @@ final class AccordionPattern implements PatternRecognizerInterface
             return null;
         }
 
+        $drawings = array();
+        foreach ( $toggle['drawings'] as $drawing ) {
+            $markup = 'svg' === strtolower($drawing->tagName) ? $labelDrawingMarkup($drawing) : '';
+            if ( null !== $markup ) {
+                $drawings[] = array( 'element' => $drawing, 'markup' => $markup );
+            }
+        }
+        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements'], $drawings);
         foreach ( $toggle['lostIcons'] as $lostIcon ) {
-            $svgFallback?->captureSvgFallback($lostIcon, $fallbacks);
+            if ( ! in_array($lostIcon, array_column($drawings, 'element'), true) ) {
+                $svgFallback?->captureSvgFallback($lostIcon, $fallbacks);
+            }
         }
 
         // core saves the toggle button with a fixed class and no others, so the

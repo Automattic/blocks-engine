@@ -22,6 +22,9 @@ interface RichTextMaterialization
     /** Inner markup for an element lowered to its own RichText value. */
     public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string;
 
+    /** An inline element's own markup, a kept tag's rule colour restated as the text-colour format. */
+    public function keptTagMarkup(DOMElement $element): string;
+
     public function requiresHtmlFallback(string $content): bool;
 
     public function hasStructuralHtml(string $content): bool;

@@ -81,11 +81,12 @@ final class IdSubjectMarkers
      * The class condition that replaces each match's own binding, by match
      * key; a match missing here keeps that binding.
      *
-     * @param array<array-key, array{shape: string, id?: string, class?: string, scoped?: bool, namesakes?: int}> $matches
+     * @param array<array-key, array{shape: string, id?: string, class?: string, scoped?: bool, namesakes?: int, repeated?: bool}> $matches
      *        Each match's arm shape and the hook its own binding names. A
      *        `scoped` id also names its editor anchor class, which copies in
      *        other document variants keep when their id is renamed. A hook id
-     *        reaches `namesakes` other elements the rule's gate excludes.
+     *        reaches `namesakes` other elements the rule's gate excludes. A
+     *        `repeated` id reaches elements the rule does not match.
      * @return array<array-key, string>
      */
     public function conditions(string $marker, array $matches): array
@@ -124,8 +125,11 @@ final class IdSubjectMarkers
         }
         foreach ( $members as $group => $keys ) {
             $excluded = $this->strayClasses($strays[$group] ?? array(), $shapes);
-            // Each stray costs an exclusion, so few matches gain nothing.
-            if ( null === $excluded || count($keys) <= max(1, count($excluded)) ) continue;
+            if ( null === $excluded ) continue;
+            // Each stray costs an exclusion, so few matches gain nothing, except
+            // where an id would carry the rule to elements it does not match.
+            $repeated = array() !== array_filter($keys, static fn (int|string $key): bool => $matches[$key]['repeated'] ?? false);
+            if ( ! $repeated && count($keys) <= max(1, count($excluded)) ) continue;
             $condition = '.' . $marker . self::groupCondition($group, array_diff(array_keys($occupied), array( $group )))
                 . (array() === $excluded ? '' : ':not(.' . implode(',.', $excluded) . ')');
             foreach ( $keys as $key ) $conditions[$key] = $condition;

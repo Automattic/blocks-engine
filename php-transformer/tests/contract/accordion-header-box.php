@@ -35,7 +35,7 @@ try {
             file_put_contents($directory . '/' . $name . '.html', $page . '<script>addEventListener("load",()=>{const boxes=[...document.querySelectorAll("button")].map(button=>button.getBoundingClientRect()),tops=boxes.map(box=>box.top),gaps=[tops[0],tops[1]-tops[0],tops[3]-tops[2],tops[5]-tops[4],boxes[4].left];'
                 . 'document.body.innerHTML="<pre id=measurement>"+JSON.stringify(gaps.map(Math.round))+"</pre>"})</script>');
             $lines = array();
-            exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --window-size=' . $width . ',900 --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null', $lines);
+            exec(HeadlessChrome::command($chrome) . ' --no-proxy-server --window-size=' . $width . ',900 --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null', $lines);
             if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
                 throw new RuntimeException('The browser must report the toggles of the ' . $name . ' page.');
             }

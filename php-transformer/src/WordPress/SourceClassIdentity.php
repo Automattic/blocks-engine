@@ -8,12 +8,19 @@ final class SourceClassIdentity
 {
     public static function needsMarker(string $class): bool
     {
+        return GeneratedGutenbergClassPolicy::isGeneratedClassName($class) || self::isContextClass($class);
+    }
+
+    /** Whether WordPress may put this class on the body, or on every post of a loop. */
+    public static function isContextClass(string $class): bool
+    {
         // Core emits these theme.json utilities for destination presets too.
         // Project source selectors onto an identity only source elements carry,
         // so a newly bound block cannot join a carried !important utility rule.
-        return GeneratedGutenbergClassPolicy::isGeneratedClassName($class)
-            || 1 === preg_match('/^has-[a-zA-Z0-9_-]+-(?:color|background-color|border-color|gradient-background|font-size|font-family)$/', $class)
+        return 1 === preg_match('/^has-[a-zA-Z0-9_-]+-(?:color|background-color|border-color|gradient-background|font-size|font-family)$/', $class)
             || in_array($class, array('archive', 'attachment', 'author', 'blog', 'category', 'date', 'error404', 'home', 'page', 'paged', 'privacy-policy', 'search', 'single', 'tag', 'rtl', 'wp-singular', 'page-parent', 'page-child', 'post-type-archive', 'search-results', 'search-no-results', 'logged-in', 'admin-bar', 'customize-support', 'no-customize-support', 'custom-background', 'wp-custom-logo', 'wp-embed-responsive', 'editor-styles-wrapper', 'block-editor-iframe__body', 'is-root-container'), true)
+            // get_post_class() puts these on every item of a query loop.
+            || in_array($class, array('post', 'hentry', 'type-post', 'type-page', 'status-publish', 'format-standard', 'has-post-thumbnail'), true)
             // get_body_class() generates template identities for every public
             // post type, and route/term/theme identities within these families.
             || 1 === preg_match('/^(?:[a-z0-9_-]+-template(?:-.+)?|(?:page-id|postid|attachmentid|parent-pageid|paged)-[0-9]+|(?:single|attachment|category|tag|author|tax|term|post-type-archive|post-type-paged|page-paged|date-paged|search-paged|wp-theme|wp-child-theme)-.+)$/', $class);

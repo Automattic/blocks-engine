@@ -59,7 +59,8 @@ $expect('style containment, counter reset with nothing after it', true, $compile
 $expect('percentage of a narrowed wrapper', false, $compile('style="width:50%"', '.inner{width:50%}', array('width' => '712px'), array('width' => '356px')));
 $expect('containing block of a positioned descendant', false, $compile('style="position:relative"', '.inner{position:static}.inner p{position:absolute;top:0}', array('position' => 'relative')));
 // Stacking, opacity and transforms.
-$expect('stacking', false, $compile('style="position:relative;z-index:2"', '', array('position' => 'relative', 'z-index' => '2')));
+$expect('stacking', true, $compile('style="position:relative;z-index:2"', '', array('position' => 'relative', 'z-index' => '2')), '/z-index:\s*2/');
+$expect('stacking around another order', false, $compile('style="position:relative;z-index:2"', '.inner{position:relative;z-index:1}', array('position' => 'relative', 'z-index' => '2'), array('position' => 'relative', 'z-index' => '1')));
 $expect('opacity composing with the child', false, $compile('style="opacity:.5"', '.inner{opacity:.5}', array('opacity' => '0.5'), array('opacity' => '0.5')));
 $expect('transform composing with the child', false, $compile('style="transform:scale(.5)"', '.inner{transform:scale(.5)}', array('transform' => 'matrix(0.5, 0, 0, 0.5, 0, 0)'), array('transform' => 'matrix(0.5, 0, 0, 0.5, 0, 0)')));
 // Inheritance: the inline style would beat the child's own value.

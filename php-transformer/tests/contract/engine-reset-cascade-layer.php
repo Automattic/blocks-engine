@@ -45,7 +45,6 @@ $chrome = HeadlessChrome::find(true);
 $temp = tempnam(sys_get_temp_dir(), 'synthetic-margin-');
 $file = $temp . '.html';
 unlink($temp);
-$profile = sys_get_temp_dir() . '/synthetic-margin-profile-' . getmypid();
 try {
     foreach (array(false, true) as $authored) {
         $source = '<style>@layer a{.x{margin-bottom:5px}}</style><div><img '
@@ -57,14 +56,12 @@ try {
         file_put_contents($file, '<!doctype html><style>' . $outputCss . '</style>'
             . '<style>:where(figure){margin:0 0 1em}</style>' . $result['serialized_blocks']
             . '<script>document.body.dataset.margin=getComputedStyle(document.querySelector("figure")).marginBottom;document.body.dataset.leafMargin=getComputedStyle(document.querySelector("img")).marginBottom</script>');
-        $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir='
-            . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         $assert(str_contains((string) $output, 'data-margin="0px"'), 'synthetic figure bottom margin stays zero against unlayered Core CSS: ' . (string) $output);
         $expected = $authored ? '5px' : '0px';
         $assert(str_contains((string) $output, 'data-leaf-margin="' . $expected . '"'), 'authored bottom margin belongs to the image leaf: ' . (string) $output);
     }
 } finally {
     @unlink($file);
-    shell_exec('rm -rf ' . escapeshellarg($profile));
 }
 echo "ok\n";
