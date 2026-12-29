@@ -24,15 +24,25 @@ $observation = static fn (string $display, float $height, string $family, string
 );
 
 /** @return string The saved blocks of `$tag` holding one span, laid out as observed. */
-$convert = static function (string $tag, string $spanStyle, array $host, array $span) use ($observation): string {
-    $item = '<' . $tag . ' data-blocks-engine-node-id="n2"><span style="' . $spanStyle . '" data-blocks-engine-node-id="n3">Some words in another font</span></' . $tag . '>';
+$convert = static function (string $tag, string $spanStyle, array $host, array $span, string $content = 'Some words in another font') use ($observation): string {
+    $item = '<' . $tag . ' data-blocks-engine-node-id="n2"><span style="' . $spanStyle . '" data-blocks-engine-node-id="n3">' . $content . '</span></' . $tag . '>';
+    $spanBox = $observation(...$span);
+    if ( str_starts_with($content, '<br') ) {
+        $spanBox['border_box']['width'] = 0;
+        $spanBox['used_styles'] += array(
+            'background-color' => 'rgba(0, 0, 0, 0)', 'background-image' => 'none', 'box-shadow' => 'none', 'transform' => 'none', 'filter' => 'none',
+            'mask-image' => 'none', 'clip-path' => 'none', 'backdrop-filter' => 'none', 'border-left' => '0px none rgb(0, 0, 0)', 'border-right' => '0px none rgb(0, 0, 0)',
+            'outline' => 'rgb(0, 0, 0) none 0px', 'opacity' => '1', 'overflow-x' => 'visible', 'overflow-y' => 'visible',
+        );
+    }
     $tree = array(
         'schema'      => BoxTree::SCHEMA,
         'source_path' => 'index.html',
         'viewports'   => array( 'desktop' => array( 'width' => 1440, 'height' => 900 ) ),
         'nodes'       => array(
             'n2' => array( 'children' => array( 'n3' ), 'viewports' => array( 'desktop' => $observation(...$host) ) ),
-            'n3' => array( 'children' => array(), 'viewports' => array( 'desktop' => $observation(...$span) ) ),
+            'n3' => array( 'children' => array( 'n4' ), 'viewports' => array( 'desktop' => $spanBox ) ),
+            'n4' => array( 'children' => array(), 'viewports' => array( 'desktop' => $spanBox ) ),
         ),
     );
     $html = '<!doctype html><html><head><style>body{font:20px/30px Georgia,serif}</style></head><body>' . ( 'li' === $tag ? '<ul>' . $item . '</ul>' : $item ) . '</body></html>';
@@ -58,6 +68,13 @@ foreach ( $cases as $name => $case ) {
     $inline = 1 === preg_match('/<(?:mark|span)\b[^>]*style="[^"]*font-(?:family|size):[^"]*"[^>]*>Some words/', $markup);
     if ( $case[4] !== $inline ) {
         $failures[] = $name . ( $case[4] ? ': the span keeps its own font: ' : ': the host takes the font: ' ) . $markup;
+    }
+}
+// A line that holds only a break has no width, but its height is the same.
+foreach ( array( 31 => true, 30 => false ) as $height => $keeps ) {
+    $markup = $convert('p', $family, array( 'block', $height, 'Georgia, serif', '20px', '30px' ), array( 'inline', 23, 'Helvetica, sans-serif', '20px', '30px' ), '<br data-blocks-engine-node-id="n4">');
+    if ( $keeps !== (1 === preg_match('/<(?:mark|span)\b[^>]*style="[^"]*font-family:/', $markup)) ) {
+        $failures[] = $height . 'px blank line: ' . $markup;
     }
 }
 if ( array() !== $failures ) {
