@@ -20,6 +20,7 @@ $css = '@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}@font-
     . '.stat-note{color:#8d99b6;font-size:14px}.step-title{color:#0c4a3f;font-size:20px}'
     . '.card-link{display:flex;gap:8px;padding:8px;font-family:Brand,sans-serif;color:#222;text-decoration:none}.card-link .side-note{font-family:Display,serif}'
     . '.cta{display:flex;justify-content:center;transition:all .3s;padding:12px 20px;background-color:#0c3b8f;color:#fff;border-radius:4px;text-decoration:none}.text-cta{display:flex;padding:0;background-color:transparent;color:#222;font-weight:600;text-decoration:none;transition:all .3s}.serif-box{font-family:Display,serif}'
+    . '.dim-note{color:#7d8590!important}.fade-note{color:#6f7f5f!important}@media (max-width:767px){.dim-note{color:#333}.fade-note{color:#5f4f3f!important}}'
     . '.tab-note{color:#94a3b8}.tab.is-active .tab-note{color:#0152db}.tab:hover .tab-note{color:#0152db}';
 // More repeated colours than a palette names, so a rare one has no token.
 $swatches = '';
@@ -30,7 +31,7 @@ foreach (array('b01e1e', '1eb05a', 'b0961e', '7a1eb0', '1e9ab0', 'b01e84', '5c7a
 $page = static fn(string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/site.css"></head><body><main>' . $body
     . '</main><footer><p><a class="legal-link" href="/terms/">Terms</a> 2024 Example</p></footer></body></html>';
 $files = array('site.css' => $css, 'brand.woff2' => 'wOF2', 'display.woff2' => 'wOF2');
-$files['index.html'] = $page('Home', '<h1 class="lead-title">Welcome</h1><h2 class="swap-title">Swap</h2><p>Plain words on a page.</p><p class="stat-note">Since 2010</p><h3 class="step-title">Apply</h3><div class="tab is-active"><p class="tab-note">One</p></div><div class="tab"><p class="tab-note">Two</p></div><p>Read <a class="mixed-link" href="/terms/">this</a></p><p>Or <a class="warn mixed-link" href="/terms/">that</a></p><div class="promo"><p>See <a class="legal-link" href="/terms/">those</a></p></div><div class="serif-box"><p>Serif words</p><a class="card-link" href="/terms/"><div>Careers</div><div class="side-note">Now</div></a></div><div><a class="cta" href="/terms/">Join</a></div><div><a class="cta" href="/terms/">Start</a></div><div><a class="text-cta" href="/terms/">Later</a></div>' . $swatches);
+$files['index.html'] = $page('Home', '<h1 class="lead-title">Welcome</h1><h2 class="swap-title">Swap</h2><p>Plain words on a page.</p><p class="stat-note">Since 2010</p><p class="dim-note">Twenty pack</p><p class="fade-note">Forty pack</p><h3 class="step-title">Apply</h3><div class="tab is-active"><p class="tab-note">One</p></div><div class="tab"><p class="tab-note">Two</p></div><p>Read <a class="mixed-link" href="/terms/">this</a></p><p>Or <a class="warn mixed-link" href="/terms/">that</a></p><div class="promo"><p>See <a class="legal-link" href="/terms/">those</a></p></div><div class="serif-box"><p>Serif words</p><a class="card-link" href="/terms/"><div>Careers</div><div class="side-note">Now</div></a></div><div><a class="cta" href="/terms/">Join</a></div><div><a class="cta" href="/terms/">Start</a></div><div><a class="text-cta" href="/terms/">Later</a></div>' . $swatches);
 $files['terms/index.html'] = $page('Terms', '<h1 class="lead-title">Terms</h1><p>Plain words on a page.</p><h3>Agree</h3>' . $swatches);
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 $styles = '';
@@ -60,6 +61,13 @@ foreach (array('One', 'Two') as $text) {
     [$attributes] = $block($text);
     $assert(!isset($attributes['style']['color']['text'], $attributes['textColor']) && !isset($attributes['style']['color']['text']) && !isset($attributes['textColor']), "$text keeps the colour its state changes in the stylesheet: " . json_encode($attributes));
 }
+
+// An `!important` class colour is stated too, and its rule yields to the block's
+// own colour. A plain phone rule never beats it; an important one that does keeps the colour with its class.
+[$attributes, $tag] = $block('Twenty pack');
+$assert('#7d8590' === ($attributes['style']['color']['text'] ?? null) && str_contains($tag, 'has-text-color') && str_contains($tag, 'color:#7d8590'), 'An important class colour is stated on its block: ' . json_encode($attributes));
+$assert(1 === preg_match('/\.dim-note[^{}]*:not\(\.has-text-color\)[^{}]*\{[^{}]*color:[^{}]*!important/', $rules('dim-note')) || !str_contains($rules('dim-note'), '!important'), 'and its rule yields to that colour: ' . $rules('dim-note'));
+$assert(!isset($block('Forty pack')[0]['style']['color']['text']), 'An important colour another width changes stays in the stylesheet: ' . json_encode($block('Forty pack')[0]));
 
 // A media rule that repeats the resting family.
 $families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
