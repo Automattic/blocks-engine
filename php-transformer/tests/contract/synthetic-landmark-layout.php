@@ -50,20 +50,18 @@ if ($browser = HeadlessChrome::find()) {
     $temporary = tempnam('/tmp', 'synthetic-landmark-');
     $file = $temporary . '.html';
     unlink($temporary);
-    $profile = '/tmp/synthetic-landmark-browser-' . bin2hex(random_bytes(8));
     $probe = '<script>document.body.dataset.width=JSON.stringify([innerWidth,document.querySelector(".masthead").getBoundingClientRect().width]);</script>';
     try {
         foreach (array('source' => '<style>' . $css . '</style>' . $fixture['files'][$page['source_path']], 'compiled' => '<style>' . $styles . $transport . '</style><div class="wp-site-blocks">' . $render($template, $page['canonical_block_markup']) . '</div>') as $label => $html) {
             file_put_contents($file, '<!doctype html>' . $html . $probe);
             $output = array();
-            exec(HeadlessChrome::command($browser) . ' --user-data-dir=' . escapeshellarg($profile) . ' --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
+            exec(HeadlessChrome::command($browser) . ' --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
             $assert(0 === $status && preg_match('/data-width="([^"]+)"/', implode("\n", $output), $measurement), 'Chrome reports ' . $label . ' geometry.');
             $widths = json_decode(html_entity_decode($measurement[1], ENT_QUOTES), true);
             $assert(array(1440, 1440) === $widths, $label . ' header fills the viewport: ' . json_encode($widths));
         }
     } finally {
         unlink($file);
-        exec('rm -rf ' . escapeshellarg($profile));
     }
 }
 echo "synthetic-landmark-layout: ok\n";

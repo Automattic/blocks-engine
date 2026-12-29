@@ -41,7 +41,7 @@ $measure = static function (array $frames) use ($browser): array {
     mkdir($directory);
     $script = '<script>onload=()=>{document.body.dataset.geometry=JSON.stringify([...document.querySelectorAll("iframe")].map(frame=>{const page=frame.contentDocument;const box=s=>{const r=page.querySelector(s).getBoundingClientRect();return[r.left,r.top,r.width,r.height].map(Math.round)};return{viewport:page.defaultView.innerHeight,document:page.documentElement.scrollHeight,header:box("header"),main:box("main"),footer:box("footer")}}))}</script>';
     file_put_contents($directory . '/page.html', '<!doctype html><body>' . implode('', $frames) . $script . '</body>');
-    exec(HeadlessChrome::command($browser) . ' --user-data-dir=' . escapeshellarg($directory . '/profile') . ' --virtual-time-budget=5000 --dump-dom ' . escapeshellarg('file://' . $directory . '/page.html') . ' 2>/dev/null', $output, $status);
+    exec(HeadlessChrome::command($browser) . ' --virtual-time-budget=5000 --dump-dom ' . escapeshellarg('file://' . $directory . '/page.html') . ' 2>/dev/null', $output, $status);
     exec('rm -rf ' . escapeshellarg($directory));
     if (0 !== $status || 1 !== preg_match('/data-geometry="([^"]+)"/', implode("\n", $output), $match)) throw new RuntimeException('Browser reports no geometry.');
     return json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);

@@ -53,7 +53,7 @@ try {
         $measures = array();
         foreach ($pages as $name => $page) {
             file_put_contents($directory . '/' . $name . '.html', str_replace('</body></html>', '', $page) . $probe);
-            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server'
                 . ' --window-size=' . $width . ',' . $height . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null';
             $lines = array();
             exec($command, $lines, $exitCode);

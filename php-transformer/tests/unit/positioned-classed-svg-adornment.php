@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 // A type-qualified SVG subject (`svg.icon`) follows its class to the
 // core/image figure, as `img.icon` does, so the figure owns the SVG's
@@ -37,7 +38,7 @@ if ( '' !== $chrome ) {
         foreach ( array($source, '<style>' . $css . '</style>' . $markup) as $page ) {
             $probe = '<script>addEventListener("load",()=>{document.body.dataset.boxes=JSON.stringify([...document.querySelectorAll(".icon,input")].map(e=>{const r=e.getBoundingClientRect(),c=e.closest(".wrap").getBoundingClientRect();return [r.x-c.x,r.y-c.y,r.width,r.height]}))});</script>';
             file_put_contents($file, $page . $probe);
-            $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 --window-size=1200,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=1000 --window-size=1200,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
             $boxes[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         }

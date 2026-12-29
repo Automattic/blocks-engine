@@ -49,7 +49,7 @@ try {
             $file = $dir . '/' . str_replace(' ', '-', $name) . '.html';
             file_put_contents($file, $html);
             $output = (string) shell_exec(HeadlessChrome::command($chrome)
-                . ' --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile')
+                . ' --hide-scrollbars'
                 . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
                 . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             $size = preg_match('/data-size="([^"]*)"/', $output, $match) ? $match[1] : 'no probe';

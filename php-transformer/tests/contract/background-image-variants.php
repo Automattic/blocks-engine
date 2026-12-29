@@ -62,8 +62,7 @@ HTML;
         $probe .= '<iframe width="' . $width . '" height="240" src="page.html" onload="probe(this)"></iframe>';
     }
     file_put_contents($dir . '/test.html', '<!doctype html>' . $probe);
-    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --user-data-dir='
-        . escapeshellarg($dir . '/profile') . ' --dump-dom ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
+    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --dump-dom ' . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     $published = array_column($plan['writes'], 'target_path', 'source_path');
     foreach ($expected as $width => $image) {
         preg_match('/<iframe width="' . $width . '"[^>]*data-paint="([^"]*)"/', $output, $match);
