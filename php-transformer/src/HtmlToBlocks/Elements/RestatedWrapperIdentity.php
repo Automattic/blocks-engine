@@ -6,6 +6,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -364,6 +366,12 @@ final class RestatedWrapperIdentity
         return $declarations;
     }
 
+    /** @var array<string, list<array<string, mixed>>>|null */
+    private ?array $rulesByProperty = null;
+
+    /** @var array<string, array{index: array<string, mixed>, collection: string}> */
+    private array $guardedRuleIndexes = array();
+
     /**
      * Whether an author rule that can match `$element`, in any state or
      * media condition, declares one of `$properties` (`!important`, when
@@ -374,16 +382,45 @@ final class RestatedWrapperIdentity
     private function authorRuleSets(DOMElement $element, array $properties, bool $important = false): bool
     {
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
-        foreach ($this->session->authorStyleRuleCandidates($element, $cache) as $rule) {
-            $declared = false;
-            foreach ($properties as $property) {
-                if (isset($rule['declarations'][$property]) && (! $important || CssValueInspector::isImportant((string) $rule['declarations'][$property]))) $declared = true;
+        if (null === $this->rulesByProperty) {
+            $this->rulesByProperty = array();
+            foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
+                foreach (array_keys($entry['rule']['declarations']) as $property) {
+                    if (str_starts_with((string) $property, '--')) $this->rulesByProperty[$property][] = $entry;
+                }
             }
-            if (! $declared) continue;
+        }
+        sort($properties, SORT_STRING);
+        $key = serialize(array($important, $properties));
+        if (! isset($this->guardedRuleIndexes[$key])) {
+            // Inline custom-property references may supply arbitrarily many
+            // distinct guard sets. Bound the number of retained indexes.
+            if (count($this->guardedRuleIndexes) >= 32) $this->guardedRuleIndexes = array();
+            $this->guardedRuleIndexes[$key] = $this->guardedRuleIndex($properties, $important);
+        }
+        $guarded = $this->guardedRuleIndexes[$key];
+        if (0 === $guarded['index']['total']) return false;
+        foreach ($cache->styleRuleCandidates($element, $guarded['collection'], $guarded['index']) as $rule) {
             $match = $cache->matches($element, (string) $rule['selector'], $rule['parsed'], true);
             if (! $match['supported'] || $match['matches']) return true;
         }
         return false;
+    }
+
+    /** @param list<string> $properties @return array{index: array<string, mixed>, collection: string} */
+    private function guardedRuleIndex(array $properties, bool $important): array
+    {
+        $index = CssSubjectIndex::build(array());
+        $seen = array();
+        foreach ($properties as $property) {
+            foreach ($this->rulesByProperty[$property] ?? array() as $entry) {
+                if (isset($seen[$entry['sequence']]) || ($important && ! CssValueInspector::isImportant((string) $entry['rule']['declarations'][$property]))) continue;
+                $seen[$entry['sequence']] = true;
+                CssSubjectIndex::insert($index, CssSubjectIndex::buckets($entry['rule']['parsed'], true), $entry);
+                ++$index['total'];
+            }
+        }
+        return array('index' => $index, 'collection' => CssSelectorMatchCache::uniqueCandidateCollection('wrapper-property-guards'));
     }
 
     /**

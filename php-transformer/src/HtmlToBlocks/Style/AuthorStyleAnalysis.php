@@ -75,7 +75,7 @@ final class AuthorStyleAnalysis
     private ?array $captureOnlySelectors = null;
     /** @var list<string>|null */
     private ?array $captureDevices = null;
-    /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
+    /** @var array<string, list<array{parsed: array<string, mixed>, weight: list<int>}>>|null */
     private ?array $typeSubjectSelectors = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
     private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
@@ -612,23 +612,24 @@ final class AuthorStyleAnalysis
      *
      * @return list<array{parsed: array<string, mixed>, weight: list<int>}>
      */
-    public function typeSubjectSelectors(): array
+    public function typeSubjectSelectors(string $tag): array
     {
-        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors;
+        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors[$tag] ?? array();
         $selectors = array();
         foreach ( $this->styleRules as $rule ) {
             foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
                 $parsed = $candidate['parsed'] ?? array();
                 if ( ! ( $parsed['supported'] ?? false ) || str_contains((string) ( $candidate['selector'] ?? '' ), '::')
-                    || null === ( CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
+                    || null === ( $type = CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
                 ) {
                     continue;
                 }
                 $weight = CssSelectorMatcher::specificityCounts($parsed);
-                $selectors[] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
+                $selectors[strtolower($type)][] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
             }
         }
-        return $this->typeSubjectSelectors = $selectors;
+        $this->typeSubjectSelectors = $selectors;
+        return $selectors[$tag] ?? array();
     }
 
     /**

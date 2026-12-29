@@ -773,4 +773,38 @@ $fewInside = $contestedReads(2, true) - $contestedReads(2, false);
 $manyInside = $contestedReads(20, true) - $contestedReads(20, false);
 rwf_assert($manyInside <= $fewInside + 50, "a contested wrapper should not read the rules for what is inside it ({$fewInside} reads with 2 items, {$manyInside} with 20)");
 
+// 22. A parent-only rule for the child cannot change the matches of deeper
+//     descendants. Keep checking the immediate children and preserve the fold.
+$parentOnlyReads = static function (int $items, bool $withEvidence, bool $withRule) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c"><p>Direct</p><section>'
+        . str_repeat('<p>Nested</p>', $items) . '</section></div></div></main></body></html>';
+    $options = array('source' => 'parent-only-proof', 'static_css' => '.col{margin:0}.col .inner{padding:1px}' . ($withRule ? '.inner > p{color:navy}' : ''));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the parent-only rule should not prevent the fold');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$parentOnlyCost = static fn (int $items): int => $parentOnlyReads($items, true, true) - $parentOnlyReads($items, true, false)
+    - ($parentOnlyReads($items, false, true) - $parentOnlyReads($items, false, false));
+$shortParentProof = $parentOnlyCost(2);
+$longParentProof = $parentOnlyCost(40);
+rwf_assert($longParentProof <= $shortParentProof + 4, "a parent-only rule should not be checked against deeper descendants ({$shortParentProof} reads with 2, {$longParentProof} with 40)");
+
+// 23. A chain of child combinators has a finite reach as well. Keep its
+//     depth-two match and don't recheck it for every deeper paragraph.
+$boundedChainReads = static function (int $items, bool $withEvidence, bool $withRule) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c"><section><p>Within reach</p><article>'
+        . str_repeat('<p>Beyond reach</p>', $items) . '</article></section></div></div></main></body></html>';
+    $options = array('source' => 'bounded-child-chain', 'static_css' => '.col{margin:0}.col .inner{padding:1px}' . ($withRule ? '.inner > section > p{color:navy}' : ''));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the bounded child chain should not prevent the fold');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$boundedChainCost = static fn (int $items): int => $boundedChainReads($items, true, true) - $boundedChainReads($items, true, false)
+    - ($boundedChainReads($items, false, true) - $boundedChainReads($items, false, false));
+$shortChainProof = $boundedChainCost(2);
+$longChainProof = $boundedChainCost(40);
+rwf_assert($longChainProof <= $shortChainProof + 4, "a bounded child chain should not be checked beyond its reach ({$shortChainProof} reads with 2, {$longChainProof} with 40)");
+
 echo "restated-wrapper-fold: ok\n";

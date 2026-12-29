@@ -570,6 +570,7 @@ final class DesignUsageCollector
         $columns = $candidates = $texts = array();
         $held = new \SplObjectStorage();
         $page = $this->capture->renderedContentBoxes($body) ?? array();
+        $wrapperBoxes = new \SplObjectStorage();
         $viewports = array_keys($this->capture->viewportWidths() ?? array());
         foreach ($body->getElementsByTagName('*') as $element) {
             if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
@@ -586,25 +587,46 @@ final class DesignUsageCollector
             if (array() === $boxes) continue;
             $wrappers = array();
             foreach ($ancestors as $ancestor) {
-                foreach ($this->capture->renderedContentBoxes($ancestor) ?? array() as $viewport => $box) {
-                    if (null !== ($wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']))) $wrappers[$viewport][] = $wrapper;
+                if (!$wrapperBoxes->offsetExists($ancestor)) {
+                    $observed = array();
+                    foreach ($this->capture->renderedContentBoxes($ancestor) ?? array() as $viewport => $box) {
+                        $wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']);
+                        if (null !== $wrapper) $observed[$viewport] = $wrapper;
+                    }
+                    $wrapperBoxes[$ancestor] = $observed;
                 }
+                foreach ($wrapperBoxes[$ancestor] as $viewport => $wrapper) $wrappers[$viewport][] = $wrapper;
             }
+            $textLength = mb_strlen(trim($element->textContent), 'UTF-8');
             foreach (array($element, ...$ancestors) as $holder) {
                 $lengths = $held->offsetExists($holder) ? $held[$holder] : array();
-                foreach ($boxes as $box) $lengths[(int) round($box['viewport'])] = ($lengths[(int) round($box['viewport'])] ?? 0) + mb_strlen(trim($element->textContent), 'UTF-8');
+                foreach ($boxes as $box) {
+                    $width = (int) round($box['viewport']);
+                    $lengths[$width] = ($lengths[$width] ?? 0) + $textLength;
+                }
                 $held[$holder] = $lengths;
             }
             $texts[] = array($element, $ancestors, $wrappers, $boxes);
         }
+        // Many text runs share the same holders. Their captured geometry is
+        // unchanged throughout this pass, so check each holder once per width.
+        $beside = array();
+        $rects = array();
+        $titles = new \SplObjectStorage();
         foreach ($texts as [$element, $ancestors, $wrappers, $boxes]) {
-            $listed = DeclarativeProseColumns::isListed($element);
+            $listed = DeclarativeProseColumns::isListed($element, $titles);
             foreach ($boxes as $box) {
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
                 $cell = false;
-                foreach (array($element, ...$ancestors) as $holder) $cell = $cell || (2 * $held[$holder][$viewport] <= $held[$body][$viewport] && $this->standsBeside($holder, $viewport));
+                foreach (array($element, ...$ancestors) as $holder) {
+                    if (2 * $held[$holder][$viewport] > $held[$body][$viewport]) continue;
+                    if ($beside[$viewport][spl_object_id($holder)] ??= $this->standsBeside($holder, $viewport, $rects)) {
+                        $cell = true;
+                        break;
+                    }
+                }
                 $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array(), 'listed' => $listed, 'cell' => $cell);
                 if (!$listed && !$cell && $box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
             }
@@ -615,12 +637,23 @@ final class DesignUsageCollector
         return array('columns' => array_values($columns), 'candidates' => $candidates);
     }
 
-    /** Whether the capture laid the element out next to one of its siblings. */
-    private function standsBeside(DOMElement $element, int $viewport): bool
+    /**
+     * Whether the capture laid the element out next to one of its siblings.
+     *
+     * @param array<int, \SplObjectStorage<DOMElement, ?array{left:float,right:float,top:float,bottom:float}>> $rects
+     */
+    private function standsBeside(DOMElement $element, int $viewport, array &$rects): bool
     {
-        if (!$element->parentNode instanceof DOMElement || null === ($own = $this->renderedRect($element, $viewport))) return false;
+        if (!$element->parentNode instanceof DOMElement) return false;
+        $atWidth = $rects[$viewport] ??= new \SplObjectStorage();
+        $rect = function (DOMElement $node) use ($atWidth, $viewport): ?array {
+            if (!$atWidth->offsetExists($node)) $atWidth[$node] = $this->renderedRect($node, $viewport);
+            return $atWidth[$node];
+        };
+        $own = $rect($element);
+        if (null === $own) return false;
         foreach (SourceDom::elementElementChildren($element->parentNode) as $sibling) {
-            if ($sibling->isSameNode($element) || null === ($other = $this->renderedRect($sibling, $viewport))) continue;
+            if ($sibling->isSameNode($element) || null === ($other = $rect($sibling))) continue;
             if ($other['top'] < $own['bottom'] - 1 && $own['top'] < $other['bottom'] - 1 && ($other['right'] <= $own['left'] + 1 || $own['right'] <= $other['left'] + 1)) return true;
         }
         return false;
