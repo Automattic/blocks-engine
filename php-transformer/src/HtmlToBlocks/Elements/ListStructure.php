@@ -275,10 +275,8 @@ final class ListStructure
         if ( null === $this->session || null === $this->declaredValues || '' === trim($content->textContent ?? '') || ! SourceDom::carriesOnlyRichTextInlineImages($content) ) {
             return false;
         }
-        foreach ( ($this->declaredValues)($item, array( 'display' ))['display'] ?? array() as $display ) {
-            if ( ! in_array(CssValueInspector::comparable($display), array( '', 'block', 'list-item', 'inline', 'inline-block', 'none' ), true) ) {
-                return false;
-            }
+        if ( $this->laysOutChildren($item) ) {
+            return false;
         }
         $inLine = array(
             'display'  => array( '', 'inline', 'inline-block', 'none' ),
@@ -299,6 +297,18 @@ final class ListStructure
         }
 
         return true;
+    }
+
+    /** Whether the author makes the item a flex, grid or other container at any viewport. */
+    public function laysOutChildren(DOMElement $item): bool
+    {
+        foreach ( null === $this->declaredValues ? array() : ($this->declaredValues)($item, array( 'display' ))['display'] ?? array() as $display ) {
+            if ( ! in_array(CssValueInspector::comparable($display), array( '', 'block', 'list-item', 'inline', 'inline-block', 'none' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether the captured box, or the declared width without one, is at icon scale. */
