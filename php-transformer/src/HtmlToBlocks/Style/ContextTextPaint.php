@@ -118,7 +118,10 @@ final class ContextTextPaint
             $wanted['color'] = array( 'color' );
         }
         $fontProperty = null !== $fontShorthand ? 'font' : 'font-family';
-        if ( $setsFont && ( '!context' === ( $origins[$fontProperty] ?? null ) || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        // A paragraph made around a lone link does not carry the link's
+        // classes, so no class-list observation gives it their recipe either.
+        $aroundLink = $paragraph && null !== $fontShorthand && 'a' === strtolower($sourceElement->tagName);
+        if ( $setsFont && ( $aroundLink || '!context' === ( $origins[$fontProperty] ?? null ) || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
