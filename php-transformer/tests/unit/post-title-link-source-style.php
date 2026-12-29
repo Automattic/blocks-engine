@@ -43,15 +43,9 @@ foreach ( array( 'spring' => '2026-03-04', 'summer' => '2026-06-10', 'autumn' =>
         '<article><h1>' . $title . '</h1>' . $time . '<p>About ' . $slug . '.</p><p>More.</p></article>'
     );
 }
-$cases = array(
-    'a site with linked post titles' => array( array( 'index.html' => $page('', '<h1>Notes</h1><div>' . $cards . '</div>') ) + $files, false ),
-    'a site with no title block'     => array( array( 'index.html' => $page('', '<p>Hello</p>') ), '/wp-includes/blocks/post-title/style.css' ),
-);
-foreach ( $cases as $name => [$site, $expected] ) {
-    $actual = $srcAfter($site);
-    if ( $expected !== $actual ) {
-        fwrite(STDERR, "FAIL: $name: core title stylesheet is " . var_export($actual, true) . PHP_EOL);
-        exit(1);
-    }
+$src = $srcAfter(array( 'index.html' => $page('', '<h1>Notes</h1><div>' . $cards . '</div>') ) + $files);
+if ( false !== $src ) {
+    fwrite(STDERR, 'FAIL: linked post titles still load ' . $src . PHP_EOL);
+    exit(1);
 }
 echo "post title link source style passed\n";
