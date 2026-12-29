@@ -49,6 +49,33 @@ $deep = $read(80);
 // every link and rule reads them 120 times.
 $assert($deep - $shallow <= 2 * 70, 'Deeper nesting is walked once per selector context, not once per element and rule.', $shallow . ' -> ' . $deep);
 
+// Selector projection visits the subjects in stylesheet order. Once a pass
+// spans more than 128 distinct parents, a small whole-cache eviction used to
+// make every subsequent pass rebuild every lineage.
+final class AncestorReadCountingElement extends DOMElement
+{
+    public static int $idReads = 0;
+
+    public function getAttribute(string $qualifiedName): string
+    {
+        if ( 'id' === $qualifiedName ) ++self::$idReads;
+        return parent::getAttribute($qualifiedName);
+    }
+}
+
+$wide = new DOMDocument();
+$wide->registerNodeClass(DOMElement::class, AncestorReadCountingElement::class);
+$wide->loadHTML('<!doctype html><html><body><main>' . str_repeat('<section><p class="item">Card</p></section>', 192) . '</main></body></html>');
+$cache = new CssSelectorMatchCache();
+for ( $i = 0; $i < 8; ++$i ) {
+    $text = '.missing-' . $i . ' .item';
+    $selector = CssSelectorMatcher::parse($text);
+    foreach ( $wide->getElementsByTagName('p') as $item ) {
+        $assert(! $cache->matches($item, $text, $selector)['matches'], 'An absent ancestor must reject the subject.');
+    }
+}
+$assert(195 === AncestorReadCountingElement::$idReads, 'Successive selectors should read each shallow ancestor once (192 sections plus main, body, and html).', (string) AncestorReadCountingElement::$idReads);
+
 // The remembered answers are the ones a fresh match gives, whatever the
 // order of the questions and also when the bound keeps dropping them.
 [ $dom, $elements ] = $document(

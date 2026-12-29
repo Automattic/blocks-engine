@@ -312,10 +312,12 @@ final class CssSelectorMatchCache
     /** @var array<int, true> Selectors the matcher cannot read, whatever the element. */
     private array $unsupportedSelectors = array();
 
-    private const MAX_ANCESTOR_TOKEN_ELEMENTS = 128;
+    private const MAX_ANCESTOR_TOKEN_ENTRIES = 131072;
 
-    /** @var WeakMap<DOMElement, array<string, true>>|null Tokens of an element and its ancestors. */
-    private ?WeakMap $ancestorTokens = null;
+    /** @var array<int, array{DOMElement, array<string, true>}> Retain each wrapper so its object ID cannot be reused within this cache revision. */
+    private array $ancestorTokens = array();
+
+    private int $ancestorTokenEntries = 0;
 
     /** An assumed class or attribute is not in the document the tokens are read from. */
     private bool $assumesState = false;
@@ -325,20 +327,28 @@ final class CssSelectorMatchCache
     /** @return array<string, true> */
     private function lineageTokens(DOMElement $element): array
     {
-        $this->ancestorTokens ??= new WeakMap();
-        if ( isset($this->ancestorTokens[$element]) ) {
-            return $this->ancestorTokens[$element];
+        $id = spl_object_id($element);
+        if ( isset($this->ancestorTokens[$id]) ) {
+            return $this->ancestorTokens[$id][1];
         }
         $tokens = CssSelectorMatcher::ancestorTokens($element);
         if ( $element->parentNode instanceof DOMElement ) {
             $tokens += $this->lineageTokens($element->parentNode);
         }
-        // Each entry copies its whole lineage, and one cache per route can be
-        // alive at once: keep the neighbourhood being read, not the document.
-        if ( count($this->ancestorTokens) >= self::MAX_ANCESTOR_TOKEN_ELEMENTS ) {
-            $this->ancestorTokens = new WeakMap();
+        // Selector projections revisit the same ancestors in document order
+        // for each selector. Bound the actual token entries rather than the
+        // node count so shallow documents can keep those repeated walks.
+        $size = count($tokens);
+        if ( $size > self::MAX_ANCESTOR_TOKEN_ENTRIES ) {
+            return $tokens;
         }
-        return $this->ancestorTokens[$element] = $tokens;
+        if ( $this->ancestorTokenEntries + $size > self::MAX_ANCESTOR_TOKEN_ENTRIES ) {
+            $this->ancestorTokens = array();
+            $this->ancestorTokenEntries = 0;
+        }
+        $this->ancestorTokenEntries += $size;
+        $this->ancestorTokens[$id] = array($element, $tokens);
+        return $tokens;
     }
 
     /**
@@ -352,7 +362,7 @@ final class CssSelectorMatchCache
             return false;
         }
         $parent = $element->parentNode;
-        $tokens = $parent instanceof DOMElement ? ($this->ancestorTokens[$parent] ?? null) : array();
+        $tokens = $parent instanceof DOMElement ? ($this->ancestorTokens[spl_object_id($parent)][1] ?? null) : array();
         if ( null === $tokens ) {
             // A detached subtree can still be attached elsewhere.
             if ( ! $parent->isConnected ) {
@@ -873,7 +883,8 @@ final class CssSelectorMatchCache
         $this->readAttributes = array();
         $this->requiredAncestorTokens = array();
         $this->unsupportedSelectors = array();
-        $this->ancestorTokens = null;
+        $this->ancestorTokens = array();
+        $this->ancestorTokenEntries = 0;
         $this->releaseMatchedCandidateLists();
         $this->selectorContexts = array();
         $this->contextIds = array();

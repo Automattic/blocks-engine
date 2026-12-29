@@ -261,6 +261,15 @@ final class SourceStyleResolutionState
             return $this->matchedRules[$key]['rules'];
         }
         return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
+            // The combined collections concatenate the component rule
+            // lists in this order. Reuse their matches instead of walking
+            // another candidate index and looking up the same selectors.
+            if ('static-conditional' === $collection) {
+                return array_merge($this->matchingRules($element, 'static'), $this->matchingRules($element, 'conditional'));
+            }
+            if ('static-conditional-pseudo' === $collection) {
+                return array_merge($this->matchingRules($element, 'static-conditional'), $this->matchingRules($element, 'pseudo'));
+            }
             $rules = array();
             $reading = null;
             foreach ( $this->candidateRules($element, $collection) as $rule ) {
@@ -268,7 +277,7 @@ final class SourceStyleResolutionState
                 $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
                 // A panel's content keeps living under the visitor's state: a
                 // value read from the captured one would be frozen into it.
-                if ( $this->matches($element, $selector)
+                if ( $this->selectorMatchCache->matches($element, $selector, $rule['parsed_selector'])['matches']
                     && ( array() === $sheetDevices || array() !== array_intersect($reading ??= DeviceDocumentCopies::devicesReading($element), $sheetDevices) )
                     && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
@@ -374,6 +383,7 @@ final class SourceStyleResolutionState
             'hidden-state' => null === $this->hiddenStateRules ? array() : ($this->hiddenStateRules)(),
             'static-conditional' => array_merge($this->staticRules, $this->conditionalRules),
             'static-conditional-pseudo' => array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
+            'pseudo' => $this->pseudoElementRules,
             'cascaded-values' => $this->cascadedValueRules,
             'state-custom-property-readers' => $this->stateCustomPropertyReaderRules,
             'image-shape' => $this->imageShapeRules,

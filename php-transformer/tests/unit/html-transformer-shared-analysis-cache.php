@@ -197,6 +197,17 @@ $assert(40 === substr_count($scopedMarkup, 'Loaf '), 'All container-scoped rows 
 $executions = $scopedCache->sourceSelectorMatchExecutions;
 $assert($executions <= 400, "Rules scoped to another container are not matched against 40 rows (got {$executions}).");
 
+// Readers of both the resting and responsive cascades share the component
+// match lists; the combined collection must not match the same rules again.
+$combinedCache = new HtmlTransformerAnalysisCache();
+$combined = (new HtmlTransformer(analysisCache: $combinedCache))->transform(
+    '<div class="board">' . str_repeat('<p>Fresh loaf</p>', 30) . '</div>',
+    array('static_css' => '@media(max-width:600px){.board p{color:blue}} .board p{color:red}')
+)->toArray();
+$assert(30 === substr_count($combined['serialized_blocks'], 'style="color:red">Fresh loaf'), 'All rows retain the resting color at the reference viewport.');
+$combinedLookups = $combinedCache->sourceSelectorMatchHits + $combinedCache->sourceSelectorMatchExecutions;
+$assert($combinedLookups <= 90, "Combined rule reads must reuse their component matches (got {$combinedLookups} selector lookups).");
+
 $hiddenStateCache = new HtmlTransformerAnalysisCache();
 $hiddenStateNoise = array();
 for ( $index = 0; $index < 2; ++$index ) {
