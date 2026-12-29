@@ -54,6 +54,11 @@ final class CoverPattern implements PatternRecognizerInterface
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
     /**
+     * A hero in block flow that its content alone sizes: core's flex box would
+     * hold the margins of its first and last child, which collapse through it.
+     */
+    public const BLOCK_FLOW_CLASS = 'blocks-engine-cover-block-flow';
+    /**
      * A hero that declares no colour of its own at any viewport inherits its
      * text colour: core's default white cover text must not replace it.
      */
@@ -95,7 +100,8 @@ final class CoverPattern implements PatternRecognizerInterface
             $this->createBlock->createBlock(...),
             $media->hasConditionalMinHeight(...),
             $media->presentationDeclarations(...),
-            $media->isSizedWithoutMinHeight(...)
+            $media->isSizedWithoutMinHeight(...),
+            $media->isContentSizedBlock(...)
         );
 
         return null === $block ? null : new PatternRecognitionResult($block, $fallbacks);
@@ -112,6 +118,7 @@ final class CoverPattern implements PatternRecognizerInterface
      * @param (callable(DOMElement, string=): bool)|null $hasConditionalMinHeight
      * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
      * @param (callable(DOMElement): bool)|null $isSizedWithoutMinHeight
+     * @param (callable(DOMElement): bool)|null $isContentSizedBlock
      * @return array<string, mixed>|null
      */
     public function match(
@@ -125,7 +132,8 @@ final class CoverPattern implements PatternRecognizerInterface
         callable $createBlock,
         ?callable $hasConditionalMinHeight = null,
         ?callable $presentationDeclarations = null,
-        ?callable $isSizedWithoutMinHeight = null
+        ?callable $isSizedWithoutMinHeight = null,
+        ?callable $isContentSizedBlock = null
     ): ?array {
         try {
             $style = $mergedPresentationStyle($element);
@@ -328,6 +336,9 @@ final class CoverPattern implements PatternRecognizerInterface
         // or stylesheet gives a hero that declares none.
         if ( ! isset($attrs['minHeight']) && null !== $isSizedWithoutMinHeight && $isSizedWithoutMinHeight($element) ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::SOURCE_SIZED_CLASS);
+            if ( null === $alignment && null !== $isContentSizedBlock && $isContentSizedBlock($element) ) {
+                $attrs['className'] .= ' ' . self::BLOCK_FLOW_CLASS;
+            }
         }
         // Core falls back to a scrolling background on touch devices itself.
         if ( $this->styleResolver->hasFixedBackgroundAttachment($style) ) {

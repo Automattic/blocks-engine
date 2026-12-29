@@ -33,6 +33,7 @@ $cases = array(
     'everything reset'                   => array('*{margin:0}', $cards . $quote . $list),
     'everything reset in a layer'        => array('@layer base{*{margin:0}.card{margin-top:7px}}', $cards . $quote),
     'caption above a quotation'          => array('.verse{padding-block:3rem}', '<section style="background:#123;color:#fff"><figure class="verse"><figcaption>Title</figcaption><blockquote><p>Line</p></blockquote></figure></section>'),
+    'figure in a background section'     => array('.band{background:linear-gradient(#123c,#123c),url(b.jpg) center/cover;color:#fff}', '<section class="band">' . $cards . '</section>'),
     'quotation reset, figure not'        => array('blockquote{margin:0}', $quote),
     'plain quotation reset, figure not'  => array('blockquote{margin:0}', $plainQuote),
     'figure reset, quotation not'        => array('figure{margin:0}', $quote),
@@ -43,7 +44,7 @@ foreach ( $cases as $name => list($css, $body) ) {
     $source = '<!doctype html><html><head><style>body{margin:0;font:16px/1.5 sans-serif}h3,p{margin:0}' . $css . '</style></head><body><main><h3>Before</h3>' . $body . '<h3>After</h3></main></body></html>';
     $result = (new HtmlTransformer())->transform($source, array( 'static_site' => true ))->toArray();
     $styles = implode("\n", array_map(static fn (array $asset): string => str_ends_with((string) ($asset['path'] ?? ''), '.css') ? (string) $asset['content'] : '', $result['assets'] ?? array()));
-    $copy = '<!doctype html><html><head><style>.wp-block-quote>cite{display:block}</style><style>' . $styles . '</style></head><body>' . $result['serialized_blocks'] . '</body></html>';
+    $copy = '<!doctype html><html><head><style>.wp-block-quote>cite{display:block}.wp-block-cover{position:relative;display:flex;align-items:center;justify-content:center;min-height:430px;box-sizing:border-box;overflow:clip}.wp-block-cover__inner-container{position:relative;width:100%}.wp-block-cover__image-background,.wp-block-cover__background{position:absolute;inset:0}</style><style>' . $styles . '</style></head><body>' . $result['serialized_blocks'] . '</body></html>';
     $frames[] = array( $name, $source, $copy );
 }
 
@@ -62,6 +63,10 @@ const measure = (html, width) => new Promise(done => {
             range.selectNodeContents(texts.currentNode);
             const box = range.getBoundingClientRect();
             found.push(`${texts.currentNode.data.trim()} ${Math.round(box.left)},${Math.round(box.top)}`);
+        }
+        for (const section of doc.querySelectorAll("section")) {
+            const box = section.getBoundingClientRect();
+            found.push(`section ${Math.round(box.top)}+${Math.round(box.height)}`);
         }
         frame.remove();
         done(found.join(" | "));

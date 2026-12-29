@@ -106,6 +106,16 @@ final class MediaPatternContext
     public function hasConditionalMinHeight(DOMElement $element, string $property = 'min-height'): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( $property => '0' )); }
     /** Whether the source declares no `min-height` for the box at any viewport, however else it is sized. */
     public function isSizedWithoutMinHeight(DOMElement $element): bool { return ! isset($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'min-height' ))['min-height']); }
+    /** Whether the box is a block sized by its content alone, at every viewport. */
+    public function isContentSizedBlock(DOMElement $element): bool
+    {
+        $declared = array_filter($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display', 'height', 'block-size', 'min-height', 'min-block-size', 'aspect-ratio' )));
+        $displays = $declared['display'] ?? array();
+        unset($declared['display']);
+
+        return array() === $declared
+            && array() === array_filter($displays, static fn (string $value): bool => 'block' !== CssValueInspector::comparable($value));
+    }
     /** @return array<string, string> */
     public function presentationDeclarations(DOMElement $element): array { return $this->styleResolver->resolvedPresentationDeclarations($element); }
     public function documentRootFontSize(DOMElement $element): ?float { return $this->styleResolver->typography()->documentRootFontSize($element); }

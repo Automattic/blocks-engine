@@ -1539,6 +1539,9 @@ final class EngineSupportCss
             // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
         }
+        if ( str_contains($serializedBlocks, CoverPattern::BLOCK_FLOW_CLASS) ) {
+            $parts[] = ':root .wp-block-cover.' . CoverPattern::BLOCK_FLOW_CLASS . '{display:block}';
+        }
         if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
             // A source background paints beneath the element's ::before and
             // ::after; core's positioned media follows them in tree order.
