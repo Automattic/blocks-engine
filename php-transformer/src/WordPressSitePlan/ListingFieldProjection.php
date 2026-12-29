@@ -119,6 +119,33 @@ final class ListingFieldProjection
         return '<!-- wp:paragraph ' . BlockAttributes::encode($attrs) . ' -->' . $opening . $content . '</p><!-- /wp:paragraph -->';
     }
 
+    /**
+     * A card button that names something else on every post (its category)
+     * binds its label and address. A post without them renders no button.
+     *
+     * @param list<string> $buttons Each card's button in the same slot.
+     * @param list<string> $routes Each card's own post route.
+     * @return array{markup:string,values:list<array<string,string>>}|null
+     */
+    public static function button(array $buttons, array $routes): ?array
+    {
+        $parts = array();
+        foreach ($buttons as $index => $button) {
+            if ('button' !== PostBlocks::sourceBlockName($button) || !preg_match('~<a\b[^>]*\shref="([^"]*)"[^>]*>([^<]+)</a>~', $button, $match)) return null;
+            // A link to the post itself is the card's permalink.
+            if (ListingQueryLoops::hrefMatchesRoute(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'), $routes[$index])) return null;
+            $parts[] = array('text' => $match[2], 'url' => html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        if (2 > count(array_unique($parts, SORT_REGULAR))) return null;
+        $key = 'blocks_engine_listing_labels_' . substr(hash('sha256', $buttons[0]), 0, 12);
+        $markup = preg_replace_callback('/^<!-- wp:button(?: (\{.*?\}))? -->/s', static function (array $match) use ($key): string {
+            $attrs = isset($match[1]) ? (BlockAttributes::decodeComment('wp:button ' . $match[1]) ?? array()) : array();
+            foreach (array('text', 'url') as $name) $attrs['metadata']['bindings'][$name] = array('source' => 'core/post-meta', 'args' => array('key' => $key . '_' . $name));
+            return '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->';
+        }, ltrim($buttons[0])) ?? $buttons[0];
+        return array('markup' => $markup, 'values' => array_map(static fn(array $part): array => array($key . '_text' => $part['text'], $key . '_url' => $part['url']), $parts));
+    }
+
     public static function optional(string $markup, string $key): string
     {
         return preg_replace_callback('/^<!-- wp:([^ ]+) (\{.*?\}) (\/?)-->/s', static function (array $match) use ($key): string {

@@ -358,8 +358,9 @@ final class PostBlocks
      *        ListingQueryLoops::relatedTermScopes().
      * @param 'asc'|'desc' $order The date order the source listed its posts in.
      * @param bool $excludeCurrent Whether the list leaves out the post it is shown on.
+     * @param array{columns:int,gap:string,rowGap:string}|null $grid The grid the source drew its cards in, from ListingCardFlow::grid().
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false, bool $uncapturedOnly = false): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false, bool $uncapturedOnly = false, ?array $grid = null): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -395,7 +396,11 @@ final class PostBlocks
         // An inherited archive query can match no posts; core renders this
         // block only then, whichever pagination the loop carries.
         if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
-        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . $attrs['className'] . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
+        $layout = null === $grid ? '' : BlockAttributes::encode(array(
+            'style' => array('spacing' => array('blockGap' => array('top' => $grid['rowGap'], 'left' => $grid['gap']))),
+            'layout' => array('type' => 'grid', 'columnCount' => $grid['columns']),
+        )) . ' ';
+        return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . $attrs['className'] . '"><!-- wp:post-template ' . $layout . '-->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
     }
 
     public static function defaultQueryLoop(bool $inherit, bool $preserveParagraphMargin = false): string

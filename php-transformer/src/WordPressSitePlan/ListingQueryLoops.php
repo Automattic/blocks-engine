@@ -71,6 +71,15 @@ final class ListingQueryLoops
         $this->classBackgrounds = $classBackgrounds;
     }
 
+    /** @var array<string,array<string,string>> */
+    private array $cardGeometry = array();
+
+    /** @param array<string,array<string,string>> $cardGeometry Declarations by captured-geometry class. */
+    public function useCardGeometry(array $cardGeometry): void
+    {
+        $this->cardGeometry = $cardGeometry;
+    }
+
     /**
      * Projected markup around each query loop materialized so far: the
      * query and the source container it replaced the cards in.
@@ -703,12 +712,14 @@ final class ListingQueryLoops
         $end = $cards[count($cards) - 1]['offset'] + $cards[count($cards) - 1]['length'];
         $pager = $this->sourcePagination($documentIndex, $foldedRoutes, $start, $end);
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards));
+        $grid = ListingCardFlow::grid($documentIndex, $cards, $this->cardGeometry);
+        if (null !== $grid) $template = ListingCardFlow::card($template, $grid, $this->cardGeometry);
+        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards), grid: $grid);
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
         }
-        $replacements = $pager['replacements'];
+        $replacements = array_merge($pager['replacements'], null === $grid ? array() : ListingCardFlow::containers($documentIndex, $cards[0]));
         $replacements[] = array('offset' => $start, 'length' => $end - $start, 'markup' => $query);
         usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
         $replaced = $markup;
@@ -1366,6 +1377,12 @@ final class ListingQueryLoops
             $line = $optional ? null : $this->datedOrBylineRow($markup, $cards, array_column($rows, $index), $foldedCards, $fields);
             if (null !== $line) {
                 $bound[$first['offset']] = $line;
+                continue;
+            }
+            $button = $optional ? null : ListingFieldProjection::button(array_column(array_column($rows, $index), 'markup'), array_column($cards, 'route'));
+            if (null !== $button) {
+                $bound[$first['offset']] = $button['markup'];
+                foreach ($cards as $cardIndex => $card) $fields[$card['post']['source_path']] = $button['values'][$cardIndex] + ($fields[$card['post']['source_path']] ?? array());
                 continue;
             }
             $values = array();
@@ -2172,10 +2189,11 @@ final class ListingQueryLoops
     private static function leafIdentity(string $leaf): string
     {
         $text = ListingExcerptProjection::text($leaf);
-        // Capture geometry is positional state, and an element id names one
-        // instance (each card's own menu button); neither is card identity.
+        // Capture geometry is positional state, a device switch hides the cards
+        // one device's list left out, and an element id names one instance
+        // (each card's own menu button); none is card identity.
         if ('' === $text) {
-            $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+            $leaf = preg_replace('/\s*(?:be-inline-geometry-[0-9a-f]+|blocks-engine-device-(?:only|hide)-[a-z]+)(?![\w-])/', '', $leaf) ?? $leaf;
             $leaf = self::withoutInstanceIds($leaf, self::instanceIds($leaf));
         }
         return '' !== $text ? $text : "\0" . $leaf;
@@ -2602,7 +2620,7 @@ final class ListingQueryLoops
         return true;
     }
 
-    private static function hrefMatchesRoute(string $href, string $route): bool
+    public static function hrefMatchesRoute(string $href, string $route): bool
     {
         return in_array($route, self::routeKeys($href), true);
     }
