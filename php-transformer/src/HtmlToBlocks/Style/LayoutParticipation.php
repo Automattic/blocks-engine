@@ -412,6 +412,12 @@ final class LayoutParticipation
      */
     private static function sharesLine(DOMElement $element, StyleResolver $styleResolver): bool
     {
+        // Markup the engine saved: a wrapper without a box hides the siblings
+        // the control stands beside.
+        if ( $element->parentNode instanceof DOMElement
+            && SourceDom::hasClass($element->parentNode, SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS) ) {
+            return true;
+        }
         foreach ( array( 'previousSibling', 'nextSibling' ) as $direction ) {
             for ( $node = $element->$direction; null !== $node; $node = $node->$direction ) {
                 if ( $node instanceof DOMText && '' !== trim($node->data) ) {
