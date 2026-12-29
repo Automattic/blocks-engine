@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use DOMElement;
 
 /** Converts buttons through search, image-carrier, and generic precedence. */
@@ -213,7 +214,7 @@ final class ButtonElementConverter implements ElementConverter
             if ( is_numeric($intrinsic) && self::ICON_SCALE_MAX_PX >= (float) $intrinsic ) return false;
         }
         for ( $wrapper = $image->parentNode; $wrapper instanceof DOMElement && $wrapper !== $control; $wrapper = $wrapper->parentNode ) {
-            $style = $this->context->resolvedStyle($wrapper);
+            $style = SourceDeclarations::parse($this->context->resolvedStyle($wrapper));
             foreach ( array( 'width', 'max-width', 'flex', 'flex-basis' ) as $property ) {
                 $value = strtolower(trim((string) ( $style[ $property ] ?? '' )));
                 if ( in_array($value, array( '', 'auto', 'none', '100%' ), true) ) continue;
