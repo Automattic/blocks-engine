@@ -213,6 +213,28 @@ final class AuthorStyleAnalysis
     /** @return list<DOMElement> */
     public function sourceElementsById(string $id): array { return $this->sourceElementsById[$id] ?? array(); }
 
+    /**
+     * Whether an element outside the matches repeats this one's id in the same
+     * device document, so the id does not name the matched element alone.
+     *
+     * @param array<array-key, DOMElement> $matches
+     */
+    public function idNamesOthers(DOMElement $element, array $matches): bool
+    {
+        foreach ( $this->sourceElementsById(trim($element->getAttribute('id'))) as $other ) {
+            if ( ! in_array($other, $matches, true) && self::deviceDocument($other) === self::deviceDocument($element) ) return true;
+        }
+        return false;
+    }
+
+    private static function deviceDocument(DOMElement $element): ?DOMElement
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) return $node;
+        }
+        return null;
+    }
+
     /** Whether an author selector names this id. A colour (`color:#add`) is not a selector. */
     public function selectsId(string $id): bool
     {
