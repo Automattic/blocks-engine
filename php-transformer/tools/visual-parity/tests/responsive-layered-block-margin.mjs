@@ -47,7 +47,13 @@ try {
 						};
 					});
 					await page.bringToFront();
-					const screenshot = await page.screenshot({ fullPage: true });
+					// The runner's browser still drops a capture now and then; take that
+					// one again. Any other failure, and any pixel difference, stands.
+					const capture = () => page.screenshot({ fullPage: true });
+					const screenshot = await capture().catch((error) => {
+						if (!/Unable to capture screenshot/.test(error.message)) throw error;
+						return capture();
+					});
 					return { probe, screenshot };
 				} finally {
 					await page.close();
