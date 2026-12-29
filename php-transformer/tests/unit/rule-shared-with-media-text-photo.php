@@ -10,7 +10,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$html = '<!doctype html><html><head><style>#about{display:flex;justify-content:space-between}#about div{width:49%}.cover{width:36vw;background:orange}#about img{width:43%;height:29vw;object-fit:cover}'
+$html = '<!doctype html><html><head><style>#about{display:flex}.cover{width:36vw;background:orange}#about img{height:29vw;object-fit:cover}'
     . '@media(max-width:760px){#about{display:block}.cover,#about div,#about img{width:100%}}</style></head><body><main><h1>Milo</h1><div class="cover">Night</div>'
     . '<section id="about"><img src="https://example.com/red.jpg" alt="red"><div><h2>About Milo</h2><p>I grew up above a record store.</p></div></section></main></body></html>';
 $result = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray();

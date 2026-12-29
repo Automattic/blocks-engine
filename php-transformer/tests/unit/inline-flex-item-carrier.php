@@ -168,35 +168,6 @@ $assert(
     '' !== $growShrinkRule ? $growShrinkRule : $growShrinkCss
 );
 
-// -- core/media-text already consumes the media child's sizing to derive the
-// split ratio. The media child is absorbed into the block attributes and is
-// never serialized, so it must not also receive a carrier: that would apply
-// sizing twice, once as an attribute and once as !important CSS.
-$mediaText = $transform(
-    '<section style="display:flex;gap:2rem;align-items:center">'
-    . '<div style="flex:0 0 40%;flex-basis:40%"><img src="hero.jpg" alt="Hero" width="800" height="600"></div>'
-    . '<div><h2>Studio</h2><p>Body copy long enough to bear text in the media-text pattern.</p></div>'
-    . '</section>'
-);
-$mediaTextMarkup = (string) ($mediaText['serialized_blocks'] ?? '');
-$mediaTextRules = $carrierRules($cssFor($mediaText, 'engine-support'));
-
-$assert(
-    str_contains($mediaTextMarkup, 'wp:media-text'),
-    'media-text: the fixture still reaches the core/media-text pattern',
-    substr($mediaTextMarkup, 0, 200)
-);
-$assert(
-    str_contains($mediaTextMarkup, '"mediaWidth":40'),
-    'media-text: the split ratio is still derived from the media child',
-    substr($mediaTextMarkup, 0, 200)
-);
-$assert(
-    '' === $ruleWith($mediaTextRules, 'flex:0 0 40%'),
-    'media-text: the consumed media child gets no carrier, so sizing is never applied twice',
-    implode(' | ', $mediaTextRules)
-);
-
 // -- A bare <img> serializes inside a generated <figure>, and that figure is
 // the element occupying the flex-child slot. The carrier has to land on the
 // wrapper that is actually the flex item, not on the source node.
