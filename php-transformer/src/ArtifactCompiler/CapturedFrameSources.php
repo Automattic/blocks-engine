@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
@@ -33,7 +34,7 @@ final class CapturedFrameSources
                 $attributes = HtmlTagScanner::attributes($tag['tag']);
                 $source = trim($attributes['src'] ?? '');
                 // An inline document replaces the address, and a fragment names the framing page itself.
-                if (isset($attributes['srcdoc']) || !self::isRelative($source)) continue;
+                if (isset($attributes[CaptureEvidence::EMBEDDED_DOCUMENT]) || isset($attributes['srcdoc']) || !self::isRelative($source)) continue;
                 $links ??= RewrittenHrefSelectors::links($files, $sourceUrl);
                 if (null === $links) return $files;
                 $path = (string) $file['path'];

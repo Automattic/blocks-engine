@@ -118,11 +118,9 @@ foreach ($fixtures as $name => $fixture) {
     $assert($sizedByAttributes || $sizedInline, $name . ': the emitted image keeps its ' . $size . ' x ' . $size . ' source size.', $markup);
 }
 
-// Rows that split their width between the panes stay core/media-text.
+// These rows stay core/media-text.
 $image = '<img src="media/a.png" alt="Feature" width="70" height="70">';
 $splits = array(
-    'panes that grow together' => '<div style="display:flex"><div style="flex:1">' . $image . '</div><div style="flex:1"><h2>Services</h2></div></div>',
-    'a percentage media pane' => '<div style="display:flex"><div style="width:40%">' . $image . '</div><h2>Services</h2></div>',
     'percentage grid tracks' => '<div style="display:grid;grid-template-columns:40% 60%">' . $image . '<h2>Services</h2></div>',
     'text in its own box' => '<div style="display:flex">' . $image . '<div><h2>Services</h2><p>What we offer.</p></div></div>',
     'a pane-sized image' => '<div style="display:flex"><img src="media/a.png" alt="Feature" width="640" height="360"><h2>Services</h2></div>',

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /**
@@ -21,7 +22,7 @@ final class CaptureReceiptRoutes
         $indexes = array();
         foreach ($files as $index => $file) {
             $path = $file['path'] ?? null;
-            if (is_string($path) && preg_match('/\.html?$/i', $path) && is_string($file['content'] ?? null)) {
+            if (is_string($path) && !EmbeddedDocument::isSourcePath($path) && preg_match('/\.html?$/i', $path) && is_string($file['content'] ?? null)) {
                 $indexes[$path] = $index;
             }
         }
