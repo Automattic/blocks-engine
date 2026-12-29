@@ -138,7 +138,7 @@ foreach ($routes as $path => $own) {
 $rawPlan = $compile($rawFiles);
 $assert(1 === count($headers($rawPlan)), 'The current item of a raw hamburger menu does not split the header by route.');
 $assert(1 === preg_match('/<!-- wp:html .*?-->(.*?)<!-- \/wp:html -->/s', $headers($rawPlan)[0]['canonical_block_markup'], $raw), 'The menu stays one raw block.');
-$assert(!str_contains(preg_replace("/data-blocks-engine-route-state='[^']*'/", '', $raw[1]), 'q7Zk'), 'The shared header freezes no current item.');
+$assert(!str_contains(preg_replace("/data-blocks-engine-route-state=(?:'[^']*'|\"[^\"]*\")/", '', $raw[1]), 'q7Zk'), 'The shared header freezes no current item.');
 foreach (array('/' => 1, '/about' => 1, '/work' => 1, '/new-route' => 0) as $route => $current) {
     $GLOBALS['served'] = $route;
     $html = $raw[1];
