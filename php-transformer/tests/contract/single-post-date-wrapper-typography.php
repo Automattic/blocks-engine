@@ -74,4 +74,22 @@ foreach (array('font', 'color', 'letter-spacing', 'text-transform') as $property
 foreach ($plan['pages'] as $page) {
     if ('post' === $page['post_type'] && str_contains($page['canonical_block_markup'], 'December 2023')) throw new RuntimeException('Literal dates must leave post content.');
 }
+
+// A label shares the byline with a linked date. Split from it, the date keeps
+// the byline's type and its own link colour, and the space before it stays.
+$css = '<style>body{font-size:16px;line-height:1.2}a{color:#ff8800}.stamp{font-size:14px;line-height:1.5}.stamp-link{color:#595959}</style>';
+$files = array(array('path' => 'index.html', 'content' => '<html><head><title>Journal</title>' . $css . '</head><body><main><p>Journal home</p></main></body></html>'));
+foreach (array('first' => 18, 'second' => 19) as $slug => $day) {
+    $files[] = array('path' => $slug . '.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>Story ' . $slug . '</title>' . $css . '<meta property="article:published_time" content="2023-12-' . $day . 'T00:00:00Z"></head><body><main><article><h1>Story ' . $slug . '</h1><div class="meta"><span class="stamp">on <a class="stamp-link" href="/' . $slug . '.html"><time datetime="2023-12-' . $day . 'T00:00:00Z">' . $day . ' December 2023</time></a></span></div><p>Unique body for ' . $slug . '.</p></article></main></body></html>');
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$single = array_column($plan['templates'], 'canonical_block_markup', 'slug')['single'] ?? '';
+if (!preg_match('/<!-- wp:post-date \{.*?\} \/-->/s', $single, $match)) throw new RuntimeException('A labelled byline must emit a dynamic post date.');
+if (1 !== preg_match('/>on\x{A0}(?:<\/mark>)?<\/p>/u', $single)) throw new RuntimeException('The space between the label and the date must not collapse: ' . $single);
+$bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
+$attrs = PostBlocks::sourceAttributes($match[0]);
+$rendered = listingLinkRenderer($bootstrap, 'post-date')('<div class="wp-block-post-date ' . esc_attr($attrs['className'] ?? '') . '"><time datetime="2023-12-19T00:00:00+00:00"><a href="/second/">19 December 2023</a></time></div>', array('attrs' => $attrs));
+$paint = $typography($rendered);
+if (!str_contains($paint['font-size'] ?? '', '14px') || '1.5' !== ($paint['line-height'] ?? null)) throw new RuntimeException('A date split from its label must keep the byline type: ' . json_encode($paint) . $rendered);
+if (1 !== preg_match('/<a\b[^>]*class="[^"]*stamp-link/', $rendered)) throw new RuntimeException('The date link must keep the class that colours it: ' . $rendered);
 echo "single-post-date-wrapper-typography: passed\n";

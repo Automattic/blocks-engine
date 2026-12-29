@@ -53,7 +53,7 @@ foreach ($rows as $name => [$printed, $declared, $byline, $text, $perPage, $auth
     $assert($authorBlock === str_contains($markup, 'wp:post-author-name'), $name . ': author block only for proven authors');
     if ($authorBlock) {
         $assert(!preg_match('/Ann Lee|Bo Diaz/', $markup), $name . ': no literal author name');
-        $assert(1 === preg_match('~By: </mark></p><!-- /wp:paragraph --><!-- wp:post-author-name [^>]*/--><!-- wp:paragraph [^>]*--><p[^>]*> \| </p><!-- /wp:paragraph --><!-- wp:post-date ~', $markup), $name . ': prefix and separator kept around the name');
+        $assert(1 === preg_match('~By:\x{A0}</mark></p><!-- /wp:paragraph --><!-- wp:post-author-name [^>]*/--><!-- wp:paragraph [^>]*--><p[^>]*>\x{A0}\|\x{A0}</p><!-- /wp:paragraph --><!-- wp:post-date ~u', $markup), $name . ': prefix and separator kept around the name');
     }
     preg_match_all('/"key":"(blocks_engine_listing_labels_[0-9a-f]+)"/', $markup, $keys);
     $assert(count($keys[1]) === ($authorBlock ? 0 : 1) + ($excerpt ? 0 : 1), $name . ': bound card texts');
@@ -61,7 +61,7 @@ foreach ($rows as $name => [$printed, $declared, $byline, $text, $perPage, $auth
     for ($n = 1; $n <= 5; ++$n) {
         $metadata = $pages['news/post-' . $n . '/index.html']['metadata'];
         $values = array_map(static fn(string $key): ?string => isset($metadata['post_meta'][$key]) ? trim(strip_tags($metadata['post_meta'][$key])) : null, $keys[1]);
-        $expected = array_merge($authorBlock ? array() : array('By: ' . $printed[$n] . ' |'), $excerpt ? array() : array($text($n)));
+        $expected = array_merge($authorBlock ? array() : array('By: ' . $printed[$n] . " |\u{A0}"), $excerpt ? array() : array($text($n)));
         $assert($expected === $values, $name . ': post ' . $n . ' has its own card values: ' . json_encode($values));
         $assert(($excerpt ? $cut($n) : null) === ($metadata['excerpt'] ?? null) && ($excerpt ? $cut($n) : null) === ($metadata['post_meta'][ListingExcerptProjection::META_KEY] ?? null), $name . ': post ' . $n . ' excerpt');
         $assert(isset($metadata['featured_image']), $name . ': post ' . $n . ' has its own card image');
