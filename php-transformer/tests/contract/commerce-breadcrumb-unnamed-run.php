@@ -41,10 +41,15 @@ $assert(1 === substr_count($markup, '<!-- wp:breadcrumbs '), 'The run imports as
 $assert(array(array('label' => 'Home', 'route' => '/'), array('label' => 'Lamp', 'route' => null)) === ($page['metadata']['commerce_breadcrumb_trail'] ?? null), 'The trail keeps its labels and routes.');
 $assert(! str_contains($markup, '>Lamp</a>') && ! str_contains($markup, '>Home</a>'), 'No crumb stays fixed text.');
 $assert(str_contains($markup, 'grow') && str_contains($markup, 'pager'), 'The landmark keeps its layout and the tools beside the trail.');
-$assert($paints($css, 'li:first-child>a', 'letter-spacing:3px'), "The crumb rule addresses Core's link.");
+$assert($paints($css, 'li:not(:last-child)>a', 'letter-spacing:3px'), "The crumb rule addresses Core's links, however deep another product's trail is.");
 $assert($paints($css, 'li:last-child>span', 'letter-spacing:3px'), "The crumb rule addresses Core's current item.");
 $assert($paints($css, 'li:last-child>span', 'opacity:\.6'), "The unlinked label's rule addresses Core's current item.");
 $assert($paints($css, 'li:not(:last-child)', 'word-spacing:5px'), "The separator's rule addresses Core's separator.");
+
+$spaced = static fn (string $css): bool => 1 === preg_match('/\.wp-block-breadcrumbs\.[\w-]+ li:not\(:last-child\)::after\{[^}]*content:" " var\(--separator[^}]*white-space:pre/', $css);
+$assert($spaced($css), 'The separator keeps the spaces the source draws around it.');
+[, $css] = $compile('<a href="/index.html" class="crumb">Home</a><span class="mark">/</span><a class="crumb">Lamp</a>');
+$assert(! $spaced($css), 'A separator without spaces gains none.');
 
 // A run that ends on another label is not known to be this page's trail.
 [$page] = $compile('<a href="/index.html">Home</a><span> / </span><a>Sale</a>');

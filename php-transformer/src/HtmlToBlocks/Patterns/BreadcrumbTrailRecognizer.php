@@ -130,7 +130,7 @@ final class BreadcrumbTrailRecognizer
         if ('' === $separator) {
             list($separator, $marker) = $this->trailSeparator(array_values($items), $context);
         } else {
-            $marker = $this->separatorMarker($separators ? $context->resolvedDeclarations($separators[0]) : array(), $context);
+            $marker = $this->separatorMarker($separators ? $context->resolvedDeclarations($separators[0]) : array(), $context, !$list && $separators ? $this->separatorSpaces($separators[0], $context) : array());
         }
         if ('' !== $separator) $attributes['separator'] = $separator;
         $class = $list ? $this->installTrailSubjects($list, $element, array_values($items), $separator, $context) : SourceDom::attr($element, 'class');
@@ -173,8 +173,9 @@ final class BreadcrumbTrailRecognizer
      * the source spaces it with its items, its padding or white space.
      *
      * @param array<string, string> $declared The source separator's declarations.
+     * @param array<string, bool>   $spaces   Sides on which the source's own text spaces it.
      */
-    private function separatorMarker(array $declared, NavigationPatternContext $context): string
+    private function separatorMarker(array $declared, NavigationPatternContext $context, array $spaces = array()): string
     {
         $value = static function (string $property) use ($declared): string {
             $value = trim($declared[$property] ?? '');
@@ -186,6 +187,13 @@ final class BreadcrumbTrailRecognizer
             if ('' !== $margin) $restated[] = 'margin-' . $side . ':' . $margin;
         }
         $restated[] = 'opacity:' . ('' === $value('opacity') ? '1' : $value('opacity'));
+        if (in_array(true, $spaces, true)) {
+            $content = ($spaces['left'] ? '" " ' : '') . 'var(--separator,"/")' . ($spaces['right'] ? ' " "' : '');
+            array_push($restated, 'content:' . $content, 'content:' . $content . '/""', 'white-space:pre');
+            foreach (array_keys(array_filter($spaces)) as $side) {
+                if ('' === $value('margin-' . $side)) $restated[] = 'margin-' . $side . ':0';
+            }
+        }
         $declarations = implode(';', $restated);
         $marker = 'blocks-engine-breadcrumb-separator-' . substr(hash('sha256', $declarations), 0, 12);
         $context->session()->generatedSupportStylesheetState()->registerBreadcrumbSeparator(
@@ -193,6 +201,26 @@ final class BreadcrumbTrailRecognizer
             '.wp-block-breadcrumbs.' . $marker . ' li:not(:last-child)::after{' . $declarations . '}'
         );
         return $marker;
+    }
+
+    /**
+     * The sides on which the source draws a space beside an inline separator,
+     * in its own text or between it and the next crumb. Items of a flex or
+     * grid holder collapse theirs.
+     *
+     * @return array<string, bool>
+     */
+    private function separatorSpaces(DOMElement $separator, NavigationPatternContext $context): array
+    {
+        $holder = $separator->parentNode;
+        if ( $holder instanceof DOMElement && 1 === preg_match('/flex|grid/', $context->resolvedDeclarations($holder)['display'] ?? '') ) {
+            return array();
+        }
+
+        return array(
+            'left' => 1 === preg_match('/^\s/', $separator->textContent) || 1 === preg_match('/\s$/', $separator->previousSibling->textContent ?? ''),
+            'right' => 1 === preg_match('/\s$/', $separator->textContent) || 1 === preg_match('/^\s/', $separator->nextSibling->textContent ?? ''),
+        );
     }
 
     /**
@@ -487,7 +515,8 @@ final class BreadcrumbTrailRecognizer
     {
         $projections = $navigationContext->session()->authorSelectorProjectionState();
         foreach ( $items as $index => $item ) {
-            $target = self::itemSelector($index, $last);
+            // Another product's trail can be deeper; its links look like this one's.
+            $target = 1 === $last && 0 === $index ? '.wp-block-breadcrumbs li:not(:last-child)' : self::itemSelector($index, $last);
             $link = 'a' === strtolower($item->tagName) ? $item : $item->getElementsByTagName('a')->item(0);
             if ( $index === $last ) {
                 $projections->installInnerText($item->getNodePath() ?? '', $target . '>span');
