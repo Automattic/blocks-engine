@@ -367,6 +367,8 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
+        $this->tuckSpacesAfterBlockLines($body, $element);
+
         // Comments are authoring metadata that Gutenberg would expose as visible RichText.
         $xpath = new \DOMXPath($document);
         foreach ( $xpath->query('//body//comment()') ?: array() as $comment ) {
@@ -374,6 +376,25 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return $this->innerHtml($element, $body);
+    }
+
+    /**
+     * A space after an inline that is its own line paints nothing on the page,
+     * but the editor keeps every space and gives it a line. Move it to the end
+     * of that inline, where it still separates the words.
+     */
+    private function tuckSpacesAfterBlockLines(DOMElement $body, DOMElement $source): void
+    {
+        if ( $this->preservesInlineSpaces($source) ) {
+            return;
+        }
+        foreach ( iterator_to_array($body->getElementsByTagName('*')) as $line ) {
+            $space = $line->nextSibling;
+            if ( $space instanceof \DOMText && '' === trim($space->data, " \t\r\n") && $space->nextSibling instanceof DOMElement
+                && 'block' === strtolower(CssValueInspector::withoutImportant(SourceDeclarations::inline($line)['display'] ?? '')) ) {
+                $line->appendChild($space);
+            }
+        }
     }
 
     /**
