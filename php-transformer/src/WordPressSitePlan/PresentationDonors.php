@@ -24,7 +24,7 @@ final class PresentationDonors
      * @param array<int,array<string,mixed>> $templates
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $pages
-     * @return array{post?:string,page?:string}
+     * @return array{post?:string,page?:string,author?:string}
      */
     public static function identities(array $assets, array $templates, array $parts, array $pages): array
     {
@@ -45,7 +45,9 @@ final class PresentationDonors
         $page = self::mostTypical($assets, $articlePages ?: $byType['page'] ?? $byType['post'] ?? array());
         $post = self::mostTypical($assets, $authored ?: $singles) ?? $page;
         $identities = array_column($pages, 'reconciliation_identity', 'source_path');
-        return array_map(static fn(string $source): string => $identities[$source], array_filter(array('post' => $post, 'page' => $page), 'is_string'));
+        $listing = array_column($templates, null, 'slug')['author']['presentation_source_path'] ?? null;
+        $author = is_string($listing) && isset($identities[$listing]) && !isset($deviceSources[$listing]) ? $listing : null;
+        return array_map(static fn(string $source): string => $identities[$source], array_filter(array('post' => $post, 'page' => $page, 'author' => $author), 'is_string'));
     }
 
     /**
@@ -112,7 +114,7 @@ final class PresentationDonors
      * when a captured document owns it. Requires DocumentRootContext's
      * registry and blocks_engine_archive_path().
      */
-    public static function runtime(): string
+    public static function runtime(bool $authorListing = false): string
     {
         return strtr(<<<'PHP'
 if ( ! function_exists( 'blocks_engine_presentation_donor' ) ) {
@@ -131,9 +133,12 @@ function blocks_engine_presentation_donor( ?int $id = null ): string {
         $path = (string) blocks_engine_archive_path( true );
     }
     if ( '' !== $path && in_array( $path, array_column( $blocks_engine_document_roots, 'path' ), true ) ) return '';
-    return $blocks_engine_presentation_donors[ $type ] ?? '';
+__AUTHOR_LISTING__    return $blocks_engine_presentation_donors[ $type ] ?? '';
 }
 }
-PHP, array('__DOCUMENT_ID__' => ThemeBootstrap::DOCUMENT_ID_EXPRESSION));
+PHP, array(
+            '__DOCUMENT_ID__' => ThemeBootstrap::DOCUMENT_ID_EXPRESSION,
+            '__AUTHOR_LISTING__' => $authorListing ? "    if ( ! \$id && is_author() ) return \$blocks_engine_presentation_donors['author'];\n" : '',
+        ));
     }
 }

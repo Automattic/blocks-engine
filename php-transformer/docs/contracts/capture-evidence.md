@@ -224,6 +224,12 @@ Published choice bindings replay `class`, `style`, `hidden`, `aria-*`,
 non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 `selected`, and `tabindex`. Values are strings to set or `null` to remove.
 
+### Author profiles
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-author-profile` | attribute on `<a>` | `true` | The link targets a generated author profile that is not imported. A name link in a byline also carries `rel="author"` to prove authorship. Links use the proven WordPress author archive, following the displayed post in templates and query cards. Without proof only the link's contents remain navigable as ordinary text or media, not as a link. The marker is never emitted. |
+
 ### Presentation and diagnostics
 
 | Name | Kind | Value | Meaning |

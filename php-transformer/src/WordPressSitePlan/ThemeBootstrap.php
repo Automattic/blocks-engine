@@ -448,7 +448,7 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @return array{source:string,units:list<array{hook:string,feature:string}>}
      */
-    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array()): array
+    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array(), array $patterns = array()): array
     {
         $units = array();
         $served = 0;
@@ -456,6 +456,10 @@ PHP;
         $documents = array_merge($templates, $parts, $pages);
         $documentsWithMenus = array_merge($documents, $menus);
         self::serve($lines, $served, $units, 'source_text');
+        if (self::markupContains(array_merge($documents, $menus, $patterns), \Automattic\BlocksEngine\PhpTransformer\Support\AuthorProfileReference::PREFIX)) {
+            $lines[] = AuthorProfileLinks::bootstrap();
+        }
+        self::serve($lines, $served, $units, 'author_profiles');
         if (!$runtimeEmoji) $lines[] = self::SOURCE_NATIVE_EMOJI;
         self::serve($lines, $served, $units, 'native_emoji');
         // Core only retains theme.json variations registered for the block.

@@ -1476,6 +1476,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ? new ChromeJournal($this->session, $chromeJournal['store'], $body, ArrayField::array($chromeJournal, 'selectors'), $options)
             : null;
 
+        // Preserve the binding through converters that save only the link URL.
+        foreach ($body->getElementsByTagName('a') as $link) {
+            if ('true' === trim($link->getAttribute(CaptureEvidence::AUTHOR_PROFILE))) {
+                $link->setAttribute('href', \Automattic\BlocksEngine\PhpTransformer\Support\AuthorProfileReference::source($link->getAttribute('href')));
+            }
+            $link->removeAttribute(CaptureEvidence::AUTHOR_PROFILE);
+        }
         $timer->start('transform.conversion');
         $fallbacks = array_map(
             fn (array $finding): array => FallbackDiagnostic::build($finding, $this->session->transformationProvenanceState()->fallback()),
