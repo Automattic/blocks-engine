@@ -235,6 +235,9 @@ non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 | `data-blocks-engine-capture-transform-toggle` | attribute | JSON object `{"poses": [resting, activated]}` of two CSS `transform` values | An element a press turns between two resting transforms, showing content that faced away (`backface-visibility: hidden`). It and both faces stay native blocks; the evidence is restored on the rendered block root, where one engine-owned front-end runtime sets the poses inline. The runtime is not loaded in the editor. |
 | `data-blocks-engine-capture-transform-toggle-trigger` | attribute | presence | The element that is pressed: the toggled element itself or an ancestor of it. Its `role`, `tabindex` and ARIA name are restored on render. Pointer, Enter and Space turn it; links and controls inside keep their own activation. |
 | `data-blocks-engine-capture-transform-toggle-runtime` | attribute | marker on `<script>` | The capture's own toggle script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
+| `data-blocks-engine-capture-field-reveal` | attribute | JSON object `{"add": [tokens], "remove": [tokens]}` | An element around a button and a text field already in the page: the class tokens it gains and loses while a press shows that field. Restored on the rendered block root. The field is the first text field of the nearest marked element above the button. |
+| `data-blocks-engine-capture-field-reveal-trigger` | attribute | presence | The button that shows and focuses the field. It stays a native button. One engine-owned front-end runtime replays the classes until focus or a press goes elsewhere; a second press leaves the field shown. The runtime is not loaded in the editor. |
+| `data-blocks-engine-capture-field-reveal-runtime` | attribute | marker on `<script>` | The capture's own field script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
 
@@ -304,7 +307,7 @@ body has to be the exact published script.
 
 Any other executable script on the page may drive a captured panel, so it stops
 that replacement. The capture's own device-selection, device-body,
-responsive-fragment, viewport-entrance and transform-toggle scripts do not, unless their body names
+responsive-fragment, viewport-entrance, transform-toggle and field-reveal scripts do not, unless their body names
 the dialog wiring.
 
 **Producer requirement.** Emit each helper as one inline `<script>` that

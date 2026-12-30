@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupP
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\FieldRevealRuntime;
 use DOMElement;
 
 /**
@@ -53,6 +54,7 @@ final class RuntimeWrittenTokens
     {
         foreach (preg_split('/\s+/', $element->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $this->classes[$class] = true;
         foreach (CapturedPanelClassProjector::writtenClasses($element) as $class) $this->classes[$class] = true;
+        foreach (FieldRevealRuntime::writtenClasses($element) as $class) $this->classes[$class] = true;
         if (CapturedChoiceGroupProjector::writesHidden($element)) $this->attributes['hidden'] = true;
         $this->readRouteState($element);
         if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return;
