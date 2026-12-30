@@ -719,11 +719,14 @@ final class PresetCascade
             }
         }
         if (array() === $families) return;
-        $compound = self::subjectCompound($selector);
-        // A reader on an ancestor, or an unrecognised subject, keeps the
-        // conservative fallback. When it has a type token the fallback
-        // requires it; otherwise it requires any one of the loose tokens.
-        $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
+        // A binding changes the style text of one element. A reader on an
+        // ancestor or sibling concerns only the elements that can be it.
+        $reading = self::styleReadingPart($selector);
+        $compound = self::subjectCompound($reading);
+        // An unrecognised reading element keeps the conservative fallback.
+        // When it has a type token the fallback requires it; otherwise it
+        // requires any one of the loose tokens.
+        $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($reading) : null;
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
         // `:where(p,h1)` names the only types an untyped subject can have.
@@ -750,6 +753,22 @@ final class PresetCascade
                 foreach ($required ?? array('') as $token) $this->styleReaderBuckets[$family][$token][] = $index;
             }
         }
+    }
+
+    /**
+     * The selector up to the one compound whose own element's style text it
+     * reads, or the whole selector when that element cannot be told.
+     */
+    private static function styleReadingPart(string $selector): string
+    {
+        $selector = trim($selector);
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $reading = array_filter($tokens['compounds'], static fn(string $compound): bool => 1 === preg_match('/\[\s*style\b/i', $compound));
+        if (1 !== count($reading)) return $selector;
+        // A relation inside a functional pseudo-class reads another element.
+        $plain = (string) preg_replace(array('/\[(?:"[^"]*"|\'[^\']*\'|[^\]"\'])*\]/', '/\s*([,()])\s*/'), array('', '$1'), (string) reset($reading));
+        if (1 === preg_match('/[\s>+~]|:has\(/i', $plain)) return $selector;
+        return substr($selector, 0, $tokens['compound_spans'][array_key_first($reading)]['end']);
     }
 
     /** @return array<string,mixed>|null */

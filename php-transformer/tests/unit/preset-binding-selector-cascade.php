@@ -103,7 +103,12 @@ foreach (array(
     'structural fallback keeps original type guard' => array('span.lead:first-child' . $reader, '<p>', 'lead', array(), true, null),
     'structural fallback keeps original exclusions' => array('.lead:first-child:not(.excluded)' . $reader, '<p>', 'lead', array('excluded'), true, null),
     'unsupported exact attribute falls back' => array('p.lead[data-mode="wide"]' . $reader, '<p>', 'not-lead', array(), true, 'style_selector'),
-    'ancestor style reader remains universal' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    // Binding rewrites one element's style: a reader on an ancestor concerns only the elements that can be it.
+    'ancestor style reader does not guard another element' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, null),
+    'ancestor style reader guards the ancestor' => array('.lead' . $reader . '>span', '<p>', 'lead', array(), true, 'style_selector'),
+    'ancestor style reader without a name remains universal' => array($reader . '>.other', '<p>', 'lead', array(), true, 'style_selector'),
+    'reader across a relation in a functional pseudo-class remains universal' => array(':is(.other' . $reader . '>a)>svg', '<p>', 'lead', array(), true, 'style_selector'),
+    'reader on a descendant through :has() remains universal' => array('.other:has(' . $reader . ') span', '<p>', 'lead', array(), true, 'style_selector'),
     'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
     'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
 ) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {

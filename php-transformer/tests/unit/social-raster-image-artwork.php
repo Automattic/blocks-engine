@@ -6,6 +6,8 @@ declare(strict_types=1);
 // there, in its own colours until the owner picks another. A photo-sized file does not travel in the stylesheet.
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DesignSystem;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetBinding;
 
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -47,6 +49,16 @@ $set = 'image-set(url("' . $uri('single') . '") 1x,url("' . $uri('double') . '")
 $assert(str_contains($css, '[style*="color:#0c2d5a" i]') && str_contains($css, 'background:' . $set . ' center/contain no-repeat;-webkit-mask:none;mask:none'), 'The file itself must show while the icon keeps the source colour: ' . $css);
 $assert(str_contains($css, 'background:url("' . $uri('facebook') . '") center/contain no-repeat;-webkit-mask:none;mask:none'), 'An icon with one file must show that file: ' . $css);
 $assert(str_contains($css, $uri('facebook')), 'An icon without srcset must use its own file: ' . $css);
+// The rule that reads an icon's colour is about that icon: other blocks still take the site's colours.
+$system = DesignSystem::fromUsage(array('index.html' => array(
+    'schema' => DesignSystem::USAGE_SCHEMA,
+    'text' => array(array('color' => '#224466', 'weight' => 100, 'count' => 1)),
+)));
+if (null === $system) {
+    throw new RuntimeException('Expected a design system.');
+}
+$bound = (new PresetBinding($system, array(array('kind' => 'css', 'content' => $css))))->bind('<!-- wp:paragraph {"style":{"color":{"text":"#224466"}}} --><p class="has-text-color" style="color:#224466">Copy</p><!-- /wp:paragraph -->');
+$assert(str_contains($bound, '"textColor":'), 'A colour beside the icon must still be bound to its preset: ' . $bound);
 
 [ , $css ] = $compile('single', 'double', true);
 $assert(str_contains($css, 'mask:url("' . $uri('double') . '") center/contain no-repeat'), 'An unannotated reference to the same image must not discard the captured icon artwork: ' . $css);
