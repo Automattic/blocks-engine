@@ -92,7 +92,7 @@ $measure = static function (string $html, int $width) use ($chrome): array {
     $script = 'frame.onload=()=>{const d=frame.contentDocument,q=s=>d.querySelector(s),box=s=>{const r=q(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)},'
         . 'hit=s=>{const r=q(s).getBoundingClientRect(),e=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&(q(s)===e||q(s).contains(e))};'
         . 'const p=".wp-block-navigation__responsive-container-content",c=".wp-block-navigation__responsive-container-close",o=".wp-block-navigation__responsive-container-open";'
-        . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],link:box(p+" li a")[2],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
+        . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],link:box(p+" li a")[2],linkLeft:box(p+" li a")[0],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
         . 'q(o).focus();out.focusable=d.activeElement===q(o);q(p).scrollTop=1e5;out.last=Math.round([...d.querySelectorAll(p+" li")].pop().getBoundingClientRect().bottom);document.body.dataset.result=JSON.stringify(out)};';
     file_put_contents($file, '<!doctype html><body><iframe id="frame" style="border:0;width:' . $width . 'px;height:844px"></iframe><script>' . $script . 'frame.srcdoc=' . json_encode($html, JSON_HEX_TAG | JSON_THROW_ON_ERROR) . ';</script></body>');
     try {
@@ -204,10 +204,49 @@ foreach ( array(
     $css = $compile(array('index.html' => $page))['css'];
     $assert(0 === preg_match('/container-content\{position:(?:absolute|relative)/', $css), 'The regular overlay stays: ' . $case);
 }
+// Core opens every submenu, and only a header that scrolls away lets the page scroll to the last one.
+$submenus = $dropdown('position:absolute;top:100%;left:0;right:0', '<nav>%button%<ul id="menu" class="menu">' . str_repeat('<li><a href="#a">Item</a><ul class="sub"><li><a href="#b">Part</a></li><li><a href="#c">Part</a></li></ul></li>', 5) . '</ul></nav>');
+$submenus = str_replace('</style>', '@media(max-width:700px){.sub{display:none}}</style>', $submenus);
+foreach ( array( 'relative' => true, 'fixed' => false, 'sticky' => false, 'fixed, with a panel that scrolls' => true ) as $case => $drops ) {
+    $page = str_replace('.site-head{position:relative;', '.site-head{position:' . strtok($case, ',') . ';top:0;left:0;width:100%;', $submenus);
+    $page = str_contains($case, 'scrolls') ? str_replace('.menu.open{', '.menu.open{max-height:300px;overflow-y:auto;', $page) : $page;
+    $css = $compile(array('index.html' => $page))['css'];
+    $assert($drops === (bool) preg_match('/container-content\{position:absolute/', $css), 'A menu with submenus is reachable to its last link, header ' . $case);
+}
 // The open class may be one another element has, when the rule is not about that element.
 $shared = $dropdown('position:fixed;top:80px;left:0;width:280px', '%button%<nav id="menu" class="menu"><a class="active" href="#a">One</a><a href="#b">Two</a></nav>');
 foreach ( array('header>.active', 'header .active') as $opening ) {
     $css = $compile(array('index.html' => str_replace('.menu.open{display:grid}', $opening . '{display:grid;width:100%}', $shared)))['css'];
     $assert(str_contains($css, $panelTop), 'A current link with the open class does not hide the open rule: ' . $opening);
+}
+
+// Close keeps the colour the source draws its button in. The box behind a
+// see-through header cannot be read from it.
+$over = '.site-head{position:absolute;top:0;left:0;right:0;background:none;color:#fed}body{background:#fff}';
+$bar = static fn (string $css, string $inside = '<i></i>'): string => str_replace(
+    array( '</style>', 'aria-controls="menu">Menu<' ),
+    array( $over . '.burger{background:none;border:0}' . $css . '</style>', 'aria-controls="menu">' . $inside . '<' ),
+    $dropdown('position:absolute;top:100%;left:0;right:0')
+);
+foreach ( array(
+    'bars with their own colour' => array( $bar('.burger i{display:block;width:24px;height:2px;background:#fed}'), 'rgb(255, 238, 221)' ),
+    'bars in the inherited text colour' => array( $bar('.burger{color:inherit}.burger i{display:block;width:24px;height:2px;background:currentColor}'), 'rgb(255, 238, 221)' ),
+    'bars in a button\'s default colour' => array( $bar('.burger i{display:block;width:24px;height:2px;background:currentColor}'), 'rgb(0, 0, 0)' ),
+    'a word' => array( $bar('.burger{color:#fed}', 'Menu'), 'rgb(255, 238, 221)' ),
+    'a drawing' => array( $bar('.burger{color:#fed}', '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"><path d="M3 6h18M3 12h18"/></svg>'), 'rgb(255, 238, 221)' ),
+    'bars that cannot be read, on a dark header' => array( $bar('.site-head{background:#111}.burger:before{content:"";display:block;width:24px;height:2px;background:#fff}', ''), 'rgb(255, 238, 221)' ),
+) as $case => [$page, $color] ) {
+    $open = $measure($render($compile(array('index.html' => $page)), 'ltr', 3, '', true), 390);
+    $assert($color === $open['closeColor'], 'Close is drawn in the source\'s colour, ' . $case . ': ' . json_encode($open));
+}
+
+// Boxes inside the panel keep insetting the links.
+foreach ( array(
+    'on the list' => array( '<nav id="menu" class="menu"><ul style="list-style:none;margin:0;padding:6px var(--side) 18px">%links%</ul></nav>', 15 + 20 ),
+    'on a box around the list' => array( '<nav id="menu" class="menu"><div style="padding:6px 12px 18px"><ul style="list-style:none;margin:0;padding:0 8px">%links%</ul></div></nav>', 15 + 20 ),
+) as $case => [$menu, $inset] ) {
+    $page = $dropdown('position:absolute;top:100%;left:0;right:0', '%button%' . str_replace('%links%', '<li><a href="#a">One</a></li><li><a href="#b">Two</a></li>', $menu));
+    $open = $measure($render($compile(array('index.html' => str_replace('</style>', ':root{--side:clamp(20px,4.5vw,64px)}</style>', $page))), 'ltr', 2, '', true), 390);
+    $assert($inset === $open['linkLeft'], 'The links keep their inset, ' . $case . ': ' . json_encode($open));
 }
 echo "navigation-offset-panel: ok\n";

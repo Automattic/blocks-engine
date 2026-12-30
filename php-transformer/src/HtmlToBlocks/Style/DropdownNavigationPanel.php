@@ -81,6 +81,11 @@ final class DropdownNavigationPanel
         // must not cut them off unless the panel scrolls.
         $overflow = strtolower(( $box['overflow'] ?? '' ) . ' ' . ( $box['overflow-y'] ?? '' ));
         if ( ! str_contains($overflow, 'auto') && ! str_contains($overflow, 'scroll') ) {
+            // Core shows every submenu in an open menu. Under a header that
+            // stays on screen the page can't scroll to what doesn't fit.
+            if ( self::hasSubmenu($styles, $navigation, $panel) && self::staysOnScreen($styles, $panel) ) {
+                return null;
+            }
             if ( isset($box['height']) && 'auto' !== strtolower($box['height']) ) {
                 $box['min-height'] = $box['height'];
             }
@@ -118,6 +123,39 @@ final class DropdownNavigationPanel
     public function closeLevel(): int
     {
         return $this->level + 1;
+    }
+
+    /** Whether some links sit in a list inside another item, or in a box that is closed on phones though the panel opens. */
+    private static function hasSubmenu(StyleResolver $styles, DOMElement $navigation, DOMElement $panel): bool
+    {
+        foreach ( $navigation->getElementsByTagName('a') as $link ) {
+            $items = 0;
+            for ( $box = $link->parentNode; $box instanceof DOMElement && ! $box->isSameNode($navigation) && ! $box->isSameNode($panel); $box = $box->parentNode ) {
+                $items += 'li' === strtolower($box->tagName) ? 1 : 0;
+                if ( 1 < $items || 'none' === self::phoneValue($styles, $box, 'display') ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether the panel hangs from a box that doesn't scroll away with the page. */
+    private static function staysOnScreen(StyleResolver $styles, DOMElement $panel): bool
+    {
+        for ( $box = $panel->parentNode; $box instanceof DOMElement; $box = $box->parentNode ) {
+            if ( in_array(self::phoneValue($styles, $box, 'position'), array( 'fixed', 'sticky', '-webkit-sticky' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function phoneValue(StyleResolver $styles, DOMElement $element, string $property): string
+    {
+        return strtolower(trim(CssValueInspector::withoutImportant((string) ( $styles->authorViewport->collapsed($element, array( $property ))[$property] ?? '' ))));
     }
 
     /**

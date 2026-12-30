@@ -664,7 +664,14 @@ final class ProjectedNavigationConverter implements ElementConverter
                 . $offsetPanel->css($content, $offsetPanelPaint);
             if ( SourceDom::elementContains($navigation, $offsetPanel->element) ) {
                 // Core repeats the panel's classes, and so its closed box, on the list.
-                $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;padding:0!important;visibility:visible!important;opacity:1!important;overflow:visible!important}';
+                // The boxes between the panel and the links still inset them.
+                $padding = array( 'padding:0!important' );
+                foreach ( $this->navigationStyles->collapsedPanelChain($navigation) as $box ) {
+                    if ( ! $box->isSameNode($offsetPanel->element) && SourceDom::elementContains($offsetPanel->element, $box) ) {
+                        $padding = NavigationListPadding::within($padding, $this->session, $this->styleResolver, $box, $this->isRightToLeft($box), false);
+                    }
+                }
+                $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;' . implode(';', $padding) . ';visibility:visible!important;opacity:1!important;overflow:visible!important}';
             }
         } elseif (null !== $source && !$mixed && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
             $paint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
@@ -802,24 +809,27 @@ final class ProjectedNavigationConverter implements ElementConverter
     private function offsetPanelCloseCss(DOMElement $toggle, ?array $source, array $fontGlyph): string
     {
         $icon = $source['icon'][''] ?? array();
-        $surface = $this->styleResolver->authorViewport->collapsed($toggle, array('background', 'background-color'));
-        $surface = $this->portableCollapsedPaint($toggle, $this->backgroundColorLayer($toggle, (string) ($surface['background-color'] ?? $surface['background'] ?? '')));
-        if ( '' === $surface || ! CssColor::opaque($surface) ) {
-            $surface = $this->opaqueSurfaceBehind($toggle) ?: '#fff';
-        }
-        $colors = array( $fontGlyph['color'] ?? '', $this->sourceGlyphColor($toggle), $icon['fill'] ?? '', $icon['stroke'] ?? '', $this->collapsedInheritedValue($toggle, 'color') );
-        foreach ( $toggle->getElementsByTagName('*') as $bar ) {
-            if ( 0 === $bar->childElementCount && '' === trim($bar->textContent ?? '') ) {
-                $paint = $this->styleResolver->authorViewport->collapsed($bar, array('background', 'background-color'));
-                $colors[] = $this->portableCollapsedPaint($bar, $this->backgroundColorLayer($bar, (string) ($paint['background-color'] ?? $paint['background'] ?? '')));
+        $own = $this->styleResolver->authorViewport->collapsed($toggle, array('background', 'background-color'));
+        $own = $this->portableCollapsedPaint($toggle, $this->backgroundColorLayer($toggle, (string) ($own['background-color'] ?? $own['background'] ?? '')));
+        $own = '' !== $own && CssColor::opaque($own) ? $own : '';
+        // WCAG asks 3:1 of a control's icon.
+        $shows = static fn (string $color, string $surface): bool => 3.0 <= (float) CssColor::contrastRatio($color, $surface);
+        // The source's icon shows where it is drawn, which can be over a
+        // picture or another section. Only the button's own fill can tell
+        // that its colour was misread.
+        $color = '';
+        foreach ( $this->drawnToggleColors($toggle, $source, $fontGlyph) as $drawn ) {
+            if ( null !== CssColor::parse($drawn) && ! CssValueInspector::isTransparentColor($drawn) && ( '' === $own || $shows($drawn, $own) ) ) {
+                $color = $drawn;
+                break;
             }
         }
-        // WCAG asks 3:1 of a control's icon.
-        $colors[] = '#000';
-        $colors[] = '#fff';
-        foreach ( $colors as $color ) {
-            if ( 3.0 <= (float) CssColor::contrastRatio($color, $surface) ) {
-                break;
+        if ( '' === $color ) {
+            $surface = $own ?: ( $this->opaqueSurfaceBehind($toggle) ?: '#fff' );
+            foreach ( array( $this->collapsedInheritedValue($toggle, 'color'), '#000', '#fff' ) as $color ) {
+                if ( $shows($color, $surface) ) {
+                    break;
+                }
             }
         }
         $css = '%s{color:' . $color . '!important}';
@@ -830,6 +840,39 @@ final class ProjectedNavigationConverter implements ElementConverter
         }
 
         return $css;
+    }
+
+    /**
+     * The colours the source draws a menu button's icon or word in, as far as
+     * they can be read: a glyph, a drawing, bars, then text.
+     *
+     * @param array{icon:array<string,array<string,string>>}|null $source
+     * @param array<string, string> $fontGlyph
+     * @return list<string>
+     */
+    private function drawnToggleColors(DOMElement $toggle, ?array $source, array $fontGlyph): array
+    {
+        // A button takes the page's text colour only when told to.
+        $textColor = fn (DOMElement $part): string => 'button' === strtolower($toggle->tagName)
+            && '' === ( $this->styleResolver->authorViewport->collapsed($toggle, array('color'))['color'] ?? '' )
+            && $this->collapsedInheritedValue($part, 'color') === $this->collapsedInheritedValue($toggle, 'color')
+            ? '' : $this->collapsedInheritedValue($part, 'color');
+        $icon = $source['icon'][''] ?? array();
+        $colors = array( $fontGlyph['color'] ?? '', $this->sourceGlyphColor($toggle), $icon['fill'] ?? '', $icon['stroke'] ?? '' );
+        foreach ( $toggle->getElementsByTagName('*') as $bar ) {
+            if ( 0 !== $bar->childElementCount || '' !== trim($bar->textContent ?? '') ) {
+                continue;
+            }
+            $paint = $this->styleResolver->authorViewport->collapsed($bar, array('background', 'background-color'));
+            $paint = (string) ($paint['background-color'] ?? $paint['background'] ?? '');
+            $colors[] = str_contains(strtolower($this->styleResolver->customProperties->resolve($paint, $bar)), 'currentcolor')
+                ? $textColor($bar) : $this->portableCollapsedPaint($bar, $this->backgroundColorLayer($bar, $paint));
+        }
+        if ( isset($source['text']) || $this->navigationToggleSuppressor->showsWord($toggle) || in_array('currentcolor', array_map('strtolower', $icon), true) ) {
+            $colors[] = $textColor($toggle);
+        }
+
+        return $colors;
     }
 
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
