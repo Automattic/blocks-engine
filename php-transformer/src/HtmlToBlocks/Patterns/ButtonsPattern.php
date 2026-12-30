@@ -50,6 +50,28 @@ final class ButtonsPattern
         $this->sourceElements = new SourceElementClassifier();
     }
 
+    /**
+     * Whether the link shows a name beside a block of its own that holds only
+     * an image. One line of rich text has a single box for both.
+     */
+    private function boxesImageBesideName(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( '' === trim($anchor->textContent) ) {
+            return false;
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || '' !== trim($child->textContent) || 0 === $child->getElementsByTagName('img')->length ) {
+                continue;
+            }
+            $display = CssValueInspector::declared($buttons->resolvedDeclarations($child), 'display');
+            if ( in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true) || ('' === $display && 'div' === strtolower($child->tagName)) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function matchAnchor(DOMElement $anchor, PatternContext $context, ButtonPatternContext $buttons): ?PatternRecognitionResult
     {
         // Entrance replay swaps attributes on the source link itself. Core/button
@@ -69,8 +91,9 @@ final class ButtonsPattern
         //
         // Nor can core/file hold a card: its file name is one RichText line,
         // which would run the card's headings and paragraphs together. A link
-        // around flow content lowers like any other card link.
-        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->hasButtonSignal($anchor, $buttons) ) {
+        // around flow content lowers like any other card link, and so does one
+        // whose image has a block of its own beside the name.
+        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->boxesImageBesideName($anchor, $buttons) && ! $this->hasButtonSignal($anchor, $buttons) ) {
             $fileBlock = $buttons->fileBlockFromAnchor($anchor);
             if ( null !== $fileBlock ) {
                 return new PatternRecognitionResult($fileBlock);
