@@ -546,12 +546,13 @@ final class GeneratedSupportStylesheetState
         return $this->navigationLinkLeadingIcons[$className] ?? '';
     }
 
-    /** @var array<string, array{box: string, glyph: string, item: string, content: string}> */
+    /** @var array<string, array{box: string, glyph: string, item: string, content: string, drawn: bool}> */
     private array $navigationSubmenuIconGeometry = array();
 
-    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = ''): void
+    /** `$drawn`: the glyph declarations paint the source's drawing, and the item is a grid whose next line holds the submenu. */
+    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = '', bool $drawn = false): void
     {
-        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
+        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content, 'drawn' => $drawn);
     }
 
     /** @var array<string, string> */
@@ -690,6 +691,10 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
                 $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( $geometry['drawn'] ) {
+                    $parts[] = $selector . '>svg>*{display:none}';
+                    $parts[] = $item . '>.wp-block-navigation__submenu-container{grid-area:2/1/3/-1}';
+                }
             }
         }
         foreach ($this->navigationPanelPlacements as $className => $placement) {

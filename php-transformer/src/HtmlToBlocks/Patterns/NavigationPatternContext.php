@@ -853,6 +853,8 @@ final class NavigationPatternContext
         $svg = $candidates[0];
         $container = $svg->parentNode;
         if ( ! $container instanceof DOMElement || ( ! $inAnchor && ( $container->isSameNode($item) || $container->isSameNode($anchor->parentNode) ) ) ) return '';
+        $cell = $inAnchor ? '' : $this->submenuIconCellMarker($item, $anchor, $svg);
+        if ( '' !== $cell ) return $cell;
 
         $properties = array('margin', 'padding', 'border', 'border-width', 'width', 'height', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'box-sizing');
         // A glyph directly inside the link has no box of its own: the link's
@@ -1187,6 +1189,88 @@ final class NavigationPatternContext
                 array($margin[0] + $padding[0], $margin[1] + $padding[1], $margin[2] + $padding[2], $margin[3] + end($gap) - $padding[1])
             )),
         );
+    }
+
+    /**
+     * Carry a glyph whose toggle is a cell of a grid row beside its label
+     * (`.row{display:grid;grid-template-columns:50px 1fr 50px}`). Core's toggle
+     * follows the row, so on its own it drops below the label. The item takes
+     * the row's tracks: the row spans them all, core's toggle takes the cell of
+     * the source's, and the submenu the line below. The glyph is the source's
+     * own drawing, in the size its box gives an SVG that states none.
+     */
+    private function submenuIconCellMarker(DOMElement $item, DOMElement $anchor, DOMElement $svg): string
+    {
+        $width = StyleResolver::MOBILE_REFERENCE_WIDTH;
+        $read = function (DOMElement $box, array $properties) use ($width): array {
+            return array_map(
+                fn (string $value): string => trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $box, $width)),
+                $this->styleResolver->authorViewport->atViewport($box, $properties, $width)
+            );
+        };
+        for ( $cell = $svg; $cell->parentNode instanceof DOMElement && ! $cell->parentNode->parentNode?->isSameNode($item); $cell = $cell->parentNode );
+        $row = $cell->parentNode;
+        if ( ! $row instanceof DOMElement || $cell->isSameNode($svg) || ! str_starts_with((string) $anchor->getNodePath(), $row->getNodePath() . '/') || SourceDom::elementContains($cell, $anchor) ) return '';
+        $grid = $read($row, array( 'display', 'grid-template-columns', 'grid-template-areas', 'column-gap', 'gap', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-left', 'margin-right', 'font-size', 'font' ));
+        $safe = static fn (string $value): bool => 1 === preg_match('/^[A-Za-z0-9.%+*\\/() ,"_-]+$/D', $value) && ! str_contains($value, 'var(');
+        $columns = $grid['grid-template-columns'] ?? '';
+        if ( 'grid' !== ($grid['display'] ?? '') || ! $safe($columns) || isset($grid['font-size']) || isset($grid['font'])
+            || array( 0.0, 0.0, 0.0, 0.0 ) !== $this->pxSides($grid, 'padding') || array( 0.0, 0.0, 0.0, 0.0 ) !== $this->pxSides($grid, 'margin') ) return '';
+        $place = $read($cell, array( 'grid-area', 'grid-column', 'grid-column-start', 'display', 'flex-direction', 'justify-content', 'align-items' ));
+        $track = '';
+        foreach ( array( 'grid-area', 'grid-column', 'grid-column-start' ) as $property ) if ( isset($place[$property]) && $safe($place[$property]) ) $track .= $property . ':' . $place[$property] . ';';
+        if ( '' === $track ) return '';
+        $rowTracks = 'display:grid!important;grid-template-columns:' . $columns . ';';
+        foreach ( array( 'grid-template-areas', 'gap', 'column-gap' ) as $property ) if ( isset($grid[$property]) && $safe($grid[$property]) ) $rowTracks .= $property . ':' . $grid[$property] . ';';
+
+        // The box that sizes the drawing, and the margins around it.
+        $size = array_map('floatval', preg_split('/[\s,]+/', trim($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))) ?: array());
+        if ( 4 !== count($size) || $size[2] <= 0 || $size[3] <= 0 ) return '';
+        $own = $read($svg, array( 'width', 'height' ));
+        $drawn = $this->pxLength($own['width'] ?? $svg->getAttribute('width'), $svg);
+        $margins = array( 0.0, 0.0, 0.0, 0.0 );
+        for ( $box = $svg->parentNode; $box instanceof DOMElement && ! $box->isSameNode($cell); $box = $box->parentNode ) {
+            $values = $read($box, array( 'width', 'min-width', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ));
+            $margin = $this->pxSides($values, 'margin');
+            if ( null === $margin ) return '';
+            foreach ( $margin as $index => $length ) $margins[$index] += $length;
+            $bounds = array_filter(array( $this->pxLength($values['width'] ?? '', $box), $this->pxLength($values['min-width'] ?? '', $box) ), static fn (?float $length): bool => null !== $length);
+            if ( null === $drawn && array() !== $bounds ) $drawn = max($bounds);
+        }
+        if ( null === $drawn || $drawn <= 0 ) return '';
+        $height = $this->pxLength($own['height'] ?? $svg->getAttribute('height'), $svg) ?? $drawn * $size[3] / $size[2];
+        $markup = $this->svgMaterializer->standaloneSvgMarkup($svg);
+        if ( '' === $markup || ! SourceDom::isSafeSvgContent($markup) ) return '';
+        $image = 'url("data:image/svg+xml,' . rawurlencode(SvgMaterializer::ensureSvgImageNamespace($markup)) . '") center/100% 100% no-repeat';
+
+        $box = $track . 'align-self:stretch;width:auto;height:auto;min-width:0;margin:0;padding:0;border:0 solid transparent;';
+        foreach ( array_merge(array( 'display' => 'flex', 'justify-content' => 'center', 'align-items' => 'center' ), array_filter($place, static fn (string $value): bool => 1 === preg_match('/^[a-z -]+$/D', $value))) as $property => $value ) {
+            if ( ! str_starts_with($property, 'grid') ) $box .= $property . ':' . $value . ';';
+        }
+        $color = $this->projectedNavigation?->sourceGlyphColor($svg->parentNode instanceof DOMElement ? $svg->parentNode : $svg) ?? '';
+        $glyph = 'flex:none;width:' . self::px($drawn) . ';height:' . self::px($height) . ';margin:' . implode(' ', array_map(self::px(...), $margins)) . ';padding:0;';
+        // A drawing in one colour is a mask over it, so the colour can follow the text.
+        $glyph .= self::paintsOnlyInTextColor($svg, $markup) || '' !== $color
+            ? 'background-color:' . ( '' === $color ? 'currentColor' : $color ) . ';-webkit-mask:' . $image . ';mask:' . $image . ';'
+            : 'background:' . $image . ';';
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $rowTracks . $box . $glyph), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $box, $glyph, $rowTracks, 'grid-area:1/1/2/-1;min-width:0;', true);
+        $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
+
+        return $marker;
+    }
+
+    /** A length in px, `em` read from the px font size around it, or null. */
+    private function pxLength(string $value, DOMElement $element): ?float
+    {
+        if ( 1 !== preg_match('/^([0-9]*\.?[0-9]+)(px|em)?$/D', trim($value), $match) || ( ! isset($match[2]) && 0.0 !== (float) $match[1] && ! $element->hasAttribute('viewBox') ) ) return null;
+        if ( 'em' !== ($match[2] ?? 'px') ) return (float) $match[1];
+        for ( $box = $element; $box instanceof DOMElement; $box = $box->parentNode ) {
+            $size = $this->styleResolver->authorViewport->collapsed($box, array( 'font-size' ))['font-size'] ?? '';
+            if ( '' !== $size ) return 1 === preg_match('/^([0-9]*\.?[0-9]+)px$/D', CssValueInspector::withoutImportant($size), $font) ? (float) $match[1] * (float) $font[1] : null;
+        }
+
+        return null;
     }
 
     /**
