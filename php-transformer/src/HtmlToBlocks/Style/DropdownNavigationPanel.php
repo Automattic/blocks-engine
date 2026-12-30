@@ -132,7 +132,7 @@ final class DropdownNavigationPanel
             $items = 0;
             for ( $box = $link->parentNode; $box instanceof DOMElement && ! $box->isSameNode($navigation) && ! $box->isSameNode($panel); $box = $box->parentNode ) {
                 $items += 'li' === strtolower($box->tagName) ? 1 : 0;
-                if ( 1 < $items || 'none' === self::phoneValue($styles, $box, 'display') ) {
+                if ( 1 < $items || ( 'li' !== strtolower($box->tagName) && 'none' === self::phoneValue($styles, $box, 'display') ) ) {
                     return true;
                 }
             }

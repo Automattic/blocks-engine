@@ -819,14 +819,14 @@ final class ProjectedNavigationConverter implements ElementConverter
         // that its colour was misread.
         $color = '';
         foreach ( $this->drawnToggleColors($toggle, $source, $fontGlyph) as $drawn ) {
-            if ( null !== CssColor::parse($drawn) && ! CssValueInspector::isTransparentColor($drawn) && ( '' === $own || $shows($drawn, $own) ) ) {
+            if ( CssColor::opaque($drawn) && ( '' === $own || $shows($drawn, $own) ) ) {
                 $color = $drawn;
                 break;
             }
         }
         if ( '' === $color ) {
             $surface = $own ?: ( $this->opaqueSurfaceBehind($toggle) ?: '#fff' );
-            foreach ( array( $this->collapsedInheritedValue($toggle, 'color'), '#000', '#fff' ) as $color ) {
+            foreach ( array( $icon['fill'] ?? '', $icon['stroke'] ?? '', $this->collapsedInheritedValue($toggle, 'color'), '#000', '#fff' ) as $color ) {
                 if ( $shows($color, $surface) ) {
                     break;
                 }
@@ -857,8 +857,22 @@ final class ProjectedNavigationConverter implements ElementConverter
             && '' === ( $this->styleResolver->authorViewport->collapsed($toggle, array('color'))['color'] ?? '' )
             && $this->collapsedInheritedValue($part, 'color') === $this->collapsedInheritedValue($toggle, 'color')
             ? '' : $this->collapsedInheritedValue($part, 'color');
-        $icon = $source['icon'][''] ?? array();
-        $colors = array( $fontGlyph['color'] ?? '', $this->sourceGlyphColor($toggle), $icon['fill'] ?? '', $icon['stroke'] ?? '' );
+        $colors = array( $fontGlyph['color'] ?? '', $this->sourceGlyphColor($toggle) );
+        foreach ( $toggle->getElementsByTagName('svg') as $svg ) {
+            foreach ( SourceDom::subtreeElements($svg) as $shape ) {
+                // What a drawing only refers to is not drawn there.
+                for ( $box = $shape; $box instanceof DOMElement && ! $box->isSameNode($svg); $box = $box->parentNode ) {
+                    if ( in_array(strtolower($box->tagName), array( 'defs', 'clippath', 'mask' ), true) ) {
+                        continue 2;
+                    }
+                }
+                $stated = $this->styleResolver->authorViewport->collapsed($shape, array('fill', 'stroke'));
+                foreach ( array( 'fill', 'stroke' ) as $property ) {
+                    $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant((string) ( $stated[$property] ?? $shape->getAttribute($property) )), $shape);
+                    $colors[] = 'currentcolor' === strtolower(trim($value)) ? $textColor($shape) : trim($value);
+                }
+            }
+        }
         foreach ( $toggle->getElementsByTagName('*') as $bar ) {
             if ( 0 !== $bar->childElementCount || '' !== trim($bar->textContent ?? '') ) {
                 continue;
@@ -868,7 +882,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $colors[] = str_contains(strtolower($this->styleResolver->customProperties->resolve($paint, $bar)), 'currentcolor')
                 ? $textColor($bar) : $this->portableCollapsedPaint($bar, $this->backgroundColorLayer($bar, $paint));
         }
-        if ( isset($source['text']) || $this->navigationToggleSuppressor->showsWord($toggle) || in_array('currentcolor', array_map('strtolower', $icon), true) ) {
+        if ( isset($source['text']) || $this->navigationToggleSuppressor->showsWord($toggle) ) {
             $colors[] = $textColor($toggle);
         }
 

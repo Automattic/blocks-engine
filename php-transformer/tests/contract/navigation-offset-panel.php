@@ -234,6 +234,11 @@ foreach ( array(
     'bars in a button\'s default colour' => array( $bar('.burger i{display:block;width:24px;height:2px;background:currentColor}'), 'rgb(0, 0, 0)' ),
     'a word' => array( $bar('.burger{color:#fed}', 'Menu'), 'rgb(255, 238, 221)' ),
     'a drawing' => array( $bar('.burger{color:#fed}', '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"><path d="M3 6h18M3 12h18"/></svg>'), 'rgb(255, 238, 221)' ),
+    'a drawing painted on its shape' => array( $bar('.site-head{background:#111}', '<svg viewBox="0 0 24 24" width="24" height="24"><path stroke="#fed" stroke-width="2" d="M3 6h18M3 12h18"/></svg>'), 'rgb(255, 238, 221)' ),
+    'a drawing painted by a rule for its shape' => array( $bar('.site-head{background:#111}.burger path{fill:#fed}', '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M3 6h18v2H3z"/></svg>'), 'rgb(255, 238, 221)' ),
+    'a drawing in the button\'s text colour' => array( $bar('.burger{color:#fed}', '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M3 6h18v2H3z"/></svg>'), 'rgb(255, 238, 221)' ),
+    'a drawing cut by a mask' => array( $bar('', '<svg viewBox="0 0 24 24" width="24" height="24"><defs><clipPath id="c"><rect fill="#00f" width="24" height="24"/></clipPath></defs><path fill="#fed" d="M3 6h18v2H3z"/></svg>'), 'rgb(255, 238, 221)' ),
+    'bars on a faint disc' => array( $bar('.burger b{display:block;width:40px;height:40px;background:rgba(0,0,255,.08)}.burger i{display:block;width:24px;height:2px;background:#fed}', '<b></b><i></i>'), 'rgb(255, 238, 221)' ),
     'bars that cannot be read, on a dark header' => array( $bar('.site-head{background:#111}.burger:before{content:"";display:block;width:24px;height:2px;background:#fff}', ''), 'rgb(255, 238, 221)' ),
 ) as $case => [$page, $color] ) {
     $open = $measure($render($compile(array('index.html' => $page)), 'ltr', 3, '', true), 390);
