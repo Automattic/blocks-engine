@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeIsla
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ReadableFormControlBlockConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredInputBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredTextareaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\SourceBlockCreatorFixture;
 
@@ -107,6 +108,12 @@ $search = $converter->convert($elementFrom('<input type="search" aria-label="Fin
 $assert('core/paragraph' === ($search['blockName'] ?? ''), 'search-input-becomes-readable-paragraph');
 $assert('Find' === ($search['attrs']['content'] ?? ''), 'search-input-retains-readable-label');
 $assert(array() === $recorded, 'search-input-does-not-record-runtime-target');
+
+// With nothing to show or name, a paragraph would invent a word (#6130).
+foreach ( array( 'input' => array('<input id="mls">', AuthoredInputBlockGenerator::LOCAL_NAME), 'textarea' => array('<textarea name="note"></textarea>', AuthoredTextareaBlockGenerator::LOCAL_NAME) ) as $tag => [$markup, $block] ) {
+    $empty = $converter->convert($elementFrom($markup, $tag));
+    $assert($authoredRegistry->blockName($block) === ($empty['blockName'] ?? ''), 'empty-formless-' . $tag . '-stays-a-field');
+}
 
 $runtimeInput = $converter->convert($elementFrom('<input data-runtime name="email">', 'input'));
 $assert('core/html' === ($runtimeInput['blockName'] ?? ''), 'runtime-input-is-preserved');

@@ -354,12 +354,31 @@ final class WordPressCompatCss
             $structure = $this->mapNavigationStructureSelector($selector, $body);
             $replays = array_merge($targets, array() === $structure ? $this->mapNavigationAnchorSelector($selector) : $structure);
             foreach ($replays as $index => $target) {
+                $target = $this->withSourceOwnedScope($target);
                 $weighed = $this->navigationSourceWeight($selector, $index < count($targets) ? $target : $this->withServedRouteCurrentState($target));
                 // A replay of an editor-only rule is already editor-scoped.
                 if (null !== $weighed && !array_key_exists($weighed['selector'], $mapped)) $mapped[$weighed['selector']] = str_contains($selector, '.editor-styles-wrapper') ? null : $weighed;
             }
         }
         return array_keys($mapped);
+    }
+
+    /**
+     * The classes before the menu's own compound name its source ancestors.
+     * One that WordPress also puts on the body (`home`, `single`) would match
+     * every menu of that page, so it names the source element's marker, as
+     * the author stylesheet does.
+     */
+    private function withSourceOwnedScope(string $target): string
+    {
+        if ( 1 !== preg_match('/^(.*?[\s>+~])?[^\s>+~]*\.wp-block-navigation(?![\w-])/s', $target, $match) || '' === ($match[1] ?? '') ) {
+            return $target;
+        }
+        return (string) preg_replace_callback(
+            '/\[[^\]]*\]|\.([A-Za-z_-][\w-]*)/',
+            static fn (array $class): string => SourceClassIdentity::isContextClass($class[1] ?? '') ? '.' . SourceClassIdentity::marker($class[1]) : $class[0],
+            $match[1]
+        ) . substr($target, strlen($match[1]));
     }
 
     /**
@@ -619,12 +638,14 @@ final class WordPressCompatCss
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:first-child\b/', '$1.wp-block-navigation-item:first-child > .wp-block-navigation-item__content', $selector);
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:last-child\b/', '$1.wp-block-navigation-item:last-child > .wp-block-navigation-item__content', (string) $mapped);
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:nth-child\(([^)]*)\)/', '$1.wp-block-navigation-item:nth-child($2) > .wp-block-navigation-item__content', (string) $mapped);
+        // Core renders a link's classes on its item, so a negated one has to ask both.
+        $mapped = preg_replace('/(^|\s*[>+~]\s*|\s+)a((?::not\(\s*[.#][\w-]+\s*\))+)/', '$1.wp-block-navigation-item$2 > .wp-block-navigation-item__content$2', (string) $mapped);
         $mapped = preg_replace('/(^|\s*[>+~]\s*|\s+)a(?![A-Za-z0-9_-])/', '$1.wp-block-navigation-item__content', (string) $mapped);
         $mapped = $this->withoutNavigationLabelSpan((string) $mapped);
 
         $itemWrapper = $this->mapNavigationPositionalWrapper($mapped, $prefix);
-        if (null !== $itemWrapper) {
-            return array($itemWrapper);
+        if (array() !== $itemWrapper) {
+            return $itemWrapper;
         }
 
         $selectors = array();
@@ -894,23 +915,31 @@ final class WordPressCompatCss
 
     /**
      * A positioned wrapper directly under nav becomes an item, not part of
-     * the navigation container. Keep its sibling constraint on that item.
+     * the navigation container. Keep its sibling constraint on that item,
+     * with any exclusion beside it: core's own overlay box is also the last
+     * `div` under the `nav`, so an unmapped rule would style every item.
+     * The source `nav` is either the block root itself or a box around it.
+     *
+     * @return array<int, string>
      */
-    private function mapNavigationPositionalWrapper(string $selector, string $prefix): ?string
+    private function mapNavigationPositionalWrapper(string $selector, string $prefix): array
     {
         $parent = rtrim((string) preg_replace('/[\s>+~]+$/', '', $prefix));
         $tokens = CssSelectorTokenizer::tokenize($parent);
         $last = count($tokens['compounds']) - 1;
         if (!$tokens['supported'] || $last < 1 || '>' !== $tokens['combinators'][$last - 1]
             || !preg_match('/^nav(?=$|[.#:\[])/i', $tokens['compounds'][$last - 1])
-            || !preg_match('/^(?:div|li)(?<position>(?::(?:first-child|last-child|nth-child\([^()]*\)))+)$/i', $tokens['compounds'][$last], $match)) {
-            return null;
+            || !preg_match('/^(?:div|li)(?<position>(?=.*:(?:first-child|last-child|nth-child\())(?::(?:first-child|last-child|nth-child\([^()]*\)|not\([^()]*\)))+)$/i', $tokens['compounds'][$last], $match)) {
+            return array();
         }
 
         $container = rtrim(substr($parent, 0, $tokens['compound_spans'][$last]['start']), " \t\n\r\f>");
         $tail = ltrim((string) preg_replace('/^[\s>]+/', '', substr($selector, strlen($prefix))));
-        return $container . ' .wp-block-navigation .wp-block-navigation__container > .wp-block-navigation-item'
-            . $match['position'] . ' > ' . $tail;
+        $item = ' .wp-block-navigation__container > .wp-block-navigation-item' . $match['position'] . ' > ' . $tail;
+        $nav = $tokens['compounds'][$last - 1];
+        $fused = substr($container, 0, -strlen($nav)) . 'nav.wp-block-navigation' . substr($nav, strlen('nav'));
+
+        return array($fused . $item, $container . ' .wp-block-navigation' . $item);
     }
 
     private function insertNavigationDescendantWrapper(string $selector, string $prefix): ?string

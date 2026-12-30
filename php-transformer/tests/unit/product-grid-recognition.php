@@ -75,6 +75,16 @@ foreach (['Alpha', 'Beta', 'Gamma', 'Delta'] as $name) {
         . '.jpg" alt=""><h3>' . $name . '</h3></a><span class="price">$10.00</span></li>';
 }
 $grid = '<ul class="grid">' . $cards . '</ul>';
+$lazyMedia = [
+    'painted wrapper' => ['<div data-bgset="/m/1_360.webp 360w, /m/1_1080.webp 1080w" style="background-image:url(&quot;/m/1_360.webp&quot;)"><picture><source data-srcset="/cdn/1.png 360w"><img alt="Front"></picture></div>', '/m/1_360.webp'],
+    'declared background set' => ['<div data-bgset="/m/2_360.webp 360w, /m/2_1080.webp 1080w"><img alt="Front"></div>', '/m/2_1080.webp'],
+    'declared source set' => ['<picture><source data-srcset="/m/3_360.webp 360w, /m/3_720.webp 720w"><img alt="Front"></picture>', '/m/3_720.webp'],
+    'placeholder background' => ['<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"><img alt="Front" data-srcset="/m/4.webp 360w"></div>', '/m/4.webp'],
+];
+$lazyCards = '';
+foreach (array_values($lazyMedia) as $i => [$media]) {
+    $lazyCards .= '<li><a href="/products/lazy-' . $i . '">' . $media . '<h3>Lazy ' . $i . '</h3></a><span class="price">$10.00</span></li>';
+}
 $header = '<div class="related-header"><h2>You may also like</h2></div>';
 $hostPage = static fn (string $content): string => '<!doctype html><html><head><meta charset="UTF-8"></head><body><a href="/cart/">Cart</a><main><h1>Catalog</h1><section>'
     . $content . '</section></main></body></html>';
@@ -305,6 +315,14 @@ $cases = [
             foreach ($products as $entity) {
                 $assert(!str_contains(strtolower($entity['name'] ?? ''), 'filtrar'), 'Facet heading never names a product.');
             }
+        },
+    ],
+    'photos a lazy loader has not placed in src' => [
+        $hostPage('<ul class="grid">' . $lazyCards . '</ul>'),
+        [],
+        static function (array $result, callable $assert) use ($entities, $lazyMedia): void {
+            $images = array_map(static fn (array $product): string => $product['image'] ?? '', $entities($result, 'products'));
+            $assert(array_column($lazyMedia, 1) === $images, 'Each card is a product with its lazy photo, found ' . json_encode($images, JSON_UNESCAPED_SLASHES));
         },
     ],
     'related-items host' => [

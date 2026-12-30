@@ -257,6 +257,29 @@ $bound = ( new HtmlTransformer() )->transform(
 $boundBlock = $findCopy($bound['blocks'] ?? array());
 $assert(null !== $boundBlock && 'npm install blocks' === ($boundBlock['attrs']['copyText'] ?? null), 'a data-copy attribute a source script writes to the clipboard is copy evidence and supplies the payload');
 
+// A bare `data-copy` value can name the element whose text is copied. The
+// script that reads it decides; a capture without that script decides by an
+// id on the content beside the control.
+$beside = '<main><dl><div><dt>Email</dt><dd><span id="mail">hello@example.com</span> <button type="button" data-copy="mail">Copy</button></dd></div></dl></main>';
+$elsewhere = '<main><section><h2>Contact</h2><p id="mail">hello@example.com</p></section><section><p>Word</p><button type="button" data-copy="mail">Copy</button></section></main>';
+$onClick = static fn (string $body): string => 'document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{' . $body . '}));';
+foreach ( array(
+    'an id beside the control, no script' => array( $beside, '', 'hello@example.com' ),
+    'a form control beside the control, no script' => array( '<main><p>Link</p><div><input id="link" readonly value="https://example.test/a"><button type="button" data-copy="link">Copy</button></div></main>', '', 'https://example.test/a' ),
+    'a value that matches no id' => array( str_replace('data-copy="mail"', 'data-copy="SAVE20"', $beside), '', 'SAVE20' ),
+    'a data-copy-text value that matches an id' => array( str_replace('data-copy=', 'data-copy-text=', $beside), '', 'mail' ),
+    'an id elsewhere on the page, no script' => array( $elsewhere, '', 'mail' ),
+    'a heading anchor beside the control, no script' => array( '<main><h2 id="mail">Contact</h2><button type="button" data-copy="mail">Copy</button></main>', '', 'mail' ),
+    'a script that looks up the id' => array( $elsewhere, $onClick('navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent)'), 'hello@example.com' ),
+    'a script that looks up the id through a variable' => array( $elsewhere, $onClick('const id = b.getAttribute("data-copy"); navigator.clipboard.writeText(document.getElementById(id).textContent)'), 'hello@example.com' ),
+    'a script that builds an id selector' => array( $elsewhere, $onClick('navigator.clipboard.writeText(document.querySelector(`#${b.dataset.copy}`).textContent)'), 'hello@example.com' ),
+    'a script that writes the value itself' => array( $beside, $onClick('navigator.clipboard.writeText(b.dataset.copy)'), 'mail' ),
+) as $case => list( $source, $script, $expected ) ) {
+    $options = '' === $script ? array() : array( 'runtime_projection_script_assets' => array( array( 'path' => 'copy.js', 'content' => $script ) ) );
+    $copied = $findCopy(( new HtmlTransformer() )->transform($source, $options)->toArray()['blocks'] ?? array())['attrs']['copyText'] ?? null;
+    $assert($expected === $copied, "$case: copies $expected, got " . var_export($copied, true));
+}
+
 $generator = new CopyToClipboardBlockGenerator();
 $attrs = array(
     'label' => 'Copy',
@@ -265,6 +288,41 @@ $attrs = array(
     'copiedAnnouncement' => 'Copied',
 );
 $assert($generator->markup($attrs) === $saveMarkup($attrs), 'save() round-trips the serialized markup Gutenberg validates');
+foreach ( array( 'copy-page-address' => true, 'print' => false ) as $action => $copies ) {
+    $style = 'width:40px;height:40px;padding:6px;margin:2px;background:#abc;color:#123';
+    $result = (new HtmlTransformer())->transform(
+        '<main><span id="action-name">Share</span><button class="share-action" aria-labelledby="action-name"'
+        . ' style="' . $style . '" data-blocks-engine-capture-action="' . $action . '"'
+        . ( $copies ? ' data-clipboard-text="https://example.test/source/"' : '' ) . '>'
+        . '<svg width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M0 0h12v12z"/></svg></button></main>'
+    )->toArray();
+    $block = $findCopy($result['blocks']);
+    $attrs = $block['attrs'] ?? array();
+    $markup = $block['innerHTML'] ?? '';
+    $assert($action === ($attrs['buttonAction'] ?? null) && !isset($attrs['copyText']), "$action: the captured press alone supplies behavior, not text or a copy-like name");
+    $assert(str_starts_with($markup, '<button type="button"') && str_contains($markup, 'aria-label="Share"'), "$action: the icon button remains keyboard-activatable and named");
+    $assert(str_contains($markup, '<svg') && str_contains($markup, 'data-blocks-engine-action-icon-only="true"'), "$action: the original icon is retained and marked for centering");
+    $assert('share-action' === ($attrs['className'] ?? null) && $style === ($attrs['style'] ?? null), "$action: class, size, spacing and colors stay on the button");
+    $assert($copies === str_contains($markup, 'aria-live="polite"') && !str_contains($markup, 'data-blocks-engine-copy-text'), "$action: only copy announces; neither action embeds a payload");
+    // This Node save harness has no DOMParser for the passive-icon sanitizer.
+    unset($attrs['iconHtml']);
+    $attrs['label'] = 'Share';
+    $assert($generator->markup($attrs) === $saveMarkup($attrs), "$action: the PHP and editor serializers agree on action markup");
+}
+
+$deviceCopies = (new HtmlTransformer())->transform(
+    '<main><div class="data-blocks-engine-capture-desktop-document"><button data-blocks-engine-capture-action="copy-page-address">Share</button></div>'
+    . '<div class="data-blocks-engine-capture-mobile-document"><button data-blocks-engine-capture-action="copy-page-address">Share</button></div></main>'
+)->toArray();
+$assert(2 === substr_count($deviceCopies['serialized_blocks'], 'data-blocks-engine-button-action="copy-page-address"'), 'Both captured device copies keep the action');
+
+// The linked-button save shape can retain raw source attributes, so this
+// also tests that unknown evidence is stripped before any converter saves it.
+$unknownSource = '<main><a href="/details"><button class="other" onclick="doSomething()" data-blocks-engine-capture-action="unknown">Other</button></a></main>';
+$unknown = (new HtmlTransformer())->transform($unknownSource)->toArray();
+$ordinary = (new HtmlTransformer())->transform(str_replace(' data-blocks-engine-capture-action="unknown"', '', $unknownSource))->toArray();
+$assert(null === $findCopy($unknown['blocks']) && $ordinary['serialized_blocks'] === $unknown['serialized_blocks'], 'Unknown evidence neither adds behavior nor survives conversion');
+
 $unsafe = $generator->markup(array( 'label' => 'Copy', 'copyText' => 'Safe', 'iconHtml' => '<img src="javascript:alert(1)" onload="alert(1)">' ));
 $assert(! str_contains($unsafe, 'javascript:') && ! str_contains($unsafe, 'onload='), 'PHP serialization rejects hostile icon markup');
 

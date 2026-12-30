@@ -36,12 +36,22 @@ final class CaptureEvidence
     /** On `<html>`: `wordpress` when capture restored core runtime emoji images to text. */
     public const RUNTIME_EMOJI = 'data-blocks-engine-capture-runtime-emoji';
 
+    /** On an iframe: its src names an opaque captured document asset. */
+    public const EMBEDDED_DOCUMENT = 'data-blocks-engine-capture-embedded-document';
+
     // Document variants and responsive documents.
 
     /** Presence marks an element as a body-equivalent captured document root. */
     public const DOCUMENT_SCOPE = 'data-blocks-engine-capture-document-scope';
     /** Profile identifier (`[a-z][a-z0-9_-]{0,63}`) of a declared document scope. */
     public const DEVICE_DOCUMENT = 'data-blocks-engine-capture-device-document';
+
+    /**
+     * On a captured document root: JSON list of the native scroll animations
+     * the capture could not reproduce. A report about the capture that no
+     * rule or script reads; never emitted.
+     */
+    public const NATIVE_LOSSES = 'data-blocks-engine-capture-native-losses';
 
     /** Device profile whose folded subtree this element represents. */
     public const DEVICE_ONLY = 'data-blocks-engine-capture-device-only';
@@ -110,6 +120,8 @@ final class CaptureEvidence
     public const WIDTH_GATED_FONT_SOURCE = 'blocks-engine-capture-width-gated';
     /** On the document root: `BackCompat` when the source rendered in quirks mode. */
     public const COMPAT_MODE = 'data-blocks-engine-capture-compat-mode';
+    /** On the document root: its classes that only a startup script set, which the import leaves out. */
+    public const SCRIPT_CLASS = 'data-blocks-engine-capture-script-class';
 
     /** Presence: captured padding is script-owned, not a responsive authored constant. */
     public static function fluidIgnorePaddingAttribute(): string
@@ -125,6 +137,8 @@ final class CaptureEvidence
     public const DIALOG_PANEL = 'data-blocks-engine-capture-dialog-panel';
     /** On a close control: the key of the dialog it closes. */
     public const DIALOG_CLOSE = 'data-blocks-engine-capture-dialog-close';
+    /** Class on the close control the capture adds for a panel that has none. */
+    public const GENERATED_CLOSE_CLASS = 'data-blocks-engine-capture-generated-close';
     /** JSON snapshot of the opened panel state, on the trigger. */
     public const DIALOG_PANEL_STATE = 'data-blocks-engine-capture-dialog-panel-state';
     /**
@@ -140,8 +154,12 @@ final class CaptureEvidence
     public const DIALOG_ANCESTOR_STATE = 'data-blocks-engine-capture-dialog-ancestor-state';
     /** Class-token deltas addressed relative to the authored dialog trigger. */
     public const DIALOG_TRIGGER_STATE = 'data-blocks-engine-capture-dialog-trigger-state';
+    /** JSON {closed, opened}: the dialog trigger's own text at rest and while its panel is open, when they differ. */
+    public const DIALOG_TRIGGER_LABEL = 'data-blocks-engine-capture-dialog-trigger-label';
     /** Reason the ancestor bindings could not be verified (for example `ancestor-limit`); carried onto the native dialog. */
     public const DIALOG_ANCESTOR_UNVERIFIED = 'data-blocks-engine-capture-dialog-ancestor-unverified';
+    /** JSON {x, y} on a dropdown panel: CSS-pixel offset of its top-left corner from its trigger's, when source script placed it there. */
+    public const DIALOG_ANCHOR = 'data-blocks-engine-capture-dialog-anchor';
     /** Presence: the panel was observed in place rather than in a portal. */
     public const OBSERVED_PLACEMENT = 'data-blocks-engine-capture-observed-placement';
     /** Class on an in-place dropdown panel. */
@@ -180,6 +198,9 @@ final class CaptureEvidence
 
     /** Listbox binding key on the button that opens a captured listbox. */
     public const LISTBOX_TRIGGER = 'data-blocks-engine-capture-listbox-trigger';
+
+    /** The script that opens a captured list and picks from it. */
+    public const LISTBOX_RUNTIME = 'data-blocks-engine-capture-listbox-runtime';
     /** Listbox binding key on the captured option panel; equals its trigger's key. */
     public const LISTBOX_PANEL = 'data-blocks-engine-capture-listbox-panel';
 
@@ -187,6 +208,9 @@ final class CaptureEvidence
 
     /** Index of an observed slideshow slide. */
     public const CAPTURED_SLIDE = 'data-blocks-engine-capture-captured-slide';
+
+    /** JSON list of `{width, framesPerView, start}`, one per captured width range, on a carousel's slide list. */
+    public const CAROUSEL_VIEWS = 'data-blocks-engine-capture-carousel-views';
 
     /** Presence marks a captured gallery root. */
     public const GALLERY = 'data-blocks-engine-capture-gallery';
@@ -204,6 +228,8 @@ final class CaptureEvidence
     public const GALLERY_DISPLAY = 'data-blocks-engine-capture-gallery-display';
     /** `-1` (previous) or `1` (next) on a gallery control. */
     public const GALLERY_DIRECTION = 'data-blocks-engine-capture-gallery-direction';
+    /** `-1` (left) or `1` (right) on a control that scrolls the menu it sits in. */
+    public const SCROLL_DIRECTION = 'data-blocks-engine-capture-scroll-direction';
     /** Source frame index carried on an emitted gallery item. */
     public const GALLERY_INDEX = 'data-blocks-engine-capture-gallery-index';
     /** Selector binding a gallery root to its interaction evidence. */
@@ -249,10 +275,23 @@ final class CaptureEvidence
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
 
+    /** Observed page-address copy, print, or media playback action on a button. */
+    public const ACTION = 'data-blocks-engine-capture-action';
+    /** Media key referenced by a play-media button. */
+    public const ACTION_MEDIA = 'data-blocks-engine-capture-action-media';
+    /** Document-local key on a video or audio element. */
+    public const MEDIA_KEY = 'data-blocks-engine-capture-media-key';
+    /** Key of the media a disappearing overlay covered. */
+    public const MEDIA_COVER = 'data-blocks-engine-capture-media-cover';
+
     /** Config key of a choice group the capture's choice runtime replays. */
     public const CHOICE_GROUP = 'data-blocks-engine-capture-choice-group';
     /** Capture-internal option index; stripped from projected choice markup. */
     public const CHOICE_INDEX = 'data-blocks-engine-capture-choice-index';
+    /** Config key of the choice group that scrolls this container; stripped once projected. */
+    public const CHOICE_SCROLLER = 'data-blocks-engine-capture-choice-scroller';
+    /** JSON `{group, hidden?, text?}` on an element outside a choice group that its choices hide, show or relabel; stripped once projected. */
+    public const CHOICE_EFFECT = 'data-blocks-engine-capture-choice-effect';
     /** Marker on the capture's choice-group runtime `<script>`. */
     public const CHOICE_RUNTIME = 'data-blocks-engine-capture-choice-runtime';
     /**
@@ -276,6 +315,18 @@ final class CaptureEvidence
     public const VIEWPORT_ENTRANCE = 'data-blocks-engine-capture-viewport-entrance';
     /** Marks the capture's viewport-entrance activator script; engine-owned, not source behavior. */
     public const VIEWPORT_ENTRANCE_ACTIVATOR = 'data-blocks-engine-capture-viewport-entrances';
+    /** JSON `{poses: [resting, activated]}`: the two CSS transforms a press turns the element between, showing content that faced away. */
+    public const TRANSFORM_TOGGLE = 'data-blocks-engine-capture-transform-toggle';
+    /** Marks the element whose activation turns the transform toggle it is or contains. */
+    public const TRANSFORM_TOGGLE_TRIGGER = 'data-blocks-engine-capture-transform-toggle-trigger';
+    /** Marks the capture's transform-toggle script; the theme ships its own runtime. */
+    public const TRANSFORM_TOGGLE_RUNTIME = 'data-blocks-engine-capture-transform-toggle-runtime';
+    /** JSON `{add, remove}`: the class tokens an element around a button and a text field gains and loses while the field is shown. */
+    public const FIELD_REVEAL = 'data-blocks-engine-capture-field-reveal';
+    /** Marks the button whose press shows and focuses that field. */
+    public const FIELD_REVEAL_TRIGGER = 'data-blocks-engine-capture-field-reveal-trigger';
+    /** Marks the capture's field-reveal script; the theme ships its own runtime. */
+    public const FIELD_REVEAL_RUNTIME = 'data-blocks-engine-capture-field-reveal-runtime';
     /** On a runtime-owned region's root: the id of its record in the runtime-owned-regions sidecar. */
     public const RUNTIME_OWNER = 'data-blocks-engine-capture-runtime-owner';
     /** On an inline JSON `<script>`: names the capture sidecar it carries. */
@@ -321,6 +372,12 @@ final class CaptureEvidence
         self::GALLERY_RUNTIME => self::GALLERY_RUNTIME_SHA256,
     );
 
+    /** @return list<string> Capture-only attributes consumed by the button action reader. */
+    public static function buttonActionAttributes(): array
+    {
+        return array( self::ACTION, self::ACTION_MEDIA, self::MEDIA_KEY, self::MEDIA_COVER );
+    }
+
     /** Exact runtime identity, also available after script extraction loses the marker. */
     public static function isRecognizedRuntime(string $content, ?string $marker = null): bool
     {
@@ -339,6 +396,9 @@ final class CaptureEvidence
 
     /** Marker on the capture's device-selection bootstrap `<script>` in `<head>`; without it, default-device stylesheets are activated. */
     public const DEVICE_SELECTION = 'data-blocks-engine-capture-device-selection';
+
+    /** On `<style>` in `<head>`: the rules of the dialogs the capture opened on this page. */
+    public const DIALOG_CSS = 'data-blocks-engine-capture-dialog-css';
 
     // Published for downstream importers; Blocks Engine does not read these.
 

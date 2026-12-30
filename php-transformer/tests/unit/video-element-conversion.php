@@ -88,7 +88,7 @@ foreach ( array( 'poster', 'width', 'height', 'preload', 'autoplay', 'loop', 'mu
     $assertSame(false, array_key_exists($attribute, $plainBlock['attrs'] ?? array()), 'A dimensionless/posterless video fabricates no ' . $attribute . ' attribute.');
 }
 $assertSame(false, $plainBlock['attrs']['controls'] ?? null, 'A video without a controls attribute explicitly disables controls for Jetpack schemas.');
-$assertSame('<video src="https://example.com/plain.mp4"></video>', (string) preg_replace('/^<figure class="wp-block-video">|<\/figure>$/', '', (string) ($plainBlock['innerHTML'] ?? '')), 'A dimensionless/posterless video keeps emitting the original plain <video src> markup.');
+$assertSame('<video src="https://example.com/plain.mp4"></video>', (string) preg_replace('/^<figure class="wp-block-video blocks-engine-synthetic-video-figure-auto blocks-engine-synthetic-video-figure-line">|<\/figure>$/', '', (string) ($plainBlock['innerHTML'] ?? '')), 'A dimensionless/posterless video keeps emitting the original plain <video src> markup.');
 $assertNotContains('width=', (string) ($plainBlock['innerHTML'] ?? ''), 'No fabricated width attribute leaks into the saved markup.');
 
 /**

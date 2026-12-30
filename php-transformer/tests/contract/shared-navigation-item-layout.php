@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -53,7 +54,7 @@ sort($fullWidth);
 $assert(array(array(false, false, false), array(true, true, true)) === $fullWidth, 'Only the mobile placement receives full-width item rules after entity consolidation.');
 // Measure Core's host/container/item shape with the compiled assets, never
 // with the source stylesheet. The selector check above also runs without Chrome.
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $temp = tempnam(sys_get_temp_dir(), 'shared-nav-');
     $file = $temp . '.html';
@@ -62,7 +63,7 @@ if ('' !== $chrome) {
     $browserHtml .= '<script>document.body.dataset.widths=JSON.stringify([...document.querySelectorAll("nav")].map(n=>[...n.querySelectorAll("li")].map(i=>i.getBoundingClientRect().width)).sort((a,b)=>a[0]-b[0]));</script>';
     file_put_contents($file, $browserHtml);
     try {
-        $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=390,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=390,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-widths="([^"]+)"/', (string) $output, $measured);
         $widths = json_decode(html_entity_decode($measured[1] ?? '', ENT_QUOTES), true);
         $assert(array(array(90, 90, 90), array(350, 350, 350)) === $widths, 'At phone width only mobile items fill the 350px row: ' . json_encode($widths));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -26,6 +27,8 @@ final class TextLeafElementConverter implements ElementConverter
      * @var array<int, string>
      */
     private const TAGS = array('address', 'noscript', 'marquee', 'blink', 'pre', 'plaintext', 'hr', 'br');
+
+    public const SEPARATOR_INLINE_BORDER_STYLE_CLASS = 'blocks-engine-separator-inline-border-style';
 
     /** Source identities that must survive lowering to paragraph/group/pre. */
     public const LOWERED_TAGS = array('address', 'noscript', 'marquee', 'blink', 'plaintext');
@@ -87,31 +90,57 @@ final class TextLeafElementConverter implements ElementConverter
     }
 
     /**
+     * Browsers running scripts render nothing of a `<noscript>`, so its text is
+     * left out. Media in it is converted when it is the real photo or video
+     * behind a placeholder that the author's script would have replaced.
+     *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
      */
     private function convertNoscript(DOMElement $element, array &$fallbacks): ?array
     {
+        if ( ! $this->noscriptHoldsMissingMedia($element) ) {
+            return null;
+        }
         $children = $this->context->convertChildren($element, $fallbacks, true);
         if ( array() === $children ) {
-            $content = SourceDom::innerHtml($element);
-            if ( ! $this->runtime->hasVisibleText($content) ) {
-                return null;
-            }
-
-            return $this->createBlock->createBlock(
-                'core/paragraph',
-                array_merge($this->presentationResolver->presentationAttributes($element), array( 'content' => $content )),
-                array(),
-                $element
-            );
+            return null;
         }
 
         if ( 1 === count($children) && array() === $this->presentationResolver->presentationAttributes($element) ) {
-            return $children[0];
+            return FoldedWrapperLanguage::carry($element, $children[0]);
         }
 
         return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
+    }
+
+    /** Whether a `<noscript>` holds media, other than a tracking pixel, that no image beside it already shows. */
+    private function noscriptHoldsMissingMedia(DOMElement $element): bool
+    {
+        $copy = $element->getElementsByTagName('img')->item(0);
+        $file = $copy instanceof DOMElement ? basename((string) parse_url(SourceDom::attr($copy, 'src'), PHP_URL_PATH)) : '';
+        foreach ( array( $element->previousElementSibling, $element->nextElementSibling ) as $sibling ) {
+            if ( ! $sibling instanceof DOMElement ) {
+                continue;
+            }
+            $isImage = in_array(strtolower($sibling->tagName), array( 'img', 'picture' ), true);
+            foreach ( 'img' === strtolower($sibling->tagName) ? array( $sibling ) : $sibling->getElementsByTagName('img') as $image ) {
+                foreach ( array( 'src', 'srcset', 'data-src', 'data-lazy-src', 'data-original', 'data-image-src', 'data-srcset', 'data-lazy-srcset' ) as $attribute ) {
+                    $url = trim(SourceDom::attr($image, $attribute));
+                    if ( '' !== $url && ! str_starts_with(strtolower($url), 'data:') && ($isImage || ('' !== $file && str_contains($url, $file))) ) {
+                        return false;
+                    }
+                }
+            }
+        }
+        foreach ( array( 'img', 'picture', 'video', 'audio', 'iframe' ) as $tag ) {
+            foreach ( $element->getElementsByTagName($tag) as $media ) {
+                if ( ! in_array(trim(SourceDom::attr($media, 'width')), array( '0', '1' ), true) || ! in_array(trim(SourceDom::attr($media, 'height')), array( '0', '1' ), true) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -127,7 +156,7 @@ final class TextLeafElementConverter implements ElementConverter
             }
 
             if ( 1 === count($children) && array() === $this->presentationResolver->presentationAttributes($element) ) {
-                return $children[0];
+                return FoldedWrapperLanguage::carry($element, $children[0]);
             }
 
             return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
@@ -193,9 +222,23 @@ final class TextLeafElementConverter implements ElementConverter
      */
     private function convertSeparator(DOMElement $element): ?array
     {
+        $attrs = $this->presentationResolver->presentationAttributes($element, array(), array( 'margin-left', 'margin-right' ));
+        $inline = SourceDeclarations::inline($element);
+        $borderStyles = array(
+            'border-style', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+            'border-block-style', 'border-block-start-style', 'border-block-end-style',
+            'border-inline-style', 'border-inline-start-style', 'border-inline-end-style',
+        );
+        foreach ( $borderStyles as $property ) {
+            if ( isset($inline[$property]) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SEPARATOR_INLINE_BORDER_STYLE_CLASS);
+                break;
+            }
+        }
+
         return $this->createBlock->createBlock(
             'core/separator',
-            $this->presentationResolver->presentationAttributes($element, array(), array( 'margin-left', 'margin-right' )),
+            $attrs,
             array(),
             $element
         );

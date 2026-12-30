@@ -6,7 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 
 /** Shared predicates for comparing CSS values without changing their authored form. */
 final class CssValueInspector
@@ -35,6 +35,38 @@ final class CssValueInspector
     {
         return 'none' === self::declared($declarations, 'display')
             || in_array(self::declared($declarations, 'visibility'), array( 'hidden', 'collapse' ), true);
+    }
+
+    /**
+     * Whether declarations make an absolutely positioned box whose extent is
+     * its containing block's: all four insets pinned to zero, or a full width
+     * and height from a pinned top-left corner.
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function coversContainingBlock(array $declarations): bool
+    {
+        if ( ! in_array(self::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true) ) {
+            return false;
+        }
+        $sides = self::expandBoxShorthand(self::declared($declarations, 'inset'));
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
+            $value = self::declared($declarations, $side);
+            $sides[ $index ] = '' === $value ? $sides[ $index ] : $value;
+        }
+        $zero = static fn (string $value): bool => '' !== $value && self::isZeroLength($value);
+        if ( 4 === count(array_filter($sides, $zero)) ) {
+            return true;
+        }
+        return $zero($sides[0]) && $zero($sides[3])
+            && '100%' === self::declared($declarations, 'width')
+            && '100%' === self::declared($declarations, 'height');
+    }
+
+    /** Whether a comparable `display` value is a block box that stacks its block-level children. */
+    public static function isBlockLevelFlow(string $display): bool
+    {
+        return in_array($display, array('block', 'flow-root', 'list-item'), true);
     }
 
     /**
@@ -86,6 +118,37 @@ final class CssValueInspector
     {
         return 4 <= count(CssValueSplitter::splitTopLevelWhitespace(trim($value)))
             || 1 !== preg_match('/\bvar\(/i', $value);
+    }
+
+    /**
+     * Width, style and colour of the top, right, bottom and left border.
+     *
+     * @param array<string, string> $box Declarations, weakest first.
+     * @return list<array{width: string, style: string, color: string}>
+     */
+    public static function borderSides(array $box): array
+    {
+        $names = array('top', 'right', 'bottom', 'left');
+        $sides = array_fill(0, 4, array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor'));
+        foreach ( $box as $property => $value ) {
+            if ( 1 !== preg_match('/^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/', $property, $match) ) continue;
+            $part = $match[2] ?? '';
+            $targets = '' === ( $match[1] ?? '' ) ? array(0, 1, 2, 3) : array((int) array_search($match[1], $names, true));
+            if ( '' !== $part ) {
+                $values = 4 === count($targets) ? self::expandBoxShorthand($value) : array_fill(0, 4, $value);
+                foreach ( $targets as $side ) $sides[ $side ][ $part ] = 'color' === $part ? $values[ $side ] : strtolower($values[ $side ]);
+                continue;
+            }
+            $border = array('width' => 'medium', 'style' => 'none', 'color' => 'currentcolor');
+            foreach ( CssValueSplitter::splitTopLevelWhitespace($value) as $token ) {
+                $key = 1 === preg_match('/^(?:none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/i', $token) ? 'style'
+                    : ( 1 === preg_match('/^(?:[\d.+-]|calc\(|thin$|medium$|thick$)/i', $token) ? 'width' : 'color' );
+                $border[ $key ] = 'color' === $key ? $token : strtolower($token);
+            }
+            foreach ( $targets as $side ) $sides[ $side ] = $border;
+        }
+
+        return $sides;
     }
 
     public static function isBorderWidthToken(string $token): bool
@@ -160,30 +223,10 @@ final class CssValueInspector
             || 1 === preg_match('#^(?:rgba?|hsla?)\([^/]+/0(?:\.0+)?%?\)$#', $compact);
     }
 
-    /**
-     * Whether a `background`/`background-color` value paints: an image in any
-     * layer, or a final-layer color that is not transparent. Position, size,
-     * repeat, attachment, box and `none` tokens alone (`background:0 0`, the
-     * minified `background:none`) leave the box unpainted. An unrecognized
-     * token such as `var(--fill)` or `currentcolor` is assumed to paint.
-     */
+    /** @see CssBackgroundShorthand::paints() */
     public static function backgroundPaints(string $value): bool
     {
-        $layers = CssValueSplitter::splitTopLevel(self::withoutImportant(self::comparable($value)), array( ',' ));
-        $lastLayer = count($layers) - 1;
-        foreach ( $layers as $index => $layer ) {
-            foreach ( CssValueSplitter::splitTopLevelWhitespace(str_replace('/', ' ', $layer)) as $token ) {
-                if ( '' === $token || 1 === preg_match('/^(?:none|transparent|inherit|initial|unset|revert(?:-layer)?|auto|cover|contain|left|right|top|bottom|center|(?:no-)?repeat(?:-[xy])?|space|round|scroll|fixed|local|(?:border|padding|content)-box|text|[+-]?(?:\d+|\d*\.\d+)(?:[a-z]+|%)?)$/', $token) ) {
-                    continue;
-                }
-                $color = $index === $lastLayer ? CssColor::parse($token) : null;
-                if ( null !== $color && ( 0.0 === (float) $color[3] || self::isTransparentColor($token) ) ) {
-                    continue;
-                }
-                return true;
-            }
-        }
-        return false;
+        return CssBackgroundShorthand::paints($value);
     }
 
     public static function isImportant(string $value): bool
@@ -195,6 +238,20 @@ final class CssValueInspector
     public static function isZeroLength(string $value): bool
     {
         return RenderEquivalentMarkup::isZeroLength($value);
+    }
+
+    /** Whether a `flex-grow` or `flex` value gives a flex item a positive share of the free space. */
+    public static function growsAsFlexItem(string $value): bool
+    {
+        $value = self::comparable($value);
+        $first = (string) (CssValueSplitter::splitTopLevelWhitespace($value)[0] ?? '');
+        if ( '' !== $first && ! is_numeric($first) ) {
+            // `flex:auto` and `flex:<basis>` both grow by 1; `none` and
+            // the CSS-wide keywords do not.
+            return ! in_array($value, array( 'none', 'initial', 'inherit', 'unset', 'revert' ), true);
+        }
+
+        return 0 < (float) $first;
     }
 
     /**
@@ -322,6 +379,30 @@ final class CssValueInspector
         }
 
         return false;
+    }
+
+    /**
+     * Whether `clip` or `clip-path` cuts away the whole box, leaving nothing
+     * painted and nothing to click: an empty `rect()`, or an `inset()` whose
+     * opposite edges meet (`inset(50%)`, `inset(100% 100% 100% 100%)`).
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function clipsAwayBox(array $declarations): bool
+    {
+        if ( 1 === preg_match('/^rect\\(\\s*0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?\\s*\\)$/', self::comparable((string) ($declarations['clip'] ?? ''))) ) {
+            return true;
+        }
+        if ( 1 !== preg_match('/^inset\\(([^()]*)\\)$/', self::comparable((string) ($declarations['clip-path'] ?? '')), $match) ) {
+            return false;
+        }
+        $edges = preg_split('/\\s+/', trim(explode('round', $match[1], 2)[0])) ?: array();
+        $percent = static fn (?string $edge): float => null !== $edge && 1 === preg_match('/^[0-9.]+%$/', $edge) ? (float) $edge : 0.0;
+        $top = $percent($edges[0] ?? null);
+        $right = $percent($edges[1] ?? $edges[0] ?? null);
+
+        return 100.0 <= $top + $percent($edges[2] ?? $edges[0] ?? null)
+            || 100.0 <= $right + $percent($edges[3] ?? $edges[1] ?? $edges[0] ?? null);
     }
 
     /**

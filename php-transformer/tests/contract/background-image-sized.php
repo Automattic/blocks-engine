@@ -24,11 +24,17 @@ foreach (array(
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
     $markup = (string) $result['serialized_blocks'];
     $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
-    if (!preg_match('/<div\b[^>]*class="([^"]*\bphoto\b[^"]*)"[^>]*>(?:\s|<!--.*?-->)*<figure\b[^>]*class="([^"]*)"/', $markup, $owner)
+    // A host whose remaining presentation a figure can carry becomes the
+    // image figure itself; any other host keeps a group around the image.
+    if (preg_match('/<figure\b[^>]*class="([^"]*\bphoto\b[^"]*)"[^>]*>\s*<img\b/', $markup, $owner)) {
+        if (!str_contains($owner[1], 'blocks-engine-background-image-figure-host-' . $scale)
+            || !str_contains($css, ':root .blocks-engine-background-image-figure-host>img,:root .blocks-engine-background-image-figure-host>a{position:absolute;inset:0;')) {
+            throw new RuntimeException($label . ': folded figure must fill the source box with the sized image.');
+        }
+    } elseif (!preg_match('/<div\b[^>]*class="([^"]*\bphoto\b[^"]*)"[^>]*>(?:\s|<!--.*?-->)*<figure\b[^>]*class="([^"]*)"/', $markup, $owner)
         || !str_contains($owner[2], 'blocks-engine-background-image-' . $scale)) {
         throw new RuntimeException($label . ': source group must own the sized image.');
-    }
-    if (!str_contains($css, '.blocks-engine-background-image-contain){width:100%;height:100%}')) {
+    } elseif (!str_contains($css, '.blocks-engine-background-image-contain){width:100%;height:100%}')) {
         throw new RuntimeException($label . ': figure must fill both axes.');
     }
     if (!preg_match('/:root \.(be-inline-geometry-[a-f0-9]+)\{background-image:' . preg_quote($remaining, '/') . ' !important\}/', $css, $carrier)

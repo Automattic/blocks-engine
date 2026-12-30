@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../../vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ConversionOutcome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeResourceElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -51,7 +52,8 @@ $converter = new RuntimeResourceElementConverter(
         'blockName' => $name,
         'attrs' => $attributes,
         'innerBlocks' => $innerBlocks,
-    ))
+    )),
+    static fn (DOMElement $canvas): ConversionOutcome => ConversionOutcome::unhandled()
 );
 $fallbacks = array();
 
@@ -104,10 +106,10 @@ $template = $converter->convert($elementFrom('<template id="card"><p>Card</p></t
 $assert($template->handled && null === $template->block, 'template-produces-no-content-block');
 $assert('template' === ($fallbacks[1]['tag'] ?? ''), 'template-fallback-captured');
 
-$canvasResult = (new HtmlTransformer())->transform('<style>#drawing{position:fixed;width:100%;height:100%}</style><canvas id="drawing" width="320" height="180"></canvas><main><h1>Art</h1></main>')->toArray();
+$canvasResult = (new HtmlTransformer())->transform('<style>#drawing{position:fixed;width:100%;height:100%}</style><canvas id="drawing" aria-label="Art" width="320" height="180"></canvas><main><h1>Art</h1></main>')->toArray();
 $canvasMarkup = (string) ($canvasResult['serialized_blocks'] ?? '');
 $canvasDefinitions = $canvasResult['source_reports']['generated_blocks'] ?? array();
-$assert(1 === substr_count($canvasMarkup, '<!-- wp:custom/canvas') && str_contains($canvasMarkup, '<canvas id="drawing" width="320" height="180"></canvas>'), 'static-html-canvas-keeps-native-element');
+$assert(1 === substr_count($canvasMarkup, '<!-- wp:custom/canvas') && str_contains($canvasMarkup, '<canvas id="drawing" width="320" height="180" aria-label="Art"></canvas>'), 'static-html-canvas-keeps-native-element');
 $assert(1 === count($canvasDefinitions) && 'canvas' === ($canvasDefinitions[0]['name'] ?? '') && 'custom/canvas' === ($canvasDefinitions[0]['block_json']['name'] ?? '') && isset($canvasDefinitions[0]['assets']['index.js']), 'canvas-companion-registration-materializes');
 $assert(array() === ($canvasResult['fallbacks'] ?? null) && 'pass' === ($canvasResult['source_reports']['wp_block_validity']['status'] ?? ''), 'canvas-custom-block-has-no-html-fallback-and-valid-document');
 

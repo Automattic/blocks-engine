@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
@@ -20,16 +21,27 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * or its subject class, is one of those carriers. A class no emitted markup
  * names at all must still be proven converted by its subject class, and must
  * not appear in any shipped script, which could add it at runtime.
+ *
+ * A class rule-match compilation gave the matched elements
+ * ({@see BoxTree::RULE_MATCH_CLASS_PREFIX}) is judged the same way, but only
+ * while class lists alone name it: a record that spells it anywhere else may
+ * render it on an element this reading does not see.
  */
 final class ConvertedSourceClassSelectors
 {
     private const ROLE_PREFIX = 'blocks-engine-role-';
+    private const COMPILED = '/^' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[0-9a-f]{10,}$/D';
+    private const CLASS_LISTS = '/\bclass\s*=\s*(?:"[^"]*"|\'[^\']*\')|"className"\s*:\s*"(?:[^"\\\\]|\\\\.)*"/i';
     private const MINTED = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-)/';
 
-    /** @var list<array<string,true>> */
+    /** @var array<string,array<string,true>> Distinct class lists, by their text. */
     private array $classSets = array();
+    /** @var array<string,list<string>> Class => the lists naming it. */
+    private array $listsNaming = array();
     /** @var array<string,true> */
     private array $tokens = array();
+    /** @var array<string,true> */
+    private array $looseCompiled = array();
     /** @var array<string,true> */
     private array $scriptTokens = array();
     /** @var array<string,bool> */
@@ -75,11 +87,18 @@ final class ConvertedSourceClassSelectors
             if (preg_match_all('/"className"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $text, $matches)) {
                 foreach ($matches[1] as $classes) $this->addClassSet(stripcslashes($classes));
             }
+            // Elements held as HTML in a block attribute, such as responsive
+            // media, render too, but JSON escapes their class quotes.
+            foreach (BlockCommentClasses::attributeHtmlValues($text) as $classes) $this->addClassSet($classes);
             // Every token outside a class list too: a class named anywhere
             // else may be applied in a way this reading does not see.
             // Set keys in place: a union (`+=`) copies the whole set per
             // text, which grows with texts × distinct tokens.
             if (preg_match_all('/[\w-]+/', $text, $matches)) foreach ($matches[0] as $token) $this->tokens[$token] = true;
+            if (!str_contains($text, BoxTree::RULE_MATCH_CLASS_PREFIX)) continue;
+            // Unreadable text is all loose: its compiled classes stay.
+            $loose = preg_replace(self::CLASS_LISTS, ' ', $text) ?? $text;
+            if (preg_match_all('/(?<![\w-])' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[0-9a-f]+/', $loose, $matches)) foreach ($matches[0] as $token) $this->looseCompiled[$token] = true;
         }
         foreach ($scripts as $script) {
             if (preg_match_all('/[\w-]+/', $script, $matches)) foreach ($matches[0] as $token) $this->scriptTokens[$token] = true;
@@ -88,8 +107,12 @@ final class ConvertedSourceClassSelectors
 
     private function addClassSet(string $classes): void
     {
-        $set = preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY);
-        if (is_array($set) && array() !== $set) $this->classSets[] = array_fill_keys($set, true);
+        $classes = trim($classes);
+        if (isset($this->classSets[$classes])) return;
+        $set = preg_split('/\s+/', $classes, -1, PREG_SPLIT_NO_EMPTY);
+        if (!is_array($set) || array() === $set) return;
+        $this->classSets[$classes] = array_fill_keys($set, true);
+        foreach ($this->classSets[$classes] as $class => $_) $this->listsNaming[$class][] = $classes;
     }
 
     /** @param array<string,mixed> $asset */
@@ -130,26 +153,22 @@ final class ConvertedSourceClassSelectors
     {
         $key = $class . '|' . implode(' ', $excluded);
         if (isset($this->verdicts[$key])) return $this->verdicts[$key];
-        if (1 === preg_match(self::MINTED, $class) || isset($this->scriptTokens[$class])) return $this->verdicts[$key] = false;
+        $kept = 1 === preg_match(self::COMPILED, $class) ? isset($this->looseCompiled[$class]) : 1 === preg_match(self::MINTED, $class);
+        if ($kept || isset($this->scriptTokens[$class])) return $this->verdicts[$key] = false;
         $subject = EngineMarker::subjectClassClass($class);
         $carried = false;
-        foreach ($this->classSets as $set) {
+        foreach (array_merge($this->listsNaming[$class] ?? array(), $this->listsNaming[$subject] ?? array()) as $list) {
+            $set = $this->classSets[$list];
             $named = isset($set[$class]);
             $excludedHere = false;
             foreach ($excluded as $role) if (isset($set[$role])) { $excludedHere = true; break; }
             if ($named && !$excludedHere) return $this->verdicts[$key] = false;
-            if (($named || isset($set[$subject])) && $excludedHere) $carried = true;
+            if ($excludedHere) $carried = true;
         }
         // The class names no emitted element, but text elsewhere may still
         // apply it: only a class absent from every emitted token is gone.
-        if ($carried && !$this->namedInClassSet($class) && isset($this->tokens[$class])) return $this->verdicts[$key] = false;
+        if ($carried && !isset($this->listsNaming[$class]) && isset($this->tokens[$class])) return $this->verdicts[$key] = false;
         return $this->verdicts[$key] = $carried;
-    }
-
-    private function namedInClassSet(string $class): bool
-    {
-        foreach ($this->classSets as $set) if (isset($set[$class])) return true;
-        return false;
     }
 
     /**

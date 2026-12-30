@@ -232,7 +232,7 @@ final class InteractionFallbackReporter
         }
 
         // Behavior is preserved or rebuilt elsewhere — not lost.
-        if ( $this->navigationToggleSuppressor->isRedundantMenuToggleControl($element) ) {
+        if ( $this->navigationToggleSuppressor->isProjectedNavigationSuppressed($element) || $this->navigationToggleSuppressor->isRedundantMenuToggleControl($element) ) {
             return false;
         }
 

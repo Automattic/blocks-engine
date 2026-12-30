@@ -30,6 +30,20 @@ foreach (array(
 $styled = str_replace(array('<svg ', '<rect '), array('<svg style="enable-background:new 0 0 240 80" ', '<style>.st0{fill:url(#paint)}</style><rect class="st0" '), $svg);
 $assert(StandaloneSvgAsset::inspect($styled) === array('status' => 'supported', 'width' => 240, 'height' => 80), 'Self-contained SVG styling must survive');
 $assert(StandaloneSvgAsset::inspect(str_replace('<style>.st0{fill:url(#paint)}</style>', '<style><![CDATA[.st0{fill:url(#paint)}]]></style>', $styled)) === array('status' => 'supported', 'width' => 240, 'height' => 80), 'CDATA-wrapped self-contained SVG styling must survive');
+// A stylesheet's comments, keyframes and conditional groups reach nothing outside the image.
+foreach (array(
+    '/* art */ .st0{fill:url(#paint)}' => true,
+    '.st0{animation:m 1s infinite}@keyframes m{to{transform:translateX(120px)}}' => true,
+    '@media (prefers-reduced-motion:reduce){.st0{animation:none}}' => true,
+    '@media print{.st0{fill:url(https://example.org/p)}}' => false,
+    '/* @media */@import "https://example.org/a.css";' => false,
+    '.st0{fill:u/**/rl(https://example.org/p)}' => false,
+    '.a{content:"/*"}.st0{fill:url(https://example.org/p)}.b{content:"*/"}' => false,
+    '.st0{fill:red}/* open' => false,
+    '@font-face{font-family:a;src:local(a)}' => false,
+) as $css => $supported) {
+    $assert($supported === ('supported' === StandaloneSvgAsset::inspect(str_replace('.st0{fill:url(#paint)}', $css, $styled))['status']), ($supported ? 'Must survive: ' : 'Must be reported: ') . $css);
+}
 $assert('supported' !== StandaloneSvgAsset::inspect(str_replace('<rect ', '<rect onload="alert(1)" ', $svg))['status'], 'Event handlers must be rejected');
 $assert('supported' !== StandaloneSvgAsset::inspect(str_replace('url(#paint)', 'url(https://example.org/paint)', $svg))['status'], 'External paint must be rejected');
 $assert('invalid_svg' === StandaloneSvgAsset::inspect('<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>' . $svg)['status'], 'Entity declarations must not be resolved');

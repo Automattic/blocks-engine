@@ -144,12 +144,21 @@ final class SharedChromeStylesheets
      * (`#page-root.landing .menu`). The wrapper arm cannot test it, so it is
      * gated to the routes whose ancestor carried every such class in the run.
      *
+     * A run behind a device-document scope with no route state is re-anchored
+     * only when its subject (the selector after the run) selects an element of
+     * a detached part within that device document, and the arm names only the
+     * roots enclosing such an element. `$subjectRoots` answers that from the
+     * parts' markup; without it such a run is left as written.
+     *
      * @param array{class:array<string,true>,id:array<string,true>} $context
      * @param array<int,string> $roots
      * @param array<string,array<string,true>> $stateRoutes Stamped route classes by route-state ancestor class.
+     * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects (every root when null), within the named device documents.
+     * @param array{gate:string,ancestor:string,state:string,scope:string,hooks:list<string>}|null $inheritedParts Receives an inherited subject's pieces, so subjects sharing an ancestor can name every wrapper in one arm.
      */
-    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array()): string
+    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null, ?array &$inheritedParts = null): string
     {
+        $inheritedParts = null;
         if (array() === $roots) return $selector;
         // Reuse the ancestor-run rewrite for declarations on the ancestor
         // itself. The synthetic leaf is removed below; only its wrapper inherits.
@@ -181,13 +190,13 @@ final class SharedChromeStylesheets
             $gates = $index + 1;
         }
         $scope = array();
-        $deviceScoped = false;
+        $devices = null;
         foreach ($compounds as $index => $compound) {
             if ($index < $gates) continue;
             if (!isset($compounds[$index + 1]) || in_array($compounds[$index + 1], array('>', '+', '~'), true)) break;
             $variantScope = self::responsiveVariantScope($compound);
             if (null === $variantScope) break;
-            $deviceScoped = $deviceScoped || str_starts_with($variantScope, ':is([');
+            if (str_starts_with($variantScope, ':is([') && preg_match_all('/="([a-z][a-z0-9_-]*)"/', $variantScope, $named)) $devices = null === $devices ? $named[1] : array_values(array_intersect($devices, $named[1]));
             $scope[] = $variantScope;
         }
         $first = $gates + count($scope);
@@ -216,14 +225,23 @@ final class SharedChromeStylesheets
             $run = $index + 1;
             $stateGate = $compoundGate;
         }
-        // A device-document scope is re-anchored for route state only: a route
-        // whose own ancestor class hides or restyles the shell. Every other
-        // device-scoped ancestor run keeps reaching the chrome it did before.
-        if ($first === $run || array() === $stateGate || (null === $stateGate && $deviceScoped)) return $inheritedSubject ? '' : $selector;
+        if ($first === $run || array() === $stateGate) return $inheritedSubject ? '' : $selector;
+        // A device-scoped run without route state still reached the chrome
+        // through ancestors that no longer enclose the part. Re-anchoring every
+        // such rule repeats the arm on rules for elements no part carries, so
+        // only a subject a detached part carries gets one, naming that part.
+        // A declaration the ancestor itself carries is inherited by every
+        // part root it enclosed, so it names the roots in the device documents
+        // the scope names.
+        if (null === $stateGate && null !== $devices) {
+            if (null === $subjectRoots) return $inheritedSubject ? '' : $selector;
+            $roots = array_values(array_intersect($roots, $subjectRoots($inheritedSubject ? null : implode(' ', array_slice($compounds, $run)), $devices)));
+            if (array() === $roots) return $inheritedSubject ? '' : $selector;
+        }
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
         // The editor canvas renders the part without the root's id; the root
         // keeps it as its editor anchor class, so a wrapper names both.
-        $wrappers = array_values(array_unique(array_map(static fn (string $hook): string => ':has(> ' . $hook . ')', array_merge(...array_map(self::wrapperRoots(...), $roots)))));
+        $wrappers = array_values(array_unique(array_map(static fn (string $hook): string => self::partWrapper(array($hook)), array_merge(...array_map(self::wrapperRoots(...), $roots)))));
         if (array() !== $scope) {
             // The variant group is the part's own child wrapper (`.data-blocks-engine-capture-mobile-document > #footer`),
             // or an ancestor of the wrapper that holds the chrome.
@@ -240,7 +258,14 @@ final class SharedChromeStylesheets
         }
         if ($inheritedSubject) {
             if ($run !== count($compounds) - 1) return '';
-            return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ')';
+            $inheritedParts = array(
+                'gate' => $gate,
+                'ancestor' => implode(' ', array_slice($compounds, $gates, $run - $gates)),
+                'state' => null === $stateGate ? '' : ':where(:root:is(.' . implode(',.', array_keys($stateGate)) . '))',
+                'scope' => implode('', $scope),
+                'hooks' => array_values(array_unique(array_merge(...array_map(self::wrapperRoots(...), $roots)))),
+            );
+            return $gate . ':is(' . $inheritedParts['ancestor'] . ',' . $wrapperArm . ')';
         }
         return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ') ' . implode(' ', array_slice($compounds, $run));
     }
@@ -274,6 +299,21 @@ final class SharedChromeStylesheets
         $hook = '#' === $root[0] ? $root : '#' . CssIdent::escape($root);
         $id = substr($hook, 1);
         return preg_match('/^[_a-zA-Z][\w-]*$/', $id) ? array($hook, '.' . EngineMarker::editorAnchorClass($id)) : array($hook);
+    }
+
+    /**
+     * The element holding a part whose root has one of these hooks. An id is
+     * the root's own; a class can sit on page content too (`.bar` and `footer`
+     * share one lowered rule), so only a template part's wrapper answers it:
+     * the part, or the group in it that holds one device document's copy.
+     *
+     * @param list<string> $hooks
+     */
+    private static function partWrapper(array $hooks): string
+    {
+        $anchor = '.' . EngineMarker::editorAnchorClass('');
+        $shared = array_filter($hooks, static fn (string $hook): bool => '.' === $hook[0] && !str_starts_with($hook, $anchor));
+        return (array() === $shared ? '' : ':is(.wp-block-template-part,.wp-block-template-part *)') . ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
     }
 
     /** The variant scope a compound names, as a compound the wrapper arm can require. */
@@ -669,9 +709,8 @@ final class SharedChromeStylesheets
     {
         $rules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
+        foreach (self::candidateStylesheets($assets, '/position/i') as $css) {
+            $transformer->visitStyleRules($css, static function (string $prelude, string $body) use (&$rules): void {
                 if (!self::declaresPosition($body)) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                     $selector = trim($selector);
@@ -699,7 +738,9 @@ final class SharedChromeStylesheets
             array_push($ids, ...(array) ($part['ancestor_context']['ids'] ?? array()));
         }
         if (array() === $classes && array() === $ids) return array();
-        $documents = $branching = array();
+        $classSet = array_fill_keys($classes, true);
+        $idSet = array_fill_keys($ids, true);
+        $candidates = $branching = array();
         foreach ($pages as $page) {
             $document = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
             // Rules conditioned on the document root (`body:not(.responsive) …`)
@@ -708,23 +749,27 @@ final class SharedChromeStylesheets
                 $root = $document->getElementsByTagName($tag)->item(0);
                 foreach ((array) ($page['document_metadata'][$key] ?? array()) as $name => $value) $root?->setAttribute((string) $name, (string) $value);
             }
-            $candidates = array();
-            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) if ($element instanceof \DOMElement) $candidates[] = $element;
+            $routeCandidates = array();
+            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) {
+                if (!$element instanceof \DOMElement) continue;
+                $hooks = array_intersect_key(array_fill_keys(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), true), $classSet);
+                $id = $element->getAttribute('id');
+                if (array() === $hooks && ('' === $id || !isset($idSet[$id]))) continue;
+                $routeCandidates[] = $element;
+            }
             // The generated rules apply to every route, so a class that fails
             // to identify the ancestors on one route is no hook on any route.
-            if ($rejectBranchingHooks) array_push($branching, ...self::branchingClasses($candidates, array_diff($classes, $branching)));
-            $documents[] = array($document, $candidates);
+            if ($rejectBranchingHooks) array_push($branching, ...self::branchingClasses($routeCandidates, array_diff($classes, $branching)));
+            foreach ($routeCandidates as $element) $candidates[] = $element;
         }
         $elements = array();
-        foreach ($documents as [, $candidates]) {
-            foreach ($candidates as $element) {
-                $hooks = array_diff(array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes), $branching);
-                $id = $element->getAttribute('id');
-                if ('' !== $id && in_array($id, $ids, true)) $hook = '#' . CssIdent::escape($id);
-                elseif (array() !== $hooks) $hook = '.' . CssIdent::escape((string) reset($hooks));
-                else continue;
-                $elements[] = array($element, $hook);
-            }
+        foreach ($candidates as $element) {
+            $hooks = array_diff(array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes), $branching);
+            $id = $element->getAttribute('id');
+            if ('' !== $id && isset($idSet[$id])) $hook = '#' . CssIdent::escape($id);
+            elseif (array() !== $hooks) $hook = '.' . CssIdent::escape((string) reset($hooks));
+            else continue;
+            $elements[] = array($element, $hook);
         }
         return $elements;
     }
@@ -783,9 +828,8 @@ final class SharedChromeStylesheets
         // subject. Its hooks keep the order its matching elements are listed in.
         $index = null;
         $hooksBySelector = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
+        foreach (self::candidateStylesheets($assets, '/min-width/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-width'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 === preg_match('/^\s*(?:0[a-z%]*|auto|none|initial|unset|inherit|revert(?:-layer)?)\s*(?:!important\s*)?$/i', $minimum)) return;
                 $rules = array();
@@ -816,7 +860,18 @@ final class SharedChromeStylesheets
      * behind the header. Hand the vertical clip to the template root, which
      * again spans the chrome and the content, and keep the horizontal clip on
      * the ancestor as `clip`: `hidden` would turn the visible axis into a
-     * scroll container that still clips it. Media and supports conditions
+     * scroll container that still clips it.
+     *
+     * The ancestor's horizontal clip also contained the chrome: a header child
+     * wider than the viewport widens the document once nothing clips it. Hand
+     * that clip to the template root too, as `clip`, so the root does not
+     * become a scroll container and a sticky header keeps the viewport. The
+     * root is at least as wide as the ancestor.
+     *
+     * The template root is keyed on its part children, not on post-content: a
+     * template that inlines its content (a single-product template) holds the
+     * ancestor in a group. A part nested inside the content is still enclosed
+     * by the ancestor and needs no hand-off. Media and supports conditions
      * survive because the rules are transformed in place.
      *
      * @param array<int,array<string,mixed>> $parts
@@ -831,9 +886,8 @@ final class SharedChromeStylesheets
         $result = array();
         $index = null;
         $hooksBySelector = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
+        foreach (self::candidateStylesheets($assets, '/overflow/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $axes = array('x' => null, 'y' => null);
                 foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-x', 'overflow-y')) as $declaration) {
                     $values = preg_split('/\s+/', strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value'])))) ?: array();
@@ -841,9 +895,13 @@ final class SharedChromeStylesheets
                     if ('overflow-x' !== $declaration['name']) $axes['y'] = (string) end($values);
                 }
                 $clips = static fn(?string $value): bool => in_array($value, array('hidden', 'clip'), true);
+                $clipsX = $clips($axes['x']);
                 // A scrolling axis keeps the box a scroll container that clips
-                // every edge; nothing can be handed over.
-                if (!$clips($axes['y']) || !in_array($axes['x'], array(null, 'visible', 'hidden', 'clip'), true)) return;
+                // every edge; the vertical clip cannot be released.
+                $clipsY = $clips($axes['y']) && in_array($axes['x'], array(null, 'visible', 'hidden', 'clip'), true);
+                if (!$clipsX && !$clipsY) return;
+                $root = '.wp-site-blocks:has(>.wp-block-template-part)';
+                $content = $root . '>:not(.wp-block-template-part)';
                 $rules = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
                     $candidate = trim($candidate);
@@ -854,10 +912,10 @@ final class SharedChromeStylesheets
                         $hooksBySelector[$candidate] = array_keys($hooks);
                     }
                     if (array() === $hooksBySelector[$candidate]) continue;
-                    foreach ($hooksBySelector[$candidate] as $hook) $rules['root ' . $hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){overflow-y:clip}';
+                    foreach ($hooksBySelector[$candidate] as $hook) $rules['root ' . $hook] = $root . ':has(>:not(.wp-block-template-part) ' . $hook . '){' . implode(';', array_keys(array_filter(array('overflow-x:clip' => $clipsX, 'overflow-y:clip' => $clipsY)))) . '}';
                     // The source selector itself names the ancestor, so the
                     // release outranks it whatever weight it was compiled with.
-                    $rules[$candidate] = '.wp-site-blocks>.wp-block-post-content :is(' . $candidate . '){' . ($clips($axes['x']) ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
+                    if ($clipsY) $rules[$candidate] = $content . ' :is(' . $candidate . '){' . ($clipsX ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
                 }
                 $result[self::ruleInContext(implode('', $rules), $context)] = true;
             });
@@ -885,9 +943,8 @@ final class SharedChromeStylesheets
         // in other assets. Conditional rules only contribute in the same context.
         $layoutRules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use (&$layoutRules): void {
+        foreach (self::candidateStylesheets($assets, '/display|flex-direction/i') as $css) {
+            $transformer->visitStyleRules($css, static function (string $selector, string $body, array $context) use (&$layoutRules): void {
                 $declarations = CssRuleAnalyzer::declarations($body, array('display', 'flex-direction'));
                 if (array() === $declarations) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
@@ -906,9 +963,8 @@ final class SharedChromeStylesheets
         $layoutIndex = CssSubjectIndex::buildForSelectorLists(array_values($layoutRules), static fn (array $rule): array => array(array_replace($rule['parsed_selector'], array('pseudo_state_suffix_span' => null))));
         $layoutByElement = $matchesBySelector = $seen = array();
         $remaining = 20000;
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, $index, $layoutIndex, &$result, &$remaining, &$layoutByElement, &$matchesBySelector, &$seen): void {
+        foreach (self::candidateStylesheets($assets, '/min-height/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, $index, $layoutIndex, &$result, &$remaining, &$layoutByElement, &$matchesBySelector, &$seen): void {
                 if ($remaining < 0) return;
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-height'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 !== preg_match('/vh$/Di', $minimum)) return;
@@ -987,14 +1043,27 @@ final class SharedChromeStylesheets
         // clipped document, not frames inside post-content. Keep all ancestor
         // candidates here: scroll frames validate their hooks after matching.
         $elements = array_filter(self::detachedAncestorElements($parts, $pages, rejectBranchingHooks: false), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
+        // Engine classes also sit on ordinary content, so sharing one with a
+        // part's ancestors does not make a box (a scrolling embed) an ancestor.
+        // An ancestor that can be named is still found by its id or own class.
+        $hooks = array();
+        foreach ($parts as $part) {
+            if ('shared_shell' !== ($part['placement']['kind'] ?? null)) continue;
+            foreach ((array) ($part['ancestor_context']['classes'] ?? array()) as $class) if (!self::isSharedClass((string) $class)) $hooks['.' . $class] = true;
+            foreach ((array) ($part['ancestor_context']['ids'] ?? array()) as $id) $hooks['#' . $id] = true;
+        }
+        $elements = array_filter($elements, static function (array $row) use ($hooks): bool {
+            if (isset($hooks['#' . $row[0]->getAttribute('id')])) return true;
+            foreach (preg_split('/\s+/', trim($row[0]->getAttribute('class'))) ?: array() as $class) if (isset($hooks['.' . $class])) return true;
+            return false;
+        });
         if (array() === $elements) return '';
         // Route stylesheet projections repeat the same selectors, and a
         // percentage height is common: collect each distinct selector once,
         // in first-seen order, which is the order its elements are recorded in.
         $scrollSelectors = $heightSelectors = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
+        foreach (self::candidateStylesheets($assets, '/overflow|height/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
                 $scroll = false;
                 foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-y')) as $declaration) {
                     $values = preg_split('/\s+/', trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))) ?: array();
@@ -1011,7 +1080,15 @@ final class SharedChromeStylesheets
         // Without a scroll container there is no frame: no height is read.
         $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
         if (array() === $scrolls) return '';
-        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
+        $scrolls = self::scrollFrameSpine($scrolls);
+        if (array() === $scrolls) return '';
+        // A sized box is a frame only around a scroll container: the one
+        // that scrolls, or a viewport-high ancestor it fills. A sized box
+        // inside the scroller is content, even when it carries a hook class.
+        $heights = array_filter(self::matchedAncestors($elements, array_keys($heightSelectors)), static function (\DOMElement $element) use ($scrolls): bool {
+            foreach ($scrolls as $scroll) if ($element->isSameNode($scroll) || self::containsNode($element, $scroll)) return true;
+            return false;
+        });
         // The resets must reach the frames and nothing else: a hook shared
         // with ordinary content (a core block class, an author utility) would
         // collapse every box sized by its height. Each frame is named by its
@@ -1025,9 +1102,7 @@ final class SharedChromeStylesheets
         $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $frameElements);
         $chains = array();
         foreach ($frameElements as $element) {
-            $scope = $element;
-            while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
-            $key = spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
+            $key = self::frameChainKey($element);
             foreach ($chains[$key] ?? array() as $other) {
                 if (!self::containsNode($other, $element) && !self::containsNode($element, $other)) return '';
             }
@@ -1047,6 +1122,52 @@ final class SharedChromeStylesheets
         $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
         return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
             . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
+    }
+
+    /**
+     * The scroll containers that can be the frame: the frames that enclosed a
+     * part nest in one chain per route document (per device copy, marked by
+     * its scope), so a frame encloses or sits inside every other match of its
+     * document. Matches that branch inside a frame (a drawer, a results list
+     * carrying a hook class) are content that scrolls in it and are dropped.
+     * Matches that branch with nothing enclosing them cannot be told apart
+     * from content: then no frame is returned.
+     *
+     * @param array<int,\DOMElement> $scrolls
+     * @return array<int,\DOMElement>
+     */
+    private static function scrollFrameSpine(array $scrolls): array
+    {
+        // The documents are held so their object ids stay distinct.
+        $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $scrolls);
+        $chains = array();
+        foreach ($scrolls as $id => $element) $chains[self::frameChainKey($element)][$id] = $element;
+        $spine = array();
+        foreach ($chains as $chain) {
+            $branches = array();
+            foreach ($chain as $id => $element) {
+                $nested = true;
+                foreach ($chain as $other) $nested = $nested && ($element->isSameNode($other) || self::containsNode($other, $element) || self::containsNode($element, $other));
+                if ($nested) $spine[$id] = $element;
+                else $branches[] = $element;
+            }
+            foreach ($branches as $branch) {
+                $enclosed = false;
+                foreach ($spine as $frame) $enclosed = $enclosed || self::containsNode($frame, $branch);
+                if (!$enclosed) return array();
+            }
+        }
+        return $spine;
+    }
+
+    /**
+     * The route document, or device copy inside it, an element belongs to.
+     */
+    private static function frameChainKey(\DOMElement $element): string
+    {
+        $scope = $element;
+        while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
+        return spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
     }
 
     /**
@@ -1142,7 +1263,7 @@ final class SharedChromeStylesheets
         $id = $element->getAttribute('id');
         $candidates = '' !== $id ? array('id' => $id) : array();
         foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) {
-            if ('' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class)) continue;
+            if (self::isSharedClass($class)) continue;
             $candidates[] = $class;
         }
         $documents = array();
@@ -1161,6 +1282,12 @@ final class SharedChromeStylesheets
             if ($unique) return ($byId ? '#' : '.') . CssIdent::escape($name);
         }
         return null;
+    }
+
+    /** Core block, state and engine classes: any content can carry them. */
+    private static function isSharedClass(string $class): bool
+    {
+        return '' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class);
     }
 
     private static function containsNode(\DOMNode $ancestor, \DOMNode $node): bool
@@ -1213,9 +1340,9 @@ final class SharedChromeStylesheets
         // the same rules, so parse and match each distinct rule just once.
         $rules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$rules, $properties): void {
+        $names = '/' . implode('|', $properties) . '/i';
+        foreach (self::candidateStylesheets($assets, $names) as $css) {
+            $transformer->visitStyleRules($css, static function (string $selector, string $body) use (&$rules, $properties): void {
                 $declarations = CssRuleAnalyzer::declarations($body, $properties);
                 if (array() === $declarations) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $item) {
@@ -1228,6 +1355,7 @@ final class SharedChromeStylesheets
         // compound can match it need the full matcher.
         $index = CssSubjectIndex::build(array_values($rules));
         $result = array();
+        $placed = array();
         foreach ($pages as $page) {
             $document = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
             foreach ((new \DOMXPath($document))->query('//*[@id or @class]') ?: array() as $element) {
@@ -1249,13 +1377,16 @@ final class SharedChromeStylesheets
                         } elseif ('auto' !== $value) $unsafe = true;
                     }
                 }
+                // The rule reaches every element that carries the class, so one
+                // the author placed elsewhere keeps the class out of it.
+                if ($absolute && $unsafe) foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) $placed['.' . CssIdent::escape($class)] = true;
                 if (!$absolute || $unsafe) continue;
                 // Eligibility comes from source siblings retained during extraction,
                 // not from the post-extraction DOM's first-child position.
                 if (!$unsafe) $result[$hook] = '.wp-site-blocks ' . $hook . '{top:0}';
             }
         }
-        return implode('', $result);
+        return implode('', array_diff_key($result, $placed));
     }
 
     /**
@@ -1403,6 +1534,24 @@ final class SharedChromeStylesheets
             }
         }
         return null;
+    }
+
+    /**
+     * Skip entire sheets that cannot supply the requested declarations. This
+     * is only a literal-name prefilter: the declaration reader still decides
+     * whether a match is a property. It does not decode escaped names, and
+     * treats comments inside a declaration as spaces, not as concatenation.
+     * Preserve asset order and don't retain trees or a second rule inventory.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return iterable<string>
+     */
+    private static function candidateStylesheets(array $assets, string $names): iterable
+    {
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            if (0 !== preg_match($names, $asset['content'])) yield $asset['content'];
+        }
     }
 
     private static function declaresPosition(string $body): bool
@@ -1557,15 +1706,17 @@ final class SharedChromeStylesheets
      * all of its authored hooks on the route, so its rules stay in one
      * stylesheet in source order on every route. The one exception is a rule
      * reaching such a hook on a detached part through the ancestors it was
-     * hoisted out of: it stays on the route and a re-anchored copy is also
-     * lifted, since the route rule can no longer match the detached part.
+     * hoisted out of: it needs a re-anchored arm to match the detached part.
+     * If lifting that arm could jump a later route declaration, re-anchor
+     * it at the original rule position instead.
      *
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $parts
      * @param list<array<string,string>> $collisions Receives one row per projection given a suffixed target.
+     * @param list<string> $readers Other text that can read a custom property inside a part (theme.json, runtime records).
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null): array
+    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, ?SharedNavigationRouteGates $navigationGates = null, array $readers = array()): array
     {
         $routeClasses = array();
         foreach ($pages as $page) {
@@ -1584,7 +1735,17 @@ final class SharedChromeStylesheets
             'hook_routes' => $hookRoutes,
             'detached_hooks' => $detachedHooks,
             'has_shared_navigation' => $hasSharedNavigation,
+            'detached_markup' => $detachedMarkup,
         ] = self::chromeEvidence($parts, $routeClasses);
+        // A control class is content-addressed: a route that kept its own copy
+        // of the chrome inline can carry the part's control too, and loses the
+        // control's lifted rules unless their route gate names it as well.
+        foreach ($pages as $page) {
+            $class = $routeClasses[(string) ($page['source_path'] ?? '')] ?? null;
+            if (null === $class || array() === $controlRoutes) continue;
+            preg_match_all('/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', (string) ($page['canonical_block_markup'] ?? ''), $controls);
+            foreach (array_intersect_key($controlRoutes, array_flip($controls[0])) as $control => $routes) $controlRoutes[$control][$class] = true;
+        }
         // A template frame still surrounds route content. Its hooks are not
         // detached chrome: keep their rules in the authored route cascade,
         // just as before shell extraction moved the frame out of the page.
@@ -1643,12 +1804,26 @@ final class SharedChromeStylesheets
         // Route-state ancestor classes, by the routes that carry them and load
         // the stylesheet being projected (set per stylesheet below).
         $assetStateRoutes = $stateRoutes;
-        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $context, $detachedRoots, &$assetStateRoutes): bool {
-            return self::selectorTargetsAuthoredChrome($selector, $detachedRouteHooks, $context)
-                && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes) !== trim($selector);
+        // The detached parts' elements, parsed once on first use, and the
+        // roots each subject reaches, memoised: route stylesheets repeat the
+        // same rules.
+        $partElements = null;
+        $readProperties = null;
+        $subjectRootsMemo = array();
+        $subjectRoots = static function (?string $subject, array $devices) use ($detachedMarkup, &$partElements, &$subjectRootsMemo): array {
+            $partElements ??= self::detachedPartElements($detachedMarkup);
+            return $subjectRootsMemo[implode(',', $devices) . "\0" . ($subject ?? "\1")] ??= self::detachedSubjectRoots($partElements, $subject, $devices);
+        };
+        // Past the route-kept hook, such a rule may also name the chrome's
+        // shared hooks (`#container .menu .navbar`, where only `.menu` stays on
+        // the route): neither claim alone covers it, yet it reaches the part.
+        $detachedReach = array('class' => $context['class'] + $authored['class'], 'id' => $context['id'] + $authored['id']);
+        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $detachedReach, $context, $detachedRoots, &$assetStateRoutes, $subjectRoots): bool {
+            return self::selectorTargetsAuthoredChrome($selector, $detachedRouteHooks, $detachedReach)
+                && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots) !== trim($selector);
         };
         $liftsToChrome = static fn (string $selector): bool => $targetsChrome($selector) || $reachesDetachedPart($selector);
-        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes): string {
+        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes, $subjectRoots): string {
             $routes = array();
             foreach ($controlRoutes as $control => $classes) {
                 if (str_contains($selector, '.' . $control . ')')) $routes += $classes;
@@ -1663,16 +1838,22 @@ final class SharedChromeStylesheets
                 // A subject past a combinator carries only the descendant gate.
                 $selector = preg_replace('/:where\(:root(?:\.be-rs-[a-f0-9]+|:not\(\.be-rs-[a-f0-9]+\)) \*\)/', ':where(' . $root . ' *)', $selector) ?? $selector;
             }
-            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes);
+            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots);
         };
 
         // A route-owned chrome control's rules stay on the routes carrying it
         // and follow the part, gated away from those routes, everywhere else.
+        // So do a shared menu's rules, on the routes rendering it that load
+        // none of the stylesheets its chosen capture had.
         $controlMatcher = self::generatedClassMatcher($routeOwnedControls);
-        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses): ?callable {
-            $gate = array() === $routeOwnedControls ? null : self::routeOwnedRulesGate($asset, $routeClasses);
+        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses, $navigationGates): ?callable {
+            $gate = array() === $routeOwnedControls && null === $navigationGates ? null : self::routeOwnedRulesGate($asset, $routeClasses);
             if (null === $gate) return null;
-            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers): ?string {
+            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $navigationGates): ?string {
+                if (null !== ($others = $navigationGates?->copyExclusion($selector, $gate))) {
+                    if (null !== $liveElementMarkers && null === ($selector = DeadElementMarkers::withoutDead($selector, $liveElementMarkers))) return null;
+                    return self::gatedAwayFromRoutes($reanchor($selector), array($others));
+                }
                 if (!self::selectorTargetsGeneratedClass($selector, $controlMatcher)) return null;
                 preg_match_all(self::GENERATED_CLASS_PATTERN, CssSelectorCompoundInspector::positiveSelector($selector), $named);
                 foreach (array_unique($named[0]) as $class) {
@@ -1731,12 +1912,21 @@ final class SharedChromeStylesheets
                 $gate = ':where(:root:is(.' . implode(',.', $assetRoutes) . '))';
                 $assetReanchor = static fn (string $selector): string => $targetsChrome($selector) || self::routeGated($selector) ? $reanchor($selector) : $reanchor($gate . ' ' . trim($selector));
             }
-            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset));
-            if (null === $shared) {
+            $inPlace = array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']
+                ? array()
+                : self::inPlaceDetachedCopies($asset['content'], $liftsToChrome, $targetsChrome, $classMatcher);
+            $readProperties ??= self::readCustomProperties($assets, $parts, $readers) ?? false;
+            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots, $inPlace, false === $readProperties ? null : $readProperties);
+            if (null === $shared && array() === $inPlace) {
                 $keep($asset);
                 continue;
             }
-            $route = self::withoutSharedKeyframes(self::routeRules($asset['content'], $targetsChrome, $classMatcher), $shared);
+            $route = self::routeRules($asset['content'], $targetsChrome, $liftsToChrome, $classMatcher, $inPlace, $reanchor, null !== $shared);
+            if (null === $shared) {
+                $keep(CompiledAssets::withRewrittenTextContent($asset, $route));
+                continue;
+            }
+            $route = self::withoutSharedKeyframes($route, $shared);
             $contract = self::sharedChromeContract($asset);
             $sharedAsset = self::sharedChromeAsset($asset, $shared, $contract, $routeClasses);
             $shared = (string) $sharedAsset['content'];
@@ -1749,11 +1939,13 @@ final class SharedChromeStylesheets
             // the slice into an unrelated shared asset. Otherwise consolidate
             // compatible slices where their cascade order allows it.
             $target = (string) $sharedAsset['target_path'];
-            $index = isset($targets[strtolower($target)]) ? null : self::consolidationIndex($projected, $emittedShared, $sharedAsset, $contract, $references);
-            if (null !== $index) {
+            $folded = isset($targets[strtolower($target)]) ? null : self::consolidationIndex($projected, $emittedShared, $sharedAsset, $contract, $references);
+            $index = $folded[0] ?? null;
+            if (null !== $folded) {
                 $existing = $projected[$index];
                 unset($targets[strtolower((string) $existing['target_path'])]);
-                $shared = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules(array($existing['content'], $shared));
+                $slices = $folded[1] ? array($shared, $existing['content']) : array($existing['content'], $shared);
+                $shared = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules($slices);
                 $existing['_stylesheet_projection_origins'][] = $sharedAsset['_stylesheet_projection_origins'][0];
                 $sharedAsset = CompiledAssets::withRewrittenTextContent($existing, $shared);
                 $target = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $shared), 0, 16) . '.css';
@@ -1910,6 +2102,7 @@ final class SharedChromeStylesheets
     {
         $classes = array();
         $controlRoutes = array();
+        $inlineControlRoutes = array();
         $authored = array('class' => array(), 'id' => array());
         $context = array('class' => array(), 'id' => array());
         $detachedRoots = array();
@@ -1918,6 +2111,7 @@ final class SharedChromeStylesheets
         $chromeElements = array();
         $hookRoutes = array('class' => array(), 'id' => array(), 'marker' => array());
         $detachedHooks = array('class' => array(), 'id' => array());
+        $detachedMarkup = array();
         $hasSharedNavigation = false;
         foreach ($parts as $part) {
             // A one-page site's entry shell renders from its template too, out
@@ -1933,14 +2127,18 @@ final class SharedChromeStylesheets
                 continue;
             }
             if (!in_array($part['placement']['kind'] ?? '', array('shared_shell', 'inline_shared_shell'), true)) continue;
-            // A one-page inline part still lives under its authored page layout.
-            // Its ancestor-scoped rules belong to that page, not global chrome.
-            if ('inline_shared_shell' === ($part['placement']['kind'] ?? '') && 1 === count($part['placement']['source_paths'] ?? array())) continue;
             $markup = (string) ($part['canonical_block_markup'] ?? '');
             // A deduplicated control keeps the chosen capture's marker, but
             // renders on every route adopting the part, not just that capture.
             $sources = $part['placement']['source_paths'] ?? array_keys($part['provenance']['sources'] ?? array());
             preg_match_all('/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', $markup, $controls);
+            // A single-route inline part keeps its own ancestor styles, but
+            // can carry a control whose rules move to shared chrome.
+            if ('inline_shared_shell' === $part['placement']['kind'] && 1 === count($part['placement']['source_paths'] ?? array())) {
+                $class = $routeClasses[reset($sources)] ?? null;
+                if (null !== $class) foreach ($controls[0] as $control) $inlineControlRoutes[$control][$class] = true;
+                continue;
+            }
             foreach ($controls[0] as $control) {
                 foreach ($sources as $source) {
                     if (isset($routeClasses[$source])) $controlRoutes[$control][$routeClasses[$source]] = true;
@@ -1967,7 +2165,8 @@ final class SharedChromeStylesheets
             // source-equal header, so the part carries one capture's marker
             // while the other routes' stylesheets style theirs. Its rules
             // follow the part, or adopting routes lose their collapsed menu.
-            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
+            // So do the rules of a disclosure summary it carries.
+            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay|disclosure-summary)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
             // The chrome's own authored hooks: rules written for them styled it
             // on every page, so they follow it into the shared part.
             foreach (self::authoredChromeElementHooks($markup) as $element) {
@@ -1987,9 +2186,11 @@ final class SharedChromeStylesheets
                 if (array() !== $roots) {
                     $inheritedContexts[] = array($ancestors, $roots, $partStateRoutes);
                     $detachedHooks = array_merge_recursive($detachedHooks, self::authoredChromeHooks($markup));
+                    $detachedMarkup[] = array($roots, $markup);
                 }
             }
         }
+        foreach (array_intersect_key($inlineControlRoutes, $controlRoutes) as $control => $routes) $controlRoutes[$control] += $routes;
         return array(
             'classes' => $classes,
             'control_routes' => $controlRoutes,
@@ -2002,7 +2203,85 @@ final class SharedChromeStylesheets
             'hook_routes' => $hookRoutes,
             'detached_hooks' => $detachedHooks,
             'has_shared_navigation' => $hasSharedNavigation,
+            'detached_markup' => $detachedMarkup,
         );
+    }
+
+    /**
+     * Each detached part's root elements, the device document each sits in,
+     * and the elements under them, indexed by subject key for
+     * {@see matchingAncestorPositions()}.
+     *
+     * @param list<array{0:list<string>,1:string}> $detachedMarkup Roots and markup of each detached part.
+     * @return list<array{declared:list<string>,roots:array<string,\DOMElement>,devices:array<string,string>,elements:list<array{0:\DOMElement,1:string}>,index:array<string,array<string,array<int,int>>>}>
+     */
+    private static function detachedPartElements(array $detachedMarkup): array
+    {
+        $result = array();
+        foreach ($detachedMarkup as [$roots, $markup]) {
+            $document = HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
+            $elements = array();
+            foreach ($document->getElementsByTagName('body')->item(0)?->getElementsByTagName('*') ?? array() as $element) if ($element instanceof \DOMElement) $elements[] = array($element, '');
+            $rootElements = $devices = array();
+            foreach ($roots as $root) {
+                $parsed = CssSelectorMatcher::parse($root);
+                foreach ($elements as [$element]) {
+                    if (!CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
+                    $rootElements[$root] = $element;
+                    // The part repeats its root in each device document's copy.
+                    for ($node = $element; $node instanceof \DOMElement && !isset($devices[$root]); $node = $node->parentNode) {
+                        foreach (preg_split('/\s+/', trim($node->getAttribute('class'))) ?: array() as $class) {
+                            $profile = CaptureEvidence::deviceDocumentProfile($class);
+                            if (null !== $profile) $devices[$root] = $profile;
+                        }
+                    }
+                    break;
+                }
+            }
+            $result[] = array('declared' => $roots, 'roots' => $rootElements, 'devices' => $devices, 'elements' => $elements, 'index' => self::ancestorSubjectIndex($elements));
+        }
+        return $result;
+    }
+
+    /**
+     * The detached roots enclosing an element the subject selects, in a part
+     * rendered on its own. A compiler route gate (`:where(:root.be-rs-… *)`)
+     * tests the document root, which encloses the part on every route it
+     * gates, so it is not evidence against the part. A subject the matcher
+     * cannot read reaches every root, as it did before. A root sitting in a
+     * device document the scope does not name is never reached: the wrapper
+     * arm requires the scope around it.
+     *
+     * @param list<string> $devices Device documents the rule is scoped to.
+     * @param list<array{declared:list<string>,roots:array<string,\DOMElement>,devices:array<string,string>,elements:list<array{0:\DOMElement,1:string}>,index:array<string,array<string,array<int,int>>>}> $parts
+     * @return list<string>
+     */
+    private static function detachedSubjectRoots(array $parts, ?string $subject, array $devices): array
+    {
+        $inScope = static fn (array $part, string $root): bool => !isset($part['devices'][$root]) || in_array($part['devices'][$root], $devices, true);
+        $all = array();
+        foreach ($parts as $part) foreach ($part['declared'] as $root) if ($inScope($part, $root)) $all[$root] = true;
+        $all = array_keys($all);
+        if (null === $subject) return $all;
+        for ($offset = 0; false !== ($start = strpos($subject, ':where(:root', $offset));) {
+            $close = self::closingParenthesis($subject, $start + strlen(':where('));
+            if (null === $close) return $all;
+            $subject = substr($subject, 0, $start) . substr($subject, $close + 1);
+            $offset = $start;
+        }
+        $parsed = CssSelectorMatcher::parse(trim($subject));
+        if (!$parsed['supported'] || str_contains(trim($subject), ':root')) return $all;
+        $reached = array();
+        foreach ($parts as $part) {
+            foreach (self::matchingAncestorPositions($part['elements'], $part['index'], $parsed) as $position) {
+                $root = false;
+                for ($node = $part['elements'][$position][0]; false === $root && $node instanceof \DOMElement; $node = $node->parentNode) $root = array_search($node, $part['roots'], true);
+                // An element outside every root found in the markup still
+                // belongs to the part: name all of its roots.
+                foreach (false === $root ? $part['declared'] : array((string) $root) as $name) if ($inScope($part, $name)) $reached[$name] = true;
+            }
+        }
+        return array_keys($reached);
     }
 
     /**
@@ -2125,14 +2404,19 @@ final class SharedChromeStylesheets
      * @param callable(string):string $reanchor
      * @param list<array{0:array<string,mixed>,1:list<string>,2:array<string,array<string,true>>}> $inheritedContexts
      * @param array<string,mixed> $classMatcher
+     * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Detached roots within the named device documents.
+     * @param array<int,array<string,true>> $inPlace Arms re-anchored in the route slice instead.
+     * @param array<string,true>|null $readProperties Custom properties anything the site ships reads (every one when null).
      */
-    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated = null): ?string
+    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated, ?callable $subjectRoots, array $inPlace, ?array $readProperties = null): ?string
     {
         $matched = false;
         $unparseable = false;
+        $position = 0;
         $shared = (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, &$matched, &$unparseable): string {
+            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, $inPlace, $readProperties, &$matched, &$unparseable, &$position): string {
+                $stay = $inPlace[$position++] ?? array();
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) {
                     $unparseable = true;
@@ -2154,18 +2438,23 @@ final class SharedChromeStylesheets
                     'line-height', 'tab-size', 'text-align', 'text-indent', 'text-shadow', 'text-transform',
                     'visibility', 'white-space', 'word-spacing', 'writing-mode',
                 ));
+                // A custom property nothing reads computes nothing on the
+                // part; the ancestor's own rule still carries it on the route.
+                if (null !== $readProperties) {
+                    $declarations = array_values(array_filter($declarations, static fn (array $declaration): bool => !str_starts_with($declaration['name'], '--') || isset($readProperties[$declaration['name']])));
+                }
                 if (array() !== $declarations) {
                     $subjects = array();
                     foreach ($inheritedContexts as [$ancestorHooks, $roots, $partStateRoutes]) foreach ($selectors as $selector) {
-                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes);
-                        if ('' !== $subject) $subjects[$subject] = true;
+                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes, $subjectRoots, $parts);
+                        if ('' !== $subject) $subjects[$subject] = $parts;
                     }
                     if (array() !== $subjects) {
-                        $inherited = implode(',', array_keys($subjects)) . '{' . implode(';', array_map(static fn(array $declaration): string => $declaration['name'] . ':' . $declaration['value'], $declarations)) . '}';
+                        $inherited = implode(',', self::mergedInheritedSubjects($subjects)) . '{' . implode(';', array_map(static fn(array $declaration): string => $declaration['name'] . ':' . $declaration['value'], $declarations)) . '}';
                         $matched = true;
                     }
                 }
-                $kept = array_values(array_filter($selectors, $liftsToChrome));
+                $kept = array_values(array_filter($selectors, static fn (string $arm): bool => !isset($stay[$arm]) && $liftsToChrome($arm)));
                 if (array() === $kept) return $inherited . $gated;
                 // A grouped selector lifts only the alternatives the parts carry.
                 $kept = array_values(array_filter(array_map(static fn (string $selector): ?string => self::generatedAlternatives($selector, $classMatcher, true), $kept), 'is_string'));
@@ -2183,11 +2472,102 @@ final class SharedChromeStylesheets
     }
 
     /**
+     * The custom properties anything inside a detached part can read: every
+     * `var()` name in the site's stylesheets (dead rules and fallbacks
+     * included), and every name the part markup, a script or another reader
+     * (theme.json, runtime records) spells out. Null when a stylesheet reads
+     * an escaped name this scan cannot spell.
+     *
+     * Only what is copied onto a part wrapper for inheritance is filtered by
+     * it, never an authored rule: the ancestor's own rule still declares every
+     * property where it remains, so a script that assembles names at run time
+     * still finds them there.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $parts
+     * @param list<string> $readers
+     * @return array<string,true>|null
+     */
+    private static function readCustomProperties(array $assets, array $parts, array $readers): ?array
+    {
+        $read = array();
+        $mentions = static function (string $text) use (&$read): void {
+            if (preg_match_all('/--[\w-]+/', $text, $names)) foreach ($names[0] as $name) $read[$name] = true;
+        };
+        foreach ($assets as $asset) {
+            $content = $asset['content'] ?? null;
+            if (!empty($asset['binary']) || !is_string($content) || '' === $content) continue;
+            if ('css' !== ($asset['kind'] ?? null)) {
+                $mentions($content);
+                continue;
+            }
+            if (preg_match('/(?:var|style)\(\s*--[\w-]*\\\\/', $content)) return null;
+            if (preg_match_all('/(?:var|style)\(\s*(--[\w-]+)/', $content, $names)) foreach ($names[1] as $name) $read[$name] = true;
+        }
+        foreach ($parts as $part) $mentions((string) ($part['canonical_block_markup'] ?? ''));
+        foreach ($readers as $text) $mentions($text);
+        return $read;
+    }
+
+    /**
+     * Inherited-declaration subjects with one arm per ancestor weight. Each
+     * subject is `:is(<ancestor>,:where(<wrappers>))`; the wrapper arm adds no
+     * weight, so subjects behind the same gate whose ancestors weigh the same
+     * match the same elements at the same specificity as one
+     * `:is(<ancestors>,:where(<every wrapper>))`. Each wrapper names its part
+     * roots' hooks in one `:has(> :is(…))` instead of one arm per hook, root
+     * and ancestor (a device-document capture names each root four ways).
+     *
+     * @param array<string,array{gate:string,ancestor:string,state:string,scope:string,hooks:list<string>}|null> $subjects
+     * @return list<string>
+     */
+    private static function mergedInheritedSubjects(array $subjects): array
+    {
+        $groups = array();
+        $result = array();
+        foreach ($subjects as $subject => $parts) {
+            if (null === $parts) {
+                $result[(string) $subject] = (string) $subject;
+                continue;
+            }
+            $parsed = CssSelectorMatcher::parse($parts['ancestor']);
+            $weight = ($parsed['supported'] ?? false) ? implode(',', CssSelectorMatcher::specificityCounts($parsed)) : "\1" . $parts['ancestor'];
+            $key = $parts['gate'] . "\0" . $weight;
+            if (!isset($groups[$key])) {
+                $groups[$key] = array('gate' => $parts['gate'], 'ancestors' => array(), 'wrappers' => array());
+                $result["\0" . $key] = $key;
+            }
+            $groups[$key]['ancestors'][$parts['ancestor']] = true;
+            $wrapper = $parts['state'] . "\0" . $parts['scope'];
+            $groups[$key]['wrappers'][$wrapper] ??= array('state' => $parts['state'], 'scope' => $parts['scope'], 'hooks' => array());
+            foreach ($parts['hooks'] as $hook) $groups[$key]['wrappers'][$wrapper]['hooks'][$hook] = true;
+        }
+        foreach ($result as $slot => $value) {
+            if (!str_starts_with((string) $slot, "\0")) continue;
+            $group = $groups[$value];
+            $arms = array();
+            foreach ($group['wrappers'] as $wrapper) {
+                $hooks = array_keys($wrapper['hooks']);
+                $has = self::partWrapper($hooks);
+                // The scope element itself or anything inside it, naming the
+                // hook list once: `:is(S,S *)` is `S` or `S *`.
+                $item = ('' === $wrapper['scope'] ? '' : ':is(' . $wrapper['scope'] . ',' . $wrapper['scope'] . ' *)') . $has;
+                $arms[] = '' === $wrapper['state'] ? $item : $wrapper['state'] . ' ' . $item;
+            }
+            $result[$slot] = $group['gate'] . ':is(' . implode(',', array_keys($group['ancestors'])) . ',:where(' . implode(',', $arms) . '))';
+        }
+        return array_values($result);
+    }
+
+    /**
      * A selector list with each factored `:is()` arm list split back out where
      * it groups chrome with route content (`#frame :is(.page-root,.footer-row)`,
      * as compaction writes a per-page theme rule naming both). The lists hold
      * equal-weight compounds, so each arm keeps its specificity, and the chrome
-     * arm can follow the part the way an unfactored arm would.
+     * arm can follow the part the way an unfactored arm would. A list with one
+     * generated chrome arm targets chrome as a whole, but its other arms can
+     * still be route content's (`:is(.copy:not(…),.generated-subject)`): lifted
+     * along, they would override the route's later rules for that content.
      *
      * @param list<string> $selectors
      * @param callable(string):bool $targets
@@ -2197,19 +2577,15 @@ final class SharedChromeStylesheets
     {
         $result = array();
         foreach ($selectors as $selector) {
-            $arms = $targets($selector) ? array() : CssSelectorListCompactor::factoredArms($selector);
-            if (count($arms) > 1 && array() !== array_filter($arms, $targets)) array_push($result, ...$arms);
+            $arms = CssSelectorListCompactor::factoredArms($selector);
+            $chrome = count($arms) > 1 ? count(array_filter($arms, $targets)) : 0;
+            if ($chrome > 0 && ($chrome < count($arms) || !$targets($selector))) array_push($result, ...$arms);
             else $result[] = $selector;
         }
         return $result;
     }
 
-    /**
-     * The stylesheet without the alternatives lifted into shared chrome.
-     *
-     * @param callable(string):bool $targetsChrome
-     * @param array<string,mixed> $classMatcher
-     */
+    /** Drop top-level keyframes already delivered by the shared slice. */
     private static function withoutSharedKeyframes(string $route, string $shared): string
     {
         // Definition rules survive style-rule projection. The global slice
@@ -2234,19 +2610,80 @@ final class SharedChromeStylesheets
         return $route;
     }
 
-    private static function routeRules(string $css, callable $targetsChrome, array $classMatcher): string
+    /**
+     * The stylesheet without the alternatives lifted into shared chrome.
+     *
+     * @param callable(string):bool $targetsChrome
+     * @param callable(string):bool $liftsToChrome
+     * @param array<string,mixed> $classMatcher
+     * @param array<int,array<string,true>> $inPlace
+     * @param callable(string):string $reanchor
+     */
+    private static function routeRules(string $css, callable $targetsChrome, callable $liftsToChrome, array $classMatcher, array $inPlace, callable $reanchor, bool $split): string
     {
+        $position = 0;
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($targetsChrome, $classMatcher): string {
+            static function (string $prelude, string $body) use ($targetsChrome, $liftsToChrome, $classMatcher, $inPlace, $reanchor, $split, &$position): ?string {
+                $stay = $inPlace[$position++] ?? array();
+                if (!$split && !$stay) return null;
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) return $prelude . '{' . $body . '}';
-                $selectors = self::chromeArms($selectors, $targetsChrome);
-                // Alternatives naming only route content stay in source order on the route.
-                $kept = array_values(array_filter(array_map(static fn (string $selector): ?string => ! $targetsChrome($selector) ? $selector : self::generatedAlternatives($selector, $classMatcher, false), $selectors), 'is_string'));
+                $kept = array();
+                // Use the same factored arms as the shared slice when
+                // re-anchoring in place; otherwise keep the normal route split.
+                $selectors = self::chromeArms($selectors, $stay ? $liftsToChrome : $targetsChrome);
+                foreach ($selectors as $selector) {
+                    if (isset($stay[$selector])) {
+                        $kept[] = $reanchor($selector);
+                        continue;
+                    }
+                    foreach ($stay ? self::chromeArms(array($selector), $targetsChrome) : array($selector) as $arm) {
+                        if (!$split || !$targetsChrome($arm)) $kept[] = $arm;
+                        elseif (null !== ($route = self::generatedAlternatives($arm, $classMatcher, false))) $kept[] = $route;
+                    }
+                }
                 return array() === $kept ? '' : implode(',', $kept) . '{' . $body . '}';
             }
         );
+    }
+
+    /**
+     * Keep a detached copy at its source rule if it could cross a later
+     * route declaration. Its re-anchored selector still reaches the part,
+     * and the original ancestor arm still reaches in-content chrome. Use
+     * property overlap as a conservative test: a later selector may name
+     * the same element by an entirely different (including minted) class.
+     *
+     * @param callable(string):bool $liftsToChrome
+     * @param callable(string):bool $targetsChrome
+     * @param array<string,mixed> $classMatcher
+     * @return array<int,array<string,true>>
+     */
+    private static function inPlaceDetachedCopies(string $css, callable $liftsToChrome, callable $targetsChrome, array $classMatcher): array
+    {
+        $rules = array();
+        // Walk exactly the rules the two slice writers see, even when the
+        // stylesheet contains a malformed selector the visitor would skip.
+        (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use (&$rules, $liftsToChrome, $targetsChrome, $classMatcher): ?string {
+            $copies = array();
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+            $stays = null === $selectors;
+            foreach (self::chromeArms($selectors ?? array(), $targetsChrome) as $arm) {
+                if (!$targetsChrome($arm) || null !== self::generatedAlternatives($arm, $classMatcher, false)) $stays = true;
+            }
+            foreach (self::chromeArms($selectors ?? array(), $liftsToChrome) as $arm) {
+                if ($liftsToChrome($arm) && !$targetsChrome($arm)) $copies[$arm] = true;
+            }
+            $rules[] = array($copies, $stays || $copies ? self::propertyNames($body) : array());
+            return null;
+        });
+        $later = $inPlace = array();
+        foreach (array_reverse($rules, true) as $position => [$copies, $properties]) {
+            if ($copies && self::propertiesOverlap($properties, $later)) $inPlace[$position] = $copies;
+            $later += $properties;
+        }
+        return $inPlace;
     }
 
     /**
@@ -2299,40 +2736,54 @@ final class SharedChromeStylesheets
 
     /**
      * Finds an emitted shared-chrome asset that can absorb the new slice
-     * without changing its cascade order or reference origin.
+     * without changing its cascade order or reference origin, and whether the
+     * slice goes before that asset's rules rather than after them.
      *
      * @param array<int,array<string,mixed>> $projected
      * @param array<int,string> $emittedShared
      * @param array<string,mixed> $sharedAsset
+     * @return array{0:int,1:bool}|null
      */
-    private static function consolidationIndex(array $projected, array $emittedShared, array $sharedAsset, string $contract, ?AssetReferenceCanonicalizer $references): ?int
+    private static function consolidationIndex(array $projected, array $emittedShared, array $sharedAsset, string $contract, ?AssetReferenceCanonicalizer $references): ?array
     {
         $shared = (string) $sharedAsset['content'];
         foreach ($emittedShared as $index => $emittedContract) {
             $existing = $projected[$index];
             if ($emittedContract !== $contract
-                || !self::sharedChromeOriginsAgree($shared, (string) $existing['reference_origin'], (string) $sharedAsset['reference_origin'], $references)
-                || self::consolidationSpansRouteRules($projected, $existing, $shared, $sharedAsset['_stylesheet_projection_origins'][0])) continue;
-            return $index;
+                || !self::sharedChromeOriginsAgree($shared, (string) $existing['reference_origin'], (string) $sharedAsset['reference_origin'], $references)) continue;
+            $prepend = self::consolidationPlacement($projected, $existing, $shared, $sharedAsset['_stylesheet_projection_origins'][0]);
+            if (null !== $prepend) return array($index, $prepend);
         }
         return null;
     }
 
     /**
-     * Whether folding $shared, lifted from $origin, into the shared asset
-     * $existing would move a lifted rule past a route rule it competes with.
-     * A consolidated asset loads once per condition, after the last of its
-     * source stylesheets a document applies. On a document applying both
+     * Where folding $shared, lifted from $origin, into the shared asset
+     * $existing keeps every document's cascade order: true before the
+     * emitted slices, false after them, null when no position does.
+     *
+     * The folded slice must keep its order against the emitted slices it
+     * competes with. Appended, it follows them, as it does on a document that
+     * loads its source after theirs; a document that loads its source first,
+     * such as a page stylesheet ahead of a shared header stylesheet, needs it
+     * before them, or its rules override the ones they lost to. A slice that
+     * loads before the emitted slices on one document and after them on
+     * another fits neither.
+     *
+     * A consolidated asset also loads once per condition, after the last of
+     * its source stylesheets a document applies. On a document applying both
      * sources, a route rule loaded between them would then load before the
      * earlier slice instead of after it, and lose to it on equal specificity
-     * although it won by source order. A route rule competes when it declares
-     * a property the slices declare (a shorthand and its longhands overlap).
+     * although it won by source order, so that folding fits no position.
+     *
+     * Rules compete when they declare a common property (a shorthand and its
+     * longhands overlap).
      *
      * @param array<int,array<string,mixed>> $projected
      * @param array<string,mixed> $existing
      * @param array{source_path:string,scopes:array<int,array<string,mixed>>} $origin
      */
-    private static function consolidationSpansRouteRules(array $projected, array $existing, string $shared, array $origin): bool
+    private static function consolidationPlacement(array $projected, array $existing, string $shared, array $origin): ?bool
     {
         $sources = array_flip(array_column($existing['_stylesheet_projection_origins'] ?? array(), 'source_path'));
         $positions = array();
@@ -2351,8 +2802,11 @@ final class SharedChromeStylesheets
         }
         $lifted = null;
         $declared = array();
+        $before = $after = false;
         foreach ($positions as $document => $sides) {
             if (!isset($sides['new'], $sides['emitted'])) continue;
+            $before = $before || min($sides['new']) < max($sides['emitted']);
+            $after = $after || max($sides['new']) > min($sides['emitted']);
             $all = array_merge($sides['new'], $sides['emitted']);
             $first = min($all);
             $last = max($all);
@@ -2360,15 +2814,11 @@ final class SharedChromeStylesheets
                 if ($order <= $first || $order > $last) continue;
                 $lifted ??= self::declaredProperties((string) $existing['content'] . "\n" . $shared);
                 $declared[$index] ??= self::declaredProperties((string) $projected[$index]['content']);
-                foreach (array_keys($declared[$index]) as $property) {
-                    if (isset($lifted[$property]) || isset($lifted['all']) || 'all' === $property) return true;
-                    foreach (array_keys($lifted) as $other) {
-                        if (str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-')) return true;
-                    }
-                }
+                if (self::propertiesOverlap($declared[$index], $lifted)) return null;
             }
         }
-        return false;
+        if (!$before || !self::propertiesOverlap(self::declaredProperties($shared), self::declaredProperties((string) $existing['content']))) return false;
+        return $after ? null : true;
     }
 
     /** @return array<string,true> Property names the stylesheet's style rules declare. */
@@ -2376,9 +2826,26 @@ final class SharedChromeStylesheets
     {
         $properties = array();
         (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body) use (&$properties): void {
-            foreach (CssRuleAnalyzer::declarationList($body) as $declaration) $properties[$declaration['name']] = true;
+            $properties += self::propertyNames($body);
         });
         return $properties;
+    }
+
+    /** @return array<string,true> */
+    private static function propertyNames(string $body): array
+    {
+        return array_fill_keys(array_column(CssRuleAnalyzer::declarationList($body), 'name'), true);
+    }
+
+    /** @param array<string,true> $first @param array<string,true> $second */
+    private static function propertiesOverlap(array $first, array $second): bool
+    {
+        if (!$first || !$second) return false;
+        if (isset($first['all']) || isset($second['all']) || array_intersect_key($first, $second)) return true;
+        foreach (array_keys($first) as $property) foreach (array_keys($second) as $other) {
+            if (str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-')) return true;
+        }
+        return false;
     }
 
     /**
@@ -2421,7 +2888,7 @@ final class SharedChromeStylesheets
 
     private static function stylesheetDirectory(string $path): string
     {
-        $directory = str_replace('\\', '/', dirname($path));
+        $directory = str_replace('\\', '/', ArtifactPath::directory($path));
         return in_array($directory, array('.', '/', ''), true) ? '' : $directory;
     }
 

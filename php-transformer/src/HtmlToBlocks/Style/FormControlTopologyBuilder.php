@@ -20,8 +20,8 @@ final class FormControlTopologyBuilder
 
     private const MAX_LEGEND_BYTES = 200;
 
-    /** ARIA roles that make a non-fieldset wrapper a named group of controls. */
-    private const GROUP_ROLES = array( 'radiogroup', 'group' );
+    /** ARIA roles of a named group of controls; an unroled fieldset is implicitly a `group`. */
+    public const GROUP_ROLES = array( 'radiogroup', 'group' );
 
     /** @var array<int, string> */
     private const WRAPPER_TAGS = array(
@@ -106,7 +106,7 @@ final class FormControlTopologyBuilder
                 if ( (isset($node['tag']) && ! in_array($node['tag'], self::WRAPPER_TAGS, true)) || (isset($node['source_id']) && (! is_string($node['source_id']) || 1 !== preg_match('/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $node['source_id']))) || (isset($node['class']) && (! is_string($node['class']) || 1 !== preg_match('/^[A-Za-z_][A-Za-z0-9_-]{0,79}(?: [A-Za-z_][A-Za-z0-9_-]{0,79}){0,' . (self::MAX_CLASSES - 1) . '}$/D', $node['class']))) ) {
                     throw new InvalidArgumentException('Form control topology wrapper hooks are unsafe.');
                 }
-                if ( isset($node['fieldset_semantics']) && ('fieldset' !== ($node['tag'] ?? '') || ! in_array($node['fieldset_semantics'], array( 'plain_group', 'labelled_group', 'disabled_group', 'attributed_group' ), true)) ) {
+                if ( isset($node['fieldset_semantics']) && ('fieldset' !== ($node['tag'] ?? '') || ! in_array($node['fieldset_semantics'], array( 'plain_group', 'labelled_group', 'attributed_group' ), true)) ) {
                     throw new InvalidArgumentException('Form control topology fieldset semantics must describe a fieldset wrapper.');
                 }
                 if ( isset($node['legend']) && ('labelled_group' !== ($node['fieldset_semantics'] ?? '') || ! is_string($node['legend']) || '' === trim($node['legend']) || strlen($node['legend']) > self::MAX_LEGEND_BYTES) ) {
@@ -304,9 +304,9 @@ final class FormControlTopologyBuilder
                     break;
                 }
             }
-            if ( $element->hasAttribute('disabled') ) {
-                $semantics = 'disabled_group';
-            } elseif ( '' !== trim($element->getAttribute('name')) || '' !== trim($element->getAttribute('form')) ) {
+            // A disabled fieldset still names its question; each control reports
+            // that it is disabled itself.
+            if ( '' !== trim($element->getAttribute('name')) || '' !== trim($element->getAttribute('form')) ) {
                 $semantics = 'attributed_group';
             }
             $presentation['fieldset_semantics'] = $semantics;
@@ -329,6 +329,12 @@ final class FormControlTopologyBuilder
             if ( '' !== $label ) {
                 $presentation['group_label'] = $label;
             }
+        } elseif ( FormControlLabel::isPlainFieldset($element) && '' !== ($label = $this->accessibleName($element)) ) {
+            // A fieldset is a `group` without saying so. Without a legend its
+            // accessible name is its only caption; radios of one name keep the
+            // role that tells a consumer they are one question.
+            $presentation['group_role'] = 'radio' === FormControlLabel::choiceType($element) ? 'radiogroup' : 'group';
+            $presentation['group_label'] = $label;
         }
 
         $positionalLabel = FormControlLabel::choiceGroupLabel($element);
@@ -351,12 +357,8 @@ final class FormControlTopologyBuilder
     private function accessibleName(DOMElement $element): string
     {
         $parts = array();
-        $document = $element->ownerDocument;
-        foreach ( SourceDom::tokens($element->getAttribute('aria-labelledby')) as $id ) {
-            $target = '' !== $id && $document instanceof \DOMDocument ? $document->getElementById($id) : null;
-            if ( $target instanceof DOMElement ) {
-                $parts[] = $target->textContent ?? '';
-            }
+        foreach ( FormControlLabel::labelledByElements($element) as $target ) {
+            $parts[] = $target->textContent ?? '';
         }
         $name = preg_replace('/\s+/', ' ', trim(implode(' ', $parts)));
         if ( ! is_string($name) || '' === $name ) {

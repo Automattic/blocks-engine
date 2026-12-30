@@ -42,32 +42,35 @@ $transform = static function (string $html): array {
 };
 
 $inlineClass = 'blocks-engine-synthetic-image-figure-inline';
+// The figure that replaces an aligned wrapper keeps the wrapper's line.
+$lineClass = 'blocks-engine-line-width-image';
 
 // Right-aligned inline image, with the anchor wrapper the source usually has.
-list( $right, $rightCss ) = $transform('<main><div style="text-align:right"><a><img src="/a.jpg" alt="P"></a></div></main>');
+list( $right, ) = $transform('<main><div style="text-align:right"><a><img src="/a.jpg" alt="P"></a></div></main>');
 $assert(
-    str_contains($right, $inlineClass),
-    'a right-aligned inline image keeps an inline-level figure so the alignment still moves it',
+    str_contains($right, $lineClass) && ! str_contains($right, $inlineClass),
+    'a right-aligned inline image keeps the line its alignment moves it on',
     $right
 );
+list( , $pairCss ) = $transform('<main><div style="text-align:right"><img src="/a.jpg" alt="P"><img src="/b.jpg" alt="Q"></div></main>');
 $assert(
-    str_contains($rightCss, '.' . $inlineClass . ':where(:not([hidden])){display:contents}'),
+    str_contains($pairCss, '.' . $inlineClass . ':where(:not([hidden]):not(svg)){display:contents}'),
     'the inline-level synthetic figure ships its display rule',
-    $rightCss
+    $pairCss
 );
 
 // Centered inline image.
 list( $center, ) = $transform('<main><div style="text-align:center"><img src="/a.jpg" alt="P"></div></main>');
 $assert(
-    str_contains($center, $inlineClass),
-    'a centered inline image keeps an inline-level figure',
+    str_contains($center, $lineClass) && ! str_contains($center, $inlineClass),
+    'a centered inline image keeps the line its alignment moves it on',
     $center
 );
 
 // Even with left alignment, an inline wrapper must keep its percentage basis.
 list( $left, ) = $transform('<main><div style="text-align:left"><a><img src="/a.jpg" alt="P"></a></div></main>');
 $assert(
-    str_contains($left, $inlineClass),
+    str_contains($left, $lineClass),
     'an image in a transparent inline wrapper keeps its source sizing basis',
     $left
 );
@@ -132,7 +135,7 @@ foreach (require dirname(__DIR__) . '/fixtures/synthetic-inline-image-percentage
     }
     if (in_array($fixture['name'], array('clamped percentage width', 'percentage max-width'), true)) {
         $assert(str_contains($blocks, $inlineClass), $fixture['name'] . ' uses the transparent inline figure', $blocks);
-        $assert(str_contains($css, '.' . $inlineClass . ':where(:not([hidden])){display:contents}'), $fixture['name'] . ' ships transparent sizing', $css);
+        $assert(str_contains($css, '.' . $inlineClass . ':where(:not([hidden]):not(svg)){display:contents}'), $fixture['name'] . ' ships transparent sizing', $css);
         $assert(str_contains($css, '.' . $inlineClass . ' img{display:inline}'), $fixture['name'] . ' retains an inline image', $css);
     }
 }

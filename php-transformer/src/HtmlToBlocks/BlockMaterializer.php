@@ -3,12 +3,16 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Records source ownership and builds the final canonical block representation. */
 final class BlockMaterializer
@@ -16,12 +20,40 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
+    /** Native resting state that the render filter restores on the block root. */
+    public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
+
+    /** Capture presentation hooks every native block root restores on render. */
+    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CaptureEvidence::FIELD_REVEAL, CaptureEvidence::FIELD_REVEAL_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE, CapturedPanelClassProjector::ATTRIBUTE, CaptureEvidence::DIALOG_TRIGGER_LABEL);
+
     public function __construct(
         private readonly BlockFactory $blockFactory,
         private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {}
 
     private bool $selectedDocumentVisibility = false;
+
+    /**
+     * The state attributes an element's captured viewport entrance sets when
+     * it plays, as the element carries them now. They are restored with the
+     * entrance on the block root the runtime observes.
+     *
+     * @param array<string, string>|null $interactionAttributes
+     * @return array<string, string>
+     */
+    public static function viewportEntranceStateAttributes(\DOMElement $element, ?array $interactionAttributes = null): array
+    {
+        if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return array();
+        $entrance = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        $attributes = array();
+        foreach (array_keys(is_array($entrance) && is_array($entrance['attributes'] ?? null) ? $entrance['attributes'] : array()) as $attribute) {
+            $attribute = (string) $attribute;
+            if (SourceAttribute::isFoldRuntimeAttribute($attribute, $interactionAttributes) && $element->hasAttribute($attribute)) {
+                $attributes[$attribute] = $element->getAttribute($attribute);
+            }
+        }
+        return $attributes;
+    }
 
     public function configureDeviceVisibility(string $sourceHtml): void
     {
@@ -49,9 +81,9 @@ final class BlockMaterializer
             $runtimeAttributes = $this->runtimeIslands->runtimeAttributesCarriedBy($sourceFacts->sourceElement, $name);
             // Capture presentation hooks survive independently of author runtime
             // targeting. The render filter restores them on native block roots.
-            foreach (array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT) as $evidenceAttribute) {
+            foreach (self::RESTORED_CAPTURE_ATTRIBUTES as $evidenceAttribute) {
                 if ($sourceFacts->sourceElement->hasAttribute($evidenceAttribute)
-                    && !(CaptureEvidence::VIEWPORT_ENTRANCE === $evidenceAttribute && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
+                    && !(in_array($evidenceAttribute, array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::FIELD_REVEAL_TRIGGER, CapturedPanelClassProjector::ATTRIBUTE, CaptureEvidence::DIALOG_TRIGGER_LABEL), true) && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
                 }
             }
@@ -61,14 +93,8 @@ final class BlockMaterializer
             }
             $interactionAttributes = SourceAttribute::interactionAttributes($sourceFacts->sourceElement);
             $runtimeAttributes = ($interactionAttributes ?? array()) + $runtimeAttributes;
-            if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
-                $entrance = json_decode($sourceFacts->sourceElement->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
-                foreach (array_keys($entrance['attributes'] ?? array()) as $attribute) {
-                    if (SourceAttribute::isFoldRuntimeAttribute($attribute, $interactionAttributes)
-                        && $sourceFacts->sourceElement->hasAttribute($attribute)) {
-                        $runtimeAttributes[$attribute] = $sourceFacts->sourceElement->getAttribute($attribute);
-                    }
-                }
+            foreach (self::viewportEntranceStateAttributes($sourceFacts->sourceElement, $interactionAttributes) as $attribute => $value) {
+                $runtimeAttributes[$attribute] = $value;
             }
             // A synthetic paragraph is only a validity carrier. Its retained
             // anchor already owns the entrance evidence and live class tokens.
@@ -77,25 +103,36 @@ final class BlockMaterializer
                 && preg_match('/^\s*<a\b[^>]*\s' . preg_quote(CaptureEvidence::VIEWPORT_ENTRANCE, '/') . '=/i', (string) ($attrs['content'] ?? ''))) {
                 unset($runtimeAttributes[CaptureEvidence::VIEWPORT_ENTRANCE]);
             }
-            // Preserve native hidden state without changing the block identity.
-            // A block cannot save `hidden`, so the generic render filter
-            // restores it on the materialized root, where page scripts can
-            // remove it again (`row.hidden = !phone`).
-            if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
-                $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
+            // Restore native resting state on the front end, not in the editor.
+            $element = $sourceFacts->sourceElement;
+            foreach (self::CORE_CARRIED_STATE_ATTRIBUTES as $stateAttribute) {
+                // core/tabs hides its unselected panels, so its tabs stay reachable.
+                if ($element->hasAttribute($stateAttribute) && ! ('hidden' === $stateAttribute && 'core/tab-list' === $name)) {
+                    $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
+                }
+            }
+            $operated = $element->hasAttribute('inert') || $element->hasAttribute(CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER) || $element->hasAttribute(CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE);
+            // Inert slides and closed dialogs keep their role, ARIA state and the
+            // tabindex a script focuses them by once they open, and what turns a
+            // card stays a named control. A row that choices scroll keeps its
+            // name and its keyboard focus. Hidden Groups and
+            // paragraphs keep ARIA so their names and live regions still work
+            // when revealed, but do not take over a hidden dialog's role.
+            if ($operated || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
+                foreach ($element->attributes ?? array() as $attribute) {
+                    $attributeName = strtolower($attribute->nodeName);
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($operated && in_array($attributeName, array('role', 'tabindex'), true))) {
+                        $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    }
+                }
             }
             if ( array() !== $runtimeAttributes ) {
-                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
+                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes + ($attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] ?? array());
             }
+            $dropped = self::deviceDroppedInline($element);
+            if ('' !== $dropped) $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DROPPED_INLINE] = $dropped;
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
-                $viewports = EngineMarker::deviceViewportVisibility($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
-                if (array() !== $viewports) {
-                    $attrs['metadata']['blockVisibility']['viewport'] = $viewports;
-                }
-                $deviceClasses = EngineMarker::deviceVisibilityClasses($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
-                if (array() !== $deviceClasses) {
-                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $deviceClasses));
-                }
+                $attrs = $this->withDeviceVisibility($attrs, $sourceFacts->sourceElement);
             }
             $provenanceId = $provenance->registerSource($sourceFacts->sourceEntry, $sourceFacts->startsHidden, $sourceFacts->wrapperHiddenAtCollapsedViewport);
             $provenance->recordSourceElement($provenanceId, $sourceFacts->sourceElement);
@@ -117,6 +154,50 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * Native block attributes with the element's captured device visibility:
+     * core block visibility, or a class where the document selects the device.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withDeviceVisibility(array $attrs, \DOMElement $element): array
+    {
+        $viewports = EngineMarker::deviceViewportVisibility($element, $this->selectedDocumentVisibility);
+        if (array() !== $viewports) {
+            $attrs['metadata']['blockVisibility']['viewport'] = $viewports;
+        }
+        $deviceClasses = EngineMarker::deviceVisibilityClasses($element, $this->selectedDocumentVisibility);
+        if (array() !== $deviceClasses) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $deviceClasses));
+        }
+        return $attrs;
+    }
+
+    /**
+     * Preset-capable properties the element's own inline style declares and
+     * some device's captured inline style does not. The block's style also
+     * carries values resolved from classes, so only the source can tell them.
+     */
+    private static function deviceDroppedInline(\DOMElement $element): string
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (!is_array($devices)) return '';
+        $declared = array_intersect_key(SourceDeclarations::inline($element), array_flip(array('color', 'background', 'background-color', 'font-size', 'font-family')));
+        $dropped = array();
+        foreach ($devices as $style) {
+            if (is_string($style)) $dropped += array_diff_key($declared, SourceDeclarations::parse($style));
+        }
+        ksort($dropped);
+        return implode(' ', array_keys($dropped));
+    }
+
+    /** `aria-*` supported by the render filter alongside hidden or inert state. */
+    public static function isHiddenCarriedAriaAttribute(string $name): bool
+    {
+        return 1 === preg_match('/^aria-[a-z]+$/D', $name);
     }
 
     /** @param array<string, mixed> $attrs */

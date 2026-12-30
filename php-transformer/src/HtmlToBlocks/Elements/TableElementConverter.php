@@ -38,12 +38,24 @@ final class TableElementConverter implements ElementConverter
 
         $policy = $this->context->classificationPolicy();
 
+        if ( ! $policy->hasRows($element) ) {
+            return ConversionOutcome::handled($this->context->rowlessTableBlock($element, $fallbacks));
+        }
+
         if ( $policy->isSingleColumnLayoutTable($element) ) {
             return ConversionOutcome::handled($this->context->singleColumnLayoutTableGroupBlock($element, $fallbacks));
         }
 
+        if ( $policy->isTextTableEndingInTables($element) ) {
+            return ConversionOutcome::handled($this->context->tableEndingInTablesBlock($element, $fallbacks));
+        }
+
         if ( $policy->isNestedLayoutTableMember($element) ) {
             return ConversionOutcome::handled($this->context->nestedLayoutTableColumnsBlock($element, $fallbacks));
+        }
+
+        if ( $policy->isTableHostLayoutTable($element) ) {
+            return ConversionOutcome::handled($this->context->mediaLayoutTableColumnsBlock($element, $fallbacks));
         }
 
         if ( $policy->isMediaLayoutTable($element) ) {
@@ -63,7 +75,7 @@ final class TableElementConverter implements ElementConverter
         }
 
         $classification = $policy->classify($element);
-        if ( ! $classification['representable'] || ! $policy->cellsRoundTripRichText($element) ) {
+        if ( ! $classification['representable'] || ! $this->context->cellsRoundTripRichText($element) ) {
             return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
         }
 

@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -6,7 +7,7 @@ const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./author-layout-display.php', import.meta.url)), '--json'], {encoding: 'utf8'}));
 if (!process.env.WORDPRESS_PATH) throw new Error('Set WORDPRESS_PATH to load Core block-library CSS.');
 const coreCss = readFileSync(`${process.env.WORDPRESS_PATH}/wp-includes/css/dist/block-library/style.min.css`, 'utf8');
-const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH});
+const browser = await launchHeadlessChrome(chromium);
 try {
     for (const width of [390, 768, 1440]) {
         const page = await browser.newPage({viewport: {width, height: 900}});

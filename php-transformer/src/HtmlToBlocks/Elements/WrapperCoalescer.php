@@ -7,10 +7,13 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityReport;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -19,7 +22,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
@@ -89,19 +94,69 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
+    /** The document's depth with every run folded that a fold can help: folding below it buys nothing. */
+    private int $documentFloor = 0;
+
+    /** @var ?\SplObjectStorage<DOMElement, null> */
+    private ?\SplObjectStorage $sharedPageFrame = null;
+
+    /**
+     * Boxes other pages of the site hold around their content too. This page's
+     * own nesting must not decide how they are saved, so no budget folds them.
+     *
+     * @param \SplObjectStorage<DOMElement, null> $elements
+     */
+    public function keepSharedPageFrame(\SplObjectStorage $elements): void
+    {
+        $this->sharedPageFrame = $elements;
+    }
+
+    /** @param array<string,mixed> $block */
+    private function isSharedPageFrame(array $block): bool
+    {
+        $id = $block['_source_provenance_id'] ?? null;
+        $element = is_int($id) ? $this->session->transformationProvenanceState()->sourceElement($id) : null;
+        return null !== $element && true === $this->sharedPageFrame?->offsetExists($element);
+    }
+
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    public function compressProjectedGroupChains(array $blocks, int $depth = 1): array
+    public function compressProjectedGroupChains(array $blocks): array
+    {
+        $this->documentFloor = $this->foldedDepth($blocks, 1);
+        return $this->compressGroupChains($blocks, 1);
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
+    private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            // Folding for the ratio is worth its shells only when folding every
+            // run it may fold brings the document within that budget. The
+            // policy counts a shell with content as content, not as a wrapper.
+            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+            $this->wrapperBudgetExceeded = array() !== $runs
+                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         }
-        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth), $blocks));
+        // Folding one sibling's chain lowers their parent only when every
+        // sibling can come within the budget too, so siblings share the
+        // height of the tallest of them at its most compressed.
+        $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block), $blocks)) : null;
+        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight, $insideDialog, $insideRegionChain), $blocks));
     }
 
-    /** @param array<string, mixed> $block @return array<string, mixed> */
-    private function normalizeWrapperChain(array $block, int $depth = 1): array
+    /**
+     * @param array<string, mixed> $block
+     * @param ?int $siblingHeight The compressed height of the block's tallest sibling, itself included.
+     * @param bool $insideDialog Whether this block is a direct child of a captured dialog Group.
+     * @param bool $insideRegionChain Whether a region heads this unbroken run of native wrappers.
+     * @return array<string, mixed>
+     */
+    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
+        $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block);
         // Spend shared ancestry once before charging its depth to each branch.
         $ancestorChain = array();
         $cursor = $block;
@@ -116,64 +171,53 @@ final class WrapperCoalescer
             && array() !== array_filter($ancestorChain, static fn (array $entry): bool => 'nav' === $entry['descriptor']['tagName'])
             && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], array('div', 'nav'), true))
             && $depth - 1 + $this->nativeBlockHeight($block) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
-        // Semantic-only ancestry is a local region, not a reason to lower
-        // otherwise editable ancestors before its descendants normalize.
-        $semanticRegion = 2 <= count($ancestorChain)
-            && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
-        $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
-        // Mixed container/semantic runs retain their established compression
-        // budget. Plain div chains can use the full document depth budget.
-        $semanticTags = array('main', 'section', 'article', 'aside');
-        $hasSemanticRegion = in_array($cursor['attrs']['tagName'] ?? null, $semanticTags, true)
-            || array() !== array_filter($ancestorChain, static fn (array $entry): bool => in_array($entry['descriptor']['tagName'], $semanticTags, true));
-        $depthBudget = $hasSemanticRegion && ! $semanticRegion ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
-            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
+        $semanticRegion = $this->isSemanticRegionChain($ancestorChain, $insideRegionChain);
+        $wrapperHeight = $depth - 1 + $this->nativeBlockHeight($block);
+        // A shell is only worth its non-core block when folding every chain
+        // below could bring this branch within the budget it exceeds.
+        // Depth is measured over the document, so a branch no deeper than
+        // the deepest one stays with everything folded needs no fold.
+        $fewestLevels = $depth - 1 + $compressedHeight;
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain || $semanticRegion, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+                && $wrapperHeight > $this->documentFloor
+                && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
+            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1), $depth);
         }
 
         $candidate = $this->collectWrapperChain($block, $depth);
         $chain = $candidate['chain'];
         $terminal = $candidate['terminal'];
-        // A group chain around a core block already has a native representation:
-        // nested core/group wrappers keep every id and class, editable with
-        // core tools. Fold it into a generated companion only when native
-        // nesting would breach an editability budget, or around
-        // non-core terminals that need shell transport.
+        // A group chain already has a native representation: nested core/group
+        // wrappers keep every tag, id and class, editable with core tools. Fold
+        // it into a generated companion only when native nesting would breach
+        // an editability budget, or around an element core/group cannot save.
         $terminalName = (string) ($terminal['blockName'] ?? '');
-        $nativeGroupTree = (('core/freeform' === $terminalName
-                && (array() === ($terminal['innerBlocks'] ?? array())
-                    || array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))))
-            || (str_starts_with($terminalName, 'core/') && ! in_array($terminalName, array( 'core/freeform', 'core/html' ), true)))
-            && ('core/freeform' === $terminalName
-                || ('core/group' === $terminalName && array() === ($terminal['innerBlocks'] ?? array()))
-                || array() === array_filter($chain, fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, (('div' === ($chain[0]['descriptor']['tagName'] ?? null) || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div')), true)))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
+        // A branch that stays over budget once every chain in it folds, or is
+        // no deeper than the document then stays, gains nothing from a shell.
+        $withinDepthBudget = $this->isSemanticRegionChain($chain, $insideRegionChain)
+            || $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
+            || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
-        // Inline-only fragments retain their existing shell transport. Source
-        // boxes and authored blocks, unlike synthetic inline paragraphs, supply
-        // independently editable structure for native ancestor Groups.
-        $hasSourceBox = array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool =>
-            ! str_contains((string) ($child['attrs']['className'] ?? ''), 'blocks-engine-synthetic-paragraph')
-            || str_contains((string) ($child['attrs']['className'] ?? ''), 'blocks-engine-source-box-paragraph'));
         // A captured control owns its own runtime boundary. Keep its native
         // landmark ancestry, without changing transport for unrelated icons.
-        $nativeTags = ('div' === ($chain[0]['descriptor']['tagName'] ?? null)
-            || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div');
-        // Extend native transport to semantic-only region chains, not mixed
-        // chains whose inner containers already have established lowering.
-        if (2 <= count($chain) && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true))) {
-            $nativeTags = self::NATIVE_GROUP_TAGS;
-        }
-        $nativeGroupTree = $nativeGroupTree || (('core/freeform' !== $terminalName || $hasSourceBox)
-            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']);
+        $leadingTag = $chain[0]['descriptor']['tagName'] ?? null;
+        $nativeTags = 'div' === $leadingTag || ('nav' === $leadingTag && $this->isCapturedControlBox($terminal))
+            ? array_merge(self::NATIVE_GROUP_TAGS, array('nav'))
+            : self::NATIVE_GROUP_TAGS;
+        // Boxes that branch into Groups, or hold nothing, are native whatever
+        // element they are.
+        $terminalBlocks = ArrayField::array($terminal, 'innerBlocks');
+        $branchesOrIsEmpty = ('core/group' === $terminalName && array() === $terminalBlocks)
+            || ('core/freeform' === $terminalName && (array() === $terminalBlocks
+                || array() !== array_filter($terminalBlocks, static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))));
+        $nativeGroupTree = $withinDepthBudget && ($branchesOrIsEmpty
+            || array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], $nativeTags, true)));
         // The ratio budget belongs to the document, not each component. An
         // empty visual branch can have no content leaves while the complete
         // document is comfortably within budget; folding it buys no policy gain.
-        if ($nativeGroupTree && $this->wrapperBudgetExceeded && 'core/freeform' === $terminalName && array() !== ($terminal['innerBlocks'] ?? array()) && 2 <= count($chain)) {
+        if ($nativeGroupTree && $this->wrapperBudgetExceeded && 'core/freeform' === $terminalName && array() !== $terminalBlocks && 2 <= count($chain)) {
             $nativeMetrics = (new EditabilityReport())->fromBlocks(array($block))['metrics'];
             $nativeGroupTree = $nativeMetrics['wrapper_to_content_ratio'] <= EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
         }
@@ -182,8 +226,9 @@ final class WrapperCoalescer
             // Decide the parent's saved shape before normalizing descendants.
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
-            $folded = $this->foldWrapperChain($chain, $terminal);
-            $folded['innerBlocks'] = $this->compressProjectedGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
+            $folded = ($insideDialog && !$withinDepthBudget && 'core/freeform' === $terminalName ? $this->foldCapturedDialogState($chain) : null)
+                ?? $this->foldWrapperChain($chain, $terminal, !$withinDepthBudget ? $depth : null);
+            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
 
@@ -192,10 +237,58 @@ final class WrapperCoalescer
         } elseif (null !== $candidate['boundary']) {
             $block['_wrapper_normalization_boundary'] = $candidate['boundary'];
         }
-        // Freeform is a conversion fragment, not a saved block level. Its
-        // children serialize in place, just as nativeBlockHeight accounts for.
-        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressProjectedGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
+        if (is_array($block['innerBlocks'] ?? null)) {
+            // Keep protecting the run when visiting its div suffix; stop at a
+            // branch or a non-native boundary so unrelated chains can still fold.
+            $block['innerBlocks'] = $this->compressGroupChains(
+                $block['innerBlocks'],
+                $depth + $this->ownLevels($block),
+                isset($block['attrs']['metadata']['blocksEngineDialog']),
+                1 === count($block['innerBlocks']) && $semanticRegion
+            );
+        }
         return $block;
+    }
+
+    /**
+     * A dialog state's class-only envelope is synthetic: it switches which
+     * snapshot renders, but has no content or settings of its own. Carry that
+     * envelope on the snapshot's Group rather than trading the Group for a
+     * generated block (or spending a second editor level on the envelope).
+     *
+     * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
+     * @return array<string,mixed>|null
+     */
+    private function foldCapturedDialogState(array $chain): ?array
+    {
+        if (2 !== count($chain)) return null;
+        $outer = $chain[0]['descriptor'];
+        $inner = $chain[1]['descriptor'];
+        if ('div' !== $outer['tagName'] || 'div' !== $inner['tagName'] || array('class') !== array_keys($outer['attributes'])) return null;
+        $outerAttrs = ArrayField::array($chain[0]['block'], 'attrs');
+        if (array() !== array_diff_key($outerAttrs, array('className' => true, 'tagName' => true))) return null;
+        $classes = $outer['attributes']['class'];
+        if (array() === array_intersect(RenderMetadataVocabulary::DIALOG_STATE_CLASSES, SourceDom::tokens($classes))) return null;
+        $group = $chain[1]['block'];
+        $group['attrs']['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER] = array('class' => $classes);
+        $sourceIds = array($chain[0]['block']['_source_provenance_id'] ?? null, $group['_source_provenance_id'] ?? null);
+        $group['_source_provenance_ids'] = array_values(array_filter($sourceIds, 'is_int'));
+
+        return $group;
+    }
+
+    /**
+     * Keep a region and its native container boxes editable as separate Groups.
+     * A depth-only fold must not hide the region just because its content
+     * starts with a generic div.
+     *
+     * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
+     */
+    private function isSemanticRegionChain(array $chain, bool $insideRegionChain): bool
+    {
+        return array() !== $chain
+            && ($insideRegionChain || in_array($chain[0]['descriptor']['tagName'], array('main', 'section', 'article', 'aside'), true))
+            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], self::NATIVE_GROUP_TAGS, true));
     }
 
     /** @param array<string,mixed> $block */
@@ -217,8 +310,22 @@ final class WrapperCoalescer
     }
 
     /**
-     * Levels a block occupies in the saved tree. A freeform chain terminal is
-     * not saved itself: its children take its place.
+     * The levels a block itself adds to the depth its content is charged for.
+     *
+     * A freeform fragment is not saved: its children take its place. The
+     * shared page frame moves to the template, so its boxes are no part of a
+     * page's own content: charging them would fold boxes of a page that is
+     * within the budget once saved.
+     *
+     * @param array<string,mixed> $block
+     */
+    private function ownLevels(array $block): int
+    {
+        return 'core/freeform' === ($block['blockName'] ?? null) || $this->isSharedPageFrame($block) ? 0 : 1;
+    }
+
+    /**
+     * Levels a block and its descendants are charged for ({@see self::ownLevels()}).
      *
      * @param array<string,mixed> $block
      */
@@ -229,7 +336,77 @@ final class WrapperCoalescer
             if (is_array($child)) $height = max($height, $this->nativeBlockHeight($child));
         }
 
-        return 'core/freeform' === ($block['blockName'] ?? null) ? $height : $height + 1;
+        return $height + $this->ownLevels($block);
+    }
+
+    /**
+     * The fewest levels a block can occupy in the saved tree: every run of
+     * foldable wrappers that {@see self::collectWrapperChain()} could fold
+     * into one layout shell counts once. A branch deeper than the budget even
+     * at this height stays over budget however its chains are saved.
+     *
+     * @param array<string,mixed> $block
+     */
+    private function compressedBlockHeight(array $block): int
+    {
+        $run = 0;
+        $cursor = $block;
+        $inner = array();
+        while (null !== $this->foldableWrapperDescriptor($cursor)) {
+            ++$run;
+            $inner = ArrayField::array($cursor, 'innerBlocks');
+            if (1 !== count($inner)) break;
+            $cursor = $inner[0];
+        }
+        if (2 > $run) {
+            $inner = ArrayField::array($block, 'innerBlocks');
+            $own = $this->ownLevels($block);
+        } else {
+            $own = 1;
+        }
+        $height = 0;
+        foreach ($inner as $child) {
+            if (is_array($child)) $height = max($height, $this->compressedBlockHeight($child));
+        }
+
+        return $own + $height;
+    }
+
+    /**
+     * The document's depth once every run that a fold can help is folded. A
+     * branch over the budget even when folded keeps its Groups
+     * ({@see self::normalizeWrapperChain()}), so it counts at the depth those
+     * Groups give it, not at the depth it could have been folded to.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     */
+    private function foldedDepth(array $blocks, int $depth): int
+    {
+        $compressed = $depth - 1 + max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        if ($compressed <= self::MAX_NATIVE_WRAPPER_DEPTH) return $compressed;
+        foreach ($blocks as $block) {
+            $compressed = max($compressed, $this->foldedDepth(ArrayField::array($block, 'innerBlocks'), $depth + $this->ownLevels($block)));
+        }
+        return $compressed;
+    }
+
+    /**
+     * The length of every run the document ratio rule may fold: those around
+     * a non-empty conversion fragment.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @return list<int>
+     */
+    private function ratioFoldableRuns(array $blocks, int $depth = 1): array
+    {
+        $runs = array();
+        foreach ($blocks as $block) {
+            ['chain' => $chain, 'terminal' => $terminal] = $this->collectWrapperChain($block, $depth);
+            $folds = 2 <= count($chain) && 'core/freeform' === ($terminal['blockName'] ?? null) && array() !== ($terminal['innerBlocks'] ?? array());
+            if ($folds) $runs[] = count($chain);
+            array_push($runs, ...$this->ratioFoldableRuns(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1));
+        }
+        return $runs;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */
@@ -259,6 +436,7 @@ final class WrapperCoalescer
         if (!in_array($block['blockName'] ?? null, array('core/group', 'core/columns', 'core/column'), true)) return 'non_wrapper_terminal';
         if (isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null)) return 'binding_boundary';
         if ($this->hasIndependentWrapperOwnership($block)) return 'owned_wrapper';
+        if ($this->isSharedPageFrame($block)) return 'shared_page_frame';
         if (in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array('ul', 'ol', 'li'), true)) return 'list_semantics';
         if (in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), self::LANDMARK_GROUP_TAGS, true)) return 'landmark_semantics';
         return 'serialization_unsafe';
@@ -272,7 +450,7 @@ final class WrapperCoalescer
         // only its block name records) loses its block identity for the editor
         // and for shell extraction. A native grid or flex
         // layout is likewise an editor control the wrapper list cannot carry.
-        if (!in_array($block['blockName'] ?? null, array('core/group'), true) || in_array($block['attrs']['layout']['type'] ?? null, array('grid', 'flex'), true) || isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null) || $this->hasIndependentWrapperOwnership($block) || in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array_merge(array('ul', 'ol', 'li'), self::LANDMARK_GROUP_TAGS), true) || ShellLandmarkPolicy::namesRoleOnlyLandmark(ArrayField::array($block, 'attrs'))) return null;
+        if (!in_array($block['blockName'] ?? null, array('core/group'), true) || in_array($block['attrs']['layout']['type'] ?? null, array('grid', 'flex'), true) || isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null) || $this->hasIndependentWrapperOwnership($block) || $this->isSharedPageFrame($block) || in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array_merge(array('ul', 'ol', 'li'), self::LANDMARK_GROUP_TAGS), true) || ShellLandmarkPolicy::namesRoleOnlyLandmark(ArrayField::array($block, 'attrs'))) return null;
         // Responsive navigation is projected into the source opener's boxes.
         // Keep that landmark independently editable instead of hiding its
         // control ancestry in generated shell transport. Ordinary link menus
@@ -293,6 +471,7 @@ final class WrapperCoalescer
         return $this->isCapturedControlBox($block)
             || !empty($attrs['metadata']['blocksEngineRuntimeAttributes'])
             || isset($attrs['metadata']['blocksEngineDialog'])
+            || isset($attrs['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER])
             || isset($attrs['metadata']['blocksEngineChoiceGroup'])
             || !empty($block['_editability_runtime_owned'])
             || !empty($block['_editability_visual_owned'])
@@ -307,7 +486,7 @@ final class WrapperCoalescer
      * @param array<string,mixed> $terminal
      * @return array<string,mixed>
      */
-    public function foldWrapperChain(array $chain, array $terminal): array
+    public function foldWrapperChain(array $chain, array $terminal, ?int $foldedAtDepth = null): array
     {
         $terminalIsShell = $this->sourceElementClassifier->isLayoutShellBlock($terminal);
         $terminalBlocks = $terminalIsShell ? $terminal['innerBlocks'] : (is_array($terminal['innerBlocks'] ?? null) && 'core/freeform' === ($terminal['blockName'] ?? null) ? $terminal['innerBlocks'] : array($terminal));
@@ -319,9 +498,19 @@ final class WrapperCoalescer
         if ($terminalIsShell) $provenanceIds = array_merge($provenanceIds, ArrayField::array($terminal, '_source_provenance_ids'));
         $blockName = $this->generatedBlocks()->blockName('layout-shell');
         $this->generatedBlocks()->register(LayoutShellBlockGenerator::class, (new LayoutShellBlockGenerator())->definition($blockName));
+        $attrs = array('wrappers' => array_map(static fn (array $wrapper): array => array('tagName' => $wrapper['tagName'], 'attributes' => $wrapper['attributes']), $wrappers));
+        // Site composition can restore these Groups if extracting template
+        // chrome removes the depth that made the fold necessary.
+        if ($this->session->preservesShellLandmarks() && null !== $foldedAtDepth && !$this->wrapperBudgetExceeded
+            && !$terminalIsShell && 2 <= count($chain)
+            && array() === array_filter($chain, static fn (array $entry): bool => 'div' !== $entry['descriptor']['tagName']
+                || array_diff_key($entry['descriptor']['attributes'], array('id' => true, 'class' => true))
+                || array_diff_key(ArrayField::array($entry['block'], 'attrs'), array('anchor' => true, 'className' => true)))) {
+            $attrs['metadata'][RenderMetadataVocabulary::DEPTH_FOLD] = $foldedAtDepth;
+        }
         return array_filter(array(
             'blockName' => $blockName,
-            'attrs' => array('wrappers' => array_map(static fn (array $wrapper): array => array('tagName' => $wrapper['tagName'], 'attributes' => $wrapper['attributes']), $wrappers)),
+            'attrs' => $attrs,
             'innerBlocks' => $terminalBlocks,
             'innerHTML' => $opening . $closing,
             'innerContent' => array_merge(array($opening), array_fill(0, count($terminalBlocks), null), array($closing)),
@@ -423,7 +612,8 @@ final class WrapperCoalescer
             $this->sourceElementClassifier,
             $this->runtimeIslands,
             $this->styleResolver,
-            $this->preservesScriptStateWrapper
+            $this->preservesScriptStateWrapper,
+            $this->session->wrapperRefusalLedger()
         );
     }
 
@@ -464,10 +654,10 @@ final class WrapperCoalescer
         // Serialized comment attrs omit a link-leading paragraph's content (see
         // BlockFactory::commentAttrs()); restore it from the saved markup so the
         // coalesced paragraph keeps its link.
-        if ('core/paragraph' === ($childBlock['blockName'] ?? '') && ! array_key_exists('content', $attrs) && preg_match('/^\s*<p\b[^>]*>(.*)<\/p>\s*$/is', (string) ($childBlock['innerHTML'] ?? ''), $m)) $attrs['content'] = $m[1];
+        if ('core/paragraph' === ($childBlock['blockName'] ?? '') && ! array_key_exists('content', $attrs) && null !== ($content = BlockFactory::paragraphContent($childBlock))) $attrs['content'] = $content;
         $textAlign = $attrs['style']['typography']['textAlign'] ?? $attrs['align'] ?? null;
         if (isset($textAlign, $values['text-align']) && $textAlign === CssValueInspector::comparable($values['text-align'])) unset($values['text-align']);
-        if (! WrapperDecision::inheritedTextValues($values)->isCoalesce()) return null;
+        if (! $this->decision()->inheritedTextValues($element, $values)->isCoalesce()) return null;
         $carrier = $this->styleResolver->inheritedTextCarrier($values);
         $wrapperAttrs = $this->styleResolver->presentationAttributes($element);
         foreach (array('fontSize', 'fontFamily', 'textColor', 'align') as $attribute) {
@@ -551,17 +741,57 @@ final class WrapperCoalescer
      */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
-        if ( null !== $this->decision()->preflight($element, $childBlock) ) {
-            return null;
+        // Where no fold can keep both boxes on one block, a section around a
+        // centred measure can still hold that measure as its padding (#8427).
+        $folded = $this->foldedSingleChildWrapper($element, $childBlock)
+            ?? ($this->centredMeasures ??= new CentredMeasureFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withImageLine($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded)));
+    }
+
+    /** @param array<string, mixed> $block The block that takes the wrapper's place. @return array<string, mixed> */
+    public function withImageLine(DOMElement $wrapper, array $block): array
+    {
+        $attrs = (new WrapperImageLine($this->session, $this->styleResolver))->alignedAttributes($wrapper, $block);
+        return null === $attrs ? $block : $this->createBlock->createBlock('core/image', $attrs, array(), null) + $block;
+    }
+
+    /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
+    private function foldedSingleChildWrapper(DOMElement $element, array $childBlock): ?array
+    {
+        if (null !== $this->decision()->neighbourRules($element, $childBlock)) return null;
+        // A frame around a background ratio box folds into the box's figure
+        // before the generic guards, which keep any wrapper whose geometry
+        // differs from its child's (#4397).
+        $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $framed) return $framed;
+        $preflight = $this->decision()->preflight($element, $childBlock);
+        if ( null !== $preflight ) {
+            // The observation of classes a script had added, the id a hash
+            // link names and an attribute only author CSS reads are not script
+            // identity. They still keep the wrapper from the paths that prove
+            // nothing about them, but not from the fold that proves box,
+            // paint, selectors and scripts.
+            $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
+            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity)
+                ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
+                : null;
         }
         $textWrapper = $this->coalescedInheritedTextWrapper($element, $childBlock);
         if (null !== $textWrapper) return $textWrapper;
         $absorbed = $this->absorbedNeutralChild($element, $childBlock);
         if (null !== $absorbed) return $absorbed;
+        // Unpainted wrappers that only set the text's measure (#4397).
+        $measured = ($this->textMeasureFrames ??= new TextMeasureFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $measured) return $measured;
+        // A painted box around one bare label is the label's paragraph.
+        $painted = ($this->paintedTextFrames ??= new PaintedTextFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $painted) return $painted;
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
-                ?? $this->restatedWrapperFold($element, $childBlock);
+                ?? $this->restatedWrapperFold($element, $childBlock)
+                // The box around a child that states only padding takes the padding.
+                ?? ($this->paddingOnlyChildren ??= new PaddingOnlyChildFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         }
         $proof = $resolution['proof'];
         $attrs = $resolution['attrs'];
@@ -581,22 +811,81 @@ final class WrapperCoalescer
         return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
     }
 
-    private ?RestatedWrapperFold $restatementProof = null;
-
-    /** @var list<array{reason: string, stage: ?string, detail: ?string}> */
-    private array $restatedFoldDecisions = array();
+    /**
+     * An inline wrapper around one block, folded into it when its evidence
+     * and rules prove it adds nothing ({@see BoxTreeWrapperEvidence::isTransparent()}).
+     *
+     * @param array<string, mixed> $childBlock @return array<string, mixed>|null
+     */
+    public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
+    {
+        $folded = null === $this->decision()->neighbourRules($element, $childBlock) && null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
+    }
 
     /**
-     * The decisions {@see self::restatedWrapperFold()} took, in conversion
-     * order: one per single-child wrapper that reached it with box-tree
-     * evidence. Reasons and details are histogram keys.
+     * A link wrapper around one block, whose destination that block's content
+     * now carries, folded into the block when the wrapper's evidence and
+     * rules prove its box adds nothing. What the link's own type rules
+     * declare moves with the classes that name its source tag. The guards
+     * are the ones every inline wrapper passes.
      *
-     * @return list<array{reason: string, stage: ?string, detail: ?string}>
+     * @param array<string, mixed> $childBlock
+     * @param list<string> $carriers The classes the projection matches the link's type rules by.
+     * @return array<string, mixed>|null
      */
-    public function restatedFoldDecisions(): array
+    public function foldedLinkWrapper(DOMElement $anchor, array $childBlock, array $carriers): ?array
     {
-        return $this->restatedFoldDecisions;
+        $this->restatedLinkCarriers = $carriers;
+        try {
+            return $this->foldedInlineWrapper($anchor, $childBlock);
+        } finally {
+            $this->restatedLinkCarriers = array();
+        }
     }
+
+    /**
+     * The folded survivor's record of script-added classes, less the ones the
+     * wrapper authored: they are the survivor's own now, and chrome
+     * comparison strips every class the record names.
+     *
+     * @param array<string, mixed>|null $block @return array<string, mixed>|null
+     */
+    private static function withoutAuthoredRuntimeStateClasses(DOMElement $wrapper, ?array $block): ?array
+    {
+        $record = $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] ?? null;
+        if (! is_string($record)) return $block;
+        $classes = array_diff(SourceDom::tokens($record), SourceDom::classNames($wrapper));
+        if (array() !== $classes) {
+            $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] = implode(' ', $classes);
+            return $block;
+        }
+        unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES]);
+        if (array() === $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]) unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]);
+        if (array() === $block['attrs']['metadata']) unset($block['attrs']['metadata']);
+        return $block;
+    }
+
+    private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
+
+    private ?TextMeasureFrameFold $textMeasureFrames = null;
+
+    private ?PaintedTextFrameFold $paintedTextFrames = null;
+
+    private ?PaddingOnlyChildFold $paddingOnlyChildren = null;
+
+    private ?CentredMeasureFold $centredMeasures = null;
+
+    private ?RestatedWrapperFold $restatementProof = null;
+
+    /** Drop the fold proofs' indexes once the document is converted. */
+    public function release(): void
+    {
+        $this->restatementProof = null;
+    }
+
+    /** @var list<string> While a link its content already carries is folded ({@see self::foldedLinkWrapper()}), the classes naming its source tag. */
+    private array $restatedLinkCarriers = array();
 
     /**
      * A wrapper the coalescing guards kept, folded into its only child by
@@ -611,43 +900,75 @@ final class WrapperCoalescer
      */
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
+        $linkCarriers = $this->restatedLinkCarriers;
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
-        $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property));
+        $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property), $this->styleResolver);
         $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
         $decision = $this->decision()->restatedWrapperFold(
             $element,
             $childBlock,
             $evidence,
             $this->restatedIdentity,
-            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain),
+            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled, array() !== $linkCarriers),
             static function (DOMElement $wrapper): bool {
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
-            }
+            },
+            array() !== $linkCarriers
         );
         $disposition = $decision['disposition'];
-        $this->restatedFoldDecisions[] = array('reason' => $disposition->reason, 'stage' => $disposition->stage, 'detail' => $disposition->detail);
         $sourceChild = $decision['source_child'];
         if (! $disposition->isFold() || ! $sourceChild instanceof DOMElement) return null;
+        // Nothing to restate: the wrapper drops and the child stays as built,
+        // so a binding that replaces it still finds its own markup.
+        if ($decision['restates_nothing']) return $childBlock;
 
         $projections = $this->session->authorSelectorProjectionState();
         // A projected attribute becomes an engine-owned class on the child;
-        // the arms that read it name that class.
+        // the arms that read it name that class. The values are part of the
+        // name: two wrappers told apart by a value keep separate rules.
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
-            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold');
+            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         foreach ($decision['arms'] as $selector => $arms) {
             foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
+        }
+        // A wrapper declaration the child's own value shadowed stays off the
+        // child: the rule spares the element carrying this marker.
+        $exclusionClass = '';
+        if (array() !== $decision['exclusions']) {
+            // Named by what it spares, never by where the child sits: a shared
+            // part compiled with every page must carry one marker for its
+            // template part and every route's sheet to agree on.
+            $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
+            foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
+        }
+        // The wrapper never shrank below its child. The child, now the flex
+        // item, has a width it would shrink below.
+        $rigidClass = '';
+        if ($evidence->isRigidFlexItem($element, $decision['folded_chain'][0] ?? $sourceChild)) {
+            $rigidClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-rigid-flex-item');
+            $this->session->sourceTargetProjectionState()->record(SourceDom::elementSelector($sourceChild), '.' . $rigidClass, 'flex-shrink:0');
         }
         // What moves lands on the source child too, so every later reader of
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
         $childAttrs = ArrayField::array($childBlock, 'attrs');
+        // The wrapper's zero padding would erase padding the child has from
+        // CSS alone; the child's block already states its own.
+        foreach (ArrayField::array(ArrayField::array(ArrayField::array($decision['attrs'], 'style'), 'spacing'), 'padding') as $side => $value) {
+            if (is_string($value) && CssValueInspector::isZeroLength($value)) unset($decision['attrs']['style']['spacing']['padding'][$side]);
+        }
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
+        if ('core/buttons' === ($childBlock['blockName'] ?? null) && in_array('width', array_merge(...array_values($decision['exclusions'])), true)) {
+            foreach (SourceDom::tokens((string) $childAttrs['className']) as $class) $this->session->generatedSupportStylesheetState()->releaseButtonsBlockWidth($class);
+        }
+        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
+        $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
@@ -665,7 +986,10 @@ final class WrapperCoalescer
             return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
         }
         // Any other child is already materialized: restate on its saved root.
-        $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName']));
+        // A moved viewport entrance and its state attributes are restored on
+        // every native block root, as they would have been on the wrapper's.
+        $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName'])
+            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
         if (array() !== $carried) {
             $runtime = is_array($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ? $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] : array();
             $runtime = array_merge($carried, $runtime);
@@ -676,6 +1000,157 @@ final class WrapperCoalescer
     }
 
     private ?RestatedWrapperIdentity $restatedIdentity = null;
+
+    private ?ContextTextPaint $contextTextPaint = null;
+
+    /**
+     * The contextual text paint the wrapper's own group would have carried
+     * into colour and typography support ({@see ContextTextPaint}), now on
+     * the child that takes its place, so Global Styles still owns it. A
+     * property the child already sets, or whose value its own rules declare
+     * or vary by state, stays where it is: the wrapper's value reached the
+     * child only by inheritance.
+     *
+     * A text block that takes the wrapper's place is the text leaf the
+     * wrapper's colour painted, so a context rule's colour on the wrapper
+     * (`.faq .answer`) is the text block's own, as it would be had the rule
+     * matched the block: it moves even when the wrapper is no typography
+     * recipe group. Without it the colour stays in a rule on the block's
+     * class, where no block colour control reaches it.
+     *
+     * @param array<string, mixed> $childAttrs
+     * @return array<string, mixed>
+     */
+    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName = ''): array
+    {
+        $this->contextTextPaint ??= new ContextTextPaint($this->styleResolver);
+        $paint = $this->contextTextPaint->apply('core/group', array(), $wrapper);
+        if (! isset($paint['style']['color']['text']) && in_array($childName, array('core/paragraph', 'core/heading'), true)) {
+            $leafColor = $this->contextTextPaint->apply($childName, array(), $wrapper)['style']['color']['text'] ?? null;
+            if (is_string($leafColor)) $paint['style']['color']['text'] = $leafColor;
+        }
+        $own = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child));
+        $text = $paint['style']['color']['text'] ?? null;
+        if (is_string($text) && ! isset($childAttrs['textColor']) && ! isset($childAttrs['style']['color']['text'])
+            && ! isset($own['color']) && ! $this->styleResolver->hasStateStyleFamily($child, 'color')) {
+            $childAttrs['style']['color']['text'] = $text;
+        }
+        $family = $paint['style']['typography']['fontFamily'] ?? null;
+        if (is_string($family) && ! isset($childAttrs['fontFamily']) && ! isset($childAttrs['style']['typography']['fontFamily'])
+            && ! isset($own['font']) && ! isset($own['font-family'])
+            && ! $this->styleResolver->hasStateStyleFamily($child, 'font') && ! $this->styleResolver->hasStateStyleFamily($child, 'font-family')) {
+            $childAttrs['style']['typography']['fontFamily'] = $family;
+        }
+        return $childAttrs;
+    }
+
+    /**
+     * A folded block naming the static text colour and font a class recipe
+     * paints it with, when the fold changed the class list the site plan would
+     * bind them by. Every fold merges class lists, so this runs once on
+     * whatever any of them returns. The merged list (`.rel.copy`) can paint
+     * another value elsewhere, or appear nowhere in the source, so no
+     * class-list observation describes it; the block then names the value
+     * itself. The element nearest the text that declares a property paints it.
+     * A value that varies by state or media stays in CSS.
+     *
+     * @param array<string, mixed> $childBlock The wrapper's child before the fold.
+     * @param array<string, mixed> $folded
+     * @return array<string, mixed>
+     */
+    private function withFoldedClassTextStyles(DOMElement $wrapper, array $childBlock, array $folded): array
+    {
+        if ($folded === $childBlock || ! in_array($folded['blockName'] ?? '', array('core/group', 'core/paragraph', 'core/heading'), true)) return $folded;
+        $chain = $this->foldedChainSourceChild($wrapper, $childBlock);
+        if (null === $chain) return $folded;
+        $elements = array($chain[0], ...array_reverse($chain[1]), $wrapper);
+        $attrs = ArrayField::array($folded, 'attrs');
+        $named = $attrs;
+        if (! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])) {
+            $color = $this->foldedClassValue($elements, $attrs, array('color'), $this->styleResolver->classRecipeTextColor(...));
+            if (null !== $color) $named['style']['color']['text'] = $color;
+        }
+        // The text in a group inherits its font, so a group names it too.
+        if (! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])) {
+            $family = $this->foldedClassValue($elements, $attrs, array('font-family', 'font'), $this->styleResolver->classRecipeFontFamily(...));
+            if (null !== $family) $named['style']['typography']['fontFamily'] = $family;
+        }
+        return $named === $attrs ? $folded : ($this->blockFactory ??= new BlockFactory())->rebuild($folded, $named);
+    }
+
+    /**
+     * @param list<DOMElement> $elements The folded elements, nearest the text first.
+     * @param array<string, mixed> $attrs
+     * @param non-empty-list<string> $properties The property, then a shorthand that sets it.
+     * @param callable(DOMElement): string $recipe
+     */
+    private function foldedClassValue(array $elements, array $attrs, array $properties, callable $recipe): ?string
+    {
+        $painted = null;
+        foreach ($elements as $element) {
+            foreach ($properties as $property) {
+                if ($this->styleResolver->hasStateStyleFamily($element, $property) || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $property)) return null;
+            }
+            if (array() === array_intersect_key(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)), array_flip($properties))
+                && (! in_array('font', $properties, true) || null === $this->styleResolver->typography()->restingFontShorthand($element))) continue;
+            $painted = $element;
+            break;
+        }
+        if (null === $painted) return null;
+        $merged = array_intersect(array_merge(...array_map(SourceDom::classNames(...), $elements)), SourceDom::tokens((string) ($attrs['className'] ?? '')));
+        if (array() === array_diff($merged, SourceDom::classNames($painted))) return null;
+        $value = $recipe($painted);
+        if ('' === $value) return null;
+        $mapped = $this->styleResolver->styleAttributeMapper()->map(array($properties[0] => $value), static fn (string $value): string => $value)['style'] ?? array();
+        $mapped = 'color' === $properties[0] ? ($mapped['color']['text'] ?? '') : ($mapped['typography']['fontFamily'] ?? '');
+        return is_string($mapped) && '' !== $mapped ? $mapped : null;
+    }
+
+    /** Block style paths whose saved inline declaration is the keyed CSS property. */
+    private const FOLDED_STYLE_PROPERTIES = array(
+        'color.text' => 'color',
+        'typography.fontFamily' => 'font-family',
+        'typography.fontSize' => 'font-size',
+        'typography.fontStyle' => 'font-style',
+        'typography.fontWeight' => 'font-weight',
+        'typography.letterSpacing' => 'letter-spacing',
+        'typography.lineHeight' => 'line-height',
+        'typography.textDecoration' => 'text-decoration',
+        'typography.textTransform' => 'text-transform',
+        'typography.writingMode' => 'writing-mode',
+    );
+
+    /**
+     * The child's block style without the `inherit` values it saves inline
+     * for properties the folded wrapper declares. Under the wrapper they
+     * took the wrapper's value; on the folded block they would reach past
+     * it to the wrapper's parent, and as inline styles they would beat the
+     * wrapper's rule that now matches the block. The fold proof requires
+     * that rule to outrank the child's own `inherit` in the stylesheet, so
+     * leaving the property to the cascade keeps the value the child used.
+     *
+     * @param array<string, mixed> $childAttrs
+     * @return array<string, mixed>
+     */
+    private function withoutWrapperDeferringStyle(DOMElement $wrapper, array $childAttrs): array
+    {
+        if (! is_array($childAttrs['style'] ?? null)) return $childAttrs;
+        $declared = null;
+        foreach (self::FOLDED_STYLE_PROPERTIES as $path => $property) {
+            [$group, $key] = explode('.', $path);
+            $value = $childAttrs['style'][$group][$key] ?? null;
+            if (! is_string($value) || 'inherit' !== strtolower(trim($value))) continue;
+            $declared ??= array_map('strtolower', array_keys(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($wrapper))));
+            $covered = array() !== array_filter($declared, static fn (string $name): bool => $name === $property || 'all' === $name
+                || ('font' === $name && str_starts_with($property, 'font-')) || ('font' === $name && 'line-height' === $property)
+                || ('text-decoration' === $property && str_starts_with($name, 'text-decoration')));
+            if (! $covered) continue;
+            unset($childAttrs['style'][$group][$key]);
+            if (array() === $childAttrs['style'][$group]) unset($childAttrs['style'][$group]);
+        }
+        if (array() === $childAttrs['style']) unset($childAttrs['style']);
+        return $childAttrs;
+    }
 
     private ?BlockFactory $blockFactory = null;
 
@@ -695,7 +1170,48 @@ final class WrapperCoalescer
         $name = (string) $childBlock['blockName'];
         $attrs = array_replace_recursive($this->styleResolver->presentationAttributes($element), ArrayField::array($childBlock, 'attrs'));
         $attrs['className'] = SourceDom::mergeClassNames((string) ($this->styleResolver->presentationAttributes($element)['className'] ?? ''), (string) ($childBlock['attrs']['className'] ?? ''), SourceDom::attr($element, 'class'));
-        return $this->createBlock->createBlock($name, $attrs, $childBlock['innerBlocks'] ?? array(), $child);
+        // The surviving box is the wrapper's. When the wrapper has an identity
+        // of its own, the block is the wrapper's too, so its id and the
+        // attributes rules read come from there; the child has neither.
+        $owner = '' !== SourceDom::attr($element, 'id') || array() !== SourceDom::safeDataAttributes($element) ? $element : $child;
+        return $this->createBlock->createBlock($name, $attrs, $childBlock['innerBlocks'] ?? array(), $owner);
+    }
+
+    /** Whether author rules pick out elements by a `data-*` attribute this element carries. */
+    public function hasRuleSubjectDataAttribute(DOMElement $element): bool
+    {
+        $subjects = $this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['attributes'];
+        foreach ($element->attributes ?? array() as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (str_starts_with($name, 'data-') && isset($subjects[$name])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * What the child's box declares that the wrapper does not already
+     * receive from the same rules. A reset both boxes match (`div{margin:0}`)
+     * already lost to the wrapper's own spacing, and no rule is added by
+     * moving the child's classes onto the wrapper, so it owns nothing. Only a
+     * zero does: a shared `padding:20px` adds up across the two boxes.
+     *
+     * @param array<string, string> $childDeclarations
+     * @return array<string, string>
+     */
+    public function declarationsWrapperLacks(DOMElement $wrapper, DOMElement $child, array $childDeclarations): array
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $own = SourceDeclarations::inline($child);
+        foreach ($this->session->authorStyleMatchCandidates($child) as $rule) {
+            if (! $rule['parsed']['supported'] || ! $cache->matches($child, $rule['selector'], $rule['parsed'], true)['matches']) continue;
+            if ($cache->matches($wrapper, $rule['selector'], $rule['parsed'], true)['matches']) continue;
+            $own += $rule['declarations'];
+        }
+        return array_filter(
+            $childDeclarations,
+            static fn (string $value, string $property): bool => isset($own[$property]) || CssValueInspector::isNonZero(CssValueInspector::comparable($value)),
+            ARRAY_FILTER_USE_BOTH
+        );
     }
 
     /**
@@ -977,12 +1493,15 @@ final class WrapperCoalescer
         return $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null);
     }
 
-    /** @param array<string, mixed> $childBlock */
-    public function matchingSourceChild(DOMElement $element, array $childBlock): ?DOMElement
+    /**
+     * @param array<string, mixed> $childBlock
+     * @param \WeakMap<DOMElement, string>|null $digests Receives the source digest of each element read, for a caller that reads them again.
+     */
+    public function matchingSourceChild(DOMElement $element, array $childBlock, ?\WeakMap $digests = null): ?DOMElement
     {
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $sourceChild = is_int($provenanceId)
-            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''))
+            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''), $digests)
             : null;
         if ( ! $sourceChild instanceof DOMElement && 'core/image' === ($childBlock['blockName'] ?? null) ) {
             $sourceChild = $this->imageLeafInGroupChain($element);
@@ -1003,19 +1522,35 @@ final class WrapperCoalescer
      */
     public function foldedChainSourceChild(DOMElement $element, array $childBlock): ?array
     {
-        $target = $this->matchingSourceChild($element, $childBlock);
+        /** @var \WeakMap<DOMElement, string> $digests */
+        $digests = new \WeakMap();
+        $target = $this->matchingSourceChild($element, $childBlock, $digests);
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $digest = is_int($provenanceId) ? (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? '') : '';
         if (! $target instanceof DOMElement && '' === $digest) return null;
         $folded = array();
         for ($node = ($this->soleElementChild)($element), $depth = 0; $node instanceof DOMElement && $depth < 32; $node = ($this->soleElementChild)($node), ++$depth) {
             if ($node === $target) return array($node, $folded);
-            if (! $target instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($node, $this->session->authorSelectorProjectionState()->tagMarkers())) === $digest) {
+            if (! $target instanceof DOMElement && ($digests[$node] ?? $this->sourceDigest($node)) === $digest) {
                 return array($node, $folded);
             }
             $folded[] = $node;
         }
         return null;
+    }
+
+    /**
+     * The author selector that would read other siblings once the child block
+     * takes the wrapper's place, with every box already folded into it.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRuleChangedByFold(DOMElement $element, array $childBlock): ?string
+    {
+        return $this->session->authorStyleAnalysis()->neighbourRuleChangedByFold($element, function () use ($element, $childBlock): array {
+            $found = $this->foldedChainSourceChild($element, $childBlock);
+            return array_values(null === $found ? array_filter(array(($this->soleElementChild)($element))) : array(...$found[1], $found[0]));
+        });
     }
 
     /** @param array<string, mixed> $block */
@@ -1025,6 +1560,163 @@ final class WrapperCoalescer
         return 'core/image' === ($block['blockName'] ?? null)
             && str_contains($className, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS)
             && (bool) preg_match('/(?:^|\s)be-inline-geometry-[a-f0-9-]+(?:\s|$)/', $className);
+    }
+
+    /**
+     * Whether a rule reaches the image through an ancestor (`.frame .icon`)
+     * to paint or pad its box. The geometry class of a synthetic image
+     * carries its size only, so that rule has to keep matching.
+     */
+    public function contextRulePaintsImageBox(DOMElement $image): bool
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($image) as $selector ) {
+            if ( ! $selector['parsed']['supported'] || array() === ($selector['parsed']['combinators'] ?? array()) ) continue;
+            $box = array_filter($selector['declarations'], static fn (string $property): bool => 1 === preg_match('/^(?:background|border|box-shadow|outline|padding)/', $property), ARRAY_FILTER_USE_KEY);
+            if ( array() === $box || $this->hasOnlyRenderNeutralBoxAffectingDeclarationMap($box) ) continue;
+            if ( $cache->matches($image, $selector['selector'], $selector['parsed'], true)['matches'] ) return true;
+        }
+        return false;
+    }
+
+    /** Elements {@see self::rulesAreCompiled()} reads before it keeps the wrapper unproven. */
+    private const COMPILED_RULES_ELEMENT_BUDGET = 4000;
+
+    /** @var array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}|null */
+    private ?array $authoredSelectors = null;
+
+    private const USER_ACTION_STATE = '/(?<![:\\\\]):(?:hover|focus-visible|focus-within|focus|visited|active|target)(?![\w-])/i';
+
+    /**
+     * Whether every author rule that can tell the wrapper is there is a
+     * compiled one ({@see RuleMatchSelectorCompilation}, ADR 0007), so no
+     * selector's matches depend on the wrapper and the selector-survival
+     * checks have nothing left to prove (#8225, ADR 0006 stage B). Kept
+     * authored text (replay state, relocated-class elements, refused
+     * selectors) still counts when it: names the wrapper's class or id;
+     * matches the wrapper, unless it is a bare universal selector, which
+     * matches the survivor alike; joins compounds by descendant combinators
+     * only and one of them matches the wrapper; or otherwise depends on
+     * structure (a child or sibling combinator, a combinator inside a
+     * functional pseudo-class, or a positional pseudo-class) and matches the
+     * wrapper, a descendant, a following sibling or its subtree, or, through
+     * `:has()`, an ancestor. A selector of one compound elsewhere reads only
+     * its own element, and a descendant chain none of whose compounds the
+     * wrapper matches reads the same ancestors once it is gone.
+     */
+    public function rulesAreCompiled(DOMElement $wrapper): bool
+    {
+        $authored = $this->authoredSelectors ??= $this->indexAuthoredSelectors();
+        foreach (SourceDom::classNames($wrapper) as $class) {
+            if (isset($authored['tokens']['.' . $class])) return false;
+        }
+        $id = trim(SourceDom::attr($wrapper, 'id'));
+        if ('' !== $id && isset($authored['tokens']['#' . $id])) return false;
+        $reached = array($wrapper);
+        for ($node = $wrapper; $node instanceof DOMElement; $node = $node->nextElementSibling) {
+            if ($node !== $wrapper) $reached[] = $node;
+            foreach ($node->getElementsByTagName('*') as $descendant) {
+                if (count($reached) >= self::COMPILED_RULES_ELEMENT_BUDGET) return false;
+                $reached[] = $descendant;
+            }
+        }
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ($authored['local'] as [$selector, $parsed]) {
+            if ($cache->matches($wrapper, $selector, $parsed, true)['matches']) return false;
+        }
+        foreach ($authored['descendant'] as $compounds) {
+            foreach ($compounds as [$selector, $parsed]) {
+                if ($cache->matches($wrapper, $selector, $parsed, true)['matches']) return false;
+            }
+        }
+        foreach ($authored['structural'] as [$selector, $parsed, $has]) {
+            foreach ($reached as $node) {
+                if ($cache->matches($node, $selector, $parsed, true)['matches']) return false;
+            }
+            if (! $has) continue;
+            for ($ancestor = $wrapper->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                if ($cache->matches($ancestor, $selector, $parsed, true)['matches']) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The author selector arms kept as authored text, read once: the class
+     * and id tokens they name, the one-compound arms other than a bare
+     * universal selector, the compounds of descendant-only arms, and the
+     * other arms that depend on structure. Each is
+     * matched without its pseudo-element and pseudo-classes, so it matches
+     * at least where it could; one the matcher cannot read matches anywhere.
+     *
+     * @return array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}
+     */
+    private function indexAuthoredSelectors(): array
+    {
+        $index = array('tokens' => array(), 'local' => array(), 'descendant' => array(), 'structural' => array());
+        $universal = CssSelectorMatcher::parse('*');
+        foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
+            foreach ($rule['selectors'] as $entry) {
+                $text = trim((string) preg_replace('~/\*.*?\*/~s', '', (string) $entry['selector']));
+                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text)) continue;
+                $bare = (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', '[]', $text);
+                if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $bare, $tokens, PREG_SET_ORDER)) {
+                    foreach ($tokens as $token) $index['tokens'][$token[1] . stripslashes($token[2])] = true;
+                }
+                // The arm as written, without its pseudo-element, unless a
+                // user-action state or the matcher needs it widened.
+                $element = trim((string) preg_replace('/::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|-[a-z]+-[\w-]+)$/i', '', $text));
+                $parsed = '' === $element || 1 === preg_match(self::USER_ACTION_STATE, $bare) ? array() : CssSelectorMatcher::parse($element);
+                if (! ($parsed['supported'] ?? false)) {
+                    $element = self::widenedSelector($text);
+                    if ('' === $element) $element = '*';
+                    $parsed = CssSelectorMatcher::parse($element);
+                }
+                // An arm the matcher cannot read is taken to match everywhere.
+                $unreadable = ! ($parsed['supported'] ?? false);
+                if ($unreadable) {
+                    $element = '*';
+                    $parsed = $universal;
+                }
+                // A combinator, inside a functional pseudo-class too, or a
+                // pseudo-class that reads siblings or children.
+                $combinators = $parsed['combinators'] ?? array();
+                $positional = $unreadable
+                    || 1 === preg_match('/(?<![:\\\\]):(?:has|nth-|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)/i', $bare)
+                    || 1 === preg_match('/\([^()]*[\s>+~][^()]*\)/', (string) preg_replace('/\s*([(),])\s*/', '$1', $bare));
+                if (! $positional && array() !== $combinators && array(' ') === array_unique($combinators)) {
+                    // Descendant combinators only: dropping an ancestor
+                    // changes no match unless one of its compounds matches
+                    // the wrapper itself.
+                    $compounds = array();
+                    foreach (preg_split('/\s+/', $element) ?: array() as $compound) $compounds[] = array($compound, CssSelectorMatcher::parse($compound));
+                    $index['descendant'][] = $compounds;
+                } elseif ($positional || array() !== $combinators) {
+                    $index['structural'][] = array($element, $parsed, str_contains($bare, ':has('));
+                } elseif ('*' !== $element) {
+                    $index['local'][] = array($element, $parsed);
+                }
+            }
+        }
+        return $index;
+    }
+
+    /**
+     * The selector without its pseudo-element and pseudo-classes: each only
+     * narrows its compound, so this matches at least where the arm can. A
+     * compound left empty becomes `*`.
+     */
+    public static function widenedSelector(string $selector): string
+    {
+        // Read pseudo-classes off a mask of the same length in which strings
+        // and attribute predicates are blanked, so text inside them stays.
+        $mask = (string) preg_replace_callback('/\\\\.|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', static fn (array $match): string => str_repeat('_', strlen($match[0])), $selector);
+        preg_match_all('/(?<!:)::?[\w-]+(\((?:[^()]++|(?1))*\))?/', $mask, $matches, PREG_OFFSET_CAPTURE);
+        foreach (array_reverse($matches[0]) as [$text, $offset]) {
+            $empty = 0 === $offset || 1 === preg_match('/[\s>+~]/', $selector[$offset - 1]);
+            $selector = substr_replace($selector, $empty ? '*' : '', $offset, strlen($text));
+        }
+        return trim($selector);
     }
 
     public function selectorMatchingSurvivesWrapperCoalescing(DOMElement $element, DOMElement $child, bool $exact = false, ?string $restatedTag = null): bool
@@ -1312,12 +2004,13 @@ final class WrapperCoalescer
     {
         $declarations = $this->styleResolver->presentationDeclarations($element);
         $matchedRules = array();
-        foreach ( $this->session->authorStyleRuleCandidates($element) as $selector ) {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ( $this->session->authorStyleMatchCandidates($element) as $selector ) {
             $ruleOrder = $selector['rule_order'];
             if ( isset($matchedRules[$ruleOrder]) || ! $selector['parsed']['supported'] ) {
                 continue;
             }
-            if ( $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
+            if ( $cache->matches($element, $selector['selector'], $selector['parsed'], true)['matches'] ) {
                 $matchedRules[$ruleOrder] = true;
                 $declarations = SourceDeclarations::merge($declarations, $selector['declarations']);
             }
@@ -1441,10 +2134,33 @@ final class WrapperCoalescer
             if (!is_array($proof) || SourceDom::elementSelector($element) !== ($proof['wrapper_selector'] ?? null)) continue;
             $child = ($this->soleElementChild)($element);
             if ($child instanceof DOMElement && SourceDom::elementSelector($child) === ($proof['target_selector'] ?? null)) {
-                return $this->definesConsumedCustomProperties($element) || $this->resolvesDifferentlyAcrossViewports($element) ? null : $proof;
+                return $this->definesConsumedCustomProperties($element) || $this->resolvesDifferentlyAcrossViewports($element) || $this->takesSubtreeOutOfFlowOrClips($element) ? null : $proof;
             }
         }
         return null;
+    }
+
+    /**
+     * A proof compares the target's own box with and without the wrapper; it
+     * measures neither the target's siblings nor its overflowing descendants.
+     * An out-of-flow wrapper (`position:absolute|fixed`, a float) keeps its
+     * subtree out of its parent's flow: reduced, the target enters that flow
+     * and moves every sibling after it, including the static position of
+     * absolutely positioned siblings without offsets. A wrapper whose
+     * `overflow` clips stops clipping the target's descendants. The target
+     * box stays the same in both cases, so the proof does not cover them.
+     */
+    private function takesSubtreeOutOfFlowOrClips(DOMElement $element): bool
+    {
+        $declarations = $this->matchingAuthorDeclarations($element);
+        if (in_array(CssValueInspector::declared($declarations, 'position'), array('absolute', 'fixed'), true)) return true;
+        if (!in_array(CssValueInspector::declared($declarations, 'float'), array('', 'none'), true)) return true;
+        foreach (array('overflow', 'overflow-x', 'overflow-y') as $property) {
+            foreach (CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::declared($declarations, $property)) as $value) {
+                if ('visible' !== $value) return true;
+            }
+        }
+        return false;
     }
 
     /** @var array<string, bool> */
@@ -1544,7 +2260,7 @@ final class WrapperCoalescer
         $childAttrs = array_filter($childAttrs, static fn (mixed $value): bool => !is_string($value) || '' !== trim($value));
         $this->session->layoutGeometryState()->recordProof($proof);
         array_push($fallbacks, ...$childFallbacks);
-        return $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild);
+        return FoldedWrapperLanguage::carry($element, $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild));
     }
 
     /**
@@ -1584,14 +2300,23 @@ final class WrapperCoalescer
         return $className;
     }
 
-    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest): ?DOMElement
+    private function sourceDigest(DOMElement $element): string
+    {
+        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+    }
+
+    /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
+    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest, ?\WeakMap $digests): ?DOMElement
     {
         if ( '' === $sourceDigest ) {
             return null;
         }
 
         $child = ($this->soleElementChild)($element);
-        while ( $child instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($child, $this->session->authorSelectorProjectionState()->tagMarkers())) !== $sourceDigest ) {
+        while ( $child instanceof DOMElement ) {
+            $childDigest = $this->sourceDigest($child);
+            if ( null !== $digests ) $digests[$child] = $childDigest;
+            if ( $childDigest === $sourceDigest ) break;
             // A native image block may take its source provenance from the img
             // while retaining an image-only anchor as block attributes.
             $anchorChild = 'a' === strtolower($child->tagName) ? ($this->soleElementChild)($child) : null;

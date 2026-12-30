@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crimp: hand-folded dumplings from a truck</title>
+<meta name="description" content="Pan-fried dumplings, folded by hand and cooked to order. See the menu and where the truck is parked this week.">
+<meta name="theme-color" content="#FFB3C7">
+<link rel="icon" type="image/png" href="images/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- SAMPLE CONTENT: the name, menu, prices, stops, hours and email are placeholders. Replace them before this goes live. -->
+<a class="skip" href="#menu">Skip to the menu</a>
+
+<div class="hero" id="top">
+  <header class="bar">
+    <a class="logo" href="#top">Crimp</a>
+    <nav aria-label="Main">
+      <a href="#menu">Menu</a>
+      <a href="#where">Where to find us</a>
+    </nav>
+  </header>
+  <div class="hero-text">
+    <h1>Folded by hand. Fried while you wait.</h1>
+    <div class="next" id="next">
+      <p class="next-when">Find the truck this week</p>
+      <p class="next-place">Six days, five stops</p>
+      <a class="button" href="#where">See the week</a>
+    </div>
+  </div>
+  <img class="pan" src="images/pan.webp" width="1400" height="1400" alt="A black pan seen from above, filled with two rings of golden pan-fried dumplings and chopped scallions." fetchpriority="high">
+</div>
+
+<main>
+<section class="menu" id="menu" aria-labelledby="menu-h">
+  <div class="menu-head">
+    <h2 id="menu-h">Every filling has its own fold</h2>
+    <p>Learn the shapes and you'll never bite into the wrong one. Six to an order, with black vinegar and chili oil.</p>
+  </div>
+  <ul class="dumplings">
+    <li>
+      <img src="images/pleated-crescent.webp" width="840" height="640" alt="A crescent dumpling with a fan of nine pleats.">
+      <div class="line"><h3>Pork and chive</h3><span class="price">$12</span></div>
+      <p>The pleated one. Pork shoulder, garlic chives, ginger.</p>
+    </li>
+    <li>
+      <img src="images/twisted-purse.webp" width="840" height="640" alt="A round dumpling gathered into a twisted knot on top.">
+      <div class="line"><h3>Chicken and corn</h3><span class="price">$12</span></div>
+      <p>The twisted one. Chicken thigh, sweet corn, white pepper.</p>
+    </li>
+    <li>
+      <img src="images/rope-edge.webp" width="840" height="640" loading="lazy" alt="A half-moon dumpling with a braided rope edge.">
+      <div class="line"><h3>Cumin lamb</h3><span class="price">$14</span></div>
+      <p>The braided one. Lamb, toasted cumin, onion, a slow heat.</p>
+    </li>
+    <li>
+      <img src="images/fork-press.webp" width="840" height="640" loading="lazy" alt="A half-moon dumpling with an edge pressed by a fork.">
+      <div class="line"><h3>Potato and cheddar</h3><span class="price">$11</span></div>
+      <p>The forked one. Mashed potato, old cheddar, fried shallot.</p>
+    </li>
+    <li>
+      <img src="images/three-corner.webp" width="840" height="640" loading="lazy" alt="A three-cornered dumpling with raised seams meeting in the middle.">
+      <div class="line"><h3>Mushroom and tofu</h3><span class="price">$11</span></div>
+      <p>The three-cornered one. Shiitake, smoked tofu, cabbage.</p>
+    </li>
+  </ul>
+  <div class="extras">
+    <div>
+      <h3>On the side</h3>
+      <ul>
+        <li><span>Smashed cucumber</span><span class="price">$6</span></li>
+        <li><span>Chili oil noodles</span><span class="price">$9</span></li>
+        <li><span>Hot and sour soup</span><span class="price">$7</span></li>
+      </ul>
+    </div>
+    <div>
+      <h3>To drink</h3>
+      <ul>
+        <li><span>Iced barley tea</span><span class="price">$4</span></li>
+        <li><span>Ginger lemonade</span><span class="price">$5</span></li>
+        <li><span>Sparkling water</span><span class="price">$3</span></li>
+      </ul>
+    </div>
+    <p class="allergy">Have an allergy? Tell us at the window before you order.</p>
+  </div>
+</section>
+
+<section class="where" id="where" aria-labelledby="where-h">
+  <div class="where-head">
+    <h2 id="where-h">Where to find us this week</h2>
+    <p>December 29 to January 3</p>
+  </div>
+  <!-- To update the week: change data-date (YYYY-MM-DD), the day, place, address, hours and map link. The page highlights today's stop by itself. -->
+  <ol class="stops">
+    <li data-date="2026-12-29"><h3>Tuesday</h3><p class="place"><strong>Foundry Brewing</strong> <span>Back lot, 5th and Alder</span></p><p class="hours">4 to 9 pm</p><a href="https://www.google.com/maps/search/?api=1&amp;query=5th+and+Alder" aria-label="Directions to Foundry Brewing">Directions</a></li>
+    <li data-date="2026-12-30"><h3>Wednesday</h3><p class="place"><strong>Millworks Offices</strong> <span>Front plaza, 200 Canal St</span></p><p class="hours">11:30 am to 2 pm</p><a href="https://www.google.com/maps/search/?api=1&amp;query=200+Canal+St" aria-label="Directions to Millworks Offices">Directions</a></li>
+    <li data-date="2026-12-31"><h3>Thursday</h3><p class="place"><strong>New Year's Eve Night Market</strong> <span>Station Square, east gate</span></p><p class="hours">5 pm to 12:30 am</p><a href="https://www.google.com/maps/search/?api=1&amp;query=Station+Square" aria-label="Directions to the New Year's Eve Night Market">Directions</a></li>
+    <li data-date="2027-01-01" class="closed"><h3>Friday</h3><p class="place"><strong>Closed</strong> <span>Happy New Year</span></p></li>
+    <li data-date="2027-01-02"><h3>Saturday</h3><p class="place"><strong>Winter Farmers' Market</strong> <span>Grange Hall parking lot</span></p><p class="hours">9 am to 2 pm</p><a href="https://www.google.com/maps/search/?api=1&amp;query=Grange+Hall" aria-label="Directions to the Winter Farmers' Market">Directions</a></li>
+    <li data-date="2027-01-03"><h3>Sunday</h3><p class="place"><strong>Riverside Rink</strong> <span>Beside the skate rental</span></p><p class="hours">12 to 6 pm</p><a href="https://www.google.com/maps/search/?api=1&amp;query=Riverside+Rink" aria-label="Directions to Riverside Rink">Directions</a></li>
+  </ol>
+  <img class="truck" src="images/truck.webp" width="1680" height="818" loading="lazy" alt="The green Crimp truck with a red and cream striped awning and a cook at the window.">
+</section>
+</main>
+
+<footer>
+  <h2>Want the truck at your party?</h2>
+  <div>
+    <p>Send us the date, the place and roughly how many people are eating.</p>
+    <a class="button" href="mailto:hello@example.com?subject=Booking%20the%20truck">Email us about a booking</a>
+  </div>
+</footer>
+<script src="script.js"></script>
+</body>
+</html>

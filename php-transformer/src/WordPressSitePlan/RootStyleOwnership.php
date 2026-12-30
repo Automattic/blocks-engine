@@ -270,7 +270,7 @@ final class RootStyleOwnership
      *
      * @param array<string,mixed> $tokens
      */
-    private static function resolve(string $value, array $tokens): string
+    public static function resolve(string $value, array $tokens): string
     {
         for ($pass = 0; $pass < 8 && str_contains($value, 'var('); $pass++) {
             $next = preg_replace_callback('/var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^()]*))?\)/', static function (array $match) use ($tokens): string {

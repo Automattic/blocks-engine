@@ -155,8 +155,9 @@ final class LayoutGeometryState
 
     public function cssForSerializedBlocks(string $serializedBlocks): string
     {
-        // Same token boundaries as the per-rule regex, scanned only once.
-        $tokens = array_fill_keys(preg_split('/[^a-zA-Z0-9_-]+/', $serializedBlocks, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+        // Same token boundaries as the per-rule regex, scanned only once. Markup
+        // held in a block attribute escapes its quotes, as in a link label.
+        $tokens = array_fill_keys(preg_split('/(?:\\\\u[0-9a-f]{4}|[^a-zA-Z0-9_-])+/', $serializedBlocks, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
         $usedRules = array();
         foreach ($this->rules as $className => $rule) {
             if (isset($tokens[$className])) {

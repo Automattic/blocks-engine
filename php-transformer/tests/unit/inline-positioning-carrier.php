@@ -273,6 +273,36 @@ $nestedInline = $transform('<style>.is-positioned{position:relative;top:2px}</st
     . '<span class="is-positioned">Nested copy</span>' . str_repeat('</span>', 60) . '</div>');
 $assert(str_contains($nestedInline['serialized_blocks'], 'Nested copy'), 'Deep inline positioning analysis preserves the innermost content.');
 
+// -- A stacked span with no offsets stays in the line it sits in: its text and
+// link remain one run, and the author rule still positions it.
+$stackedSpan = $transform(
+    '<style>.byline{position:relative;z-index:3;font:400 12px Arial}</style>'
+    . '<div class="line"><span class="byline">on <a href="/soup">2 January</a></span></div>'
+);
+$stackedMarkup = (string) ($stackedSpan['serialized_blocks'] ?? '');
+$assert(
+    1 === substr_count($stackedMarkup, '<!-- wp:paragraph') && 1 === preg_match('/<mark [^>]*>on <a href="\/soup">2 January<\/a><\/mark>/', $stackedMarkup),
+    'a relative span with only a z-index stays inline in its line',
+    $stackedMarkup
+);
+$assert(
+    1 === preg_match('/blocks-engine-role-richtext[^{]*\{position:relative;z-index:3/', $cssOf($stackedSpan)),
+    'the inline span keeps its position and z-index',
+    $cssOf($stackedSpan)
+);
+
+// -- A lone inline span that states the colour it would inherit anyway keeps it
+// on its mark: its class rule still paints there, so the paragraph's own colour
+// control could not reach the text.
+$sameColour = (string) ($transform(
+    '<style>body{color:#fff}.byline{position:relative;z-index:3;color:#fff}</style><div class="line"><span class="byline">on 2 January</span></div>'
+)['serialized_blocks'] ?? '');
+$assert(
+    1 === preg_match('/<mark [^>]*style="[^"]*(?<!-)color:#fff[^>]*>on 2 January<\/mark>/', $sameColour),
+    'a lone inline span keeps a colour equal to the inherited one',
+    $sameColour
+);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, sprintf('inline positioning carrier contract FAILED: %d passed, %d failed%s', $passes, $failures, PHP_EOL));
     exit(1);

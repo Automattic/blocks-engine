@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $css = '<style>.row{display:flex;flex-wrap:wrap;--g:1.5rem}.row>*{padding-left:calc(var(--g)*.5);padding-right:calc(var(--g)*.5)}.box{max-width:1000px;margin:0 auto}</style>';
 $a = $css . '<main><div class="row"><div class="box"><p>In a row</p></div></div><a href="/b/">b</a></main>';
-$b = $css . '<main><section><div class="box"><p>Not in a row</p></div></section></main>';
+$b = $css . '<main><section><div class="box"><p>Not in a row</p></div><p>After</p></section></main>';
 $attributes = static function (array $files): string {
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     foreach ($plan['pages'] as $page) {
@@ -23,7 +23,7 @@ if ($attributes(array('index.html' => $b)) !== $attributes(array('index.html' =>
 foreach (array('section .box', 'p + .box', '.box:first-child', '.box:nth-of-type(2)') as $selector) {
     $css = '<style>' . $selector . '{padding:12px}.box{max-width:1000px;margin:0 auto}</style>';
     $a = $css . '<main><section><div class="box"><p>First</p></div><p>Sibling</p><div class="box"><p>Second</p></div></section><a href="/b/">b</a></main>';
-    $b = '<main><section><div class="box"><p>Not in a row</p></div></section></main>';
+    $b = '<main><section><div class="box"><p>Not in a row</p></div><p>After</p></section></main>';
     if ($attributes(array('index.html' => $b)) !== $attributes(array('index.html' => $a, 'b/index.html' => $b))) {
         throw new RuntimeException('Contextual winner leaked: ' . $selector);
     }

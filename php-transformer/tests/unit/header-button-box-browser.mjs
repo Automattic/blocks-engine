@@ -6,9 +6,12 @@ const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./header-button-box-fixture.php', import.meta.url))], {encoding:'utf8'}));
 const rendered = JSON.parse(execFileSync('php', ['-r', `
 require getenv('WP_ROOT') . '/wp-load.php';
+require getenv('AUTOLOAD');
+use Automattic\\BlocksEngine\\PhpTransformer\\WordPressSitePlan as Plan;
+eval(Plan\\RenderMetadataPolicy::source() . Plan\\RuntimeAttributesRuntime::source() . Plan\\InlineSvgImageRuntime::source());
 $f = json_decode(stream_get_contents(STDIN), true);
 echo json_encode(array('html'=>do_blocks($f['markup']), 'css'=>file_get_contents(ABSPATH.WPINC.'/blocks/navigation/style.min.css').file_get_contents(ABSPATH.WPINC.'/blocks/button/style.min.css')));
-`], {input:JSON.stringify(fixture), encoding:'utf8'}));
+`], {input:JSON.stringify(fixture), encoding:'utf8', env:{...process.env, AUTOLOAD:fileURLToPath(new URL('../../vendor/autoload.php', import.meta.url))}}));
 const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || '/usr/bin/google-chrome', args:['--no-sandbox']});
 try {
     const page = await browser.newPage({viewport:{width:390,height:844}});

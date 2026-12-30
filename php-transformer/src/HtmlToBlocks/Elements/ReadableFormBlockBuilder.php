@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
@@ -14,7 +15,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButto
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Closure;
 use DOMElement;
 use WeakMap;
@@ -42,7 +46,8 @@ use WeakMap;
  *   The finding encloses the control in them inside the field box, marking
  *   that shell `form_control_box` with the control's index, so a provider
  *   rendering caption and control can present these frames around (or onto)
- *   its control rather than around its caption.
+ *   its control rather than around its caption. In a form no provider takes
+ *   the frames are ordinary containers: nested empty groups, unmarked.
  * - `_form_legend`: marks the block a legend lowered to on the page, so the
  *   finding can state the legend once, as its group's label.
  */
@@ -59,11 +64,22 @@ final class ReadableFormBlockBuilder
 
     private ?DOMElement $form = null;
 
+    /**
+     * Whether a provider can take the current form's fields
+     * ({@see FormDispatcher::hostRenderedClasses()}). A control box is that
+     * provider's transport; in a form no provider takes, it is an ordinary
+     * container.
+     */
+    private bool $providerSlot = true;
+
     /** @var list<DOMElement> */
     private array $controlElements = array();
 
     /** @var array<string, true> Node paths of the labels that name a control. */
     private array $controlLabels = array();
+
+    /** @var array<string, true> Node paths of inline elements carried by inferred captions. */
+    private array $inferredLabelCopy = array();
 
     /** @var array<string, true> Node paths of trap-owned labels and field containers. */
     private array $honeypotCopy = array();
@@ -74,7 +90,7 @@ final class ReadableFormBlockBuilder
     /** @var array<int, list<DOMElement>> Each control's own frames, between its caption level and the control. */
     private array $controlBoxes = array();
 
-    /** @var array<string, array<string, mixed>|null> Flow content lowered ahead of its walk position, keyed by node path. */
+    /** @var array<string, list<array<string, mixed>>> Flow content lowered ahead of its walk position, keyed by node path. */
     private array $flowBlocks = array();
 
     /**
@@ -106,7 +122,9 @@ final class ReadableFormBlockBuilder
         private readonly Closure $layoutShellBlockForElements,
         private readonly Closure $fieldBoxShell,
         private readonly HtmlTransformerSession $session,
-        private readonly ?PatternTreeConverter $flowTree = null
+        private readonly ?PatternTreeConverter $flowTree = null,
+        private readonly ?RenderNeutralElements $renderNeutral = null,
+        private readonly ?StandaloneBreakLowering $standaloneBreaks = null
     ) {
     }
 
@@ -174,6 +192,7 @@ final class ReadableFormBlockBuilder
         $this->controlIndices = array();
         $this->presentedControls = array();
         $this->controlLabels = array();
+        $this->inferredLabelCopy = array();
         $this->honeypotCopy = array();
         foreach ( FormControlClassifier::honeypotCopyElements($form) as $element ) {
             $this->honeypotCopy[(string) $element->getNodePath()] = true;
@@ -182,6 +201,7 @@ final class ReadableFormBlockBuilder
         $this->controlBoxes = array();
         $this->flowBlocks = array();
         $this->form = $form;
+        $this->providerSlot = array() !== FormDispatcher::hostRenderedClasses($form);
         $this->controlElements = FormWorkflowControlInventory::elements($form, $this->metadataBuilder, $this->session);
         // Each field box asks how many controls an ancestor holds; count them
         // in one walk up every control rather than a scan per ancestor.
@@ -196,9 +216,19 @@ final class ReadableFormBlockBuilder
             $this->controlIndices[(string) $control->getNodePath()] = $index;
             $presenter = FormControlClassifier::presentingElement($control);
             $this->presentedControls[(string) $presenter->getNodePath()] = $control;
+            // A caption the walk keeps as flow content is not part of the
+            // control's field box: the walk paints it in its source frame.
             $label = $this->metadataBuilder->labelElement($control);
+            if ( null !== $label && $this->isFlowLabel($label, $control) ) {
+                $label = null;
+            }
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
+            }
+            foreach ( $this->metadataBuilder->precedingLabel($control)['nodes'] ?? array() as $node ) {
+                if ( $node instanceof DOMElement ) {
+                    $this->inferredLabelCopy[(string) $node->getNodePath()] = true;
+                }
             }
             if ( array() !== SourceDom::eventMetadata($control) || ! FormControlClassifier::isReadableControl($control) ) {
                 return null;
@@ -275,7 +305,8 @@ final class ReadableFormBlockBuilder
             $this->controlElements,
             $this->session->authorStyleAnalysis()->stylesheetAssets(true),
             $this->session->sourceStyleResolutionState()->formLayoutCss(),
-            $structure
+            $structure,
+            $this->session->sourceStyleResolutionState()->selectorMatchCache
         );
         $children = array();
         foreach ( $structure as $entry ) {
@@ -310,7 +341,8 @@ final class ReadableFormBlockBuilder
             }
             // Excluded controls must not come back as ordinary authored flow
             // content, nor may their labels and private field containers.
-            if ( isset($this->honeypotCopy[(string) $node->getNodePath()])
+            if ( isset($this->inferredLabelCopy[(string) $node->getNodePath()])
+                || isset($this->honeypotCopy[(string) $node->getNodePath()])
                 || (FormControlClassifier::isControlElement($node) && FormControlClassifier::isHoneypotControl($node)) ) {
                 continue;
             }
@@ -320,7 +352,8 @@ final class ReadableFormBlockBuilder
             if ('legend' === strtolower($node->tagName)) {
                 $legend = $this->controlBlockConverter->convert($node);
                 if (null !== $legend) {
-                    $legend['_form_legend'] = true;
+                    $types = array_unique(array_map(FormControlClassifier::controlType(...), FormControlClassifier::controlElements($parent)));
+                    $legend['_form_legend'] = array('radio') === array_values($types) ? 'radio' : 'group';
                     $blocks[] = $legend;
                 }
                 continue;
@@ -377,14 +410,21 @@ final class ReadableFormBlockBuilder
             // shell above the box's own frame, inverting the source nesting
             // the provider substitutes its field into.
             $inFieldBox = $this->isBelowBoxFrame($entry['id'], $element, $children);
-            $ownsShell = ! $ownedLabel && ! $inFieldBox && ($isFieldset || $element->hasAttributes() || isset($graphNodes[$entry['id']]));
+            // A paragraph the author's selectors address by tag is a box of its own.
+            $ownsShell = ! $ownedLabel && ! $inFieldBox && ($isFieldset || ('p' === strtolower($element->tagName) && ! $this->isBareFrame($element))
+                || $element->hasAttributes() || isset($graphNodes[$entry['id']]));
             $elements = array($element);
-            $descendants = $children[$entry['id']] ?? array();
+            $frameId = $entry['id'];
+            $descendants = $children[$frameId] ?? array();
             // A shell starting at a control's own frame (its caption level
             // holds other content, such as an empty error slot) is that
             // control's box: it takes the whole frame chain down to the
             // control and is marked like the box the finding encloses.
             $controlBox = $ownsShell && ! $isFieldset ? $this->controlBoxIndex($entry['id'], $element, $children) : null;
+            // Only a provider replaces a control box whole. A form no provider
+            // takes publishes its readable tree, so the box's frames are
+            // native containers like any other field wrapper.
+            $providerBox = null !== $controlBox && $this->providerSlot;
             // One layout-shell can retain a consecutive source wrapper chain.
             // Keeping each DOM wrapper as a separate block inflates form entity
             // nesting past the runtime declaration bound without adding editability.
@@ -422,7 +462,8 @@ final class ReadableFormBlockBuilder
                     // provider replacing that field's box keeps this wrapper.
                     if ($hasEmptySibling && null === $controlBox && 2 > $this->controlItemCount($next['id'], $children)) break;
                     $elements[] = $nextElement;
-                    $descendants = $children[$next['id']] ?? array();
+                    $frameId = $next['id'];
+                    $descendants = $children[$frameId] ?? array();
                 }
             }
             $inner = $this->blocksFromGraphEntries($elements[ count($elements) - 1 ], $descendants, $children, $fallbacks);
@@ -468,37 +509,54 @@ final class ReadableFormBlockBuilder
                 // child count. A row or a field's error/help content does not
                 // require a generated block. Provider control boxes and wrappers
                 // with attributes outside this native contract still need shells.
+                // One control and what stands beside it (its option list, an
+                // icon) are that field's frame, whichever tag draws it. Several
+                // controls in a `<span>` draw one composite control.
+                $framesOneControl = $this->framesOneControl($frameId, $elements[count($elements) - 1], $children);
+                $isNativeFrame = static fn (DOMElement $source): bool => FormFieldFrame::isNativeTag($source)
+                    && ('span' !== strtolower($source->tagName) || 1 === count($inner) || $framesOneControl);
                 $nativeContainerGroup = 1 === count($elements)
-                    && 'div' === strtolower($element->tagName)
+                    && $isNativeFrame($element)
                     && $this->hasNativeContainerAttributes($element)
-                    && null === $controlBox;
+                    && ! $providerBox;
                 // Unowned div chains can also contain a control with help/error
                 // text. Those siblings do not make a composite control. Keep
                 // actual composite controls and provider-owned boxes in shell
                 // transport, where providers replace their complete frame.
                 $controls = array_filter($inner, static fn (array $block): bool => isset($block['form_control_index']));
+                // A slot a script fills later (an error region with its own
+                // box) lowers to an empty Group: it is feedback too.
                 $feedback = array_filter($inner, static fn (array $block): bool =>
-                    'core/paragraph' === ($block['blockName'] ?? null));
+                    'core/paragraph' === ($block['blockName'] ?? null) || self::isEmptyGroup($block));
                 $controlWithFeedback = 1 === count($controls) && count($feedback) > 0
                     && count($controls) + count($feedback) === count($inner);
-                $nativeChain = null === $controlBox && count($elements) > 1
-                    && (1 === count($inner) || $controlWithFeedback);
+                // A chain laying out several boxes that each hold their own
+                // field (a builder's inline-content and grid frames) frames no
+                // control directly, so it is a layout, not a composite control.
+                $fieldLayout = 2 <= count($inner) && array() === $controls;
+                // Nor is a chain through a paragraph: it is lines of fields.
+                $holdsParagraph = array() !== array_filter($elements, static fn (DOMElement $source): bool => 'p' === strtolower($source->tagName));
+                $nativeChain = ! $providerBox && count($elements) > 1
+                    && (1 === count($inner) || $controlWithFeedback || $framesOneControl || $fieldLayout || $holdsParagraph);
                 foreach ($elements as $source) {
-                    $nativeChain = $nativeChain && 'div' === strtolower($source->tagName)
+                    $nativeChain = $nativeChain && $isNativeFrame($source)
                         && $this->hasNativeContainerAttributes($source);
                 }
                 if ($nativeChain) {
                     $nested = $inner;
-                    foreach (array_reverse($elements) as $source) {
-                        $nested = array($this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($source), $nested, $source));
+                    // A chain wrapper with no box of its own adds an editor
+                    // level and nothing else; its next wrapper takes its place.
+                    $boxed = array_values(array_filter($elements, fn (DOMElement $source): bool => ! $this->isBoxlessChainWrapper($source)));
+                    foreach (array_reverse(array() === $boxed ? array($elements[count($elements) - 1]) : $boxed) as $source) {
+                        $nested = array($this->nativeContainerGroup($source, $nested));
                     }
                     $shell = $nested[0];
                 } else {
                     $shell = $nativeContainerGroup
-                        ? $this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($element), $inner, $element)
+                        ? $this->nativeContainerGroup($element, $inner)
                         : ($this->layoutShellBlockForElements)($elements, $inner, $element);
                 }
-                if ( null !== $controlBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
+                if ( $providerBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
                     $shell['form_control_box'] = $controlBox;
                 }
                 foreach ($elements as $source) {
@@ -517,30 +575,238 @@ final class ReadableFormBlockBuilder
     }
 
     /**
-     * Geometry provenance does not change a container's native transport. A
-     * Group carries the class and the id (as its anchor). A valueless data
-     * attribute is a presence marker: when no stylesheet, script or runtime
-     * selector tests for it, it is inert, so dropping it loses nothing and
-     * needs no generated block to keep it. A data attribute with a value
-     * carries data a Group cannot hold, so it keeps the shell.
+     * Whether a frame holds one control whose caption, if any, stands outside
+     * it. The walk lifts a caption out of the frame, so a Group could not tell
+     * a provider that the source drew it inside.
+     *
+     * @param array<string, list<array<string, mixed>>> $children
      */
-    private function hasNativeContainerAttributes(DOMElement $element): bool
+    private function framesOneControl(string $id, DOMElement $frame, array $children): bool
     {
-        foreach ($element->attributes as $attribute) {
-            $name = strtolower($attribute->name);
-            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE), true)
-                || ('style' === $name && '' === trim($attribute->value))) {
-                continue;
-            }
-            if (str_starts_with($name, 'data-')
-                && '' === $attribute->value
-                && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)
-                && ! DataAttributeReferences::isReferenced($this->session, $element, $name)) {
-                continue;
-            }
+        $control = $this->soleControlEntry($id, $children);
+        if (null === $control) {
             return false;
         }
+        for ($node = $this->metadataBuilder->labelElement($control['element']); null !== $node; $node = $node->parentNode) {
+            if ($node->isSameNode($frame)) {
+                return false;
+            }
+        }
         return true;
+    }
+
+    /** @param array<string, mixed> $block */
+    private static function isEmptyGroup(array $block): bool
+    {
+        return 'core/group' === ($block['blockName'] ?? null)
+            && array() === ($block['innerBlocks'] ?? array())
+            && '' === trim(strip_tags((string) ($block['innerHTML'] ?? '')));
+    }
+
+    private function hasNativeContainerAttributes(DOMElement $element): bool
+    {
+        return null !== $this->renderedContainerAttributes($element);
+    }
+
+    /**
+     * The source attributes a native Group renders besides its class and id,
+     * or null when the container needs a generated shell.
+     *
+     * Geometry provenance does not change a container's native transport. A
+     * Group carries the class and the id (as its anchor), and every block's
+     * capture presentation hooks (responsive fragment, per-device inline style
+     * and classes, viewport entrance) are restored on render by the block
+     * materializer. A valueless data attribute is a presence marker: when no
+     * stylesheet, script or runtime selector tests for it, it is inert, so
+     * dropping it loses nothing. Any other static data or aria attribute, a
+     * role that only groups the children ({@see FormControlTopologyBuilder::GROUP_ROLES}),
+     * or a negative `tabindex`, by which only a script focuses the container, rides
+     * in the block's runtime attribute metadata, which the render filter
+     * restores on the Group's root, so the published element keeps exactly
+     * the attributes the shell would have saved; `aria-label` is the Group's
+     * own `ariaLabel` ({@see nativeContainerGroup()}). An inline style is
+     * presentation the Group's own attributes project, as they do for any
+     * other styled container (a field's grid placement, a row's grid),
+     * unless it would hand a grid to core's grid layout
+     * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
+     * empty `dir` is in no state, so it is dropped when no author selector
+     * tells it apart ({@see UnobservedAttribute}), and so is a `tabindex` that
+     * only takes the focus for the wrapper's own control
+     * ({@see isControlFocusProxy()}). A script target, an engine hook or any
+     * other attribute keeps the shell.
+     *
+     * @return array<string, string>|null
+     */
+    private function renderedContainerAttributes(DOMElement $element): ?array
+    {
+        $rendered = array();
+        foreach ($element->attributes as $attribute) {
+            $name = strtolower($attribute->name);
+            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, ...BlockMaterializer::RESTORED_CAPTURE_ATTRIBUTES), true)
+                // Names a RichText run, which a wrapper around a block is not.
+                || 'data-blocks-engine-richtext-marker' === $name
+                || ('style' === $name && '' === trim($attribute->value))
+                // The lowered control carries its own label association.
+                || ('for' === $name && 'label' === strtolower($element->tagName))) {
+                continue;
+            }
+            if ('style' === $name && $this->inlineStyleHandsLayoutToCoreGrid($element)) {
+                return null;
+            }
+            // A script may rewrite a scripted wrapper's inline style or
+            // direction; only a static one is the Group's presentation.
+            if (('style' === $name || ('dir' === $name && '' === trim($attribute->value) && $this->isUnobservedAttribute($element, 'dir')))
+                && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+                continue;
+            }
+            if ('tabindex' === $name && $this->isControlFocusProxy($element)) {
+                continue;
+            }
+            $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
+            $focus = 'tabindex' === $name && 1 === preg_match('/^-\d+$/D', trim($attribute->value));
+            $grouping = 'role' === $name && in_array(strtolower(trim($attribute->value)), FormControlTopologyBuilder::GROUP_ROLES, true);
+            if ((! $data && ! $focus && ! $grouping && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
+                || strlen($attribute->value) > 300
+                || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+                return null;
+            }
+            if ($data && '' === $attribute->value && ! DataAttributeReferences::isReferenced($this->session, $element, $name)) {
+                continue;
+            }
+            $rendered[$name] = $attribute->value;
+        }
+        return $rendered;
+    }
+
+    /**
+     * Whether a wrapper is tabbable only in place of its one control, which the
+     * source takes out of the tab order (`tabindex="-1"`) so a component script
+     * can open its own menu from the wrapper. The lowered control is saved
+     * without that tabindex and takes the focus itself, so without the script
+     * the wrapper would be a second tab stop that does nothing.
+     */
+    private function isControlFocusProxy(DOMElement $element): bool
+    {
+        $controls = FormControlClassifier::controlElements($element);
+        return 1 === count($controls)
+            && 1 === preg_match('/^-\d+$/D', trim($controls[0]->getAttribute('tabindex')))
+            && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)
+            && $this->isUnobservedAttribute($element, 'tabindex');
+    }
+
+    /** Inline grid declarations core's native grid layout does not keep. */
+    private const CORE_GRID_DROPPED_INLINE_PROPERTIES = array(
+        'grid', 'grid-template', 'grid-template-columns', 'gap', 'row-gap', 'column-gap', 'grid-gap', 'grid-row-gap', 'grid-column-gap',
+    );
+
+    /**
+     * Whether a styled wrapper lowered to a Group would hand an inline grid to
+     * core's grid layout: the wrapper is, or is an item of, a grid WordPress
+     * expresses natively (`columnCount` or `minimumColumnWidth`) whose track
+     * list or gaps are declared in its own `style` attribute. Core keeps only
+     * the column count: it spaces items with the block gap on both axes, not
+     * the source's row and column gaps, and renders each item's placement
+     * through layout support. A class-owned grid keeps its author rule on the
+     * Group's class; an inline one has no other carrier, so the form frame
+     * keeps the authored inline grid in its shell.
+     */
+    private function inlineStyleHandsLayoutToCoreGrid(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        return $this->dropsInlineGridToCore($element)
+            || ($parent instanceof DOMElement && $this->dropsInlineGridToCore($parent));
+    }
+
+    private function dropsInlineGridToCore(DOMElement $grid): bool
+    {
+        return array() !== array_intersect(self::CORE_GRID_DROPPED_INLINE_PROPERTIES, array_keys(SourceDeclarations::inline($grid)))
+            && $this->authorLayoutOwnership->emitsCoreGridLayout($grid);
+    }
+
+    /** @var WeakMap<DOMElement, array<string, bool>>|null */
+    private ?WeakMap $unobservedAttributes = null;
+
+    /** {@see UnobservedAttribute}, read once per element and attribute. */
+    private function isUnobservedAttribute(DOMElement $element, string $name): bool
+    {
+        $this->unobservedAttributes ??= new WeakMap();
+        $known = $this->unobservedAttributes[$element] ?? array();
+        if (! isset($known[$name])) {
+            $known[$name] = UnobservedAttribute::isUnobserved($this->session, $element, $name);
+            $this->unobservedAttributes[$element] = $known;
+        }
+        return $known[$name];
+    }
+
+    /**
+     * Whether a wrapper in a native container chain renders nothing a Group
+     * would keep: a div without id, authored class, inline style or capture
+     * hooks, whose matched declarations only restate an unstyled block box
+     * ({@see RenderNeutralElements::isInitialBlockBoxWrapper()}), and whose
+     * data attributes (and an empty `dir`) no author selector tells apart and
+     * no script reads. Its next chain wrapper taking its place changes no
+     * paint, geometry or inherited value. Author selectors are projected
+     * against the source document, so no other element's match changes.
+     */
+    private function isBoxlessChainWrapper(DOMElement $element): bool
+    {
+        if (null === $this->renderNeutral
+            || 'div' !== strtolower($element->tagName)
+            || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+            return false;
+        }
+        foreach ($element->attributes as $attribute) {
+            $name = strtolower($attribute->name);
+            $value = trim($attribute->value);
+            if (BoxTree::NODE_ATTRIBUTE === $name || ('style' === $name && '' === $value)) {
+                continue;
+            }
+            // Engine markers record selector state the render-neutral check reads.
+            if ('class' === $name) {
+                foreach (SourceDom::classNames($element) as $token) {
+                    if (1 !== preg_match('/^' . EngineMarker::patternBody() . '$/D', $token)) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            $observable = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name)
+                ? DataAttributeReferences::isScriptReferenced($element, $name)
+                : ! ('dir' === $name && '' === $value);
+            if ($observable || ! $this->isUnobservedAttribute($element, $name)) {
+                return false;
+            }
+        }
+        return $this->renderNeutral->isInitialBlockBoxWrapper($element);
+    }
+
+    /**
+     * A native Group for one source container, rendering the read source
+     * attributes it cannot save ({@see renderedContainerAttributes()}).
+     *
+     * @param list<array<string, mixed>> $inner
+     * @return array<string, mixed>
+     */
+    private function nativeContainerGroup(DOMElement $element, array $inner): array
+    {
+        FormFieldFrame::claimAuthorRules($element, $this->session);
+        $attrs = FormFieldFrame::withBoxClass($this->nativeContainerAttributes($element), $element);
+        $rendered = $this->renderedContainerAttributes($element) ?? array();
+        // Core's block support saves the accessible name itself.
+        if ('' !== ($label = trim($rendered['aria-label'] ?? ''))) {
+            $attrs['ariaLabel'] = $label;
+        }
+        unset($rendered['aria-label']);
+        $group = $this->createBlock->createBlock('core/group', $attrs, $inner, $element);
+        // A script-state wrapper comes back as a shell, which saves its own attributes.
+        if (array() === $rendered || 'core/group' !== ($group['blockName'] ?? null)) {
+            return $group;
+        }
+        $carried = $group['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+        $runtime = (is_array($carried) ? $carried : array()) + $rendered;
+        ksort($runtime);
+        $group['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $runtime;
+        return $group;
     }
 
     /**
@@ -611,15 +877,25 @@ final class ReadableFormBlockBuilder
     private function pushFlowContent(array &$blocks, DOMElement $element, array &$fallbacks): void
     {
         $path = (string) $element->getNodePath();
-        if ( array_key_exists($path, $this->flowBlocks) ) {
-            $block = $this->flowBlocks[$path];
-            unset($this->flowBlocks[$path]);
-        } else {
-            $block = $this->flowTree?->element($element, $fallbacks, false);
+        array_push($blocks, ...($this->flowBlocks[$path] ?? $this->lowerFlowContent($element, $fallbacks)));
+        unset($this->flowBlocks[$path]);
+    }
+
+    /**
+     * A `<br>` between block boxes is an empty line, as it is outside a form.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return list<array<string, mixed>>
+     */
+    private function lowerFlowContent(DOMElement $element, array &$fallbacks): array
+    {
+        $blankLines = 'br' === strtolower($element->tagName) ? $this->standaloneBreaks?->blocksFromBreak($element) : null;
+        if ( null !== $blankLines ) {
+            return array_values($blankLines);
         }
-        if ( null !== $block ) {
-            $blocks[] = $block;
-        }
+        $block = $this->flowTree?->element($element, $fallbacks, false);
+
+        return null === $block ? array() : array( $block );
     }
 
     /**
@@ -639,10 +915,8 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $path = (string) $element->getNodePath();
-        if ( ! array_key_exists($path, $this->flowBlocks) ) {
-            $this->flowBlocks[$path] = $this->flowTree?->element($element, $fallbacks, false);
-        }
-        return null === $this->flowBlocks[$path];
+        $this->flowBlocks[$path] ??= $this->lowerFlowContent($element, $fallbacks);
+        return array() === $this->flowBlocks[$path];
     }
 
     /**
@@ -723,12 +997,22 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $index = $this->controlIndices[(string) $control['element']->getNodePath()] ?? null;
+        if ( null === $index ) {
+            return false;
+        }
         foreach ( array_merge($this->fieldBoxes[$index] ?? array(), $this->controlBoxes[$index] ?? array()) as $frame ) {
-            if ( ! $frame->isSameNode($element) && $this->contains($frame, $element) ) {
+            if ( ! $frame->isSameNode($element) && $this->contains($frame, $element)
+                && ! ( 'p' === strtolower($element->tagName) && $this->isBareFrame($frame) ) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether a frame states nothing a box around the field would keep. */
+    private function isBareFrame(DOMElement $frame): bool
+    {
+        return ! $frame->hasAttributes() && '' === $this->session->authorSelectorProjectionState()->tagMarker($frame->tagName);
     }
 
     /**
@@ -783,18 +1067,21 @@ final class ReadableFormBlockBuilder
         // The control's own label is a source fact the degraded form must
         // keep, so it rides on the control block as a real `<label>` rather
         // than being dropped with the rest of the replaced subtree.
+        // A label the walk keeps as flow content already paints the caption at
+        // its source position, so the control must not paint a second copy.
+        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, $this->metadataBuilder->labelElement($control), $forceNative)
+            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label, $control) ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
         }
 
         $readableControlBlock['form_control_index'] = $this->controlIndices[(string) $control->getNodePath()];
-        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
-            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label) : '',
+            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
+                : htmlspecialchars($this->metadataBuilder->precedingLabel($control)['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         );
         $index = $readableControlBlock['form_control_index'];
         $this->annotateBox($readableControlBlock, '_form_field_box', $this->fieldBoxes[$index] ?? array());
@@ -811,12 +1098,42 @@ final class ReadableFormBlockBuilder
      */
     private function annotateBox(array &$block, string $annotation, array $frames): void
     {
-        $shell = array() === $frames ? null : ($this->fieldBoxShell)($frames);
+        $shell = array() === $frames ? null : ($this->nativeControlBox($annotation, $frames) ?? ($this->fieldBoxShell)($frames));
         if ( null !== $shell ) {
+            // A Group replacing a one-element field box renders these from its
+            // runtime metadata ({@see FormFallbackFindingBuilder::encloseInBox()}).
+            if ( '_form_field_box' === $annotation && 1 === count($frames) ) {
+                $shell['_form_box_attributes'] = $this->renderedContainerAttributes($frames[0]);
+            }
             $block[$annotation] = $shell;
         } else {
             unset($block[$annotation]);
         }
+    }
+
+    /**
+     * A control's own frames as nested groups, innermost empty, when no
+     * provider presents them and a Group can carry each one.
+     *
+     * @param list<DOMElement> $frames
+     * @return array<string, mixed>|null
+     */
+    private function nativeControlBox(string $annotation, array $frames): ?array
+    {
+        if ( '_form_control_box' !== $annotation || $this->providerSlot ) {
+            return null;
+        }
+        $nested = array();
+        foreach ( array_reverse($frames) as $frame ) {
+            if ( ! FormFieldFrame::isNativeTag($frame) || ! $this->hasNativeContainerAttributes($frame) ) {
+                return null;
+            }
+            // A frame that states nothing adds an editor level and nothing else.
+            if ( ! $this->isBareFrame($frame) ) {
+                $nested = array($this->nativeContainerGroup($frame, $nested));
+            }
+        }
+        return $nested[0] ?? null;
     }
 
     /**
@@ -898,6 +1215,23 @@ final class ReadableFormBlockBuilder
             $path = $node;
         }
         return array('field' => $field, 'control' => $own);
+    }
+
+    /**
+     * A control's label rides on the control only when it wraps the control
+     * or stands beside it. A label beside a wrapper that holds the input (or
+     * in a caption row of its own) is the field's caption row: it is lowered
+     * as flow content at its source position, so its classes stay on its own
+     * element and the control's wrapper keeps the control alone.
+     */
+    private function isFlowLabel(DOMElement $label, DOMElement $control): bool
+    {
+        $parent = $label->parentNode;
+
+        return $parent instanceof DOMElement
+            && ! $parent->isSameNode($this->form)
+            && ! $parent->isSameNode($control->parentNode)
+            && ! $this->contains($label, $control);
     }
 
     /** How many of the build's inventory controls the element contains. */

@@ -19,6 +19,9 @@ final class AuthoredButtonBlockGenerator
 {
     public const LOCAL_NAME = 'authored-button';
 
+    /** Marks a button that shows its surroundings' text colour on its surroundings' background. */
+    public const SURROUNDING_TEXT_COLOR_CLASS = 'blocks-engine-surrounding-text-color';
+
     /** The elements a button label may be wrapped in or carried by. */
     public const LABEL_TAGS = array('div', 'p', 'span', 'small', 'strong', 'b', 'em', 'i', 'u', 's');
 

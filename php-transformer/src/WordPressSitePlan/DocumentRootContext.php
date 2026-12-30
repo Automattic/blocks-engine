@@ -209,7 +209,8 @@ add_filter( 'render_block', static function ( string $content ) use ( $blocks_en
                 if ( $author ) $url = get_author_posts_url( $author->ID );
             } else {
                 $taxonomy = str_starts_with( $path, 'tag/' ) ? 'post_tag' : 'category';
-                $term = get_term_by( 'slug', basename( $path ), $taxonomy );
+                // The captured taxonomy path is already trimmed and contains a slash.
+                $term = get_term_by( 'slug', substr( $path, strrpos( $path, '/' ) + 1 ), $taxonomy );
                 if ( $term ) $url = get_term_link( $term );
             }
             if ( is_string( $url ) ) $tag->set_attribute( $attribute, $url . $parts[2] );
@@ -258,10 +259,46 @@ PHP;
         return $routes;
     }
 
-    /** @param array<int,array<string,mixed>> $pages */
-    public static function bootstrap(array $pages): string
+    /**
+     * The entrypoint and native archive captures describe listing or
+     * front-page surfaces, not the design for newly authored entries.
+     *
+     * @param array<string,mixed> $page
+     */
+    private static function designsNewEntries(array $page): bool
     {
-        $rows = array();
+        return isset($page['post_type']) && empty($page['entrypoint']) && !isset($page['archive_query']);
+    }
+
+    /**
+     * The root classes of each state {@see self::bootstrap()} lends to a view
+     * no captured document owns: what every document shares, what every entry
+     * shares and what every entry of one post type shares.
+     *
+     * @param array<int,array<string,mixed>> $pages The documents the bootstrap reads.
+     * @return list<array<string,true>>
+     */
+    public static function uncapturedRootClasses(array $pages): array
+    {
+        $groups = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            $attributes = SourceClassIdentity::projectRoot($page['document_metadata']['root_attributes'] ?? array());
+            $groups['all'][] = $attributes;
+            if (!self::designsNewEntries($page)) continue;
+            $groups['entries'][] = $attributes;
+            $groups['type:' . $page['post_type']][] = $attributes;
+        }
+        return array_values(array_map(static fn(array $roots): array => array_fill_keys(preg_split('/\s+/', self::sharedAttributes($roots)['class'] ?? '', -1, PREG_SPLIT_NO_EMPTY) ?: array(), true), $groups));
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<string,string> $donors PresentationDonors::identities()
+     */
+    public static function bootstrap(array $pages, ?string $sharedTagSource = null, array $donors = array()): string
+    {
+        $rows = $singular = $byType = array();
         foreach ($pages as $page) {
             $attributes = $page['document_metadata']['root_attributes'] ?? array();
             $bodyAttributes = $page['document_metadata']['body_attributes'] ?? array();
@@ -270,11 +307,23 @@ PHP;
             if (!empty($page['synthetic'])) continue;
             // A post matches by identity alone: neither an archive path nor a
             // page URI can name it, so its route path is not emitted.
-            $rows[] = array('identity' => $page['reconciliation_identity'], 'path' => 'post' === ($page['post_type'] ?? null) ? null : trim((string) ($page['route']['path'] ?? ''), '/'), 'front_page' => !empty($page['entrypoint']), 'attributes' => SourceClassIdentity::projectRoot($attributes), 'body_attributes' => SourceClassIdentity::projectRoot($bodyAttributes));
+            $type = $page['post_type'] ?? null;
+            $row = array('identity' => $page['reconciliation_identity'], 'path' => 'post' === $type ? null : trim((string) ($page['route']['path'] ?? ''), '/'), 'front_page' => !empty($page['entrypoint']), 'attributes' => SourceClassIdentity::projectRoot($attributes), 'body_attributes' => SourceClassIdentity::projectRoot($bodyAttributes));
+            $rows[] = $row;
+            if (self::designsNewEntries($page)) {
+                $singular[] = $row;
+                $byType[$type][] = $row;
+            }
         }
         if (array() === $rows) return '';
         $links = self::archiveLinks(array_values(array_filter($pages, static fn(array $page): bool => !isset($page['post_type']))));
         $archiveRoutes = self::archiveRoutes($pages);
+        // An uncaptured tag may borrow the shared design's selector context,
+        // but not its source route identity (e.g. for document-owned scripts).
+        $tagFallback = null;
+        foreach ($pages as $page) {
+            if (null !== $sharedTagSource && $sharedTagSource === ($page['source_path'] ?? null)) $tagFallback = trim($page['route']['path'], '/');
+        }
         $code = <<<'PHP'
 if ( ! function_exists( 'blocks_engine_archive_path' ) ) {
 function blocks_engine_archive_path(): ?string {
@@ -284,6 +333,7 @@ function blocks_engine_archive_path(): ?string {
         if ( is_category() || is_tag() || is_tax() ) {
             $object = get_queried_object();
             if ( is_object( $object ) && isset( $object->taxonomy, $object->slug, $blocks_engine_archive_routes[ 'term:' . $object->taxonomy . ':' . $object->slug ] ) ) return $blocks_engine_archive_routes[ 'term:' . $object->taxonomy . ':' . $object->slug ];
+            SHARED_TAG_FALLBACK
             $archive_url = get_term_link( $object );
         } elseif ( is_author() ) {
             $object = get_queried_object();
@@ -300,18 +350,30 @@ function blocks_engine_archive_path(): ?string {
     return null;
 }
 }
-$blocks_engine_document_attributes = static function ( string $element ) use ( &$blocks_engine_document_roots, &$blocks_engine_document_fallback ): array {
-    $id = (int) apply_filters( 'blocks_engine_document_id', is_singular() ? get_queried_object_id() : 0 );
+$blocks_engine_document_attributes = static function ( string $element ) use ( &$blocks_engine_document_roots, &$blocks_engine_document_fallback, &$blocks_engine_singular_fallbacks ): array {
+    $singular = is_singular();
+    $id = (int) apply_filters( 'blocks_engine_document_id', $singular ? get_queried_object_id() : 0 );
     $identity = $id ? get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) : '';
     $archive_path = blocks_engine_archive_path();
     foreach ( $blocks_engine_document_roots as $row ) {
         if ( null !== $archive_path && $archive_path === $row['path'] ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
-        if ( '' !== $identity ? $identity === $row['identity'] : ( ( $row['front_page'] && is_front_page() ) || ( 0 !== $id && 'page' === get_post_type( $id ) && $row['path'] === trim( get_page_uri( $id ), '/' ) ) ) ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
+        if ( '' !== $identity ? $identity === $row['identity'] : ( ( $row['front_page'] && is_front_page() ) || ( 0 !== $id && '' !== $row['path'] && 'page' === get_post_type( $id ) && $row['path'] === trim( get_page_uri( $id ), '/' ) ) ) ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
     }
-    return $blocks_engine_document_fallback[ 'body' === $element ? 'body_attributes' : 'attributes' ];
+    $fallback = $blocks_engine_document_fallback;
+    if ( $singular && '' === $identity && $id && $blocks_engine_singular_fallbacks ) {
+        $fallback = $blocks_engine_singular_fallbacks[ get_post_type( $id ) ] ?? $blocks_engine_singular_fallbacks[''] ?? $fallback;
+    }
+    // Route-gated rules match on root classes, so a borrowed stylesheet
+    // sequence needs its donor's. Other root state can identify the donor.
+    $donor = 'html' === $element ? blocks_engine_presentation_donor() : '';
+    if ( isset( $blocks_engine_document_roots[ $donor ]['attributes']['class'] ) ) $fallback['attributes']['class'] = $blocks_engine_document_roots[ $donor ]['attributes']['class'];
+    return $fallback[ 'body' === $element ? 'body_attributes' : 'attributes' ];
 };
 $blocks_engine_document_hooks = array();
 PHP;
+        $code = PresentationDonors::runtime() . "\n" . $code;
+        $code = str_replace('            SHARED_TAG_FALLBACK' . "\n", null === $tagFallback ? '' : '            if ( $presentation && is_tag() && is_object( $object ) && isset( $object->slug ) ) return ' . var_export($tagFallback, true) . ";\n", $code);
+        if (null !== $tagFallback) $code = str_replace(array('function blocks_engine_archive_path()', '$archive_path = blocks_engine_archive_path();'), array('function blocks_engine_archive_path( bool $presentation = false )', '$archive_path = blocks_engine_archive_path( true );'), $code);
         $hooks = array();
         $hooks['language_attributes'] = <<<'PHP'
 add_filter( 'language_attributes', static function ( string $output ) use ( $blocks_engine_document_attributes ): string {
@@ -333,19 +395,19 @@ add_filter( 'body_class', static function ( array $classes ) use ( $blocks_engin
 } );
 PHP;
         $hooks['template_include'] = <<<'PHP'
+// Let plugins such as Jetpack Forms detect core's canvas before swapping it.
 add_filter( 'template_include', static function ( string $template ) use ( $blocks_engine_document_attributes ): string {
     // Core's canvas exposes body_class(), but has no body-attribute hook.
     // Use the same native block rendering lifecycle when selector attributes
     // beyond classes must be present before any authored script runs.
     if ( wp_normalize_path( $template ) === wp_normalize_path( ABSPATH . WPINC . '/template-canvas.php' ) && array_diff_key( $blocks_engine_document_attributes( 'body' ), array( 'class' => true ) ) ) return get_theme_file_path( 'document-canvas.php' );
     return $template;
-} );
+}, PHP_INT_MAX );
 PHP;
         $hooks['editor_context'] = <<<'PHP'
 add_filter( 'block_editor_settings_all', static function ( array $settings, $context ) use ( &$blocks_engine_document_roots, &$blocks_engine_document_fallback ): array {
     // Template parts, templates, and the Site Editor have no captured route.
-    // Their canvas shows shared chrome, so it gets the root state every
-    // captured document shares, as unowned frontend requests do.
+    // Their canvas shows shared chrome, so it gets the site-wide root state.
     $settings['blocksEngineDocumentContext'] = array( 'html' => $blocks_engine_document_fallback['attributes'] ?? array(), 'body' => $blocks_engine_document_fallback['body_attributes'] ?? array() );
     if ( empty( $context->post->ID ) ) return $settings;
     $identity = get_post_meta( $context->post->ID, '_blocks_engine_reconciliation_identity', true );
@@ -355,8 +417,11 @@ add_filter( 'block_editor_settings_all', static function ( array $settings, $con
         // The parent editor script consumes page-owned settings and reconciles
         // the actual iframe roots, separately from saved block markup.
         $settings['blocksEngineDocumentContext'] = array( 'html' => $row['attributes'], 'body' => $row['body_attributes'] );
-        break;
+        return $settings;
     }
+    // A new entry gets the root classes it will render with.
+    $donor = blocks_engine_presentation_donor( (int) $context->post->ID );
+    if ( isset( $blocks_engine_document_roots[ $donor ]['attributes']['class'] ) ) $settings['blocksEngineDocumentContext']['html']['class'] = $blocks_engine_document_roots[ $donor ]['attributes']['class'];
     return $settings;
 }, 20, 2 );
 PHP;
@@ -377,7 +442,15 @@ PHP;
         // the first batch whose documents need it.
         $registered = '';
         foreach ($hooks as $hook => $source) if ($needs[$hook]) $registered .= "if ( ! isset( \$blocks_engine_document_hooks['{$hook}'] ) ) {\n\$blocks_engine_document_hooks['{$hook}'] = true;\n" . rtrim($source, "\n") . "\n}\n";
-        $fallback = array('attributes' => self::sharedAttributes(array_column($rows, 'attributes')), 'body_attributes' => self::sharedAttributes(array_column($rows, 'body_attributes')));
+        $fallback = self::sharedRootState($rows);
+        // Emit only overrides of the next broader fallback. Like the site-wide
+        // fallback, these defaults come from the most recent bootstrap batch.
+        $singularFallback = array() === $singular ? $fallback : self::sharedRootState($singular);
+        $singularFallbacks = $singularFallback === $fallback ? array() : array('' => $singularFallback);
+        foreach ($byType as $type => $typeRows) {
+            $typeFallback = self::sharedRootState($typeRows);
+            if ($typeFallback !== $singularFallback) $singularFallbacks[$type] = $typeFallback;
+        }
         // Class tokens every route shares are emitted once, not in each
         // route's attribute body: source roots repeat long class lists that
         // differ by a token or two.
@@ -400,7 +473,9 @@ PHP;
         // A single route has no factored classes. Keep its direct table lookup
         // (and bootstrap bytes) instead of emitting unused reconstruction code.
         $singleRowCode = 'foreach ( ' . $rowData . ' as [$identity, $path, $front_page, $attributes, $body_attributes] ) $blocks_engine_document_rows[] = array( \'identity\' => $identity, \'path\' => $path, \'front_page\' => 1 === $front_page, \'attributes\' => $blocks_engine_document_attribute_bodies[ $attributes ], \'body_attributes\' => $blocks_engine_document_attribute_bodies[ $body_attributes ] );' . "\n";
-        return "global \$blocks_engine_document_roots, \$blocks_engine_document_attributes, \$blocks_engine_document_fallback, \$blocks_engine_document_hooks" . (array() === $archiveRoutes ? '' : ', $blocks_engine_archive_routes') . ";\n"
+        return "global \$blocks_engine_document_roots, \$blocks_engine_document_attributes, \$blocks_engine_document_fallback, \$blocks_engine_document_hooks, \$blocks_engine_singular_fallbacks, \$blocks_engine_presentation_donors" . (array() === $archiveRoutes ? '' : ', $blocks_engine_archive_routes') . ";\n"
+            . '$blocks_engine_singular_fallbacks = ' . BootstrapData::literal($singularFallbacks) . ";\n"
+            . '$blocks_engine_presentation_donors = ' . BootstrapData::literal($donors) . ";\n"
             . (array() === $archiveRoutes ? '' : '$blocks_engine_archive_routes = array_replace( $blocks_engine_archive_routes ?? array(), ' . BootstrapData::literal($archiveRoutes) . " );\n")
             . BootstrapData::table('blocks_engine_document_attribute_bodies', $bodies) . "\n"
             // One positional row per route; the loop restores the keyed rows.
@@ -412,6 +487,15 @@ PHP;
             . 'foreach ( ' . $rowData . ' as [$identity, $path, $front_page, $attributes, $body_attributes] ) $blocks_engine_document_rows[] = array( \'identity\' => $identity, \'path\' => $path, \'front_page\' => 1 === $front_page, \'attributes\' => $blocks_engine_document_with_classes( $blocks_engine_document_attribute_bodies[ $attributes ], $blocks_engine_document_shared_classes[0] ), \'body_attributes\' => $blocks_engine_document_with_classes( $blocks_engine_document_attribute_bodies[ $body_attributes ], $blocks_engine_document_shared_classes[1] ) );' . "\n")
             . '$blocks_engine_document_roots = array_replace( array_column( $blocks_engine_document_roots ?? array(), null, \'identity\' ), array_column( $blocks_engine_document_rows, null, \'identity\' ) );' . "\n"
             . "if ( ! isset( \$blocks_engine_document_attributes ) ) {\n" . $code . "\n}\n" . $registered . $links;
+    }
+
+    /**
+     * @param list<array{attributes:array<string,string>,body_attributes:array<string,string>}> $rows
+     * @return array{attributes:array<string,string>,body_attributes:array<string,string>}
+     */
+    private static function sharedRootState(array $rows): array
+    {
+        return array('attributes' => self::sharedAttributes(array_column($rows, 'attributes')), 'body_attributes' => self::sharedAttributes(array_column($rows, 'body_attributes')));
     }
 
     /**

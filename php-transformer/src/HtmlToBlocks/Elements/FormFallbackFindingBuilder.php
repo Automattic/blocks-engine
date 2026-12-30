@@ -3,8 +3,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -46,11 +49,12 @@ final class FormFallbackFindingBuilder
                 }
             }
         }
-        $layoutGraph ??= FormBuildScope::layoutGraph($element, null, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $layoutGraph ??= FormBuildScope::layoutGraph($element, null, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), matchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache);
         $presentationBuilder = new FormPresentationGraphBuilder(
             fn (DOMElement $control, string $value): string => $this->context->resolvePresentationValue($control, $value),
             fn (DOMElement $element): string => $this->context->sanitizeInlineSvgMarkup($element),
-            fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control)
+            fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
+            selectorMatchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache
         );
         $formMetadata = $this->metadataBuilder->form($element);
         $containerPresentation = $presentationBuilder->buildContainer($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
@@ -107,7 +111,7 @@ final class FormFallbackFindingBuilder
             // addresses controls[], form_choice_group_index addresses
             // choice_groups[]. Page provenance resolution removes both before
             // serialization; providers can replace blocks without order guesses.
-            'readable_blocks'  => null !== $readableFormBlock ? $this->identifyChoiceGroups(array( $readableFormBlock ), $choiceGroups) : array(),
+            'readable_blocks'  => array(),
             'binding'          => $binding,
             'controls'         => $controls,
             'control_topology' => array(),
@@ -133,7 +137,7 @@ final class FormFallbackFindingBuilder
         if ( array() !== $choiceGroups ) {
             $finding['choice_groups'] = $choiceGroups;
         }
-        $steps = true === ($layoutGraph['truncated'] ?? true) ? null : FormBuildScope::stepTrack($element, $layoutGraph, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $steps = true === ($layoutGraph['truncated'] ?? true) ? null : FormBuildScope::stepTrack($element, $layoutGraph, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), $this->session->sourceStyleResolutionState()->selectorMatchCache);
         if ( null !== $steps ) {
             $finding['steps'] = $steps;
         }
@@ -142,16 +146,33 @@ final class FormFallbackFindingBuilder
         $topologyBuilder = new FormControlTopologyBuilder();
         $finding['control_topology'] = $topologyBuilder->build($element, $controlElements);
         $finding['sibling_relations'] = $topologyBuilder->directLabelControlPairs($element, $controlElements);
-        $finding['layout_graph'] = FormBuildScope::layoutGraph($element, $controlElements, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $finding['layout_graph'] = FormBuildScope::layoutGraph($element, $controlElements, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), matchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache);
         $finding['presentation_graph'] = (new FormPresentationGraphBuilder(
             fn (DOMElement $control, string $value): string => $this->context->resolvePresentationValue($control, $value),
             fn (DOMElement $node): string => $this->context->sanitizeInlineSvgMarkup($node),
             fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
+            selectorMatchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache,
             controlElements: $controlElements,
             carryLabelStrut: $purchase ? null : function (int $index, DOMElement $label, array $font, float $size, float $height) use (&$finding): void {
                 $this->projectLabelStrut($finding['controls'][$index], $label, $font, $size, $height);
+            },
+            dropdownButtons: array_values(array_filter(
+                $controlElements,
+                static fn (DOMElement $control, int $index): bool => 'button' === strtolower($control->tagName) && 'combobox' === SourceDom::role($control) && ! empty($controls[$index]['options']),
+                ARRAY_FILTER_USE_BOTH
+            ))
+        ))->build($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), $this->context->styleResolver);
+        if ( null !== $readableFormBlock ) {
+            $graph = $finding['presentation_graph'];
+            $labelColors = $purchase ? array() : $this->fieldBoxLabelColors($graph, $controls);
+            $finding['readable_blocks'] = $this->identifyChoiceGroups(array($readableFormBlock), $choiceGroups, $labelColors);
+            foreach ( $graph['controls'] ?? array() as $offset => $row ) {
+                if ( $labelColors[$row['index']]['transferred'] ?? false ) {
+                    $graph['controls'][$offset]['label']['styles']['color'] = 'inherit';
+                }
             }
-        ))->build($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+            $finding['presentation_graph'] = $graph;
+        }
         if ( 'form' !== strtolower($element->tagName) ) {
             $finding['form_boundary'] = $this->pseudoFormAnalyzer->boundaryMetadata($element);
         }
@@ -216,12 +237,47 @@ final class FormFallbackFindingBuilder
     }
 
     /**
+     * Only static label paint can move to a block attribute; conditional paint
+     * still needs the provider's stylesheet destinations.
+     *
+     * @param array<string, mixed> $graph
+     * @param list<array<string, mixed>> $controls
+     * @return array<int, array{value: string, transferred: bool}> Indexed by control.
+     */
+    private function fieldBoxLabelColors(array $graph, array $controls): array
+    {
+        if ( $graph['truncated'] ?? true ) return array();
+        $conditional = array();
+        foreach ( $graph['variants'] as $variant ) {
+            if ( 'label' === $variant['role'] && isset($variant['style_patch']['color']) ) {
+                $conditional[$variant['index']] = true;
+            }
+        }
+        $colors = array();
+        foreach ( $graph['controls'] as $row ) {
+            $control = $controls[$row['index']] ?? array();
+            // Choice controls have their own box and paint; only move the
+            // caption colour for ordinary fields with a separate caption.
+            if ( ! in_array($control['tag'] ?? '', array('select', 'textarea'), true)
+                && ! in_array($control['type'] ?? '', array('text', 'email', 'tel', 'url', 'number'), true) ) continue;
+            $color = $row['label']['styles']['color'] ?? null;
+            // Preserve channel and alpha precision; do not approximate a
+            // functional or wide-gamut colour with an 8-bit hex value.
+            if ( is_string($color) && str_starts_with($color, '#') && ! isset($conditional[$row['index']]) && null !== ($hex = CssColor::hex($color)) ) {
+                $colors[$row['index']] = array('value' => $hex, 'transferred' => false);
+            }
+        }
+        return $colors;
+    }
+
+    /**
      * Match captured groups by source identity, not their tree position.
      * @param list<array<string, mixed>> $blocks
      * @param list<array<string, mixed>> $groups
+     * @param array<int, array{value: string, transferred: bool}> $labelColors
      * @return list<array<string, mixed>>
      */
-    private function identifyChoiceGroups(array $blocks, array $groups): array
+    private function identifyChoiceGroups(array $blocks, array $groups, array &$labelColors): array
     {
         foreach ($blocks as &$block) {
             // The field's box encloses the control: a substituted field keeps
@@ -231,14 +287,17 @@ final class FormFallbackFindingBuilder
             $controlShell = $block['_form_control_box'] ?? null;
             if (null !== $fieldShell || null !== $controlShell) {
                 unset($block['_form_field_box'], $block['_form_control_box']);
-                if (null !== $controlShell) {
+                if ('core/group' === ($controlShell['blockName'] ?? null)) {
+                    // No provider presents these frames: they are plain containers.
+                    $block = $this->encloseInGroups($block, $controlShell);
+                } elseif (null !== $controlShell) {
                     // Marked so a provider can present the control's own
                     // frames on its control instead of around its caption.
                     $controlShell['form_control_box'] = $block['form_control_index'];
-                    $block = $this->encloseInBox($block, $controlShell);
+                    $block = $this->encloseInBox($block, $controlShell, $labelColors);
                 }
                 if (null !== $fieldShell) {
-                    $block = $this->encloseInBox($block, $fieldShell);
+                    $block = $this->encloseInBox($block, $fieldShell, $labelColors);
                 }
                 continue;
             }
@@ -249,13 +308,19 @@ final class FormFallbackFindingBuilder
                 }
             }
             if (!empty($block['innerBlocks'])) {
-                $block['innerBlocks'] = $this->identifyChoiceGroups($block['innerBlocks'], $groups);
+                $block['innerBlocks'] = $this->identifyChoiceGroups($block['innerBlocks'], $groups, $labelColors);
             }
             if ('group' === ($block['form_field']['kind'] ?? null)) {
                 // The legend is stated once, as the group's label.
                 foreach ($block['innerBlocks'] ?? array() as $child) {
                     if (!empty($child['_form_legend'])) {
                         $block['form_field']['label_attributes'] = array_diff_key($child['attrs'] ?? array(), array('content' => true));
+                        // Outside a radio field, which has its own label, the
+                        // provider renders the caption as a paragraph. A
+                        // legend has no user-agent block margins.
+                        if ('radio' !== $child['_form_legend']) {
+                            $block['form_field']['label_attributes']['className'] = SourceDom::mergeClassNames((string) ($child['attrs']['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+                        }
                     }
                 }
                 // Drop the legend's child slot along with the block, keeping innerContent aligned.
@@ -288,28 +353,59 @@ final class FormFallbackFindingBuilder
     }
 
     /**
+     * Nest the block inside the innermost of a chain of groups.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $group
+     * @return array<string, mixed>
+     */
+    private function encloseInGroups(array $block, array $group): array
+    {
+        if (isset($group['innerBlocks'][0])) {
+            $group['innerBlocks'][0] = $this->encloseInGroups($block, $group['innerBlocks'][0]);
+            return $group;
+        }
+        $open = substr((string) $group['innerHTML'], 0, -strlen('</div>'));
+        $group['innerBlocks'] = array($block);
+        $group['innerContent'] = array($open, null, '</div>');
+        return $group;
+    }
+
+    /**
      * Nest the block inside an empty box shell, keeping one innerContent slot
      * for it.
      *
      * @param array<string, mixed> $block
      * @param array<string, mixed> $shell
+     * @param array<int, array{value: string, transferred: bool}> $labelColors
      * @return array<string, mixed>
      */
-    private function encloseInBox(array $block, array $shell): array
+    private function encloseInBox(array $block, array $shell, array &$labelColors): array
     {
-        // A field box framed by one class-only element (a `<label class>` or
-        // `<div class>` around a control) is a native group: same element,
-        // same class identity, one editable core block instead of a shell.
+        // A field box framed by one element with a class and static data
+        // attributes (a `<label class>` or `<div class>` around a control) is
+        // a native group: same element, same class identity, one editable core
+        // block instead of a shell. The attributes ride in its runtime metadata.
         $wrappers = $shell['attrs']['wrappers'] ?? null;
+        $rendered = array_filter($shell['_form_box_attributes'] ?? array(), static fn (string $name): bool => str_starts_with($name, 'data-'), ARRAY_FILTER_USE_KEY);
+        unset($shell['_form_box_attributes']);
         if ( ! isset($shell['form_control_box']) && str_ends_with((string) ($shell['blockName'] ?? ''), '/layout-shell')
             && is_array($wrappers) && 1 === count($wrappers) && 'div' === ($wrappers[0]['tagName'] ?? null)
-            && array( 'class' ) === array_keys((array) ($wrappers[0]['attributes'] ?? array()))
+            && array( 'class' ) === array_keys(array_diff_key((array) ($wrappers[0]['attributes'] ?? array()), $rendered))
             && '' !== trim((string) $wrappers[0]['attributes']['class']) ) {
             $class = trim((string) $wrappers[0]['attributes']['class']);
-            $open = '<div class="wp-block-group ' . htmlspecialchars($class, ENT_QUOTES) . '">';
+            $attrs = array('className' => $class);
+            if ( array() !== $rendered ) {
+                ksort($rendered);
+                $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $rendered;
+            }
+            $color = $this->takeFieldBoxLabelColor($block, $shell, $labelColors);
+            $open = '<div class="wp-block-group' . (null === $color ? '' : ' has-text-color') . ' ' . htmlspecialchars($class, ENT_QUOTES) . '"'
+                . (null === $color ? '' : ' style="color:' . $color . '"') . '>';
+            if ( null !== $color ) $attrs['style']['color']['text'] = $color;
             return array_replace(array_diff_key($shell, array( 'attrs' => true )), array(
                 'blockName' => 'core/group',
-                'attrs' => array( 'className' => $class ),
+                'attrs' => $attrs,
                 'innerBlocks' => array( $block ),
                 'innerHTML' => $open . '</div>',
                 'innerContent' => array( $open, null, '</div>' ),
@@ -318,6 +414,30 @@ final class FormFallbackFindingBuilder
         $shell['innerBlocks'] = array($block);
         $shell['innerContent'] = array($shell['innerContent'][0] ?? '', null, $shell['innerContent'][1] ?? '');
         return $shell;
+    }
+
+    /**
+     * A wrapping label is split into a field group and a provider caption.
+     * Keep its colour on the group that replaces the source label, so the
+     * caption inherits it rather than independently overriding group edits.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $shell
+     * @param array<int, array{value: string, transferred: bool}> $labelColors
+     */
+    private function takeFieldBoxLabelColor(array $block, array $shell, array &$labelColors): ?string
+    {
+        $index = $block['form_control_index'] ?? null;
+        $id = $shell['_source_provenance_id'] ?? null;
+        if ( ! is_int($index) || ! is_int($id) || ! isset($labelColors[$index]) ) return null;
+        $source = $this->session->transformationProvenanceState()->sourceElement($id);
+        if ( 'label' !== $source?->tagName ) return null;
+        // A separate caption element can paint its own text without painting
+        // the field box. Leave that case on the provider caption.
+        $child = $source->firstElementChild;
+        if ( null === $child || null !== $child->nextElementSibling || ! in_array($child->tagName, array('input', 'select', 'textarea'), true) ) return null;
+        $labelColors[$index]['transferred'] = true;
+        return $labelColors[$index]['value'];
     }
 
     /** @return array<int, array<string, mixed>> */

@@ -16,7 +16,7 @@ $assert = static function (bool $condition, string $message): void {
 };
 foreach (array('svg', 'img') as $tag) {
     foreach (array(false, true) as $inline) {
-        $box = 'margin:4px 7px;margin-left:7px;padding:2px;border:1px solid red;box-sizing:border-box;align-self:center;width:10px;height:7px';
+        $box = 'margin:4px 7px;margin-left:7px;padding:2px;border:1px solid red;box-sizing:border-box;align-self:center;grid-area:1/2;width:10px;height:7px';
         $style = $inline ? ' style="' . $box . '"' : '';
         $icon = 'svg' === $tag
             ? '<svg class="indicator" width="10" height="7" viewBox="0 0 10 7"' . $style . '><path d="M0 0L5 7L10 0Z"/></svg>'
@@ -41,13 +41,13 @@ foreach (array('svg', 'img') as $tag) {
                 foreach (explode(' ', $figure[1]) as $class) {
                     if ('indicator' !== $class && !str_starts_with($class, 'be-inline-geometry-')) continue;
                     if (!str_contains($selector, '.' . $class)) continue;
-                    foreach (array('margin:4px 7px', 'margin-left:7px', 'padding:2px', 'border:1px solid red', 'box-sizing:border-box', 'align-self:center', 'width:10px', 'height:7px') as $declaration) {
+                    foreach (array('margin:4px 7px', 'margin-left:7px', 'padding:2px', 'border:1px solid red', 'box-sizing:border-box', 'align-self:center', 'grid-area:1/2', 'width:10px', 'height:7px') as $declaration) {
                         if (str_contains($rule[2], $declaration)) $found[$declaration] = true;
                     }
                 }
             }
         }
-        $assert(8 === count($found), $tag . ': source box properties must reach the box-generating img, not just display:contents.');
+        $assert(9 === count($found), $tag . ': source box properties must reach the box-generating img, not just display:contents.');
         if (!$inline) {
             $assert(1 === preg_match('/@media[^{}]*600px[^{}]*\{.*?>\s*img[^{}]*\{[^{}]*margin-left:3px/s', $sheet), 'Responsive spacing keeps its media condition.');
             $assert(!preg_match('/margin-left:7px\s*!important/', $sheet), 'Stylesheet spacing is not frozen into an important desktop carrier.');

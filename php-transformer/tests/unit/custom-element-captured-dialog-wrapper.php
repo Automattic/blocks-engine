@@ -27,10 +27,11 @@ foreach ($cases as $name => $content) {
         $failures[] = $name . ': wrapper and sibling content must remain native blocks';
     }
     if (str_contains($content, '<header>')) {
-        $panelStart = strpos($markup, '<!-- wp:custom/layout-shell ');
+        // The panel is a core group whose control box publishes the source attributes.
+        $panelStart = strpos($markup, '"blocksEngineControlBox":{');
         $logo = strpos($markup, '<a href="/">Logo</a>');
         if (false === $panelStart || false === $logo || $logo >= $panelStart
-            || !str_contains($markup, 'data-blocks-engine-capture-dialog-panel="d0" hidden="" id="d0" role="dialog"')
+            || !str_contains($markup, '"data-blocks-engine-capture-dialog-panel":"d0","hidden":"","id":"d0","role":"dialog"')
             || !str_contains($markup, '<!-- wp:heading ')
         ) {
             $failures[] = $name . ': dialog must retain its bounded panel, outside the native header link';

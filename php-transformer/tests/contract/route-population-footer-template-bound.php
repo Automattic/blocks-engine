@@ -68,14 +68,14 @@ $assert(1 === count(array_unique($shopTemplates)) && is_string($shopTemplates[0]
 $shopFooter = array_values(array_filter(array_keys($footerParts), static fn(string $slug): bool => str_contains((string) $footerParts[$slug]['canonical_block_markup'], 'Secure checkout')));
 $assert(1 === count($shopFooter) && array($shopTemplates[0]) === $references[$shopFooter[0]], 'The shop template binds the shop footer: ' . json_encode($references));
 
-// No block subtree repeats across templates, and no two custom templates
-// share a structure.
+// No block subtree that can be factored into a part repeats across
+// templates. A frame around the content slot must stay in its template.
 $owners = array();
 foreach ($templates as $slug => $markup) {
     $index = new BlockMarkupIndex($markup);
     foreach ($index->ranges() as $range) {
         $chunk = substr($markup, $range['offset'], $range['length']);
-        if (preg_match('/^<!--\s*wp:(?:template-part|post-content)\b/', $chunk)) continue;
+        if (preg_match('/^<!--\s*wp:template-part\b/', $chunk) || str_contains($chunk, '<!-- wp:post-content')) continue;
         $owners[$chunk][$slug] = true;
     }
 }

@@ -15,8 +15,10 @@ $frontend = array('blocks' => $result['serialized_blocks'], 'assets' => array_va
 // Duplicate subject removal also removes a redundant single-arm :is().
 // Canonical subject-set ordering changes only the navigation instance name
 // and its dependent asset hashes. Projected box rules name the box marker
-// (#6307) so they stay off sibling elements. Keep the frontend byte-locked.
-if ('7d484d9efbae5cedd5d864f89d942f473835e1e14132c2ac2ddcfc4065fabe92' !== hash('sha256', json_encode($frontend))) {
+// (#6307) so they stay off sibling elements. The UA body margin restores
+// post-content margin collapse (#8378). Links no rule styles keep the
+// browser's underline and link colour (#9810). Keep the frontend byte-locked.
+if ('3d907699847f7633960e3ac28c489d0b7652ab9493e4138e57813a0bc6c8deed' !== hash('sha256', json_encode($frontend))) {
     throw new RuntimeException('Frontend markup or stylesheet output changed.');
 }
 $native = StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($result['serialized_blocks']);

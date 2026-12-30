@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 
 /** Rewrites retained stylesheet rules to read editable WordPress presets. @internal */
@@ -81,6 +82,7 @@ final class PresetStylesheetBinding
     private function bindRuleBody(CssStylesheetTransformer $transformer, string $body, bool $rootSelector = false, string $selector = ''): string
     {
         $result = '';
+        $restateBackground = false;
         foreach ($transformer->splitStyleRuleBody($body) as $part) {
             if (!isset($part['declarations'])) {
                 $nested = '' === $part['at_rule'] || in_array($part['at_rule'], array('media', 'supports', 'container', 'layer', 'scope'), true);
@@ -98,10 +100,28 @@ final class PresetStylesheetBinding
             $changed = false;
             $rewritten = array();
             foreach (CssValueSplitter::splitTopLevel($declarations, array(';')) as $declaration) {
+                $derivedCount = count($this->derivedDeclarations);
                 $bound = $this->bindDeclaration($declaration, $rootSelector, $selector);
                 // Only source bytes are projected. Newly emitted preset reads
                 // must keep WordPress's namespace so Global Styles owns them.
                 $bound = $bound === $declaration ? self::sourcePresets($declaration) : $bound;
+                $hasDerivation = count($this->derivedDeclarations) !== $derivedCount;
+                if ($restateBackground || $hasDerivation) {
+                    [$name, $value] = array_pad(explode(':', CssSyntaxScanner::withoutComments($declaration), 2), 2, '');
+                    $property = strtolower(trim($name));
+                    // A derived shorthand can contain gradient stops, not just
+                    // background-color. Replay later background declarations in
+                    // order so its resets don't win over the source overrides.
+                    if ($hasDerivation && 'background' === $property) $restateBackground = true;
+                    if ($restateBackground && !$hasDerivation) {
+                        if ('background' === $property || (str_starts_with($property, 'background-') && 'background-blend-mode' !== $property)) {
+                            $this->derivedDeclarations[] = $bound;
+                        } elseif ('all' === $property && preg_match('/^\s*(?:initial|inherit|unset|revert(?:-layer)?)(?:\s*!\s*important)?\s*$/i', $value)) {
+                            // Replay an all reset only for the background longhands.
+                            $this->derivedDeclarations[] = 'background:' . $value;
+                        }
+                    }
+                }
                 $changed = $changed || $bound !== $declaration;
                 $rewritten[] = $bound;
             }
@@ -124,8 +144,10 @@ final class PresetStylesheetBinding
         if (null === $arms || array() === $arms) return null;
         $slug = null;
         foreach ($arms as $arm) {
-            // Projection excludes generated roles without changing source matches.
-            $arm = preg_replace('/' . preg_quote(':not(:where(.blocks-engine-role-control))', '/') . '$/', '', trim($arm)) ?? $arm;
+            // Projection excludes generated roles, and a body class
+            // restatement excludes the body (PresetThemeStyles::yieldBodyRestatement()),
+            // without changing what the remaining elements observed.
+            $arm = preg_replace('/(?::not\(:where\((?:\.blocks-engine-role-control|body)\)\))+$/', '', trim($arm)) ?? $arm;
             if (!preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$/', $arm)) return null;
             $classes = explode('.', substr($arm, 1));
             $matched = false;

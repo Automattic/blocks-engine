@@ -34,7 +34,7 @@
     { "path": "diagnostics", "assert": "count", "count": 3 },
     { "path": "blocks.1.innerBlocks", "assert": "count", "count": 2 },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:group {\"className\":\"specs\"} -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<p>Specifications</p>" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<p class=\"blocks-engine-lowered-paragraph\">Specifications</p>" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<p>Weight: 2kg</p>" },
     { "path": "coverage.0.block_count", "assert": "equals", "value": 2 },
     { "path": "coverage.0.fallback_count", "assert": "equals", "value": 1 }

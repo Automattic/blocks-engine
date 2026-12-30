@@ -5,7 +5,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -106,7 +105,7 @@ final class RevealAnimationSettler
         if ( 1 !== preg_match('/(?:^|[;{\s])animation(?:-[a-z-]+)?\s*:/i', $css) ) {
             return array();
         }
-        $replayedBindings = $this->replayedBindings($html);
+        [ $replayedBindings, $replayedPoses ] = $this->replayedBindings($html);
         $keyframes = array();
         $candidates = array();
         $settled = array();
@@ -137,19 +136,26 @@ final class RevealAnimationSettler
             }
             $exclusions = array();
             foreach ( $this->animationConfiguration($declarations)['names'] as $name ) {
-                foreach ( $replayedBindings[$name] ?? array() as $stateSelector ) {
-                    $exclusions[$stateSelector] = true;
-                }
+                $exclusions += $replayedBindings[$name] ?? array();
             }
             foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
                 $selector = $this->settleableSelector($selector);
                 if ( '' === $selector ) {
                     continue;
                 }
+                // A rule that stops matching at the replay's final pose cannot
+                // park a replayed element, whichever animation it names. Another
+                // device's sheet can name a different one for the same element.
+                $released = $exclusions;
+                foreach ( $replayedPoses as $guard => $stateSelectors ) {
+                    if ( str_contains($selector, $guard) ) {
+                        $released += $stateSelectors;
+                    }
+                }
                 // A shared author rule can target driven and undriven elements.
                 // Exclude only the replay states that own this animation binding.
-                if ( array() !== $exclusions ) {
-                    $selector .= ':not(:where(' . implode(',', array_keys($exclusions)) . '))';
+                if ( array() !== $released ) {
+                    $selector .= ':not(:where(' . $this->exclusionSelector($released) . '))';
                 }
                 foreach ( $endState as $property => $value ) {
                     $settled[$selector][$property] = $value;
@@ -173,16 +179,18 @@ final class RevealAnimationSettler
 
     /**
      * Replay state already travels with the markup; no parallel driver registry
-     * is needed. Exact attribute selectors also cover targets without IDs and
-     * preserve undriven matches of the same authored selector.
+     * is needed. Records that bind the same animation share one selector, so
+     * the exclusion grows with neither the entrance count nor the record size,
+     * and undriven matches of the same authored selector are preserved.
      *
-     * @return array<string, list<string>>
+     * @return array{array<string, array<string, array{string, string}>>, array<string, array<string, array{string, string}>>} Binding selectors by animation name, and by the `:not()` guard their final pose fails.
      */
     private function replayedBindings(string $html): array
     {
         $bindings = array();
+        $poses = array();
         if ( ! str_contains($html, CaptureEvidence::VIEWPORT_ENTRANCE) ) {
-            return $bindings;
+            return array( $bindings, $poses );
         }
         foreach ( HtmlMarkupParser::htmlMarkupNodes($html) as $node ) {
             $value = $node['attributes'][CaptureEvidence::VIEWPORT_ENTRANCE] ?? null;
@@ -194,16 +202,92 @@ final class RevealAnimationSettler
             if ( ! is_array($state) || ! is_array($state['attributes'] ?? null) || ! is_array($state['threshold'] ?? null) || ! is_array($state['cssAnimations'] ?? null) ) {
                 continue;
             }
-            $selector = '[' . CaptureEvidence::VIEWPORT_ENTRANCE . '=' . CssIdent::escape($value) . ']';
+            // The page serves the record as captured, or re-encoded by the
+            // render filter when it projects the poses. PHP escapes slashes and
+            // non-ASCII names that the capture writes literally.
+            $records = array( $value );
+            if ( array() !== $state['attributes'] ) {
+                $records[] = (string) json_encode($state);
+            }
+            $guards = array();
+            foreach ( $state['attributes'] as $attribute => $values ) {
+                $after = is_array($values) ? ( $values['after'] ?? null ) : null;
+                if ( is_string($after) && $after !== ( $values['before'] ?? null ) && 1 === preg_match('/^data-[a-z0-9-]+$/', (string) $attribute) && 1 === preg_match('/^[\w-]+$/', $after) ) {
+                    $guards[] = ':not([' . $attribute . '="' . $after . '"])';
+                }
+            }
             foreach ( $state['cssAnimations'] as $binding ) {
                 $name = $binding['name'] ?? null;
-                if ( is_string($name) && '' !== $name ) {
-                    $bindings[$name][] = $selector;
+                if ( ! is_string($name) || '' === $name ) {
+                    continue;
+                }
+                foreach ( $records as $record ) {
+                    $selector = $this->bindingSelector($record, $name);
+                    if ( null !== $selector ) {
+                        $key = implode('', $selector);
+                        $bindings[$name][$key] = $selector;
+                        foreach ( $guards as $guard ) {
+                            $poses[$guard][$key] = $selector;
+                        }
+                    }
                 }
             }
         }
 
-        return $bindings;
+        return array( $bindings, $poses );
+    }
+
+    /**
+     * Bindings with the same JSON member spellings share their container tests.
+     * Keep different spellings separate so the union matches exactly the same
+     * records. The enclosing :where() already zeros the guard's specificity.
+     *
+     * @param array<string, array{string, string}> $bindings
+     */
+    private function exclusionSelector(array $bindings): string
+    {
+        $groups = array();
+        foreach ( $bindings as [ $container, $name ] ) {
+            $groups[$container][] = $name;
+        }
+        $arms = array();
+        foreach ( $groups as $container => $names ) {
+            $arms[] = $container . ( count($names) === 1 ? $names[0] : ':is(' . implode(',', $names) . ')' );
+        }
+
+        return implode(',', $arms);
+    }
+
+    /**
+     * Select every replayable record that binds an animation name, by the JSON
+     * members the record spells it with. JSON escapes a quote inside a string,
+     * so these fragments match members only, never text quoted in a pose. The
+     * closing quote keeps a name from matching a longer one. The container
+     * members keep out records the replay rejects. In the evidence, only
+     * `cssAnimations` entries have a string `name`.
+     *
+     * @return array{string, string}|null Container tests and name test, respectively.
+     */
+    private function bindingSelector(string $record, string $name): ?array
+    {
+        $fragments = array();
+        foreach ( array( 'attributes', 'threshold', 'cssAnimations' ) as $member ) {
+            if ( 1 !== preg_match('/"' . $member . '"\s*:\s*[\[{]/', $record, $match) ) {
+                return null;
+            }
+            $fragments[] = $match[0];
+        }
+        preg_match_all('/"name"\s*:\s*("(?:[^"\\\\]|\\\\.)*+")/', $record, $members, PREG_SET_ORDER);
+        foreach ( $members as [ $member, $encodedName ] ) {
+            if ( $name === json_decode($encodedName) ) {
+                $attributeTest = static fn (string $fragment): string => '[' . CaptureEvidence::VIEWPORT_ENTRANCE . "*='"
+                    . strtr($fragment, array( '\\' => '\\\\', "'" => "\\'", '<' => '\\3c ', "\n" => '\\a ', "\r" => '\\d ' )) . "']";
+
+                return array(implode('', array_map($attributeTest, $fragments)), $attributeTest($member));
+            }
+        }
+
+        return null;
     }
 
     /**

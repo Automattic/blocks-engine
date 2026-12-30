@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
 /** Inventories materialized references, never source selectors. */
@@ -14,29 +15,7 @@ final class AssetConsumers
         $consumers = array();
         $runtime = new Runtime();
         foreach (array('pages', 'templates', 'template_parts', 'synced_patterns') as $kind) foreach ($plan[$kind] ?? array() as $document) {
-            $visit = static function (array $blocks, array $path = array()) use (&$visit, &$consumers, $kind, $document): void {
-                foreach ($blocks as $index => $block) {
-                    $position = array_merge($path, array($index));
-                    $record = array('kind' => 'block', 'document_kind' => $kind, 'document' => $document['source_path'] ?? $document['slug'], 'block_name' => $block['blockName'], 'block_path' => $position);
-                    $walk = static function (mixed $value, string $attribute) use (&$walk, &$consumers, $record): void {
-                        if (is_array($value)) { foreach ($value as $key => $item) $walk($item, '' === $attribute ? (string) $key : $attribute . '.' . $key); return; }
-                        if (!is_string($value)) return;
-                        preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $value, $matches);
-                        foreach (array_unique($matches[1]) as $token) $consumers[$token][] = $record + array('attribute_path' => $attribute, 'count' => substr_count($value, WordPressSitePlan::TOKEN_PREFIX . $token . '}}'));
-                    };
-                    $walk($block['attrs'], '');
-                    $html = implode('', array_filter($block['innerContent'], 'is_string'));
-                    // Core/image URL is sourced from its saved img, not comment JSON.
-                    $html = (string) preg_replace_callback('/<img\b[^>]*\bsrc=["\']([^"\']*)["\'][^>]*>/i', static function (array $match) use ($walk, $block): string {
-                        if ('core/image' !== $block['blockName']) return $match[0];
-                        $walk(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5), 'url');
-                        return '';
-                    }, $html);
-                    $walk($html, 'innerHTML');
-                    $visit($block['innerBlocks'], $position);
-                }
-            };
-            $visit($runtime->parseBlocks($document['canonical_block_markup']));
+            self::visitBlocks($runtime->parseBlocks($document['canonical_block_markup']), array('kind' => 'block', 'document_kind' => $kind, 'document' => $document['source_path'] ?? $document['slug']), array(), $consumers);
         }
         foreach ($plan['writes'] as $write) {
             if (!str_ends_with(strtolower($write['target_path']), '.css') || 'utf8' !== $write['payload']['encoding']) continue;
@@ -49,6 +28,37 @@ final class AssetConsumers
             if (isset($productImages[$asset['source_path']]) && ProductImages::isImage($asset)) $consumers[$asset['token']][] = array('kind' => 'declaration', 'type' => 'products', 'source_path' => $asset['source_path']);
         }
         return $consumers;
+    }
+
+    /** Walk one document at a time without leaving self-referencing closures. */
+    private static function visitBlocks(array $blocks, array $document, array $path, array &$consumers): void
+    {
+        foreach ($blocks as $index => $block) {
+            $position = array_merge($path, array($index));
+            $record = $document + array('block_name' => $block['blockName'], 'block_path' => $position);
+            self::recordValue($block['attrs'], '', $record, $consumers);
+            $html = implode('', array_filter($block['innerContent'], 'is_string'));
+            // Core/image URL is sourced from its saved img, not comment JSON.
+            if ('core/image' === $block['blockName']) {
+                $html = (string) preg_replace_callback('/<img\b[^>]*\bsrc=["\']([^"\']*)["\'][^>]*>/i', static function (array $match) use ($record, &$consumers): string {
+                    self::recordValue(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5), 'url', $record, $consumers);
+                    return '';
+                }, $html);
+            }
+            self::recordValue($html, 'innerHTML', $record, $consumers);
+            self::visitBlocks($block['innerBlocks'], $document, $position, $consumers);
+        }
+    }
+
+    private static function recordValue(mixed $value, string $attribute, array $record, array &$consumers): void
+    {
+        if (is_array($value)) {
+            foreach ($value as $key => $item) self::recordValue($item, '' === $attribute ? (string) $key : $attribute . '.' . $key, $record, $consumers);
+            return;
+        }
+        if (!is_string($value)) return;
+        preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $value, $matches);
+        foreach (array_unique($matches[1]) as $token) $consumers[$token][] = $record + array('attribute_path' => $attribute, 'count' => substr_count($value, WordPressSitePlan::TOKEN_PREFIX . $token . '}}'));
     }
 
     /**
@@ -68,6 +78,12 @@ final class AssetConsumers
     {
         // A withheld asset has no payload, so there is nothing to materialize.
         if (!CompiledAssets::hasPayload($asset)) return 'none';
+        if (EmbeddedDocument::ROLE === ($asset['role'] ?? null) && str_starts_with($asset['target_path'], EmbeddedDocument::TARGET_DIRECTORY)) {
+            foreach ($consumers as $consumer) {
+                if ('core/embed' === ($consumer['block_name'] ?? null) && 'url' === ($consumer['attribute_path'] ?? null)) return 'theme';
+            }
+            return 'none';
+        }
         if (isset($fontEmbeddingSvgs[$asset['source_path'] ?? ''])) return 'theme';
         foreach ($consumers as $consumer) if ('block' === $consumer['kind']) return 'media_library';
         if (null !== $unreferenced && isset($unreferenced[$asset['token'] ?? ''])) return 'none';
@@ -114,39 +130,37 @@ final class AssetConsumers
             if (isset($productImages[$asset['source_path']])) continue;
             if ('asset' === ($asset['kind'] ?? null) && str_starts_with((string) ($asset['mime_type'] ?? ''), 'image/')) $images[$asset['token']] = $asset['target_path'];
         }
+        if (array() === $images) return array();
         $imageTargets = array_flip($images);
         $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
         $base = json_encode(array_diff_key($plan, array('assets' => true, 'reference_tokens' => true, 'writes' => true, 'plan_identity' => true)), $flags)
-            . json_encode(array_values(array_filter($plan['writes'], static fn(array $write): bool => !isset($imageTargets[$write['target_path']]) && 'theme_bootstrap' !== ($write['kind'] ?? null))), $flags);
+            . json_encode(array_values(array_filter($plan['writes'], static fn(array $write): bool => !isset($imageTargets[$write['target_path']]) && 'theme_bootstrap' !== ($write['kind'] ?? null) && !str_starts_with($write['target_path'], EmbeddedDocument::TARGET_DIRECTORY))), $flags);
         $imagePayloads = array();
         foreach ($plan['writes'] as $write) if (isset($imageTargets[$write['target_path']]) && 'utf8' === ($write['payload']['encoding'] ?? null)) $imagePayloads[$write['target_path']] = (string) ($write['canonical_payload'] ?? $write['payload']['data'] ?? '');
         // Scan each text once for the references it makes rather than
         // rescanning the whole plan for every image. A reference the scan
-        // cannot represent, or a scan PCRE refuses, is searched literally.
+        // cannot represent is searched literally.
         // Only image tokens and targets are looked up, so each scan keeps just
         // those hits rather than every token and quoted string it encloses.
         $wanted = array('tokens' => array_fill_keys(array_map('strval', array_keys($images)), true), 'quoted' => $imageTargets);
         $baseReferences = self::references($base, $wanted);
-        $payloadReferences = array_map(static fn (string $payload): ?array => self::references($payload, $wanted), $imagePayloads);
-        $scannable = null !== $baseReferences && !in_array(null, $payloadReferences, true);
+        $payloadReferences = array_map(static fn (string $payload): array => self::references($payload, $wanted), $imagePayloads);
         $unreferenced = array();
         do {
-            $haystack = $base;
-            $tokens = $baseReferences['tokens'] ?? array();
-            $quoted = $baseReferences['quoted'] ?? array();
+            $tokens = $baseReferences['tokens'];
+            $quoted = $baseReferences['quoted'];
+            $texts = array($base);
             foreach ($imagePayloads as $target => $payload) {
                 if (isset($unreferenced[$imageTargets[$target]])) continue;
-                $haystack .= "\n" . $payload;
-                if ($scannable) {
-                    $tokens += $payloadReferences[$target]['tokens'];
-                    $quoted += $payloadReferences[$target]['quoted'];
-                }
+                $texts[] = $payload;
+                $tokens += $payloadReferences[$target]['tokens'];
+                $quoted += $payloadReferences[$target]['quoted'];
             }
             $next = array();
             foreach ($images as $token => $target) {
-                $referenced = $scannable && !str_contains((string) $token, '}') && !str_contains($target, '"')
+                $referenced = !str_contains((string) $token, '}') && !str_contains($target, '"')
                     ? isset($tokens[(string) $token]) || isset($quoted[$target])
-                    : str_contains($haystack, WordPressSitePlan::TOKEN_PREFIX . $token . '}}') || str_contains($haystack, '"' . $target . '"');
+                    : self::contains($texts, WordPressSitePlan::TOKEN_PREFIX . $token . '}}') || self::contains($texts, '"' . $target . '"');
                 if (!$referenced) $next[$token] = true;
             }
             $stable = $next === $unreferenced;
@@ -161,15 +175,40 @@ final class AssetConsumers
      * exactly the values `str_contains()` finds for a `}`-free token or
      * `"`-free target.
      *
+     * The text is most of the serialized plan, and JSON quotes every key and
+     * value in it, so the scan walks delimiters and never lists the enclosures.
+     *
      * @param array{tokens: array<string,mixed>, quoted: array<string,mixed>} $wanted
-     * @return array{tokens: array<string,true>, quoted: array<string,true>}|null
+     * @return array{tokens: array<string,true>, quoted: array<string,true>}
      */
-    private static function references(string $text, array $wanted): ?array
+    private static function references(string $text, array $wanted): array
     {
-        if (false === preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(?=([^}]*)\}\})/', $text, $tokens)) return null;
-        $tokens = array_intersect_key(array_fill_keys($tokens[1], true), $wanted['tokens']);
-        if (false === preg_match_all('/"(?=([^"]*)")/', $text, $quoted)) return null;
-        return array('tokens' => $tokens, 'quoted' => array_intersect_key(array_fill_keys($quoted[1], true), $wanted['quoted']));
+        $references = array('tokens' => array(), 'quoted' => array());
+        $prefix = strlen(WordPressSitePlan::TOKEN_PREFIX);
+        for ($offset = 0; false !== ($start = strpos($text, WordPressSitePlan::TOKEN_PREFIX, $offset));) {
+            $offset = $start + $prefix;
+            $end = strpos($text, '}', $offset);
+            if (false === $end) break;
+            if ('}' !== ($text[$end + 1] ?? '')) continue;
+            $token = substr($text, $offset, $end - $offset);
+            if (isset($wanted['tokens'][$token])) $references['tokens'][$token] = true;
+        }
+        // A quote closes one enclosure and opens the next.
+        $lengths = array_fill_keys(array_map(static fn (int|string $value): int => strlen((string) $value), array_keys($wanted['quoted'])), true);
+        for ($open = strpos($text, '"'); false !== $open && false !== ($close = strpos($text, '"', $open + 1)); $open = $close) {
+            $length = $close - $open - 1;
+            if (!isset($lengths[$length])) continue;
+            $value = substr($text, $open + 1, $length);
+            if (isset($wanted['quoted'][$value])) $references['quoted'][$value] = true;
+        }
+        return $references;
+    }
+
+    /** @param list<string> $texts */
+    private static function contains(array $texts, string $needle): bool
+    {
+        foreach ($texts as $text) if (str_contains($text, $needle)) return true;
+        return false;
     }
 
     /**

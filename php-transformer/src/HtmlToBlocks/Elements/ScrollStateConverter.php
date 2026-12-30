@@ -18,7 +18,9 @@ final class ScrollStateConverter implements ElementConverter
         private readonly PatternTreeConverter $tree,
         private readonly StyleResolver $styleResolver,
         /** @var Closure(DOMElement, string): string Source projection classes, as on any converted block. */
-        private readonly Closure $sourceProjectionClassName
+        private readonly Closure $sourceProjectionClassName,
+        /** @var Closure(array<string, mixed>, DOMElement): array<string, mixed> Device visibility, as on any materialized block. */
+        private readonly Closure $withDeviceVisibility
     ) {
     }
 
@@ -71,6 +73,8 @@ final class ScrollStateConverter implements ElementConverter
         ), static fn(mixed $value): bool => '' !== $value);
         $saveTag = in_array($tagName, array('div', 'header', 'footer', 'main', 'section', 'article', 'aside', 'nav'), true) ? $tagName : 'div';
         if ('div' !== $saveTag) $attrs['tagName'] = $saveTag;
+        // A device copy of the wrapper stays hidden where the source hides it.
+        $attrs = ($this->withDeviceVisibility)($attrs, $element);
         // On an evidence route the author stylesheets are retired, so the
         // wrapper's observed box rides a carrier class like any converted
         // group's. The runtime toggles its own properties on the wrapper, so

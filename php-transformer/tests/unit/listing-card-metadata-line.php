@@ -36,7 +36,7 @@ foreach (array(
     $pages = array_column($plan['pages'], null, 'source_path');
     $markup = $pages['recipes/index.html']['canonical_block_markup'];
     $meta = static fn(int $n): string => implode('', $pages['recipes/dish-' . $n . '/index.html']['metadata']['post_meta'] ?? array());
-    $declined = in_array('unsafe_card_template', array_column($plan['diagnostics'], 'reason_code'), true);
+    $declined = in_array('wordpress_site_plan_listing_query_declined', array_column($plan['diagnostics'], 'code'), true);
     if ($bound) {
         $assert(!$declined, $name . ': card template accepted');
         $assert(str_contains($markup, 'wp:query ') && 1 === substr_count($markup, 'wp:post-title'), $name . ': listing loop with one card template');

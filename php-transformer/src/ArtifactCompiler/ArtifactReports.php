@@ -566,7 +566,7 @@ final class ArtifactReports
             }
             $blockMarkup = (string) ($compiledBlocks['serialized_blocks'] ?? '');
             if ( '' === $blockMarkup && '' !== trim($content) ) {
-                $blockMarkup = $this->pages->htmlDocumentBlockMarkup($content);
+                $blockMarkup = $compiledBlocks['fallback_block_markup'] ?? $this->pages->htmlDocumentBlockMarkup($content);
             }
             $bodyFormat = '' !== trim($blockMarkup) ? 'blocks' : 'html';
             $pages[] = array_filter(
@@ -734,12 +734,15 @@ final class ArtifactReports
         foreach (HtmlTagScanner::scan($html, 'link') as $link) {
             $tag = $link['tag']; $href = HtmlTagScanner::attribute($tag, 'href');
             if ('' === $href) continue;
-            $links[] = array_merge(array('order' => count($links), 'placement' => $link['placement']), $attributes($tag, array('rel', 'type', 'media', 'integrity', 'crossorigin', 'referrerpolicy', 'as', 'fetchpriority', 'sizes', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA)), $reference($href));
+            $links[] = array_merge(array('order' => count($links), 'placement' => $link['placement']), $attributes($tag, array('rel', 'type', 'media', 'integrity', 'crossorigin', 'referrerpolicy', 'as', 'fetchpriority', 'sizes', 'hreflang', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA)), $reference($href));
         }
         $scriptIndex = 0;
         foreach (HtmlTagScanner::scan($html, 'script') as $script) {
             $open = $script['tag']; $src = HtmlTagScanner::attribute($open, 'src');
             $selector = 'script:nth-of-type(' . (++$scriptIndex) . ')';
+            // Template content is inert: a captured document never clones it, so
+            // its scripts are not references the plan loads or must prove.
+            if ($script['inert']) continue;
             // A static-site interpreter of the inert motion markers is replaced by
             // the view scripts of the blocks those markers lower to.
             if ($this->hasHtmlAttribute($open, 'data-blocks-engine-marker-runtime')) continue;
@@ -751,12 +754,6 @@ final class ArtifactReports
             $inlineBodyHash = hash('sha256', trim($script['content']));
             $inline = isset($inlineScripts[$selector]) ? $reference($inlineScripts[$selector]) : array('source_kind' => 'inline', 'body_hash' => $inlineBodyHash);
             if ( '' !== $supersededBy ) $inline = array_merge($inline, array('selector' => $selector, 'superseded_by' => $supersededBy, 'body_hash' => $inlineBodyHash));
-            foreach (array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY) as $marker) {
-                if ('' === $src && '' !== trim($script['content']) && $this->hasHtmlAttribute($open, $marker)) {
-                    $inline['capture_device_runtime'] = $marker;
-                    break;
-                }
-            }
             $scripts[] = array_merge(array('order' => count($scripts), 'placement' => $script['placement'], 'async' => $async, 'defer' => $defer, 'module' => $module, 'nomodule' => $this->hasHtmlAttribute($open, 'nomodule'), 'effective_loading' => $async ? 'async' : (($defer || $module) ? 'defer' : 'blocking')), $attributes($open, array('type', 'integrity', 'crossorigin', 'referrerpolicy', 'fetchpriority')), '' !== $src ? $reference($src) : $inline);
         }
         $titles = HtmlTagScanner::scan($html, 'title');
@@ -918,7 +915,7 @@ final class ArtifactReports
                     'stylesheet_parent' => $asset['stylesheet_parent'] ?? null,
                     'stylesheet_inline_order' => $asset['stylesheet_inline_order'] ?? null,
                 ),
-                static fn (mixed $value, string $key): bool => (in_array($key, array('content', 'source_media'), true) && is_string($value)) || (null !== $value && '' !== $value),
+                static fn (mixed $value, string $key): bool => (in_array($key, array('content', 'source_media', 'content_base64'), true) && is_string($value)) || (null !== $value && '' !== $value),
                 ARRAY_FILTER_USE_BOTH
             ),
             $assets
@@ -966,7 +963,7 @@ final class ArtifactReports
     {
         return array_map(static function (mixed $finding): mixed {
             if ( ! is_array($finding) ) return $finding;
-            unset($finding['_collection_binding_declined']);
+            unset($finding['_collection_binding_declined'], $finding['_requires_card_product']);
             if ( is_array($finding['controls'] ?? null) ) {
                 foreach ( $finding['controls'] as &$control ) {
                     if ( is_array($control) ) unset($control['_unresolved_description_candidates']);
@@ -1032,6 +1029,8 @@ final class ArtifactReports
                 'unit' => 'page',
                 'source_path' => $page['source_path'],
                 'reason_code' => $page['reason_code'],
+                'pattern_family' => 'site_plan_document',
+                'repair_bucket' => 'restore_compiled_document_identity',
             );
         }
         return $diagnostics;

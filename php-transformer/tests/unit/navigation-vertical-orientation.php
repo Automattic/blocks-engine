@@ -93,6 +93,55 @@ $assert(
     json_encode($printHidden['attrs']['layout'] ?? null)
 );
 
+$markedLinks = '<a class="entry" href="/" aria-current="page"><span class="dot on" aria-hidden="true"></span>Overview</a>'
+    . '<a class="entry dim" href="/other">Other<span class="dot off" aria-hidden="true"></span></a>'
+    . '<a class="entry dim" href="/third">Third</a>';
+$cases = array(
+    'hidden until desktop' => array(
+        'body{color:#eee}a{color:inherit}.menu{display:none;flex-direction:column}'
+            . '@media(min-width:1024px){.menu{display:flex}}'
+            . '.entry{display:flex;gap:12px}.dim{color:#888}.dot{width:6px;height:6px}.on{background:#eee}.off{border:1px solid transparent}',
+        $markedLinks, 'left',
+        array('min-width:1024px', 'display:none', 'width:6px;height:6px', 'background:#eee', 'border:1px solid transparent', '[aria-current="page"]{color:#eee}', 'color:#888'),
+    ),
+    'tablet column between rows' => array(
+        '.menu{display:flex;justify-content:space-between}'
+            . '@media(min-width:600px) and (max-width:900px){.menu{flex-direction:column;align-items:flex-end}}',
+        $links, 'right', array('flex-direction:row!important', 'flex-direction:column!important', 'align-items:flex-end!important', 'justify-content:space-between!important'),
+    ),
+    'current utility without a resting capture' => array(
+        '.menu{display:flex;flex-direction:column}.lit{color:#eee}.dim{color:#888}',
+        '<a class="lit" href="/" aria-current="page">Overview</a><a class="dim" href="/other">Other</a><a class="dim" href="/third">Third</a>',
+        'left', array('[aria-current="page"]{color:#eee}', 'color:#888'),
+    ),
+    'unchanged horizontal output' => array('.menu{display:flex}', '<a href=/a>A</a><a href=/b>B</a>', null, array()),
+);
+foreach ( $cases as $case => [$css, $items, $justify, $rules] ) {
+    $result = $transform('<style>' . $css . '</style><nav class="menu">' . $items . '</nav>');
+    $nav = $navigation($result);
+    if ( null === $justify ) {
+        $assert(! isset($nav['attrs']['layout']['orientation']) && ! str_contains(implode("
+", array_column($result['assets'], 'content')), 'flex-direction'), $case);
+        continue;
+    }
+    $layout = $nav['attrs']['layout'] ?? array();
+    $assert('vertical' === ($layout['orientation'] ?? null) && $justify === ($layout['justifyContent'] ?? null), $case . ': native layout');
+    $projected = implode("\n", array_column($result['assets'], 'content'));
+    foreach ( $rules as $rule ) {
+        $assert(str_contains($projected, $rule), $case . ': projects ' . $rule);
+    }
+    if ( $items === $markedLinks ) {
+        foreach ( array('Overview', 'Other') as $index => $label ) {
+            $link = $nav['innerBlocks'][$index] ?? array();
+            $decoration = $link['attrs']['metadata']['blocksEngineNavigationAnchor']['decorations'][0] ?? array();
+            $assert('core/navigation-link' === ($link['blockName'] ?? null) && $label === ($link['attrs']['label'] ?? null), $case . ': ' . $label . ' stays editable');
+            $assert('span' === ($decoration['tag'] ?? null) && (bool) $index === ($decoration['after'] ?? null), $case . ': ' . $label . ' keeps its decoration position');
+            preg_match('/blocks-engine-navigation-artwork-[\\w-]+/', $decoration['className'] ?? '', $marker);
+            $assert(isset($marker[0]) && str_contains($projected, '.' . $marker[0]), $case . ': ' . $label . ' decoration has a CSS subject');
+        }
+    }
+}
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "Navigation vertical orientation contract: {$failures} failed, {$passes} passed\n");
     exit(1);

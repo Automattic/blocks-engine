@@ -1,0 +1,53 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-microdata-heading-only-link",
+  "description": "A heading-only link inside a microdata item (a Blogger post title) lowers to a native heading link, not a layout shell.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-microdata-heading-only-link.json",
+    "notes": "Reduced from olhonaescolha.blogspot.com (#5249). Blogger wraps each post in div[itemtype=BlogPosting] with an a[href] > h1 title."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!DOCTYPE html><html><head></head><body><div itemtype=\"http://schema.org/BlogPosting\"><a href=\"/2026/09/mesa-para-manicure-portatil-3-modelos.html\"><h1>M</h1></a></div></body></html>"
+  },
+  "expected_blocks": [
+    {
+      "path": "blocks.0",
+      "name": "core/group",
+      "attrs": {
+        "className": "blocks-engine-stretched-link"
+      }
+    },
+    {
+      "path": "blocks.0.innerBlocks.0",
+      "name": "core/heading",
+      "attrs": {
+        "content": "<a href=\"/2026/09/mesa-para-manicure-portatil-3-modelos.html\">M</a>",
+        "level": 1
+      }
+    }
+  ],
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "not_contains",
+      "value": "layout-shell"
+    },
+    {
+      "path": "fallbacks",
+      "assert": "count",
+      "count": 0
+    }
+  ]
+}

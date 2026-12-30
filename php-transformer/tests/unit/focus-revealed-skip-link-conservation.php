@@ -39,4 +39,16 @@ if ( ! str_contains((string) ( new HtmlTransformer() )->transform(str_replace('t
     throw new RuntimeException('A skip link only nudged by a transform is painted at rest and must stay.');
 }
 
+// A skip link whose fragment names no element (a page with no main) is the
+// same shortcut: it only reaches the page's top. A fragment link to a real
+// section that is not main is in-page navigation and stays.
+$page = (string) file_get_contents(dirname(__DIR__) . '/fixtures/dangling-target-skip-link.html');
+$markup = (string) ( new HtmlTransformer() )->transform($page)->toArray()['serialized_blocks'];
+if ( str_contains($markup, 'Skip to main content') || ! str_contains($markup, 'Body text.') ) {
+    throw new RuntimeException('A focus-revealed skip link to a missing target is not omitted: ' . $markup);
+}
+if ( ! str_contains((string) ( new HtmlTransformer() )->transform(str_replace('<div class="footer">', '<div class="footer" id="main-content">', $page))->toArray()['serialized_blocks'], 'Skip to main content') ) {
+    throw new RuntimeException('A focus-revealed link to a real section other than main must stay.');
+}
+
 echo "focus-revealed skip link conservation: ok\n";

@@ -119,15 +119,13 @@ $assert(!str_contains(json_encode($dualPlan), 'blocksEnginePostContent'), 'Dual 
 // Differing article bodies retain their original responsive visibility owners.
 $mobileStart = strpos($artifact['files'][2]['content'], '<div class="data-blocks-engine-capture-mobile-document"');
 $artifact['files'][2]['content'] = substr($artifact['files'][2]['content'], 0, $mobileStart) . str_replace('More about second.', 'Mobile article detail.', substr($artifact['files'][2]['content'], $mobileStart));
-// Importers compile under their own generated-block namespace.
-$artifact['block_namespace'] = 'ssi-example';
 $differentPlan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile($artifact)->toArray());
 WordPressSitePlan::assertValid($differentPlan);
 foreach ($differentPlan['pages'] as $post) {
     if ('second' !== $post['slug']) continue;
     $content = $post['canonical_block_markup'];
     $assert('single' === ($post['route_template'] ?? null), 'Differing responsive bodies share single.');
-    $assert(str_contains($content, '<!-- wp:ssi-example/layout-shell '), 'Responsive copies stay in the consumer-namespaced layout shell.');
+    $assert(!str_contains($content, '/layout-shell '), 'Responsive copies that need only their visibility class are core groups.');
     $assert(!preg_match('/wp:(?:template-part|post-title|post-date)\\b|wp-block-post-(?:title|date)|<main/', $content), 'Neither responsive body retains template, title or date chrome.');
     $assert(2 === substr_count($content, 'Unique article') && str_contains($content, 'More about second.') && str_contains($content, 'Mobile article detail.'), 'Both differing article bodies survive.');
     foreach (array('desktop', 'mobile') as $device) {

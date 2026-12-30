@@ -16,7 +16,7 @@
     "content": "<nav class=\"primary-nav\"><div class=\"nav-item\"><a href=\"/services\">Services</a><div class=\"dropdown\"><a href=\"/services/design\">Design</a><a href=\"/services/build\">Build</a></div></div><div class=\"nav-item\"><a href=\"/about\">About</a></div></nav>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "primary-nav" } },
+    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "primary-nav blocks-engine-no-submenu-icon", "showSubmenuIcon": false } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/navigation-submenu", "attrs": { "label": "Services", "url": "/services", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.0", "name": "core/navigation-link", "attrs": { "label": "Design", "url": "/services/design", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.1", "name": "core/navigation-link", "attrs": { "label": "Build", "url": "/services/build", "kind": "custom" } },

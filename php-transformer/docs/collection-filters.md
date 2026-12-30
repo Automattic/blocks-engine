@@ -6,10 +6,11 @@ observed category membership, rather than a site-wide WordPress search.
 
 Captured interaction HTML is normalized before projection: absolute `href`,
 `action`, and `src` URLs matching the page's `sourceUrl` origin (scheme, host,
-and port) become root-relative capture paths. Collections, choice groups,
-selectable sets, and other captured-state consumers share this normalization;
-cross-origin URLs and query/fragment suffixes are unchanged. The sidecar itself
-is not rewritten.
+and port) become root-relative capture paths. When the capture receipt lists the
+captured pages, a link to a page it leaves out keeps its source URL. Collections,
+choice groups, selectable sets, and other captured-state consumers share this
+normalization; cross-origin URLs and query/fragment suffixes are unchanged. The
+sidecar itself is not rewritten.
 
 ## Projection and authoring
 
@@ -40,6 +41,20 @@ without a separately maintained search index.
 Category paint comes from separately observed active/inactive attributes; labels
 remain owner-editable. The observed empty-state content stays in its original
 inside/after placement and is shown only when no item matches.
+
+### Choice text colour
+
+A choice owns its text colour per state in `active.style.color` and
+`inactive.style.color`, edited as "Selected text" (or "Expanded text") and "Text"
+in the block's Color panel. An imported colour is saved as
+`var(--blocks-engine-state-color, var(--blocks-engine-resting-color, <literal>))`.
+Each author rule that colours the choice also sets these properties
+(`StateColorOwnership`), so the author's cascade still decides the paint until an
+owner edits it. An edit saves `var(--blocks-engine-state-color, <picked>)`: it
+replaces the resting colour at every width, and authored hover and focus colours
+still apply. Clearing it returns the state to the author's rules. A choice whose
+resting colour is inherited, `currentcolor` or `!important`, or whose interaction
+colour is a CSS-wide keyword, keeps its author rules and imports with an empty control.
 
 ## Finite bootstrap
 
@@ -86,6 +101,8 @@ composition, external no-match content, and edited answers:
 ```sh
 php tests/unit/collection-filter-block.php
 node tests/unit/collection-filter-browser.mjs
+php tests/unit/collection-filter-choice-color.php
+node tests/unit/collection-filter-choice-color-browser.mjs
 ```
 
 The browser fixture resolves `playwright`, or accepts `PLAYWRIGHT_MODULE` for an

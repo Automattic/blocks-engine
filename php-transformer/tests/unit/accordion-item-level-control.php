@@ -138,6 +138,29 @@ $check('title button control', '<style>.hidden{display:none}.mt-4{margin-top:1re
     'absent' => array( 'hidden' ),
 ));
 
+// A copied `aria-controls` names the first panel in every row; the toggle
+// script's own target still names the row's panel. Links in an answer are
+// panel content by the same relationship.
+foreach ( array(
+    'data-target' => array('', 'data-target', ''),
+    'data-bs-target with a linked answer' => array('', 'data-bs-target', ' <a href="/more/">More</a>'),
+    'first row captured' => array(' data-blocks-engine-capture-component-disclosure="0"', 'data-target', ''),
+) as $case => [$firstAttributes, $targetAttribute, $answerSuffix] ) {
+    $rows = '';
+    foreach ( array(0, 1, 2) as $n ) {
+        $rows .= '<div class="card"><div class="card-header" id="heading"><h2><button type="button" data-toggle="collapse" ' . $targetAttribute . '="#stale-' . $n . '" aria-expanded="false" aria-controls="stale-0"' . ( 0 === $n ? $firstAttributes : '' ) . '>'
+            . 'Question ' . $n . '? <i class="ico chevron"></i></button></h2></div>'
+            . '<div id="stale-' . $n . '" class="collapse"><div class="card-body"><p>Answer ' . $n . '.' . $answerSuffix . '</p></div></div></div>';
+    }
+    $stale = '<style>.collapse:not(.show){display:none}.chevron:before{content:"v"}</style><main><h1>FAQ</h1><div class="accordion">' . $rows . '</div></main>';
+    $check('stale aria-controls, ' . $case, $stale, array( false, false, false ));
+    $transform = static fn (string $html): string => (string) ( new HtmlTransformer() )->transform($html)->toArray()['serialized_blocks'];
+    $correct = preg_replace('/="#stale-(\d)" aria-expanded="false" aria-controls="stale-0"/', '="#stale-$1" aria-expanded="false" aria-controls="stale-$1"', $stale);
+    $assert($transform((string) $correct) === $transform($stale), 'stale aria-controls, ' . $case . ': converts like a correct aria-controls', $transform($stale));
+}
+$single = ( new HtmlTransformer() )->transform('<style>.collapse{display:none}</style><main><div class="box"><button data-toggle="collapse" data-target="#own" aria-expanded="false" aria-controls="other">Question</button><div id="own" class="collapse"><p>Answer.</p></div></div><p id="other">Other</p></main>')->toArray();
+$assert(1 === count($collect($single['blocks'] ?? array(), 'core/details')), 'a lone disclosure with a stale aria-controls becomes core/details', (string) $single['serialized_blocks']);
+
 // A disclosure must own the whole item's content, not just a read-more label.
 foreach ( array(
     'review card' => array(

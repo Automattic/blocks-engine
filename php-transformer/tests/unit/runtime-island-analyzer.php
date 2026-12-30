@@ -149,6 +149,35 @@ $assert(
 );
 
 // Native retention is limited to semantic wrappers with no interactive descendants.
+// Every container is asked, so one without a signal must not match its
+// descendants against the runtime selectors.
+$counting = new class('x') extends DOMElement {
+    public static int $reads = 0;
+
+    public function getAttribute(string $name): string
+    {
+        ++self::$reads;
+        return parent::getAttribute($name);
+    }
+};
+$readsFor = static function (int $descendants) use ($counting, $shell, $assert): int {
+    $doc = new DOMDocument();
+    $doc->registerNodeClass(DOMElement::class, $counting::class);
+    $doc->loadHTML('<body><div class="wrapper">' . str_repeat('<span class="note">Text</span>', $descendants) . '</div></body>');
+    $wrapper = $doc->getElementsByTagName('div')->item(0);
+    $before = $counting::$reads;
+    $assert(! $shell->shouldPreserveRuntimeAppShell($wrapper), 'plain-container-is-not-an-app-shell');
+    return $counting::$reads - $before;
+};
+$few = $readsFor(2);
+$many = $readsFor(200);
+$assert($few === $many, 'plain-container-does-not-inspect-every-descendant', '2 descendants: ' . $few . ' reads, 200 descendants: ' . $many);
+$surface = '<span class="target"></span><span class="target"></span>';
+$assert($shell->shouldPreserveRuntimeAppShell($elementFrom('<div>' . $surface . '<p contenteditable="true">Edit</p></div>')), 'editable-descendant-is-a-workspace-surface');
+$assert(! $shell->shouldPreserveRuntimeAppShell($elementFrom('<div>' . $surface . '<p contenteditable="false">Read</p></div>')), 'non-editable-descendant-is-no-surface');
+$assert($shell->shouldPreserveRuntimeAppShell($elementFrom('<div>' . $surface . '<canvas></canvas></div>')), 'canvas-descendant-is-a-workspace-surface');
+$assert(! $shell->shouldPreserveRuntimeAppShell($elementFrom('<div>' . $surface . '<noscript><canvas></canvas></noscript></div>')), 'inert-canvas-is-no-surface');
+
 $retain = $makeAnalyzer();
 $assert($retain->canRetainRuntimeDomContractNatively($elementFrom('<section><p>text</p></section>'), 'core/group'), 'semantic-wrapper-retains-natively');
 $assert(! $retain->canRetainRuntimeDomContractNatively($elementFrom('<div><p>text</p></div>'), 'core/group'), 'generic-div-does-not-retain-natively');

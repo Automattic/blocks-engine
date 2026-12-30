@@ -29,6 +29,9 @@ use DOMText;
  *   keeps `line-height:normal`, its loose text in a span. A line with the
  *   container's own text still gets its full height, a run's line no more
  *   than the run's. Author line heights on the way are left alone.
+ * - The same quirk applies to a run the author's CSS sizes: a sized inline
+ *   element alone on its line, as a small label under a block heading, is
+ *   made a block, so its own strut is the only one its lines have.
  * - A table does not inherit `text-align`: an aligned wrapper places the table
  *   box, while the text inside starts at the start edge.
  * - The default margins of a block at the edge of `body` or a cell are dropped
@@ -45,6 +48,8 @@ final class QuirksModeSource
 
     private const BLOCKS = array( 'p', 'td', 'th', 'div', 'center', 'li', 'dd', 'dt', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' );
 
+    private const PHRASING_RUNS = array( 'span', 'small', 'big', 'b', 'strong', 'i', 'em' );
+
     public static function isQuirksMode(string $html): bool
     {
         return 1 === preg_match('/<html\b[^>]*\s' . preg_quote(CaptureEvidence::COMPAT_MODE, '/') . '\s*=\s*(["\']?)BackCompat\1/i', $html);
@@ -53,9 +58,10 @@ final class QuirksModeSource
     /** Size of text that no author rule, inline style or `<font>` sizes. */
     private const DEFAULT_SIZE = '16px';
 
-    /** @param callable(DOMElement, list<string>): bool $authorDeclares Whether an author rule sets any of the properties on the element. */
-    public static function normalize(DOMElement $root, callable $authorDeclares): void
+    /** @param callable(DOMElement, list<string>): array<string, array<int, string>> $authorValues The values author rules set for the properties on the element. */
+    public static function normalize(DOMElement $root, callable $authorValues): void
     {
+        $authorDeclares = static fn (DOMElement $element, array $properties): bool => array() !== $authorValues($element, $properties);
         foreach ( $root->getElementsByTagName('table') as $table ) {
             $style = trim($table->getAttribute('style'));
             if ( ! self::declares($style, array( 'text-align' )) ) {
@@ -65,6 +71,59 @@ final class QuirksModeSource
         self::liftFontRuns($root, $authorDeclares);
         self::dropStruts($root, $authorDeclares);
         self::dropEdgeMargins($root, $authorDeclares);
+        self::blockSizedRuns($root, $authorValues);
+    }
+
+    /** @param callable(DOMElement, list<string>): array<string, array<int, string>> $authorValues */
+    private static function blockSizedRuns(DOMElement $root, callable $authorValues): void
+    {
+        // A box the author places or paints would change with its display.
+        $box = array( 'display', 'float', 'position', 'width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'border', 'border-bottom', 'background', 'background-color', 'background-image', 'box-shadow' );
+        foreach ( self::PHRASING_RUNS as $tagName ) {
+            foreach ( iterator_to_array($root->getElementsByTagName($tagName), false) as $run ) {
+                $block = $run->parentNode;
+                $style = trim($run->getAttribute('style'));
+                if ( ! $block instanceof DOMElement
+                    || ! in_array(strtolower($block->tagName), self::BLOCKS, true)
+                    // A list item's marker gives its first line the full strut.
+                    || 'li' === strtolower($block->tagName)
+                    || '' === trim($run->textContent)
+                    || self::declares($style, $box)
+                    // A reset (`*{margin:0;padding:0}`) places and paints nothing.
+                    || array() !== array_diff(array_merge(array(), ...array_values($authorValues($run, $box))), array( '0', '0px', 'none', 'transparent', 'inline', 'static' ))
+                    || ( ! self::declares($style, array( 'font', 'font-size' )) && array() === $authorValues($run, array( 'font', 'font-size' )) )
+                    || ! self::endsLine($run->previousSibling, 'previousSibling', $authorValues)
+                    || ! self::endsLine($run->nextSibling, 'nextSibling', $authorValues) ) {
+                    continue;
+                }
+                $run->setAttribute('style', 'display:block' . ('' === $style ? '' : ';' . $style));
+            }
+        }
+    }
+
+    /**
+     * Whether an inline run's line ends at `$node`: at the edge of its block or
+     * at an in-flow block box.
+     *
+     * @param callable(DOMElement, list<string>): array<string, array<int, string>> $authorValues
+     */
+    private static function endsLine(?\DOMNode $node, string $direction, callable $authorValues): bool
+    {
+        while ( null !== $node && ! $node instanceof DOMElement && ! self::isSubstantial($node) ) {
+            $node = $node->{$direction};
+        }
+        if ( null === $node ) {
+            return true;
+        }
+        if ( ! $node instanceof DOMElement || self::declares($node->getAttribute('style'), array( 'display', 'float', 'position' ))
+            || array() !== $authorValues($node, array( 'float', 'position' )) ) {
+            return false;
+        }
+        $display = $authorValues($node, array( 'display' ))['display'] ?? array();
+
+        return array() === $display
+            ? in_array(strtolower($node->tagName), array_merge(self::MARGINED, self::BLOCKS), true) && ! in_array(strtolower($node->tagName), array( 'td', 'th' ), true)
+            : array() === array_diff($display, array( 'block', 'flex', 'grid' ));
     }
 
     /** @param callable(DOMElement, list<string>): bool $authorDeclares */

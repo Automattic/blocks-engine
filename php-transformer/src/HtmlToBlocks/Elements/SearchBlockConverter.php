@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 
 /** Converts static search controls into native core/search blocks. */
@@ -64,6 +65,17 @@ final class SearchBlockConverter implements ElementConverter
             }
         }
 
+        // A source may draw its magnifier beside the input and never display
+        // its submit. The drawn icon is then the affordance visitors see.
+        $drawnIcon = $submitControl instanceof DOMElement ? $this->drawnIconForHiddenSubmit($form, $textInput, $submitControl) : null;
+        if ( null === $drawnIcon && null === $paintedSibling ) {
+            $label = $this->iconLabelOfHiddenSubmit($form, $textInput);
+            if ( null !== $label ) {
+                $drawnIcon = $label['icon'];
+                $submitControl = $label['submit'];
+            }
+        }
+
         $label = $this->formControlMetadataBuilder->label($textInput);
         $showLabel = $this->hasVisibleLabel($textInput);
         if ( '' === $label ) {
@@ -83,14 +95,7 @@ final class SearchBlockConverter implements ElementConverter
             $attrs['buttonText'] = $this->formControlMetadataBuilder->submitText($submitControl, 'Search');
             if ( $this->isIconOnlySearchControl($submitControl) ) {
                 $attrs['buttonUseIcon'] = true;
-                // Core uses buttonText as the icon button's aria-label.
-                foreach ( array( 'aria-label', 'title' ) as $nameAttribute ) {
-                    $name = trim(SourceDom::attr($submitControl, $nameAttribute));
-                    if ( '' !== $name ) {
-                        $attrs['buttonText'] = $name;
-                        break;
-                    }
-                }
+                $attrs['buttonText'] = $this->submitName($submitControl);
             }
         } elseif ( null !== ($searchTrigger = $this->adjacentSearchTrigger($form)) ) {
             $attrs['buttonPosition'] = 'button-only';
@@ -108,21 +113,37 @@ final class SearchBlockConverter implements ElementConverter
             $attrs['buttonPosition'] = 'no-button';
         }
 
-        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $this->registerSearchControlPresentation($textInput, $submitControl));
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $this->registerSearchControlPresentation($textInput, $drawnIcon instanceof DOMElement ? null : $submitControl));
 
-        // core/search cannot store source classes on its input or button, so
-        // source rules addressing them are re-targeted onto the native parts.
-        $marker = 'blocks-engine-search-subject-' . substr(hash('sha256', $textInput->getNodePath() ?? ''), 0, 12);
+        // core/search replaces the source controls and the form child that
+        // wraps the input. Keep each source subject on its own native part.
+        $marker = 'blocks-engine-search-subject-' . substr(hash('sha256', self::searchInputIdentity($textInput)), 0, 12);
         $attrs['className'] = trim($attrs['className'] . ' ' . $marker);
         $target = '.wp-block-search.' . $marker;
-        ($this->session->authorSelectorProjectionState()->installInnerSubject($textInput->getNodePath() ?? '', $target . ' :where(.wp-block-search__input)', ''));
-        if ( $submitControl instanceof DOMElement ) {
-            $this->session->authorSelectorProjectionState()->installInnerSubject($submitControl->getNodePath() ?? '', $target . ' :where(.wp-block-search__button)', '');
+        $projections = $this->session->authorSelectorProjectionState();
+        $projections->installInnerSubject($textInput->getNodePath() ?? '', $target . ' :where(.wp-block-search__input)');
+        $inputChild = self::formChildContaining($form, $textInput);
+        if ( $inputChild instanceof DOMElement ) {
+            $projections->installInnerHostChild($inputChild, $target, $inputChild->isSameNode($textInput)
+                ? ':where(.wp-block-search__input)' : ':where(.wp-block-search__inside-wrapper)');
+            $this->registerRemovedWrapperCustomProperties($textInput, $inputChild, $marker);
+            $this->registerOutOfFlowInput($textInput, $inputChild, $marker);
+        }
+        if ( $drawnIcon instanceof DOMElement ) {
+            $attrs['buttonUseIcon'] = true;
+            $attrs['buttonText'] = $this->submitName($submitControl);
+            $this->registerDrawnIconButton($drawnIcon, $textInput, $marker);
+        } elseif ( $submitControl instanceof DOMElement ) {
+            $part = ':where(.wp-block-search__button)';
+            $projections->installInnerSubject($submitControl->getNodePath() ?? '', $target . ' ' . $part);
+            $submitChild = self::formChildContaining($form, $submitControl);
+            if ( $submitChild instanceof DOMElement && (null === $inputChild || ! $submitChild->isSameNode($inputChild)) ) {
+                $projections->installInnerHostChild($submitChild, $target, $part);
+            }
         }
         if ( $paintedSibling instanceof DOMElement && $paintedIcon instanceof DOMElement ) {
             $attrs['buttonUseIcon'] = true;
             $button = $target . ' :where(.wp-block-search__button)';
-            ($this->session->authorSelectorProjectionState()->installInnerSubject($paintedSibling->getNodePath() ?? '', $button, ''));
             // The source icon paints the button in place of core's SVG.
             $css = $target . ' .wp-block-search__button>svg{display:none}';
             if ( $paintedIcon !== $paintedSibling ) {
@@ -162,6 +183,239 @@ final class SearchBlockConverter implements ElementConverter
         return $this->createBlock->createBlock('core/group', array(
             'className' => self::HIDDEN_FORM_HEADING_WRAPPER_CLASS,
         ), $blocks);
+    }
+
+    /** Core uses buttonText as the icon button's aria-label. */
+    private function submitName(DOMElement $submit): string
+    {
+        foreach ( array( 'aria-label', 'title' ) as $attribute ) {
+            $name = trim(SourceDom::attr($submit, $attribute));
+            if ( '' !== $name ) {
+                return $name;
+            }
+        }
+
+        return $this->formControlMetadataBuilder->submitText($submit, 'Search');
+    }
+
+    /**
+     * The decorative SVG beside the input, in the row core/search's inside
+     * wrapper replaces, when the form's own submit is never displayed.
+     */
+    private function drawnIconForHiddenSubmit(DOMElement $form, DOMElement $input, DOMElement $submit): ?DOMElement
+    {
+        $row = self::formChildContaining($form, $input);
+        if ( ! $row instanceof DOMElement || $row->isSameNode($input) || ! $this->isNeverDisplayed($submit, $form) ) {
+            return null;
+        }
+        foreach ( $row->childNodes as $icon ) {
+            if ( ! $icon instanceof DOMElement || 'svg' === strtolower($icon->tagName) || '' !== trim($icon->textContent)
+                || 1 !== $icon->getElementsByTagName('svg')->length
+                || $this->isNeverDisplayed($icon, $row) ) {
+                continue;
+            }
+            if ( $this->isPassiveSearchGlyph($icon) ) {
+                return $icon;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The label that draws a submit it wraps as an icon, when the submit
+     * itself is never displayed: clicking the label's icon submits the form.
+     *
+     * @return array{icon: DOMElement, submit: DOMElement}|null
+     */
+    private function iconLabelOfHiddenSubmit(DOMElement $form, DOMElement $input): ?array
+    {
+        $found = null;
+        foreach ( $form->getElementsByTagName('label') as $label ) {
+            $controls = array_values(array_filter(SourceDom::subtreeElements($label), FormControlClassifier::isControlElement(...)));
+            if ( 1 !== count($controls) || 'submit' !== FormControlClassifier::controlType($controls[0]) ) {
+                continue;
+            }
+            if ( null !== $found || ! $label->parentNode instanceof DOMElement || ! $label->parentNode->contains($input)
+                || '' !== trim($label->textContent) || 1 !== $label->getElementsByTagName('svg')->length
+                || ! ( FormControlClassifier::isNonAuthoredControl($controls[0]) || $this->isNeverDisplayed($controls[0], $label) )
+                || $this->isNeverDisplayed($label, $form) || ! $this->isPassiveSearchGlyph($label, $controls[0]) ) {
+                return null;
+            }
+            $found = array( 'icon' => $label, 'submit' => $controls[0] );
+        }
+
+        return $found;
+    }
+
+    /** Whether an element only draws a magnifier: nothing in it but $control reacts to a visitor. */
+    private function isPassiveSearchGlyph(DOMElement $icon, ?DOMElement $control = null): bool
+    {
+        $names = '';
+        foreach ( SourceDom::subtreeElements($icon) as $part ) {
+            $names .= ' ' . SourceDom::attr($part, 'class');
+            if ( ( FormControlClassifier::isControlElement($part) && $part !== $control ) || 'a' === strtolower($part->tagName) || $part->hasAttribute('tabindex')
+                || $part->hasAttribute('role') || array() !== SourceDom::eventMetadata($part) ) {
+                return false;
+            }
+        }
+
+        return 1 === preg_match('/search|magnif/i', $names) && 1 !== preg_match('/close|clear/i', $names);
+    }
+
+    private function isNeverDisplayed(DOMElement $element, DOMElement $boundary): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($boundary); $node = $node->parentNode ) {
+            if ( $node->hasAttribute('hidden')
+                || $this->presentationResolver->conditionalStyle()->computesDisplayNoneAtEveryViewport($node) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Paint core's icon button as the source's drawn icon, in the icon's place in the row. */
+    private function registerDrawnIconButton(DOMElement $icon, DOMElement $input, string $marker): void
+    {
+        $svg = $icon->getElementsByTagName('svg')->item(0);
+        $row = $icon->parentNode;
+        if ( ! $svg instanceof DOMElement || ! $row instanceof DOMElement ) {
+            return;
+        }
+        $target = '.wp-block-search.' . $marker;
+        $button = $target . ' .wp-block-search__button';
+        $projections = $this->session->authorSelectorProjectionState();
+        $projections->installInnerSubject($icon->getNodePath() ?? '', $target . ' :where(.wp-block-search__button)');
+        // The box around the glyph sizes it; a glyph without one sizes itself.
+        $glyphBox = $svg->parentNode instanceof DOMElement && ! $svg->parentNode->isSameNode($icon) ? $svg->parentNode : $svg;
+        $projections->installInnerSubject($glyphBox->getNodePath() ?? '', $target . ' :where(.wp-block-search__button)', '::before');
+
+        $declarations = $this->context->presentationDeclarations($svg);
+        $viewBox = preg_split('/[\s,]+/', trim(SourceDom::attr($svg, 'viewbox'))) ?: array();
+        $size = '';
+        foreach ( array( 'width' => 2, 'height' => 3 ) as $property => $index ) {
+            $pixels = $this->cssPixelLength((string) ($declarations[$property] ?? ''))
+                ?? $this->cssPixelLength(SourceDom::attr($svg, $property))
+                ?? $this->cssPixelLength((string) ($viewBox[$index] ?? ''));
+            $size .= null === $pixels ? '' : $property . ':' . $this->cssNumber($pixels) . 'px;';
+        }
+        $markup = SvgMaterializer::ensureSvgImageNamespace($this->svgMaterializer->restoreSvgCasing(SourceDom::outerHtml($svg)));
+        if ( ! str_contains(strtolower($markup), 'currentcolor') ) {
+            // An image sees neither the page's sprite nor its paint rules.
+            $standalone = $this->svgMaterializer->standaloneSvgMarkup($svg);
+            $markup = '' === $standalone ? $markup : SvgMaterializer::ensureSvgImageNamespace($standalone);
+        }
+        // One flat fill that a media query changes is a mask too: an image keeps one colour.
+        $fills = $this->svgMaterializer->flatFills($svg);
+        $responsiveFill = isset($fills['']) && count($fills) > 1 && ! str_contains(implode($fills), 'url(');
+        $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/contain no-repeat content-box';
+        // A glyph in the text colour is a mask, so hover and focus colours reach it.
+        $paint = str_contains(strtolower($markup), 'currentcolor')
+            ? 'background:currentColor!important;-webkit-mask:' . $image . ';mask:' . $image
+            : 'background:' . $image . '!important';
+        if ( $responsiveFill ) {
+            $paint = 'background:' . $fills[''] . '!important;-webkit-mask:' . $image . ';mask:' . $image;
+        }
+        $css = $button . '{display:block;flex:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit}'
+            // The icon was not focusable, so its reset may remove the outline.
+            // The ring stays inside the row, which often clips its overflow.
+            . $button . ':focus-visible{outline:2px solid currentColor;outline-offset:-1px}'
+            . $button . '>svg{display:none}'
+            . $button . '::before{content:"";display:block;' . $size . $paint . '}';
+        foreach ( $responsiveFill ? array_diff_key($fills, array( '' => true )) : array() as $condition => $fill ) {
+            $stack = explode('{', $condition);
+            $css .= $condition . '{' . $button . '::before{background:' . $fill . '!important}' . str_repeat('}', count($stack));
+        }
+
+        // Core saves the button after the input. Keep the source's order, and
+        // the empty box a source spaces its icon from the edge with.
+        $inputBranch = $input;
+        while ( $inputBranch->parentNode instanceof DOMElement && ! $inputBranch->parentNode->isSameNode($row) ) {
+            $inputBranch = $inputBranch->parentNode;
+        }
+        $children = array_values(array_filter(iterator_to_array($row->childNodes), static fn (\DOMNode $node): bool => $node instanceof DOMElement));
+        if ( array_search($icon, $children, true) < array_search($inputBranch, $children, true) ) {
+            $css .= $button . '{order:-1}';
+            $spacer = $children[0];
+            if ( ! $spacer->isSameNode($icon) && 0 === SourceDom::childElementCount($spacer) && '' === trim($spacer->textContent)
+                && ! FormControlClassifier::isControlElement($spacer) ) {
+                $projections->installInnerSubject($spacer->getNodePath() ?? '', $target . ' :where(.wp-block-search__inside-wrapper)', '::before');
+                $css .= $target . ' .wp-block-search__inside-wrapper::before{content:"";order:-2}';
+            }
+        }
+        $css .= $this->rowSlotPlacement($inputBranch, $input, $target . ' .wp-block-search__input');
+        $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger($marker . '-drawn-icon', $css);
+    }
+
+    /**
+     * The input takes its wrapper's place in the row, so it keeps the wrapper's
+     * order and margins there. A form child's margins stay on the inside wrapper.
+     */
+    private function rowSlotPlacement(DOMElement $wrapper, DOMElement $input, string $selector): string
+    {
+        if ( $wrapper->isSameNode($input) ) {
+            return '';
+        }
+        $properties = array( 'order' );
+        if ( ! $wrapper->parentNode instanceof DOMElement || 'form' !== strtolower($wrapper->parentNode->tagName) ) {
+            $properties[] = 'margin';
+            foreach ( array( 'left', 'right', 'top', 'bottom', 'inline', 'inline-start', 'inline-end', 'block', 'block-start', 'block-end' ) as $side ) {
+                $properties[] = 'margin-' . $side;
+            }
+        }
+        $css = '';
+        foreach ( $this->presentationResolver->conditionalStyle()->authoredControlPresentation($wrapper, $properties) as $condition => $declarations ) {
+            $body = '';
+            foreach ( $declarations as $property => $value ) {
+                if ( 1 !== preg_match('/[{}<>;]/', $value) ) {
+                    $body .= $property . ':' . CssValueInspector::withoutImportant($value) . '!important;';
+                }
+            }
+            if ( '' !== $body ) {
+                $css .= ('' === $condition ? '' : $condition . '{') . $selector . '{' . $body . '}'
+                    . ('' === $condition ? '' : str_repeat('}', substr_count($condition, '{') + 1));
+            }
+        }
+
+        return $css;
+    }
+
+    /**
+     * A header or footer search is named by its place in that landmark, so a
+     * wrapper beside the landmark on one page does not give the same header
+     * another class there. Searches that would share a name keep their paths.
+     */
+    private static function searchInputIdentity(DOMElement $input): string
+    {
+        $path = $input->getNodePath() ?? '';
+        $identity = self::placeInLandmark($input);
+        if ( null === $identity ) return $path;
+        foreach ( $input->ownerDocument?->getElementsByTagName('input') ?? array() as $other ) {
+            if ( ! $other->isSameNode($input) && $identity === self::placeInLandmark($other) ) return $path;
+        }
+        return $identity;
+    }
+
+    private static function placeInLandmark(DOMElement $element): ?string
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $area = ShellLandmarkPolicy::elementLandmarkKind($node);
+            if ( in_array($area, array('header', 'footer'), true) ) {
+                return $area . substr($element->getNodePath() ?? '', strlen($node->getNodePath() ?? ''));
+            }
+        }
+        return null;
+    }
+
+    private static function formChildContaining(DOMElement $form, DOMElement $control): ?DOMElement
+    {
+        for ( $node = $control; $node->parentNode instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->parentNode->isSameNode($form) ) {
+                return $node;
+            }
+        }
+        return null;
     }
 
     private const HIDDEN_CLASS_PATTERN = '/(?:^|\s)(?:sr-only|screen-reader-text|screen-reader-only|visually-hidden|element-invisible)(?:\s|$)/i';
@@ -245,6 +499,81 @@ final class SearchBlockConverter implements ElementConverter
         }
 
         return true;
+    }
+
+    /**
+     * core/search has no element for the wrappers between the form's child and
+     * the input. The custom properties they define are stated on the input,
+     * whose projected rules read them.
+     */
+    private function registerRemovedWrapperCustomProperties(DOMElement $input, DOMElement $formChild, string $marker): void
+    {
+        $wrappers = array();
+        for ( $node = $input; ! $node->isSameNode($formChild) && $node->parentNode instanceof DOMElement; ) {
+            $node = $node->parentNode;
+            if ( ! $node->isSameNode($formChild) ) {
+                // The nearest wrapper wins, so it is stated last.
+                array_unshift($wrappers, $node);
+            }
+        }
+        if ( array() === $wrappers ) {
+            return;
+        }
+
+        $authored = array();
+        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
+            $authored += $rule['declarations'] ?? array();
+        }
+        // No heavier than one class, so the input's own definitions win.
+        $selector = ':where(.wp-block-search.' . $marker . ') .wp-block-search__input';
+        $css = '';
+        foreach ( $wrappers as $wrapper ) {
+            $names = preg_grep('/^--/', array_map('strval', array_keys($authored + SourceDeclarations::inline($wrapper)))) ?: array();
+            foreach ( $this->presentationResolver->conditionalStyle()->authoredControlPresentation($wrapper, array_values($names)) as $condition => $declarations ) {
+                $body = '';
+                foreach ( $declarations as $name => $value ) {
+                    if ( 1 !== preg_match('/[{}<>;]/', $value) ) {
+                        $body .= $name . ':' . $value . ';';
+                    }
+                }
+                if ( '' !== $body ) {
+                    $css .= ('' === $condition ? '' : $condition . '{') . $selector . '{' . $body . '}'
+                        . ('' === $condition ? '' : str_repeat('}', substr_count($condition, '{') + 1));
+                }
+            }
+        }
+        if ( '' !== $css ) {
+            $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger($marker . '-wrapper-properties', $css);
+        }
+    }
+
+    /**
+     * An input whose removed wrapper is laid over a full-height item of the
+     * row adds no height to that row. core/search puts the input in the row
+     * itself, so it is taken out of the row's height there.
+     */
+    private function registerOutOfFlowInput(DOMElement $input, DOMElement $row, string $marker): void
+    {
+        $styles = $this->presentationResolver->conditionalStyle();
+        $everywhere = static fn (DOMElement $element, string $property, array $values): bool => array() !== array_filter(
+            $values,
+            static fn (string $value): bool => $styles->hasPropertyValueAtEveryViewport($element, $property, $value)
+        );
+        $overlaid = false;
+        for ( $node = $input->parentNode; $node instanceof DOMElement && ! $node->isSameNode($row); $node = $node->parentNode ) {
+            $item = $node;
+            $overlaid = $overlaid || ( $everywhere($node, 'position', array( 'absolute' ))
+                && ( $everywhere($node, 'inset', array( '0', '0px' )) || $everywhere($node, 'top', array( '0', '0px' )) ) );
+        }
+        if ( ! $overlaid || ! isset($item) || ! $everywhere($item, 'height', array( '100%' )) || ! $everywhere($row, 'display', array( 'flex', 'inline-flex' )) ) {
+            return;
+        }
+        // A flex line is never shorter than nothing, so the margin removes the
+        // input from the line's height without moving it.
+        $this->session->generatedSupportStylesheetState()->registerNativeSearchTrigger(
+            $marker . '-out-of-flow',
+            '.wp-block-search.' . $marker . ' .wp-block-search__inside-wrapper .wp-block-search__input{align-self:flex-start;margin-bottom:-100vh!important}'
+        );
     }
 
     /** Bridge replaced source controls through the existing owned search stylesheet. */

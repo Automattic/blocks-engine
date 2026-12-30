@@ -5,6 +5,30 @@ namespace Automattic\BlocksEngine\PhpTransformer\Path;
 
 final class ArtifactPath
 {
+    /** The directory component using only `/` as a separator, like PHP on POSIX. */
+    public static function directory(string $path): string
+    {
+        if ( '' === $path ) {
+            return '';
+        }
+        $trimmed = rtrim($path, '/');
+        $separator = strrpos($trimmed, '/');
+        if ( false === $separator ) {
+            return str_starts_with($path, '/') ? '/' : '.';
+        }
+
+        $directory = rtrim(substr($trimmed, 0, $separator), '/');
+        return '' === $directory ? '/' : $directory;
+    }
+
+    /** The final component (including any extension), using only `/` as a separator. */
+    public static function filename(string $path): string
+    {
+        $path = rtrim($path, '/');
+        $separator = strrpos($path, '/');
+        return false === $separator ? $path : substr($path, $separator + 1);
+    }
+
     /**
      * Whether an href names $document, the page being compiled. Client
      * routers (a React Router NavLink, for one) often mark the current item
@@ -76,7 +100,7 @@ final class ArtifactPath
             return '';
         }
 
-        $base = '' === $sourcePath || ! str_contains($sourcePath, '/') ? '' : dirname($sourcePath) . '/';
+        $base = '' === $sourcePath || ! str_contains($sourcePath, '/') ? '' : self::directory($sourcePath) . '/';
         $parts = array();
         foreach ( explode('/', $base . $reference) as $part ) {
             $part = self::decodePathSegment($part);
@@ -153,13 +177,13 @@ final class ArtifactPath
             return $relative;
         }
 
-        $sourceSegments = explode('/', dirname($sourcePath));
+        $sourceSegments = explode('/', self::directory($sourcePath));
         $matches = array();
         foreach ( array_keys($paths) as $path ) {
             if ( ! str_ends_with($path, '/' . $relative) ) {
                 continue;
             }
-            $candidateSegments = explode('/', dirname($path));
+            $candidateSegments = explode('/', self::directory($path));
             $common = 0;
             while ( isset($sourceSegments[$common], $candidateSegments[$common]) && $sourceSegments[$common] === $candidateSegments[$common] ) {
                 ++$common;
@@ -218,7 +242,7 @@ final class ArtifactPath
     /** The post slug a source document's path names; the entry document's index is `home`. */
     public static function slug(string $path, string $entryPath = ''): string
     {
-        $base = preg_replace('/\.[A-Za-z0-9]+$/', '', basename($path));
+        $base = preg_replace('/\.[A-Za-z0-9]+$/', '', self::filename($path));
         $base = '' === $base || null === $base ? 'document' : $base;
         // Underscores stay: WordPress keeps them in post slugs, so a source URL
         // with one must not move onto a dashed spelling after the import.
@@ -234,9 +258,9 @@ final class ArtifactPath
     public static function title(string $path): string
     {
         $normalized = str_replace('\\', '/', $path);
-        $base = basename($normalized);
+        $base = self::filename($normalized);
         if ( preg_match('/^index\.html?$/i', $base) || 0 === strcasecmp($base, 'home.html') ) {
-            $parent = basename(dirname($normalized));
+            $parent = self::filename(self::directory($normalized));
             if ( '' !== $parent && '.' !== $parent ) {
                 return ucwords(str_replace(array( '-', '_' ), ' ', $parent));
             }

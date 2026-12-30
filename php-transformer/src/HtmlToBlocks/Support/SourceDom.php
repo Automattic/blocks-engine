@@ -50,6 +50,9 @@ final class SourceDom
 
     private static int $labelScanVisits = 0;
 
+    /** Inline declarations that keep content readable but unpainted and out of flow. */
+    public const VISUALLY_HIDDEN_STYLE = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
+
     /**
      * A text label that is read but not painted. It gives a text-less control
      * its accessible name as content, which core blocks require to render.
@@ -60,7 +63,7 @@ final class SourceDom
      */
     public static function visuallyHiddenLabel(string $label): string
     {
-        return '<span class="screen-reader-text" style="position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">'
+        return '<span class="screen-reader-text" style="' . self::VISUALLY_HIDDEN_STYLE . '">'
             . htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span>';
     }
 
@@ -122,8 +125,9 @@ final class SourceDom
      * later selector matching still sees the authored classes.
      *
      * @param callable(DOMElement): list<string> $markersFor
+     * @param (callable(DOMElement, DOMElement): void)|null $projectClone Adjusts the clone against its source.
      */
-    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null): string
+    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null, ?callable $projectClone = null): string
     {
         $sourceDescendants = array();
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
@@ -133,6 +137,9 @@ final class SourceDom
         }
 
         $clone = self::canonicalizedSerializationClone($element, $inlineStyleFor);
+        if ( null !== $projectClone ) {
+            $projectClone($element, $clone);
+        }
         $index = 0;
         foreach ( $clone->getElementsByTagName('*') as $cloned ) {
             if ( ! $cloned instanceof DOMElement ) {
@@ -158,9 +165,9 @@ final class SourceDom
         return trim($html);
     }
 
-    public static function innerHtmlPreservingWhitespace(DOMElement $element): string
+    public static function innerHtmlPreservingWhitespace(DOMElement $element, ?callable $inlineStyleFor = null): string
     {
-        $element = self::canonicalizedSerializationClone($element);
+        $element = self::canonicalizedSerializationClone($element, $inlineStyleFor);
         $html = '';
         foreach ( $element->childNodes as $child ) {
             $html .= $element->ownerDocument->saveHTML($child);
@@ -548,8 +555,11 @@ final class SourceDom
             }
         }
         $target = rawurldecode($match[2]);
-        if ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
-            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) {
+        // A fragment no element owns (a page with no main) only scrolls to the
+        // top: the link is a skip link whose target the source left out.
+        $dangling = ! self::documentHasOtherFragmentTarget($element, $target);
+        if ( ! $dangling && ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
+            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) ) {
             return false;
         }
         foreach ( $root->getElementsByTagName('*') as $node ) {
@@ -599,6 +609,43 @@ final class SourceDom
     }
 
     /**
+     * Whether a link to this fragment identifier reaches this element: no
+     * element before it in the same captured document variant carries it.
+     */
+    public static function isFirstFragmentTarget(DOMElement $element, string $id): bool
+    {
+        $root = self::documentVariantRoot($element) ?? $element->ownerDocument?->documentElement;
+        foreach ( $root?->getElementsByTagName('*') ?? array() as $candidate ) {
+            if ( $candidate->isSameNode($element) ) {
+                return true;
+            }
+            if ( $id === self::anchorAttributeValue(self::attr($candidate, 'id'))
+                || ( 'a' === strtolower($candidate->tagName) && $id === self::anchorAttributeValue(self::attr($candidate, 'name')) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The identifiers an href's fragment can address: a browser looks for the
+     * fragment as written first, then for its percent-decoded form.
+     *
+     * @return list<string>
+     */
+    public static function hrefFragmentIds(string $href): array
+    {
+        $hash = strpos($href, '#');
+        if ( false === $hash ) {
+            return array();
+        }
+        $fragment = substr($href, $hash + 1);
+
+        return array_values(array_unique(array( self::anchorAttributeValue($fragment), self::anchorAttributeValue(rawurldecode($fragment)) )));
+    }
+
+    /**
      * Whether another element in the same document addresses this fragment
      * identifier: a hash href, a label `for`, or an ARIA idref. An unused
      * `id` is not an address — it is a name with no reader.
@@ -622,12 +669,8 @@ final class SourceDom
                 continue;
             }
 
-            $href = self::attr($candidate, 'href');
-            if ( '' !== $href ) {
-                $hash = strpos($href, '#');
-                if ( false !== $hash && $id === self::anchorAttributeValue(rawurldecode(substr($href, $hash + 1))) ) {
-                    return true;
-                }
+            if ( in_array($id, self::hrefFragmentIds(self::attr($candidate, 'href')), true) ) {
+                return true;
             }
 
             foreach ( array( 'aria-labelledby', 'aria-describedby', 'aria-controls' ) as $attribute ) {
@@ -666,6 +709,21 @@ final class SourceDom
     public static function role(DOMElement $element): string
     {
         return strtolower(trim(self::attr($element, 'role')));
+    }
+
+    /**
+     * The level a `role="heading"` element is announced at, or null for any
+     * other element and for native headings. ARIA's default is 2, and a block
+     * has no level above 6.
+     */
+    public static function roleHeadingLevel(DOMElement $element): ?int
+    {
+        if ( 'heading' !== self::role($element) || 1 === preg_match('/^h[1-6]$/i', $element->tagName) ) {
+            return null;
+        }
+        $level = filter_var(trim(self::attr($element, 'aria-level')), FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ));
+
+        return false === $level ? 2 : min(6, $level);
     }
 
     /** Whether the element declares `aria-hidden="true"`, in any case or padding. */
@@ -709,6 +767,25 @@ final class SourceDom
     public static function isDeviceVisibilityCarrier(DOMElement $element): bool
     {
         return $element->hasAttribute(CaptureEvidence::DEVICE_ONLY) || $element->hasAttribute(CaptureEvidence::DEVICE_HIDE);
+    }
+
+    /**
+     * Drop a capture's device-only class from elements inside one that already
+     * has it. A capture may tag every element of a device copy, not only its
+     * root, but the root alone decides where the copy shows. A pass that shows
+     * the copy at more widths then leaves nothing inside it hidden.
+     */
+    public static function dropNestedDeviceIslandClasses(DOMElement $root): void
+    {
+        $xpath = new \DOMXPath($root->ownerDocument);
+        foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
+            $tagged = '[contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")]';
+            foreach (iterator_to_array($xpath->query('.//*' . $tagged . '//*' . $tagged, $root) ?: array()) as $element) {
+                $names = array_diff(self::classNames($element), array($class));
+                if (array() === $names) $element->removeAttribute('class');
+                else $element->setAttribute('class', implode(' ', $names));
+            }
+        }
     }
 
     /**
@@ -1256,6 +1333,42 @@ final class SourceDom
     }
 
     /**
+     * Whether a link's only content is empty inline markup, the icon, and an
+     * `aria-label` on the link or on an exposed icon element names it. Such a
+     * link is a working control although it holds no text.
+     */
+    public static function isNamedIconLink(DOMElement $element): bool
+    {
+        if ( 'a' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '')
+            || ( ! self::hasBlankHref($element) && '' === self::safeNavigationUrl(self::attr($element, 'href'))) ) {
+            return false;
+        }
+
+        $icons = self::descendantElements($element);
+        $named = '' !== trim(self::attr($element, 'aria-label'));
+        foreach ( $icons as $icon ) {
+            if ( 'img' === strtolower($icon->tagName) || ! RichTextInlineTags::isAllowed($icon->tagName) ) {
+                return false;
+            }
+            $named = $named || ('' !== trim(self::attr($icon, 'aria-label')) && ! self::hasAriaHiddenAncestor($icon));
+        }
+
+        return $named && array() !== $icons;
+    }
+
+    /** Whether an element holds a {@see isNamedIconLink()} link, which must survive without visible text. */
+    public static function containsNamedIconLink(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( self::isNamedIconLink($link) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a text element's every `<img>` is an inline image that RichText
      * carries as its `core/image` object format: a real, safe source sitting
      * directly in the element or inside links and inline formatting. This also
@@ -1371,6 +1484,11 @@ final class SourceDom
         if ( ! $picture instanceof DOMElement || 'picture' !== strtolower($picture->tagName) ) {
             return '';
         }
+        return self::capturedImageRendition($image);
+    }
+
+    public static function capturedImageRendition(DOMElement $image): string
+    {
         $url = trim(self::attr($image, CaptureEvidence::CURRENT_SOURCE));
 
         return '' !== $url && ! str_starts_with(strtolower($url), 'data:') && self::safeFallbackUrl($url, 'src', 'img', true) ? $url : '';
@@ -1410,6 +1528,10 @@ final class SourceDom
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */
     private static function materializeFallbackProjectionMarkers(DOMElement $original, DOMElement $clone, array $tagMarkers, ?Closure $pathMarkers): void
     {
+        if ( null === $pathMarkers ) {
+            self::materializeFallbackSourceTagMarkers($clone, $tagMarkers);
+            return;
+        }
         self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
         if ( null !== $pathMarkers ) {
             $markers = array_values(array_filter($pathMarkers($original), static fn (string $marker): bool => '' !== $marker));
@@ -1433,6 +1555,18 @@ final class SourceDom
             if ( isset($cloneChildren[$index]) ) {
                 self::materializeFallbackProjectionMarkers($child, $cloneChildren[$index], $tagMarkers, $pathMarkers);
             }
+        }
+    }
+
+    /** @param array<string, string> $tagMarkers */
+    private static function materializeFallbackSourceTagMarkers(DOMElement $clone, array $tagMarkers): void
+    {
+        if ( array() === $tagMarkers ) {
+            return;
+        }
+        self::materializeFallbackSourceTagMarker($clone, $tagMarkers);
+        foreach ( $clone->getElementsByTagName('*') as $element ) {
+            self::materializeFallbackSourceTagMarker($element, $tagMarkers);
         }
     }
 
@@ -1462,11 +1596,24 @@ final class SourceDom
         return str_starts_with(strtolower($name), 'data-wp-');
     }
 
+    /** Fragments sanitized, not counting remembered ones. */
+    public static int $fragmentsSanitized = 0;
+
     public static function safeFallbackHtmlString(string $html, bool $trim = true, bool $richText = false, bool $stripComments = false): string
     {
         if ( ! str_contains($html, '<') ) {
             return $trim ? trim($html) : $html;
         }
+        // Wrapper provenance and chain matching often sanitize the very same
+        // fragment. Key on the actual serialization (including external maps
+        // and markers), not DOM identity: lowering can mutate the source.
+        // The key is a digest and an unchanged fragment is remembered without
+        // its text, so nested wrappers around large markup do not evict each other.
+        static $cache = array();
+        static $bytes = 0;
+        $key = (string) ((int) $trim | ((int) $richText << 1) | ((int) $stripComments << 2)) . hash('sha256', $html, true);
+        if (isset($cache[$key])) return true === $cache[$key] ? $html : $cache[$key];
+        ++self::$fragmentsSanitized;
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $changed = false;
         self::cleanSourceMarkup($document, $changed, $richText, $stripComments);
@@ -1483,7 +1630,18 @@ final class SourceDom
 
         // WordPress recognizes delimiters even inside attributes and raw text.
         $output = preg_replace('/<(?=!--\s*\/?wp:|\?)/i', '&lt;', $output) ?? '';
-        return $trim ? trim($output) : $output;
+        $output = $trim ? trim($output) : $output;
+        $unchanged = $output === $html;
+        $size = strlen($key) + ($unchanged ? 0 : strlen($output));
+        if ($size <= 1024 * 1024) {
+            if ($bytes + $size > 16 * 1024 * 1024 || count($cache) >= 4096) {
+                $cache = array();
+                $bytes = 0;
+            }
+            $cache[$key] = $unchanged ? true : $output;
+            $bytes += $size;
+        }
+        return $output;
     }
 
     private static function cleanSourceMarkup(DOMNode $parent, bool &$changed, bool $richText, bool $stripComments): void
@@ -1579,12 +1737,16 @@ final class SourceDom
     {
         $name = strtolower($name);
         if ( str_starts_with($name, 'on') || self::isInteractivityAttribute($name) || 'srcdoc' === $name
-            || CaptureEvidence::CURRENT_SOURCE === $name || BoxTree::isEvidenceAttribute($name) ) {
+            || CaptureEvidence::CURRENT_SOURCE === $name || CaptureEvidence::NATIVE_LOSSES === $name || BoxTree::isEvidenceAttribute($name) ) {
             return null;
+        }
+        $srcset = 'srcset' === $name || 'imagesrcset' === $name;
+        if ( ! $srcset && ! self::isFallbackUrlAttribute($name) ) {
+            return $value;
         }
         $tag = strtolower($element->tagName);
         $picture = self::isInsidePicture($element);
-        if ( in_array($name, array( 'srcset', 'imagesrcset' ), true) ) {
+        if ( $srcset ) {
             foreach ( SrcsetParser::parse($value) as $candidate ) {
                 if ( ! self::safeFallbackUrl($candidate['url'], 'srcset', $tag, $picture) ) {
                     $safe = self::safeFallbackSrcset($value, $tag, $picture);
@@ -1593,7 +1755,7 @@ final class SourceDom
             }
             return $value;
         }
-        return self::isFallbackUrlAttribute($name) && ! self::safeFallbackUrl($value, $name, $tag, $picture) ? null : $value;
+        return self::safeFallbackUrl($value, $name, $tag, $picture) ? $value : null;
     }
 
     public static function isFallbackUrlAttribute(string $attribute): bool
@@ -2147,6 +2309,47 @@ final class SourceDom
         return self::isBoundCapturedDialogControl($element, 'data-blocks-engine-closers');
     }
 
+    /**
+     * Whether a native button inside a dialog is one the dialog's view script
+     * closes from by name: an accessible label saying "close", or a `close`,
+     * `x` or `×` text. That name survives on core/button, so the control needs
+     * no capture binding of its own. Mirrors `closeControl()` in
+     * {@see \Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract}.
+     */
+    public static function isNamedDialogCloseControl(DOMElement $element): bool
+    {
+        if ( 'button' !== strtolower($element->tagName) || $element->hasAttribute('hidden') ) {
+            return false;
+        }
+        // core/button keeps one label: the aria-label, or else the title.
+        $label = trim(self::attr($element, 'aria-label'));
+        if ( '' === $label ) {
+            $label = trim(self::attr($element, 'title'));
+        }
+        if ( ! str_contains(strtolower($label), 'close') && ! in_array(strtolower(trim($element->textContent)), array( 'close', 'x', '×' ), true) ) {
+            return false;
+        }
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'dialog' === strtolower($node->tagName) || 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a dialog the engine projected from the capture, and drives with its own view script, holds the element. */
+    public static function isInsideProjectedDialog(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function isBoundCapturedDialogControl(DOMElement $element, string $binding): bool
     {
         $id = trim(self::attr($element, 'id'));
@@ -2166,6 +2369,41 @@ final class SourceDom
         }
 
         return false;
+    }
+
+    /**
+     * Ids a disclosure control names: its `aria-controls`, then the target its
+     * toggle script opens. A copied `aria-controls` can go stale unnoticed,
+     * because the browser toggles by the script's target.
+     *
+     * @return list<string>
+     */
+    public static function controlledIds(DOMElement $control): array
+    {
+        $target = trim(self::attr($control, 'data-bs-target') ?: self::attr($control, 'data-target'));
+        if ( '' === $target && 'collapse' === strtolower(trim(self::attr($control, 'data-bs-toggle') ?: self::attr($control, 'data-toggle'))) ) {
+            $target = trim(self::attr($control, 'href'));
+        }
+        $ids = self::tokens(self::attr($control, 'aria-controls'));
+        if ( 1 === preg_match('/^#([^\s.#:>+~,\[]+)$/', $target, $match) ) {
+            $ids[] = $match[1];
+        }
+
+        return array_values(array_unique(array_filter($ids, static fn (string $id): bool => '' !== $id)));
+    }
+
+    /** The element inside $scope that a disclosure control opens. */
+    public static function controlledPanel(DOMElement $control, DOMElement $scope): ?DOMElement
+    {
+        foreach ( self::controlledIds($control) as $id ) {
+            foreach ( $scope->getElementsByTagName('*') as $candidate ) {
+                if ( $candidate->getAttribute('id') === $id && ! self::elementContains($candidate, $control) ) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
     }
 
     /** Whether an id-referenced control target owns a navigation landmark. */
@@ -2404,6 +2642,56 @@ final class SourceDom
         return $clone;
     }
 
+    /**
+     * Replace an icon's one `<use>` of an in-document symbol with the shapes it
+     * draws, so the SVG's own markup is its artwork. The SVG takes a symbol's
+     * viewBox, because the symbol fills it. A positioned or unresolved `<use>` stays.
+     */
+    public static function inlineSpriteUses(DOMElement $svg): void
+    {
+        $document = $svg->ownerDocument;
+        $uses = iterator_to_array($svg->getElementsByTagName('use'), false);
+        if ( ! $document instanceof DOMDocument || 1 !== count($uses) ) {
+            return;
+        }
+        $use = $uses[0];
+        $href = trim(self::attr($use, 'href') ?: self::attr($use, 'xlink:href'));
+        if ( ! str_starts_with($href, '#') || '' !== self::attr($use, 'x') . self::attr($use, 'y') . self::attr($use, 'width') . self::attr($use, 'height') . self::attr($use, 'transform') ) {
+            return;
+        }
+        // The first element with the id is its definition, as in the browser.
+        foreach ( $document->getElementsByTagName('*') as $definition ) {
+            if ( self::attr($definition, 'id') !== substr($href, 1) ) {
+                continue;
+            }
+            if ( 'symbol' !== strtolower($definition->tagName) ) {
+                return;
+            }
+            // Each group keeps the paint its source element passes down.
+            $groups = array();
+            foreach ( array( $use, $definition ) as $source ) {
+                $group = $document->createElement('g');
+                foreach ( $source->attributes as $attribute ) {
+                    if ( ! in_array(strtolower($attribute->nodeName), array( 'id', 'href', 'xlink:href', 'viewbox', 'preserveaspectratio', 'width', 'height', 'xmlns' ), true) ) {
+                        $group->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+                    }
+                }
+                $groups[] = $group;
+            }
+            foreach ( $definition->childNodes as $child ) {
+                $groups[1]->appendChild($child->cloneNode(true));
+            }
+            $groups[0]->appendChild($groups[1]);
+            $viewBox = self::attr($definition, 'viewBox') ?: self::attr($definition, 'viewbox');
+            if ( '' !== $viewBox ) {
+                $svg->removeAttribute('viewbox');
+                $svg->setAttribute('viewBox', $viewBox);
+            }
+            $use->parentNode?->replaceChild($groups[0], $use);
+            return;
+        }
+    }
+
     public static function elementContains(DOMElement $container, DOMElement $element): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
@@ -2564,13 +2852,26 @@ final class SourceDom
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            $descendants[] = $child;
-            foreach ( self::descendantElements($child) as $grandchild ) {
-                $descendants[] = $grandchild;
-            }
+            self::collectElements($child, $descendants);
         }
 
         return $descendants;
+    }
+
+    /**
+     * Append the element and its descendants, in document order, to one list:
+     * returning a list per level would copy deep elements once per ancestor.
+     *
+     * @param list<DOMElement> $elements
+     */
+    private static function collectElements(DOMElement $element, array &$elements): void
+    {
+        $elements[] = $element;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                self::collectElements($child, $elements);
+            }
+        }
     }
 
     /**

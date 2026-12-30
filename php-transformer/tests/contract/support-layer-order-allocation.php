@@ -24,7 +24,8 @@ $beforeAuthor = static function (int $pages): array {
     }
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     WordPressSitePlan::assertValid($plan);
-    return array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'engine-support' === ($asset['source'] ?? '') && 'before-author' === ($asset['stylesheet_placement'] ?? '')));
+    // An editor-only extract follows its sheet, which already states the order.
+    return array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'engine-support' === ($asset['source'] ?? '') && 'before-author' === ($asset['stylesheet_placement'] ?? '') && 'editor' !== ($asset['stylesheet_target'] ?? '')));
 };
 $small = $beforeAuthor(3);
 $large = $beforeAuthor(12);

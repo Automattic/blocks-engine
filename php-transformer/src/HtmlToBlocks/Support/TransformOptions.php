@@ -28,6 +28,29 @@ final class TransformOptions
     }
 
     /**
+     * Core block supports the destination has beyond the engine's baseline, as
+     * `array('core/button' => array('ariaLabel'))`. Malformed entries are
+     * ignored, and the canonical order makes equal capabilities hash equally.
+     *
+     * @param array<string, mixed> $options Transform options or an artifact.
+     * @return array<string, list<string>>
+     */
+    public static function destinationBlockSupports(array $options): array
+    {
+        $supports = array();
+        foreach ( ArrayField::array($options, 'destination_block_supports') as $block => $names ) {
+            $names = is_string($block) && is_array($names) ? array_values(array_unique(array_filter($names, static fn (mixed $name): bool => is_string($name) && '' !== $name))) : array();
+            if ( array() !== $names ) {
+                sort($names, SORT_STRING);
+                $supports[$block] = $names;
+            }
+        }
+        ksort($supports, SORT_STRING);
+
+        return $supports;
+    }
+
+    /**
      * @param array<string, mixed> $options
      * @return array<string, array<string, mixed>>
      */

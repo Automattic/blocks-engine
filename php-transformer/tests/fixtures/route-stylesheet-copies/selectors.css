@@ -1,0 +1,105 @@
+.x
+.p,.x,.q
+.p .x>.q
+.p:is(.x,.q)
+.p:is(.x,#q)
+.p:is(.x,.y)
+.p:is(.x,.y),.q
+.p:where(.x,#q,div)
+.p:where(.x)
+.p:is(.q,:where(.x,.r)) .s
+.p:is(.q,:is(.x,.r)):where(.y .t,.u)
+.p:is(:is(.x),:is(.y .z),.q)
+.p:where(:is(.x,.q),:where(.y,:is(.z,.r)))
+.p:is(.x .q,.r .s)
+.p:is(.q)
+.p:is(.q):is(.x,.y)
+:is(.p,.q) :is(.r,.x)>:where(.s,.y)
+:-webkit-any(.x,.q) .p
+:matches(.x,.q) .p
+:IS(.x,.q) .p
+.p:not(.x)
+.p:not(.x,.q)
+.p:not(:is(.x,.q)) .r
+.p:has(.x)
+.p:has(>.x,.q):is(.q,.x)
+.p:is(.q:not(.x),.r:has(.y))
+.p:is(.x:not(.q),.r)
+.p:not(:where(.x))
+.p:not(:where(.x,.q))
+.p:not(:where(.x,.y))
+.p:where(:not(.x, .q,.y))
+.p:where(:not(.x))
+.p:is(.q:not(:where(.x,.r)),.y)
+.p:is(.q:not(:where(.x,.r)),.s:where(:not(.y)))
+.p:not(:where(.x .q,.y))
+:not(:where(.x,.y)) .p
+.p:nth-child(2n + 1 of .x) .q
+.p:lang(en):is(.x,.q)
+.p::part(x):is(.x,.q)
+.p::slotted(.x)
+.p:hover:is(.q:focus,.x:hover)
+.x\:hover
+.md\:x .p
+.p\.x
+.p\,x,.x
+.md\:x:is(.x,.q)
+.p:is(.md\:x,.md\:y,.q)
+.p:is(.a\(b,.x)
+.p:is(.w-1\/2,.x):not(.w-1\/2)
+.p:is(.\31 0,.x)
+.p:is(.x-y,.x_y,.xy,.x)
+.p[data-a=".x"]
+.p[data-a=".x"] .y
+.p[data-a='.x,.y']:is(.x,.q)
+.p:is([data-a=".x"],.q)
+.p:is([data-a=")"],.x)
+.p:is([data-a="\".x"],.x)
+.p[data-a="it\"s .x"]:is(.q,.x)
+.p[data-a=".x,\\"],.x
+[class*=".x"]:not(:where(.x,.q))
+.p/*.x*/ .q
+.p/*.x*/:is(.x,.q)
+.p/**/.x .q
+.p:is(.q/*.x*/,.r)
+.p:is(.q/*,*/,.x)
+.p:is(.q/*.x*/,.x)
+.p/*.x*/:not(:where(.x,.q))
+.p:not(:where(.x/*c*/,.q))
+.p:is(.q/*c*/:not(:where(.x,.r)),.x)
+.p:not(:where(.x,.q))/*c*/ .r
+.p/*'*/:is(.x,.q)/*'*/ .r
+.p/*:is(.x*/ .q/*)*/
+.x/**/y .p
+.p:is(.x/**/y,.x)
+.x/*c*/-y,.q
+.x:is(y,.q)
+.p:is(.x:is(y),.q)
+.x:is(y) .q
+.fo:is(o) .q
+.p:is(.fo:is(o),.q)
+.p:is(.fo:is(o:is(.q,.r)),.q)
+.fo[a="b"]o .q
+.p:is(.fo:not(.q)o,.q)
+.p:is(:is(.fo),:is(o)) .q
+.p:where(.fo:where(:is(.q,.r),.s)o,.q)
+.p:is(.x,::before)
+.p:is(.x,)
+.p:is()
+.p:is(.x:unknown-thing(2),.q)
+.p:is(.x,div,.q)
+.p:is(.x,div .q,#r)
+.p:is(.x .y .z,.q)
+.p:is(.x .y .z,.q .r .s)
+.p:is(.x,.q .x)
+ .p  :is( .x , .q )  > .r 
+.p:is( .q , .r ) , .x
+.p:is(.q,.x
+.p:is(.q:hover,.r:first-child),.p:is(.q:hover,.r:first-child,.x:hover)
+&.x .p,& .q
+.x *|p,.q *|p
+.p:is(.X,.x,.q)
+.é.x,.é:is(.x,.q)
+.p.md\:x\:y:is(.x,.q)
+.x:is(h2,.q)
+.x:is(h2,.y:not(:where(.q)))

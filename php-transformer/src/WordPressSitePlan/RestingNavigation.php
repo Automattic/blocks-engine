@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\ResponsiveCorrespondence;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
@@ -21,6 +22,11 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  */
 final class RestingNavigation
 {
+    private const SPACE_AFTER_CLASS = 'blocks-engine-navigation-space-after';
+
+    /** Navigation item attributes that carry presentation beside its classes. */
+    private const INLINE_PRESENTATION = array('style' => true, 'color' => true, 'typography' => true);
+
     /** Normalize route-specific current state inside captured dialog snapshot HTML. */
     private static function normalizeExistingPanelSnapshots(string $markup): string
     {
@@ -61,6 +67,42 @@ final class RestingNavigation
     }
 
     public static function markup(string $markup, bool $semanticIdentity = false): string
+    {
+        // A space in the source follows every link of a row but the last. It
+        // belongs to the link's place, not to the look a current link takes
+        // from the links beside it, so each link keeps its own.
+        $spaced = array();
+        $link = -1;
+        $markup = self::withNavigationLinks($markup, static function (array $attrs) use (&$spaced, &$link): array {
+            ++$link;
+            $classes = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
+            if (!in_array(self::SPACE_AFTER_CLASS, $classes, true)) return $attrs;
+            $spaced[$link] = true;
+            $attrs['className'] = implode(' ', array_diff($classes, array(self::SPACE_AFTER_CLASS)));
+            if ('' === $attrs['className']) unset($attrs['className']);
+            return $attrs;
+        });
+        $markup = self::restingMarkup($markup, $semanticIdentity);
+        if (array() === $spaced) return $markup;
+        $link = -1;
+        return self::withNavigationLinks($markup, static function (array $attrs) use ($spaced, &$link): array {
+            if (!isset($spaced[++$link])) return $attrs;
+            return array('className' => trim(($attrs['className'] ?? '') . ' ' . self::SPACE_AFTER_CLASS)) + $attrs;
+        });
+    }
+
+    /** @param callable(array<string,mixed>):array<string,mixed> $edit */
+    private static function withNavigationLinks(string $markup, callable $edit): string
+    {
+        return preg_replace_callback('/<!--\s*wp:(navigation-(?:link|submenu))\s+(\{.*?\})\s*(\/)?-->/s', static function (array $match) use ($edit): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs)) return $match[0];
+            $edited = $edit($attrs);
+            return $edited === $attrs ? $match[0] : self::navigationBlockOpening($match[1], $edited, '' !== ($match[3] ?? ''));
+        }, $markup) ?? $markup;
+    }
+
+    private static function restingMarkup(string $markup, bool $semanticIdentity): string
     {
         $markup = self::normalizeExistingPanelSnapshots($markup);
         $stateCarrierCounts = array();
@@ -156,12 +198,25 @@ final class RestingNavigation
                 $peerClasses = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
                 // Another item rests in exactly this item's classes, so they are
                 // a resting look of their own, not the route's repaint of the peer.
-                if (isset($restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)])) $peerClasses = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !self::isCurrentPageClass($class)));
+                $looks = $restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)] ?? array();
+                if (array() !== $looks) $peerClasses = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !self::isCurrentPageClass($class)));
+                // The items resting in those classes also name the inline
+                // presentation that goes with them: a menu whose cards each
+                // hold an image link and a button has two looks, and a
+                // current button rests as a button, not as an image link.
+                if (1 === count($looks)) {
+                    $attrs = array_merge(array_diff_key($attrs, self::INLINE_PRESENTATION), reset($looks));
+                }
                 // A current item may swap arbitrary author utilities rather
                 // than name its state. Match the producer's structural proof:
                 // shared presentation plus missing resting classes identifies
                 // the item's peer-unique replacement classes as route state.
-                $replaces = array() !== array_intersect($classes, $peerClasses) && array() !== array_diff($peerClasses, $classes);
+                // Only an authored resting class counts as missing: engine
+                // markers derive from the item's own classes, so an item with
+                // its own authored class (a homepage marker) names a different
+                // marker on every route, current or not.
+                $replaces = array() !== array_intersect($classes, $peerClasses)
+                    && array() !== array_filter(array_diff($peerClasses, $classes), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, 'be-'));
                 $stable = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && (!$replaces || str_starts_with($class, 'blocks-engine-') || str_starts_with($class, 'be-')) && !self::isCurrentPageClass($class, $peerClasses) && !preg_match('/^blocks-engine-navigation-(?:current|link)-color-[a-f0-9]{64}$/', $class) && !preg_match('/^blocks-engine-navigation-link-color-states-\d+$/', $class) && !preg_match('/^be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/', $class) && !in_array($class, $peerClasses, true)));
                 // The part keeps the item's own link-state carrier, which the
                 // navigation-root current-color rule resolves its state against.
@@ -204,6 +259,12 @@ final class RestingNavigation
             // ignores its own presentation on every page for the same reason.
             $linkedSubmenu = 'navigation-submenu' === $match[1] && '' !== (string) ($attrs['url'] ?? '');
             if ($current || ($semanticIdentity && $isLink && (false === $peer || $linkedSubmenu))) unset($attrs['color'], $attrs['style'], $attrs['typography']);
+            // Items resting in the same classes show what a current link rests in,
+            // though no presentation is common enough to be the level's peer.
+            if ($current && 'navigation-link' === $match[1]) {
+                $looks = $restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)] ?? array();
+                if (1 === count($looks)) $attrs = array_merge($attrs, reset($looks));
+            }
             if ($current || ($semanticIdentity && $isLink)) unset($attrs['anchor'], $attrs['anchorClassName']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . (($match[3] ?? '') ? '/' : '') . '-->';
         }, $markup) ?? $markup;
@@ -439,7 +500,7 @@ final class RestingNavigation
      *
      * @return array<string,array<string,mixed>|false|null> false marks a level with a single link
      */
-    /** @param array<string,array<string,true>> $restingSignatures Class signatures of the resting items, by level. */
+    /** @param array<string,array<string,array<string,array<string,mixed>>>> $restingSignatures Inline presentations of the resting items, by level and class signature. */
     private static function restingNavigationPeers(string $markup, array &$restingSignatures = array()): array
     {
         $peers = array(); $index = -1; $groups = array(); $currentSignatures = array(); $depth = 0; $linkCounts = array();
@@ -464,7 +525,8 @@ final class RestingNavigation
                 $currentSignatures[$level][] = self::navigationClassSignature($classes);
                 continue;
             }
-            $restingSignatures[$level][self::navigationClassSignature($classes)] = true;
+            $inline = array_intersect_key($attrs, self::INLINE_PRESENTATION);
+            $restingSignatures[$level][self::navigationClassSignature($classes)][(string) json_encode($inline)] = $inline;
             $presentation = array_intersect_key($attrs, array_flip(array('className', 'style', 'color', 'typography')));
             if (is_string($presentation['className'] ?? null)) {
                 $classes = array_values(array_filter($classes, static fn(string $class): bool => !preg_match('/^blocks-engine-attribute-[a-f0-9]{6,}(?:-\d+)?$/', $class)));
@@ -501,6 +563,8 @@ final class RestingNavigation
         $classes = array_values(array_filter($classes, static function (string $class): bool {
             return !in_array($class, array('blocks-engine-current-navigation-item', 'blocks-engine-current-navigation-underline'), true) && !SourceClassIdentity::isCurrentState($class)
                 && !preg_match('/^blocks-engine-navigation-(?:current|link)-color-[a-f0-9]{64}$/', $class)
+                // The capture pairs each element with its other-device copy by a class no other element has.
+                && !preg_match('/^(?:' . preg_quote(CaptureEvidence::RESPONSIVE_COUNTERPART_CLASS_PREFIX, '/') . '|' . preg_quote(ResponsiveCorrespondence::TOKEN_CLASS_PREFIX, '/') . ')[a-f0-9]+$/', $class)
                 && !preg_match('/^be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/', $class);
         }));
         sort($classes, SORT_STRING);

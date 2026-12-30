@@ -53,7 +53,7 @@ foreach ( array( 'block', 'flex', 'grid' ) as $display ) {
         if ( 'block' !== $display ) {
             $assertSame($position, $hero['attrs']['contentPosition'] ?? null, 'Source axes map to contentPosition.');
             if ( 'top left' === $position ) {
-                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background"'), 'Top-left hero saves custom position classes before the source class.');
+                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background blocks-engine-cover-inherit-color"'), 'Top-left hero saves custom position classes before the source class.');
             } else {
                 $assertTrue(! str_contains($result['serialized_blocks'], 'has-custom-content-position'), 'Centered hero omits custom position classes.');
             }
@@ -134,12 +134,12 @@ $pattern = new CoverPattern(new \Automattic\BlocksEngine\PhpTransformer\Tests\Su
 $matchMethod = new ReflectionMethod(CoverPattern::class, 'match');
 $matchParameters = $matchMethod->getParameters();
 $assertSame(
-    array( 'element', 'fallbacks', 'convertChildren', 'presentationAttributes', 'mergedPresentationStyle', 'htmlAttributes', 'resolveAssetUrl', 'createBlock', 'hasConditionalMinHeight', 'presentationDeclarations', 'isSizedWithoutMinHeight' ),
+    array( 'element', 'fallbacks', 'convertChildren', 'presentationAttributes', 'mergedPresentationStyle', 'htmlAttributes', 'resolveAssetUrl', 'createBlock', 'hasConditionalMinHeight', 'presentationDeclarations', 'isSizedWithoutMinHeight', 'paintDeclarations' ),
     array_map(static fn (ReflectionParameter $parameter): string => $parameter->getName(), $matchParameters),
     'match callback parameter names remain frozen.'
 );
 $assertSame(
-    array( 'DOMElement', 'array', 'callable', 'callable', 'callable', 'callable', 'callable', 'callable', '?callable', '?callable', '?callable' ),
+    array( 'DOMElement', 'array', 'callable', 'callable', 'callable', 'callable', 'callable', 'callable', '?callable', '?callable', '?callable', '?callable' ),
     array_map(static fn (ReflectionParameter $parameter): string => (string) $parameter->getType(), $matchParameters),
     'match callback parameter types remain frozen.'
 );
@@ -557,6 +557,67 @@ foreach ( array( 'responsive' => array( '@media (min-width:1024px){.hero{min-hei
     $assertSame($minHeight, $responsiveCover['attrs']['minHeight'] ?? null, $name . ' hero minHeight attribute.');
     $assertTrue(str_contains((string) ($responsiveCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' hero with a growing child fills the cover.');
     $assertTrue(str_contains($assetCss($responsiveResult), '.' . CoverPattern::FILL_CLASS . '>.wp-block-cover__inner-container{flex:1 1 auto'), $name . ' fill support rule ships.');
+}
+
+// A boxed hero declares its flex layout through a custom property
+// (`display:var(--display)`) and bottom-aligns a growing inner row. The
+// computed display, not the literal token, decides that the cover lays out
+// a stacked flex column: the inner container fills the hero so the growing
+// row reaches the bottom edge, exactly as with a literal `display:flex`.
+$tokenHero = static fn (string $display): string => '<style>.box{--display:flex;' . $display . ';flex-direction:column;min-height:380px;padding:0 20px;background-image:url(https://example.com/hero.jpg);background-size:cover}'
+    . '.box>.inner{display:flex;flex:1 1 auto;align-items:flex-end;padding-bottom:50px}</style>'
+    . '<main><div class="box"><div class="inner"><div class="title"><span>Area</span><h1>Service in Town</h1></div></div></div></main>';
+foreach ( array( 'literal display' => 'display:flex', 'custom-property display' => 'display:var(--display)' ) as $name => $display ) {
+    $tokenResult = $transformHtml($tokenHero($display));
+    $tokenCover = $tokenResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $tokenCover['blockName'] ?? null, $name . ' boxed hero becomes core/cover.');
+    $assertSame('top center', $tokenCover['attrs']['contentPosition'] ?? null, $name . ' boxed hero keeps the stacked column position.');
+    $assertTrue(str_contains((string) ($tokenCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' boxed hero fills the cover so its growing row reaches the bottom.');
+    $assertSame('vertical', $tokenCover['innerBlocks'][0]['attrs']['layout']['orientation'] ?? null, $name . ' stacked children sit in the vertical wrapper group that fills the inner container.');
+}
+
+// A fixed height a media query changes stays in the author stylesheet too,
+// while a min-height hero keeps its minHeight when only its height varies.
+foreach ( array( 'responsive height' => array( '.card{height:400px}@media (max-width:767px){.card{height:300px}}', null ), 'min-height with responsive height' => array( '.card{min-height:400px}@media (max-width:767px){.card{height:300px}}', 400 ) ) as $name => [$css, $minHeight] ) {
+    $heightResult = $transformHtml('<style>.card{background:url(https://example.com/card.jpg) center/cover}' . $css . '</style><div class="card"><h3>Name</h3></div>');
+    $heightCover = $heightResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $heightCover['blockName'] ?? null, $name . ' card becomes core/cover.');
+    $assertSame($minHeight, $heightCover['attrs']['minHeight'] ?? null, $name . ' card minHeight attribute.');
+}
+
+// A hero dims its photo with an empty first child stretched over it
+// (`position:absolute; inset:0`) whose only paint is a background colour made
+// translucent. Inside the cover that child would sit in the positioned inner
+// container and tint only the content box, so it becomes the cover's overlay.
+// A layer with content, a partial layer, or one painted over static content
+// stays a block.
+$overlayHero = static fn (string $layerCss, string $layer = '<div class="layer"></div>', string $content = '<div class="content"><h1>Welcome</h1><p>Tagline.</p></div>'): string => '<style>.hero{position:relative;padding:5rem 0;background-size:cover;color:#fff}.layer{position:absolute;' . $layerCss . '}.content{position:relative;z-index:10}</style>'
+    . '<section class="hero" style="background-image:url(\'/banner.jpg\')">' . $layer . $content . '</section>';
+foreach ( array(
+    'opacity layer' => array( 'inset:0;background-color:#000;opacity:.5', 50, '#000000' ),
+    'translucent colour layer' => array( 'top:0;right:0;bottom:0;left:0;background-color:rgba(20,40,60,.4)', 40, '#14283c' ),
+    'translucent colour with opacity' => array( 'top:0;left:0;width:100%;height:100%;background-color:rgba(0,0,0,.5);opacity:.6', 30, '#000000' ),
+) as $name => [$layerCss, $dimRatio, $overlayColor] ) {
+    $overlayResult = $transformHtml($overlayHero($layerCss));
+    $overlayCover = $overlayResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $overlayCover['blockName'] ?? null, $name . ' hero becomes core/cover.');
+    $assertSame($dimRatio, $overlayCover['attrs']['dimRatio'] ?? null, $name . ' becomes the cover dim.');
+    $assertSame($overlayColor, $overlayCover['attrs']['customOverlayColor'] ?? null, $name . ' colour becomes the cover overlay colour.');
+    $assertSame(1, count($overlayCover['innerBlocks'] ?? array()), $name . ' leaves only the content in the inner container.');
+    $assertTrue(! str_contains($overlayResult['serialized_blocks'], '{"className":"layer'), $name . ' is not kept as a block inside the inner container.');
+}
+foreach ( array(
+    'layer with content' => $overlayHero('inset:0;background-color:#000;opacity:.5', '<div class="layer"><span>Badge</span></div>'),
+    'partial layer' => $overlayHero('top:0;left:0;width:50%;height:100%;background-color:#000;opacity:.5'),
+    'layer over static content' => $overlayHero('inset:0;background-color:#000;opacity:.5', '<div class="layer"></div>', '<h1>Welcome</h1><p>Tagline.</p>'),
+    'opaque layer' => $overlayHero('inset:0;background-color:#000'),
+    'layer over a hero overlay' => str_replace('style="background-image:url(\'/banner.jpg\')"', 'style="background-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.2)),url(\'/banner.jpg\')"', $overlayHero('inset:0;background-color:#000;opacity:.5')),
+) as $name => $html ) {
+    $keptResult = $transformHtml($html);
+    $keptCover = $keptResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $keptCover['blockName'] ?? null, $name . ' hero becomes core/cover.');
+    $assertTrue(50 !== ($keptCover['attrs']['dimRatio'] ?? null), $name . ' does not become the cover dim.');
+    $assertTrue(str_contains($keptResult['serialized_blocks'], '{"className":"layer'), $name . ' stays a block in the cover.');
 }
 
 echo "cover pattern ok\n";

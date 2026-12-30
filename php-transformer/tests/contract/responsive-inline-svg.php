@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $html = (string) file_get_contents(dirname(__DIR__) . '/fixtures/responsive-inline-svg.html');
@@ -21,7 +22,7 @@ foreach (array('width', 'height') as $axis) {
         throw new RuntimeException('Carrier must preserve base and breakpoint ' . $axis . '.');
     }
 }
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $file = tempnam(sys_get_temp_dir(), 'responsive-svg-');
     rename($file, $file . '.html');
@@ -40,7 +41,7 @@ if ('' !== $chrome) {
                 $probe = '<script>addEventListener("load",()=>{const r=document.querySelector("svg,img").getBoundingClientRect();parent.document.body.dataset.box=JSON.stringify([r.width,r.height])});</script>';
                 $frame = $page . $probe;
                 file_put_contents($file, '<!doctype html><body><iframe style="border:0;width:' . $width . 'px;height:900px" srcdoc="' . htmlspecialchars($frame, ENT_QUOTES) . '"></iframe></body>');
-                $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+                $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
                 preg_match('/data-box="([^"]+)"/', (string) $output, $match);
                 $box = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
                 if (array($size, $size) !== $box) {

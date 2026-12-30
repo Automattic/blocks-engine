@@ -36,6 +36,13 @@ foreach (array('position:relative', 'top:0', 'inset-block-start:5px') as $unsafe
     if ('' !== $rules->invoke(null, $parts, $unsafeAssets, $pages)) throw new RuntimeException('Conflicting declarations must still veto static start: ' . $unsafe);
 }
 
+$classParts = $parts;
+$classParts[0]['ancestor_context']['static_start_ids'] = array('.layer');
+$layer = '<div class="layer" style="position:absolute"></div>';
+if ('.wp-site-blocks .layer{top:0}' !== $rules->invoke(null, $classParts, array(), array(array('canonical_block_markup' => $layer)))) throw new RuntimeException('A class hook must qualify.');
+$placed = $layer . '<div id="chat" class="layer" style="position:fixed;bottom:16px"></div>';
+if ('' !== $rules->invoke(null, $classParts, array(), array(array('canonical_block_markup' => $placed)))) throw new RuntimeException('A class the author also placed elsewhere must not be pinned to the top.');
+
 $noHooks = $parts;
 unset($noHooks[0]['ancestor_context']['static_start_ids']);
 if ('' !== $rules->invoke(null, $noHooks, array($asset('.static-start-no-hooks{position:absolute}')), $pages)) throw new RuntimeException('Imports without hooks must emit no rules.');

@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedSelectableSetProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -10,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializationState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
@@ -22,7 +25,17 @@ use DOMText;
 
 final class ButtonsPattern
 {
+    public const FLOATED_HOST_CLASS_PREFIX = 'blocks-engine-buttons-host-float-';
+    public const HOST_FLOATS = array( 'left', 'right', 'inline-start', 'inline-end' );
+
     private const BLOCK_LEVEL_LABEL_TAGS = 'address|article|aside|blockquote|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|section|table|ul';
+
+    /** Attributes of a control one of the engine's own view scripts operates. */
+    private const ENGINE_OPERATED_CONTROLS = array(
+        CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::LISTBOX_TRIGGER,
+        CaptureEvidence::GALLERY_DIRECTION, CaptureEvidence::SCROLL_DIRECTION, CaptureEvidence::CHOICE_INDEX,
+        CapturedSelectableSetProjector::TRIGGER_ATTRIBUTE, 'data-blocks-engine-collection-choice',
+    );
 
     private readonly ButtonStyleResolver $styleResolver;
     private readonly ButtonSignalClassifier $signalClassifier;
@@ -35,6 +48,28 @@ final class ButtonsPattern
         $this->styleResolver = new ButtonStyleResolver();
         $this->signalClassifier = new ButtonSignalClassifier();
         $this->sourceElements = new SourceElementClassifier();
+    }
+
+    /**
+     * Whether the link shows a name beside a block of its own that holds only
+     * an image. One line of rich text has a single box for both.
+     */
+    private function boxesImageBesideName(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( '' === trim($anchor->textContent) ) {
+            return false;
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || '' !== trim($child->textContent) || 0 === $child->getElementsByTagName('img')->length ) {
+                continue;
+            }
+            $display = CssValueInspector::declared($buttons->resolvedDeclarations($child), 'display');
+            if ( in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true) || ('' === $display && 'div' === strtolower($child->tagName)) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function matchAnchor(DOMElement $anchor, PatternContext $context, ButtonPatternContext $buttons): ?PatternRecognitionResult
@@ -53,7 +88,12 @@ final class ButtonsPattern
         // then materialises as two anchors, neither of them the authored pill.
         //
         // The recognizer already knows the difference, so ask it first.
-        if ( ! $this->hasButtonSignal($anchor, $buttons) ) {
+        //
+        // Nor can core/file hold a card: its file name is one RichText line,
+        // which would run the card's headings and paragraphs together. A link
+        // around flow content lowers like any other card link, and so does one
+        // whose image has a block of its own beside the name.
+        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->boxesImageBesideName($anchor, $buttons) && ! $this->hasButtonSignal($anchor, $buttons) ) {
             $fileBlock = $buttons->fileBlockFromAnchor($anchor);
             if ( null !== $fileBlock ) {
                 return new PatternRecognitionResult($fileBlock);
@@ -83,7 +123,17 @@ final class ButtonsPattern
         }
 
         $text = $this->buttonText($anchor, $buttons->richTextInnerHtml($anchor), $buttons);
-        if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) ) {
+        if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) && ! $this->coreButtonHoldsNamedLink($anchor, $buttons) ) {
+            // A named graphic that cannot lower to a RichText image (an author
+            // web font, for one, needs the page document) keeps its source SVG
+            // rather than leaving the link empty.
+            $markup = $context->markupContext();
+            if ( '' === $this->plainText($text) && ! preg_match('/<img\b/i', $text) && null !== $markup && $this->hasSemanticGraphic($anchor) ) {
+                $artwork = $buttons->sourceArtworkCompanion($anchor, $markup);
+                if ( null !== $artwork ) {
+                    return $artwork;
+                }
+            }
             // The companion's RichText element replaces the anchor's single
             // wrapper child, so its content is that wrapper's label.
             $wrapper = $this->accessibleLinkContentWrapper($anchor);
@@ -132,7 +182,7 @@ final class ButtonsPattern
     }
 
     /**
-     * A native `<button>` the guards in {@see self::matchButton()} let through,
+     * A native button the guards in {@see self::matchButton()} let through,
      * as the core/button its synthesized core/buttons wrapper holds.
      *
      * @return array<string, mixed>
@@ -142,13 +192,17 @@ final class ButtonsPattern
         $createBlock = $this->createBlock->createBlock(...);
         $resolvedButtonStyle = trim($buttons->resolvedStyle($button));
         $attrs = $this->buttonPresentationAttributes($button, $context, $buttons);
-        if ( $buttons->isGridItem($button) ) {
+        if ( $buttons->needsGridWidthPreset($button) ) {
             $attrs['width'] = 100;
         }
         if ( 100 === (int) ($attrs['width'] ?? 0) && $resolvedButtonStyle !== trim($button->getAttribute('style')) ) {
             $this->removeSourceControlClasses($attrs, $button);
         }
-        $text = $this->buttonText($button, $buttons->richText($button), $buttons);
+        $text = 'input' === strtolower($button->tagName)
+            ? HtmlSerialization::text($button->getAttribute('value'))
+            : $this->buttonText($button, $buttons->richText($button), $buttons);
+        $attrs = array_replace_recursive($attrs, $this->nativeButtonLabelTextAttributes($button, $text, $buttons));
+        $attrs = $buttons->withLabelInset($button, $text, $attrs);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $decorations);
@@ -160,6 +214,30 @@ final class ButtonsPattern
             $text = SourceDom::visuallyHiddenLabel($accessibleTitle);
         }
 
+        // An element the label keeps as authored markup (an icon box) answers
+        // to its own classes, through the emitted control in the button's place.
+        if ( $this->rendersSourceDescendants($button, $text) ) {
+            $buttons->retainSourceDescendants($button, $button, false, $text);
+        }
+
+        // The glyph of a dialog's close control ("×"), or the one a trigger
+        // swaps in while its panel is open, would become its accessible name:
+        // core/button saves the label only as a title.
+        if ( '' !== trim($button->getAttribute('aria-label')) && ( SourceDom::isNamedDialogCloseControl($button) || $button->hasAttribute(CaptureEvidence::DIALOG_TRIGGER_LABEL) ) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-label'] = $accessibleTitle;
+        }
+
+        // The saved id lives on the block wrapper and may be dropped in a
+        // post template. Keep the projected target on that same wrapper.
+        $dialogTarget = trim($button->getAttribute('aria-controls'));
+        if ( '' !== $dialogTarget && SourceDom::isBoundCapturedDialogTrigger($button) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-controls'] = $dialogTarget;
+        }
+
+        if ( $this->staysDisabled($button) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['disabled'] = '';
+        }
+
         return $createBlock('core/button', array_filter(array_merge(
             $attrs,
             $this->buttonRuntimeAttributes($button),
@@ -169,6 +247,25 @@ final class ButtonsPattern
                 'title'   => $accessibleTitle,
             )
         ), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value), array(), $button);
+    }
+
+    /**
+     * The text styling of the boxes that hold a native button's whole label.
+     * core/button keeps at most the innermost of them, so a rule reaching the
+     * label through an outer one (`.box.compact .label`) loses its subject.
+     *
+     * @return array<string, mixed>
+     */
+    private function nativeButtonLabelTextAttributes(DOMElement $button, string $text, ButtonPatternContext $buttons): array
+    {
+        $attrs = $this->buttonLabelPresentationAttributes($button, $buttons, false);
+        // A label the control still renders would apply a relative size twice.
+        $size = (string) ($attrs['style']['typography']['fontSize'] ?? '');
+        if ( '' !== $size && 1 !== preg_match('/^(?:var\(|[\d.]+(?:px|rem|pt|vw)$)/i', $size) && str_contains($text, '<') ) {
+            unset($attrs['style']['typography']['fontSize']);
+        }
+
+        return $attrs;
     }
 
     /** @return array<string, mixed>|null */
@@ -227,9 +324,22 @@ final class ButtonsPattern
             && $this->isRichTextAnchorLabel($wrappedAnchor, $buttons)
             && $this->hasWrapperButtonSignal($element, $buttons->resolvedStyle($element))
             && ! $this->hasButtonSignal($wrappedAnchor, $buttons) ) {
-            return $this->createBlock->createBlock('core/buttons', $this->buttonWrapperAttributes($element, $context, $buttons), array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
+            $attrs = $this->buttonWrapperAttributes($element, $context, $buttons);
+            // Buttons already carries the host's margins. Float that box
+            // rather than the boxless Button inside it.
+            $float = $buttons->hostFloat($element);
+            if ( in_array($float, self::HOST_FLOATS, true) ) {
+                $attrs['className'] = self::FLOATED_HOST_CLASS_PREFIX . $float;
+            }
+            return $this->createBlock->createBlock('core/buttons', $attrs, array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
         }
 
+        $wrapperTags = $this->stackedAnchorWrapperTags($element, $buttons);
+        // A paragraph has margins that no Buttons gap restates: let each one
+        // stay a paragraph holding its link.
+        if ( in_array('p', $wrapperTags, true) ) {
+            return null;
+        }
         $buttonBlocks = array();
         foreach ( $element->childNodes as $child ) {
             if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
@@ -272,8 +382,39 @@ final class ButtonsPattern
             $attrs['layout'] = array('type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => 'left');
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-vertical blocks-engine-stacked-buttons');
             $attrs['style']['spacing']['blockGap'] = '0';
+        } elseif ( array() !== $wrapperTags ) {
+            $align = $this->textAlignment($buttons->resolvedStyle($element)) ?: $this->inheritedTextAlignment($element, $buttons);
+            $attrs['layout'] = array('type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => in_array($align, array('center', 'right'), true) ? $align : 'left');
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-vertical blocks-engine-stacked-buttons');
+            $attrs['style']['spacing']['blockGap'] = '0';
         }
         return $this->createBlock->createBlock('core/buttons', $attrs, $buttonBlocks, $element);
+    }
+
+    /**
+     * The tags of the block-level boxes that each hold one anchor of a
+     * container in normal flow. Every such box starts its own line, where
+     * Core's default row would put the buttons side by side.
+     *
+     * @return list<string>
+     */
+    private function stackedAnchorWrapperTags(DOMElement $container, ButtonPatternContext $buttons): array
+    {
+        $display = CssValueInspector::declared($buttons->resolvedDeclarations($container), 'display');
+        if ( in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || SourceDom::hasClass($container, 'wp-block-buttons') ) {
+            return array();
+        }
+        $tags = array();
+        foreach ( $container->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $tag = strtolower($child->tagName);
+                if ( ! in_array($tag, array( 'p', 'div', 'section', 'article' ), true) ) {
+                    return array();
+                }
+                $tags[] = $tag;
+            }
+        }
+        return 1 < count($tags) ? $tags : array();
     }
 
     /**
@@ -305,6 +446,8 @@ final class ButtonsPattern
             }
         }
         if ( ! $button instanceof DOMElement
+            || ( $button->hasAttribute('data-blocks-engine-collection-choice')
+                && ! empty(json_decode($button->getAttribute('data-blocks-engine-collection-choice'), true)['active']['expansion']) )
             || $buttons->isRuntimeDomTarget($button) || $buttons->isRuntimeDomTarget($element)
             || null !== $this->guardedWrappedButtonAnchor($button)
             || $this->hasUnportedRuntimeHandler($button)
@@ -320,6 +463,7 @@ final class ButtonsPattern
     {
         $text = $this->buttonText($anchor, $this->buttonHtml($anchor, $buttons), $buttons);
         $title = $this->buttonTitleForAnchor($anchor, $text);
+        $ariaLabel = $this->buttonAriaLabel($anchor, $text, $buttons);
         // Core's title attribute names icon-only links without a companion block.
         // Empty controls also need non-empty RichText or core/button omits them.
         if ( '' === trim($text) && '' !== $this->buttonAccessibleTitle($anchor) ) {
@@ -330,20 +474,20 @@ final class ButtonsPattern
         // becomes the link surface even when its label retains an icon.
         // Presentational wrappers that remain inside the link are descendants,
         // not the control surface: in that case the anchor still owns it.
-        // A split control (the anchor paints, its label pads) whose label the
-        // saved RichText still renders keeps that padded label box inside the
-        // link: the anchor alone is the link surface, as in the source.
-        $splitLabel = $this->splitControlLabel($anchor, $buttons);
-        $keptLabel = null !== $splitLabel && $buttons->labelRendersDescendant($splitLabel, $text) ? $splitLabel : null;
+        // A label box the saved RichText still renders stays inside the link:
+        // the anchor alone is the link surface, as in the source.
+        $surface = $this->buttonSurfaceElement($anchor);
         $presentationElement ??= $this->staticAnchorButtonSurface($anchor)
-            ?? ($retainsDescendants || null !== $keptLabel || $this->signalClassifier->hasStyleSignal($anchor, $buttons->controlSurfaceStyle($anchor))
+            ?? (null === $surface || $retainsDescendants || $buttons->labelRendersDescendant($surface, $text)
+                || $this->signalClassifier->hasStyleSignal($anchor, $buttons->controlSurfaceStyle($anchor))
                 ? $anchor
-                : ($this->buttonSurfaceElement($anchor) ?? $anchor));
+                : $surface);
         if ( $retainsDescendants ) {
             // The native button is unwrapped into the link surface, not kept
             // as label markup. Its author selectors still need control carriers.
             $buttons->retainSourceDescendants($anchor, $presentationElement, false, $text);
         }
+        $buttons->retainLabelFormats($anchor, $presentationElement, $text);
         $resolvedPresentation = trim($buttons->resolvedStyle($presentationElement));
         $hasAuthoredStyleRules = $resolvedPresentation !== trim($presentationElement->getAttribute('style'));
         $attrs = $this->buttonPresentationAttributes($presentationElement, $context, $buttons);
@@ -352,14 +496,17 @@ final class ButtonsPattern
         if ( $hasAuthoredStyleRules && ($presentationElement === $anchor || $presentationElement->parentNode === $anchor) ) {
             $this->removeSourceControlClasses($attrs, $presentationElement);
         }
-        $labelAttrs = $this->buttonLabelPresentationAttributes($anchor, $buttons, ! $retainsDescendants, $keptLabel);
+        $labelAttrs = $this->buttonLabelPresentationAttributes($anchor, $buttons, ! $retainsDescendants, $text);
         // A whole-label box can supply a missing fill, but must not replace the
         // control's paint. Conditional background families stay on projected
         // author selectors rather than native attrs, so check the cascade too.
         if (isset($attrs['style']['color']['background']) || array() !== CssRuleAnalyzer::declarations($resolvedPresentation, array( 'background', 'background-color' ))) {
             unset($labelAttrs['style']['color']['background']);
         }
-        $attrs = array_replace_recursive($attrs, $labelAttrs);
+        $attrs = $buttons->withLabelInset($presentationElement, $text, array_replace_recursive($attrs, $labelAttrs));
+        if ( '' !== $ariaLabel && $presentationElement === $anchor ) {
+            $attrs = $buttons->withInlineFormattingContext($anchor, $attrs);
+        }
         if ( $nativeWrapper instanceof DOMElement ) {
             // The saved wrapper owns width/alignment, while descendant author
             // rules paint the link. Neither is an authored outer Group.
@@ -377,6 +524,7 @@ final class ButtonsPattern
             'text'       => $text,
             'url'        => UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true),
             'title'      => $title,
+            'ariaLabel'  => $ariaLabel,
             'linkTarget' => $buttons->attribute($anchor, 'target'),
             'rel'        => $buttons->attribute($anchor, 'rel'),
         )), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value), array(), $presentationElement, $anchor);
@@ -386,19 +534,26 @@ final class ButtonsPattern
      * Whole-label boxes can own paint as well as text. When their markup is
      * absorbed into the control, carry their native supports too; otherwise
      * their author selectors no longer have a subject. Retained descendants,
-     * and a split control's label the link still renders ($keptLabel), own
+     * and label boxes the saved label ($labelHtml) still renders, own
      * separate boxes and must not paint or pad the enclosing link.
      */
-    private function buttonLabelPresentationAttributes(DOMElement $anchor, ButtonPatternContext $buttons, bool $absorbsBoxes, ?DOMElement $keptLabel = null): array
+    private function buttonLabelPresentationAttributes(DOMElement $anchor, ButtonPatternContext $buttons, bool $absorbsBoxes, string $labelHtml = ''): array
     {
         $text = $this->plainText(SourceDom::innerHtml($anchor));
         $style = array();
         foreach ($anchor->getElementsByTagName('*') as $label) {
             if (!$label instanceof DOMElement || '' === $text || $this->plainText(SourceDom::innerHtml($label)) !== $text) continue;
-            $native = $this->styleResolver->nativeAttributes($buttons->nativePresentationStyle($label))['style'] ?? array();
+            $presentation = $buttons->nativePresentationStyle($label);
+            // A block box is stripped from the label, and its `font: var(--x)`
+            // with it. That value is resolved here, so its longhands are known.
+            if (preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $label->tagName)) {
+                $declarations = SourceDeclarations::parse($presentation);
+                $presentation = implode(';', array_map(static fn (string $name, string $value): string => $name . ':' . $value, array_keys($declarations), $declarations));
+            }
+            $native = $this->styleResolver->nativeAttributes($presentation)['style'] ?? array();
             // 100% on a label inherits the control's winning size.
             if ('100%' === ($native['typography']['fontSize'] ?? '')) unset($native['typography']['fontSize']);
-            if ($absorbsBoxes && $label !== $keptLabel) {
+            if ($absorbsBoxes && ! $buttons->labelRendersDescendant($label, $labelHtml)) {
                 $native = $this->withoutNonPresentationalValues($native);
                 $style = array_replace_recursive($style, $native);
                 continue;
@@ -446,7 +601,7 @@ final class ButtonsPattern
             $attrs['style']['spacing']['margin'] = $margin;
         }
 
-        $alignment = $this->inheritedTextAlignment($element, $buttons);
+        $alignment = $buttons->blockButtonAlignment($element) ?? $this->inheritedTextAlignment($element, $buttons);
         if ( in_array($alignment, array( 'left', 'center', 'right' ), true) ) {
             $attrs['layout'] = array(
                 'type'           => 'flex',
@@ -516,10 +671,16 @@ final class ButtonsPattern
         // Source images collapse to their text alternative. An image that is
         // this engine's own materialized inline SVG is already the label's
         // native form, exactly as the transform that produced it emitted it.
+        // A decorative image beside a visible label (a provider's logo) has no
+        // alternative to stand for it, so it stays an inline label image too.
+        $hasLabel = '' !== trim($this->plainText($html));
         $html = preg_replace_callback(
             '/<img\b[^>]*>/is',
-            static function (array $match): string {
+            static function (array $match) use ($hasLabel): string {
                 if ( preg_match('/\bsrc\s*=\s*(["\'])(.*?)\1/is', $match[0], $src) && AssetMaterializationState::isInlineSvgAssetReference(html_entity_decode($src[2], ENT_QUOTES | ENT_HTML5, 'UTF-8')) ) {
+                    return $match[0];
+                }
+                if ( $hasLabel && isset($src[2]) && '' !== trim($src[2]) && preg_match('/\balt\s*=\s*(["\'])\s*\1/i', $match[0]) ) {
                     return $match[0];
                 }
                 return preg_match('/\balt\s*=\s*(["\'])(.*?)\1/is', $match[0], $alt) ? $alt[2] : '';
@@ -529,7 +690,7 @@ final class ButtonsPattern
         $html = $buttons->materializeSvgImages($element, $html, $this->outOfFlowDecorationImage($element, $buttons)) ?? (preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html);
         // aria-hidden controls accessibility, not paint. Keep decorative label
         // boxes and their wrapper topology so projected author CSS can paint them.
-        $html = $this->inlineDecorationWrappers($html);
+        $html = $this->inlineDecorationWrappers($html, $element, $buttons);
         $html = preg_replace('/<\/?(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')\b[^>]*>/i', '', $html) ?? $html;
         $html = $this->unwrapPresentationalSpan(trim($html));
         if ( '' !== trim($this->plainText($html)) || preg_match('/<img\b[^>]*>/i', $html) ) {
@@ -541,28 +702,87 @@ final class ButtonsPattern
         return '' !== $this->buttonAccessibleTitle($element) ? '' : '&#8203;';
     }
 
-    /** Keep an icon's authored layout boxes in the inline-only button label. */
-    private function inlineDecorationWrappers(string $html): string
+    /**
+     * Keep authored layout boxes in the inline-only button label, restated
+     * as spans with the same attributes so their author rules keep a
+     * subject: a text-free box that holds an icon, and a styled text box
+     * that lays out part of the label (a wordmark row beside an icon) or
+     * arranges several label runs (a name stacked over a tagline, a caption
+     * beside its icon). A box around the whole label alone still folds unless
+     * it sits beside another item and positions or paints itself.
+     * A box kept inside a folded one states what rules
+     * through the folded one gave it, as those no longer match.
+     */
+    private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
     {
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);
         if ( ! $body instanceof DOMElement ) return $html;
+        $label = trim($body->textContent ?? '');
+        $runs = static function (DOMElement $node): int {
+            $count = 0;
+            foreach ( $node->childNodes as $child ) {
+                $isImage = $child instanceof DOMElement && ( 'img' === $child->tagName || $child->getElementsByTagName('img')->length > 0 );
+                $count += $isImage || ( '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ) ? 1 : 0;
+            }
+            return $count;
+        };
         $wrappers = array();
         foreach ( $body->getElementsByTagName('*') as $node ) {
-            if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName)
-                && '' === trim($node->textContent ?? '') && $node->getElementsByTagName('img')->length > 0 ) {
+            if ( 1 !== preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ) continue;
+            $text = trim($node->textContent ?? '');
+            $styled = $node->hasAttribute('class') || $node->hasAttribute('style');
+            if ( 'div' === $node->tagName && '' !== $text
+                && $node->parentNode instanceof DOMElement && SourceDom::childElementCount($node->parentNode) > 1
+                && null !== ( $source = $this->labelBoxSource($node, $body, $control) ) && $buttons->labelOwnsBox($source) ) {
+                $buttons->carryLabelBox($source, $node);
+                $wrappers[] = $node;
+            } elseif ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
+                || ( '' !== $text && $styled && ( $text !== $label || $runs($node) > 1 ) ) ) {
                 $wrappers[] = $node;
             }
         }
-        foreach ( $wrappers as $node ) {
+        $owed = array();
+        foreach ( $wrappers as $index => $node ) {
+            $box = $this->labelBoxSource($node, $body, $control);
+            // An inline span ignores the size the icon's box had as a block.
+            $display = null !== $box && '' === trim($node->textContent ?? '') && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
+            $folded = array();
+            for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
+                if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
+                    $folded = array_merge($folded, SourceDom::classNames($ancestor));
+                }
+            }
+            $inherited = array() === $folded || null === $box ? '' : $buttons->declarationsOwedToAncestorClasses($box, $folded);
+            $owed[$index] = implode(';', array_filter(array( $display, $inherited )));
+        }
+        foreach ( $wrappers as $index => $node ) {
             $span = $document->createElement('span');
             foreach ( $node->attributes as $attribute ) {
                 $span->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+            }
+            if ( '' !== $owed[$index] ) {
+                $style = rtrim($span->getAttribute('style'), '; ');
+                $span->setAttribute('style', $owed[$index] . ('' === $style ? '' : ';' . $style));
             }
             while ( null !== $node->firstChild ) $span->appendChild($node->firstChild);
             $node->parentNode?->replaceChild($span, $node);
         }
         return SourceDom::innerHtml($body);
+    }
+
+    /** The control's element a label box was serialized from, or null when that is ambiguous. */
+    private function labelBoxSource(DOMElement $box, DOMElement $label, DOMElement $control): ?DOMElement
+    {
+        $alike = static fn (DOMElement $root): array => array_values(array_filter(
+            iterator_to_array($root->getElementsByTagName($box->tagName)),
+            static fn (DOMElement $node): bool => $node->getAttribute('class') === $box->getAttribute('class')
+        ));
+        $boxes = $alike($label);
+        $sources = $alike($control);
+        $index = array_search($box, $boxes, true);
+
+        return count($boxes) === count($sources) && is_int($index) ? $sources[$index] : null;
     }
 
     /**
@@ -617,10 +837,10 @@ final class ButtonsPattern
     {
         $surface = $this->staticAnchorButtonSurface($anchor);
         if ( $surface instanceof DOMElement ) {
-            return $buttons->richTextInnerHtml($surface);
+            return $buttons->richTextInnerHtml($surface, true);
         }
 
-        $html = $buttons->richTextInnerHtml($anchor);
+        $html = $buttons->richTextInnerHtml($anchor, true);
         return str_contains($html, 'data-blocks-engine-richtext-marker=') && $this->hasStandaloneButtonLabel($anchor)
             ? $buttons->richText($anchor)
             : $html;
@@ -652,7 +872,9 @@ final class ButtonsPattern
     {
         // An icon-only core/button has no visible accessible name. `title` is
         // its supported content attribute and retains the source aria label.
-        return '' === $this->normalizedAccessibleText($this->plainText($text))
+        // A label the page never shows gives it no name either.
+        $visible = preg_replace('/<span\b[^>]*\bstyle="[^"]*display:\s*none[^"]*"[^>]*>[^<]*<\/span>/i', '', $text) ?? $text;
+        return '' === $this->normalizedAccessibleText($this->plainText($visible))
             ? $this->buttonAccessibleTitle($anchor)
             : $this->buttonTitle($anchor);
     }
@@ -687,20 +909,96 @@ final class ButtonsPattern
         )['wrapper'];
     }
 
-    /** Core's title can name decorative artwork, but must not replace the
-     * semantics of a nested control or a non-decorative graphic.
+    /** Core's title can name artwork that has no name or role of its own, but
+     * must not replace the semantics of a nested control or a named graphic.
      */
     private function requiresAccessibleLinkSurface(DOMElement $anchor): bool
     {
         if ( $anchor->getElementsByTagName('button')->length > 0 ) {
             return true;
         }
+        return $this->hasSemanticGraphic($anchor);
+    }
+
+    private function hasSemanticGraphic(DOMElement $anchor): bool
+    {
         foreach ( $anchor->getElementsByTagName('svg') as $svg ) {
-            if ( 'true' !== strtolower($svg->getAttribute('aria-hidden')) ) {
+            if ( $this->isSemanticGraphic($svg) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * An SVG with no role, name or description adds nothing to its link's
+     * accessible name, and lowers to an empty-alt image either way.
+     */
+    private function isSemanticGraphic(DOMElement $svg): bool
+    {
+        if ( SourceDom::isAriaHidden($svg) ) {
+            return false;
+        }
+        $role = SourceDom::role($svg);
+        if ( '' !== $role && 'presentation' !== $role && 'none' !== $role ) {
+            return true;
+        }
+        foreach ( array( 'aria-label', 'aria-labelledby', 'aria-describedby' ) as $attribute ) {
+            if ( '' !== trim($svg->getAttribute($attribute)) ) {
+                return true;
+            }
+        }
+        return $svg->getElementsByTagName('title')->length > 0 || $svg->getElementsByTagName('desc')->length > 0;
+    }
+
+    /** The accessible name core/button saves beside a different visible label, where the destination supports it. */
+    private function buttonAriaLabel(DOMElement $anchor, string $text, ButtonPatternContext $buttons): string
+    {
+        return $buttons->destinationSupports('core/button', 'ariaLabel')
+            && '' !== $this->plainText($text)
+            && '' !== UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true)
+            && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text)
+            ? trim($anchor->getAttribute('aria-label'))
+            : '';
+    }
+
+    /**
+     * Whether core/button can hold a link whose name differs from its visible
+     * label: every link attribute has a core/button attribute, and the saved
+     * label keeps the link's artwork and its descendants' own attributes.
+     */
+    private function coreButtonHoldsNamedLink(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( ! $buttons->destinationSupports('core/button', 'ariaLabel') || $this->requiresAccessibleLinkSurface($anchor) ) {
+            return false;
+        }
+        $text = $this->buttonText($anchor, $this->buttonHtml($anchor, $buttons), $buttons);
+        if ( '' === $this->buttonAriaLabel($anchor, $text, $buttons) ) {
+            return false;
+        }
+        foreach ( $anchor->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'href', 'target', 'rel', 'title', 'aria-label', 'id', 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true) ) {
+                return false;
+            }
+        }
+        $artwork = 0;
+        foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
+            if ( SourceDom::hasAncestorTag($descendant, array( 'svg' )) ) {
+                continue;
+            }
+            if ( in_array(strtolower($descendant->tagName), array( 'svg', 'img' ), true) ) {
+                ++$artwork;
+                continue;
+            }
+            foreach ( $descendant->attributes as $attribute ) {
+                if ( ! in_array(strtolower($attribute->nodeName), array( 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true)
+                    && ! str_contains($text, HtmlSerialization::attributes(array( $attribute->nodeName => (string) $attribute->nodeValue ))) ) {
+                    return false;
+                }
+            }
+        }
+
+        return $artwork === substr_count(strtolower($text), '<img');
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool
@@ -1043,7 +1341,39 @@ final class ButtonsPattern
             return array();
         }
 
-        return array( 'type' => $button->getAttribute('type') );
+        return array( 'type' => 'input' === strtolower($button->tagName) ? FormControlClassifier::controlType($button) : $button->getAttribute('type') );
+    }
+
+    /**
+     * Whether a control disabled in the source keeps that state for good.
+     *
+     * A control the engine operates itself (a dialog's opener or closer, a
+     * tab, a choice, a filter, a form's submit) would ship dead: no source
+     * script is left to enable it. Those keep rendering enabled.
+     */
+    private function staysDisabled(DOMElement $button): bool
+    {
+        if ( ! $button->hasAttribute('disabled')
+            || $button->hasAttribute('form')
+            || $this->hasRuntimeBehaviorSignal($button)
+            || SourceDom::hasAncestorTag($button, array( 'form' ))
+            || SourceDom::isBoundCapturedDialogTrigger($button)
+            || SourceDom::isBoundCapturedDialogCloser($button)
+            || SourceDom::isNamedDialogCloseControl($button) ) {
+            return false;
+        }
+        foreach ( self::ENGINE_OPERATED_CONTROLS as $attribute ) {
+            if ( $button->hasAttribute($attribute) ) {
+                return false;
+            }
+        }
+        for ( $node = $button->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === SourceDom::attr($node, 'data-blocks-engine-choice-group') ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasRuntimeBehaviorSignal(DOMElement $element): bool
@@ -1416,18 +1746,7 @@ final class ButtonsPattern
             return null;
         }
 
-        $type = strtolower(trim($surface->getAttribute('type')));
-        if ( ! in_array($type, array( '', 'button' ), true) || ( '' === $type && FormControlClassifier::hasFormAncestor($surface) ) ) {
-            return null;
-        }
-
-        foreach ( array( 'disabled', 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor' ) as $attribute ) {
-            if ( $surface->hasAttribute($attribute) ) {
-                return null;
-            }
-        }
-
-        return $surface;
+        return FormControlClassifier::hasWrappedButtonAction($surface) ? null : $surface;
     }
 
     /**

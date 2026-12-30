@@ -26,8 +26,25 @@ if (($first['serialized_blocks'] ?? null) !== ($second['serialized_blocks'] ?? n
 $styled = (new HtmlTransformer())->transform('<style>.stage-output span{display:block;font-size:.62rem}.stage-output strong{display:block}</style><ol><li><div class="stage-output"><span>Feeds back</span><strong>Findings</strong></div></li></ol>')->toArray();
 $styledMarkup = (string) ($styled['serialized_blocks'] ?? '');
 $styledCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $styled['assets'] ?? array()));
-if (!str_contains($styledMarkup, 'tagName":"ol"') || !str_contains($styledMarkup, 'tagName":"li"') || !str_contains($styledMarkup, 'blocks-engine-inline-layout-carrier') || !str_contains($styledCss, '.stage-output p.blocks-engine-inline-layout-carrier')) throw new RuntimeException('Structural native Groups must project author selectors through native carriers.');
+if (!str_contains($styledMarkup, 'tagName":"ol"') || !str_contains($styledMarkup, 'tagName":"li"') || !str_contains($styledMarkup, 'blocks-engine-inline-layout-carrier') || !str_contains($styledCss, '.stage-output :where(p.blocks-engine-inline-layout-carrier)')) throw new RuntimeException('Structural native Groups must project author selectors through native carriers.');
 if (str_contains($styledMarkup, '<!-- wp:html')) throw new RuntimeException('Projected structural lists must stay fully native.');
+
+// A row the author lays out lowers to a paragraph that is only an inline layout
+// carrier around it. It renders no box, so the item holds the text itself. An item that
+// lays out its own children, or that holds a link or its own paragraph, keeps
+// its blocks.
+$iconItem = '<li><span class="entry"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M0 0h24v24z"/></svg> <span class="label">Copy</span></span></li>';
+foreach (array(
+    'icon and label' => array('', $iconItem . $iconItem, true),
+    'flex items' => array('li{display:flex}', $iconItem . $iconItem, false),
+    'one item with a paragraph' => array('', $iconItem . '<li><p class="note">Copy</p><p>More</p></li>', false),
+    'icon links' => array('', str_replace(array('<span class="entry">', '</span></li>'), array('<a class="entry" href="/copy">', '</a></li>'), $iconItem . $iconItem), false),
+) as $case => [$css, $items, $isList]) {
+    $iconList = (new HtmlTransformer())->transform('<style>.entry{display:block;position:relative;padding:0 16px}.label{display:block}' . $css . '</style><ul class="share">' . $items . '</ul>')->toArray();
+    $iconMarkup = (string) $iconList['serialized_blocks'];
+    if ($isList !== ('core/list' === $iconList['blocks'][0]['blockName']) || $isList === str_contains($iconMarkup, '"tagName":"li"') || !str_contains($iconMarkup, 'class="label') || !str_contains($iconMarkup, '<img ')) throw new RuntimeException("Boxless item text ({$case}): {$iconMarkup}");
+    if ('pass' !== $iconList['source_reports']['wp_block_validity']['status']) throw new RuntimeException("Boxless item text must stay Gutenberg-valid ({$case}).");
+}
 
 $inlineFlow = (new HtmlTransformer())->transform('<ol><li><span>1</span><div><strong>Observe</strong><p>Copy</p></div></li></ol>')->toArray();
 $inlineFlowMarkup = (string) ($inlineFlow['serialized_blocks'] ?? '');
@@ -109,6 +126,6 @@ if (!str_contains($stackedCopyMarkup, 'copy blocks-engine-css-owned-layout') || 
 $boldSvgLabel = (new HtmlTransformer())->transform('<style>.bot b{color:#176247}</style><main><section class="ai-grid"><div class="chat"><div><b>Farmer</b><p>Question</p></div><div class="bot"><b><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 2v20"></path></svg> Krishishala AI</b><p>Response</p></div></div></section></main>')->toArray();
 $boldSvgLabelMarkup = (string) ($boldSvgLabel['serialized_blocks'] ?? '');
 $boldSvgLabelCss = implode("\n", array_map(static fn (array $asset): string => 'author-css' === ($asset['source'] ?? null) ? (string) ($asset['content'] ?? '') : '', $boldSvgLabel['assets'] ?? array()));
-if (0 !== ($boldSvgLabel['source_reports']['editability_report']['metrics']['structural_rich_text_attribute_count'] ?? -1) || !str_contains($boldSvgLabelMarkup, '<b><mark style="color:#176247;background-color:transparent" role="none"><img src="assets/materialized-svg/') || !str_contains($boldSvgLabelMarkup, 'Krishishala AI</mark></b></p>') || !str_contains($boldSvgLabelCss, '.bot p.blocks-engine-inline-layout-carrier > b{color:#176247}') || str_contains($boldSvgLabelMarkup, '<svg') || str_contains($boldSvgLabelMarkup, '<!-- wp:html') || 1 !== count(array_filter($boldSvgLabel['assets'] ?? array(), static fn (array $asset): bool => 'inline-svg' === ($asset['source'] ?? null))) || 'pass' !== ((new BlockValidityValidator())->validateBlocks($boldSvgLabel['blocks'] ?? array())['status'] ?? '')) throw new RuntimeException('Bold inline SVG labels materialize their passive artwork as native RichText images while preserving formatted source text and its author color rule.');
+if (0 !== ($boldSvgLabel['source_reports']['editability_report']['metrics']['structural_rich_text_attribute_count'] ?? -1) || !str_contains($boldSvgLabelMarkup, '<b><mark style="color:#176247;background-color:transparent" role="none"><img src="assets/materialized-svg/') || !str_contains($boldSvgLabelMarkup, 'Krishishala AI</mark></b></p>') || !str_contains($boldSvgLabelCss, '.bot :where(p.blocks-engine-inline-layout-carrier) > b{color:#176247}') || str_contains($boldSvgLabelMarkup, '<svg') || str_contains($boldSvgLabelMarkup, '<!-- wp:html') || 1 !== count(array_filter($boldSvgLabel['assets'] ?? array(), static fn (array $asset): bool => 'inline-svg' === ($asset['source'] ?? null))) || 'pass' !== ((new BlockValidityValidator())->validateBlocks($boldSvgLabel['blocks'] ?? array())['status'] ?? '')) throw new RuntimeException('Bold inline SVG labels materialize their passive artwork as native RichText images while preserving formatted source text and its author color rule.');
 
 fwrite(STDOUT, "list item lowering contract passed\n");

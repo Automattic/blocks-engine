@@ -27,4 +27,18 @@ foreach ( array( '@media print', '@media only print', '@media speech' ) as $quer
     }
 }
 
+// The boilerplate print reset names every element, yet text and boxes keep
+// their screen colours as settings. A fitted-text script's data attribute
+// on a format tag does not hold its colour back either.
+$page = '<style>%s.card p{color:#fff;font-size:20px}.card p>strong{color:#fedcba;display:block}</style>'
+    . '<main><section class="card"><h2>Title</h2><p>Text</p><p><strong data-fit="68">Banner</strong></p></section></main>';
+$reset = '@media print{*{background:transparent!important;color:#000!important}}';
+$styled = (new HtmlTransformer())->transform(sprintf($page, $reset))->toArray()['serialized_blocks'];
+if ( $styled !== (new HtmlTransformer())->transform(sprintf($page, ''))->toArray()['serialized_blocks'] ) {
+    throw new RuntimeException('print reset changed the screen colours');
+}
+if ( ! str_contains($styled, '<strong data-fit="68"><mark style="color:#fedcba') ) {
+    throw new RuntimeException("the banner text does not state its colour: $styled");
+}
+
 echo "Print media is not a viewport variant passed\n";

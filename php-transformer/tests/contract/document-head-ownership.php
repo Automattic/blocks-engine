@@ -18,7 +18,7 @@ $head = '<meta charset="utf-8"><title>Home</title><meta name="viewport" id="vp" 
     . '<link rel="stylesheet" id="site-css" href="site.css"><style data-scope="page">h1{margin:0}</style><script type="application/json" id="route-data">{"mode":"home"}</script><script src="app.js" id="app"></script>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => '<!doctype html><html><head>' . $head . '</head><body><main><h1>Home</h1></main></body></html>',
-    'site.css' => 'h1{color:#123456}',
+    'site.css' => 'h1{letter-spacing:1px}',
     'app.js' => 'window.appLoaded=true;',
     'icon.png' => array('content_base64' => 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII='),
 )))->toArray();

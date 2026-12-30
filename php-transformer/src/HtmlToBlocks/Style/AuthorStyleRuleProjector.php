@@ -396,6 +396,12 @@ final class AuthorStyleRuleProjector
             if ( ! isset($declarations[ $property ]) ) {
                 continue;
             }
+            // A custom property (`max-width:var(--container)`) usually holds a
+            // length. If it holds a keyword instead, box-sizing does not change
+            // the box, so restating the source content-box model is still safe.
+            if ( str_contains(strtolower($declarations[ $property ]), 'var(') ) {
+                return true;
+            }
             $definite = str_ends_with($property, 'width')
                 ? CssValueInspector::hasDefiniteWidth('width:' . $declarations[ $property ])
                 : CssValueInspector::hasDefiniteHeight('height:' . $declarations[ $property ]);
@@ -645,8 +651,122 @@ final class AuthorStyleRuleProjector
         if ( $this->isDefiniteBlockSize($height) || $this->isDefiniteBlockSize($minHeight) ) {
             return false;
         }
+        if ( $this->isStretchedBesideGridSibling($element, $declarations, $height)
+            || $this->fillsItemStretchedBesideSibling($element, $height) ) {
+            return false;
+        }
 
         return ! $this->receivesDefiniteBlockSize($element, 0, $height, $minHeight);
+    }
+
+    /**
+     * Whether a grid parent stretches `$element` to a row that an in-flow
+     * sibling can make taller than the element's own content.
+     *
+     * A stretched grid item's block size is definite once its row is sized
+     * (CSS Grid 11.1), so its own `fr` rows share the leftover height: a
+     * text column beside a tall image puts its `1fr` row's content at the
+     * column's bottom. A content-sized track would stack that content under
+     * the rows above it instead. With no in-flow sibling the row is exactly
+     * the item's content height and the `fr` row receives nothing either way.
+     *
+     * @param array<string, string> $declarations Merged declarations for `$element`, including the projected rule.
+     */
+    private function isStretchedBesideGridSibling(DOMElement $element, array $declarations, string $height): bool
+    {
+        if ( ! $this->isAutoOrUnsetBlockSize($height) ) {
+            return false;
+        }
+        $alignSelf = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($declarations['align-self'] ?? '')),
+            $element
+        ));
+        if ( ! in_array($alignSelf, array( '', 'auto', 'normal', 'stretch' ), true) ) {
+            return false;
+        }
+        $display = fn (DOMElement $node): string => strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($node)['display'] ?? '')),
+            $node
+        ));
+        $item = $element;
+        $parent = $element->parentNode;
+        for ( $depth = 0; $parent instanceof DOMElement && 'contents' === $display($parent); ++$depth ) {
+            if ( self::MAX_STRETCH_ANCESTOR_DEPTH <= $depth ) {
+                return false;
+            }
+            $item = $parent;
+            $parent = $parent->parentNode;
+        }
+        if ( ! $parent instanceof DOMElement || ! in_array($display($parent), array( 'grid', 'inline-grid' ), true) ) {
+            return false;
+        }
+        $alignItems = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($parent)['align-items'] ?? '')),
+            $parent
+        ));
+        if ( '' === $alignSelf || in_array($alignSelf, array( 'auto', 'normal' ), true) ) {
+            if ( ! in_array($alignItems, array( '', 'normal', 'stretch' ), true) ) {
+                return false;
+            }
+        }
+
+        return $this->hasInFlowGridItemSibling($parent, $item, $display);
+    }
+
+    /**
+     * Whether a percentage height fills a grid or row-flex item that an
+     * in-flow sibling can make taller than the element's own content.
+     *
+     * The stretched item's size is definite, so the percentage resolves and
+     * {@see percentageHeightFillsStretchedItem} keeps it. The grid is then as
+     * tall as the row, and its `fr` row has to take the spare height: with a
+     * content-sized track instead, the `auto` rows beside it absorb all of it.
+     */
+    private function fillsItemStretchedBesideSibling(DOMElement $element, string $height): bool
+    {
+        if ( ! $this->isPercentageBlockSize($height) ) {
+            return false;
+        }
+        $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $this->gridConditions ?? array());
+        $item = $this->stretchedItemFilledByPercentageHeight($element, $read);
+        if ( null === $item || ! $item->parentNode instanceof DOMElement ) {
+            return false;
+        }
+
+        return $this->hasInFlowGridItemSibling($item->parentNode, $item, fn (DOMElement $node): string => strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant($read($node, 'display')),
+            $node
+        )));
+    }
+
+    /** @param callable(DOMElement): string $display */
+    private function hasInFlowGridItemSibling(DOMElement $parent, DOMElement $item, callable $display, int $depth = 0): bool
+    {
+        foreach ( $parent->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || $child === $item || $child->isSameNode($item) ) {
+                continue;
+            }
+            if ( in_array(strtolower($child->tagName), array( 'base', 'link', 'meta', 'noscript', 'script', 'style', 'template', 'title' ), true) ) {
+                continue;
+            }
+            $childDisplay = $display($child);
+            if ( 'none' === $childDisplay ) {
+                continue;
+            }
+            if ( 'contents' === $childDisplay ) {
+                if ( self::MAX_STRETCH_ANCESTOR_DEPTH > $depth && $this->hasInFlowGridItemSibling($child, $item, $display, $depth + 1) ) {
+                    return true;
+                }
+                continue;
+            }
+            $position = strtolower(CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($child)['position'] ?? '')));
+            if ( in_array($position, array( 'absolute', 'fixed' ), true) ) {
+                continue;
+            }
+            return true;
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $declarations */
@@ -736,7 +856,7 @@ final class AuthorStyleRuleProjector
      * common "100% all the way up, one definite size far above" wrapper stack
      * (e.g. a repeater/slideshow item) that {@see isIntrinsicallySizedGridContainer}
      * would otherwise treat as unsized at every level, collapsing every
-     * `1fr` row track it owns to `min-content` and losing the whole subtree's
+     * `1fr` row track it owns to a content-sized track and losing the whole subtree's
      * box even where the eventual size is genuinely resolvable.
      */
     private function receivesDefiniteBlockSize(DOMElement $element, int $depth = 0, ?string $height = null, ?string $minHeight = null): bool
@@ -834,20 +954,30 @@ final class AuthorStyleRuleProjector
      * Equal-height cards size the row from content, then stretch each item to
      * that used size. `height:100%` on the item or its descendants resolves
      * against that area even when a section ancestor's own height is auto.
-     * Collapsing it to `height:auto` drops the shared baseline. This is not a
-     * definite size for fractional grid tracks, which still need a definite
-     * container.
+     * Collapsing it to `height:auto` drops the shared baseline. Fractional
+     * grid tracks also need a sibling that can make the item taller,
+     * {@see isStretchedBesideGridSibling} and {@see fillsItemStretchedBesideSibling}.
      */
     private function percentageHeightFillsStretchedItem(DOMElement $element, ?callable $read = null): bool
     {
-        $read ??= $this->structuralReader();
+        return null !== $this->stretchedItemFilledByPercentageHeight($element, $read ?? $this->structuralReader());
+    }
+
+    /**
+     * The stretched item whose used block size a percentage height on
+     * `$element` resolves against, which can be `$element` itself.
+     *
+     * @param callable(DOMElement, string): string $read
+     */
+    private function stretchedItemFilledByPercentageHeight(DOMElement $element, callable $read): ?DOMElement
+    {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $parent = $node->parentNode;
             if ( ! $parent instanceof DOMElement ) {
-                return false;
+                return null;
             }
             if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
-                return false;
+                return null;
             }
             $parentDeclarations = array();
             foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items' ) as $property ) {
@@ -872,17 +1002,17 @@ final class AuthorStyleRuleProjector
                 }
             }
             if ( $this->stretchesOnBlockAxis($node, $parent, $parentDeclarations, $parentDisplay, $flexDirection, $read) ) {
-                return true;
+                return $node;
             }
             // An intermediate box that does not fill its parent breaks the
             // chain. A non-growing column-flex item keeps content height, so a
             // descendant percentage does not resolve against the stretched card.
             if ( $node !== $element && ! $this->fillsParentBlockSize($node, $parent, $parentDisplay, $flexDirection, $read) ) {
-                return false;
+                return null;
             }
         }
 
-        return false;
+        return null;
     }
 
     private function fillsParentBlockSize(DOMElement $element, DOMElement $parent, string $parentDisplay, string $flexDirection, callable $read): bool
@@ -940,19 +1070,11 @@ final class AuthorStyleRuleProjector
     {
         $read ??= $this->structuralReader();
         $grow = $this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex-grow')), $element);
-        if ( '' === trim($grow) ) {
-            $flex = strtolower(trim($this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex')), $element)));
-            $first = (string) (CssValueSplitter::splitTopLevelWhitespace($flex)[0] ?? '');
-            if ( '' !== $first && ! is_numeric($first) ) {
-                // `flex:auto` and `flex:<basis>` both grow by 1; `none` and
-                // the CSS-wide keywords do not.
-                return ! in_array($flex, array( 'none', 'initial', 'inherit', 'unset', 'revert' ), true);
-            }
-            $grow = $first;
+        if ( '' !== trim($grow) ) {
+            return CssValueInspector::growsAsFlexItem($grow);
         }
-        $grow = trim($grow);
 
-        return is_numeric($grow) && 0 < (float) $grow;
+        return CssValueInspector::growsAsFlexItem($this->styleResolver->customProperties->resolveCascaded(CssValueInspector::withoutImportant($read($element, 'flex')), $element));
     }
 
     /**
@@ -1160,7 +1282,7 @@ final class AuthorStyleRuleProjector
     /**
      * Unequal factors (`1fr 8fr 1fr`) are proportional geometry: an auto-height
      * grid sizes one `fr` from its content, so a track no item fills alone
-     * still takes its share. `min-content` would collapse it to zero.
+     * still takes its share. A content-sized track would collapse it to zero.
      */
     private function gridTemplateRowsHaveUnequalFlexFactors(string $rows): bool
     {
@@ -1208,11 +1330,21 @@ final class AuthorStyleRuleProjector
         ));
     }
 
+    /**
+     * On an auto-height grid a `1fr` row (`minmax(auto, 1fr)`) resolves to its
+     * content's max-content size while keeping the automatic minimum, so an
+     * item spanning it and a fixed-minimum sibling row only adds height once
+     * it outgrows both rows. `minmax(auto, max-content)` keeps that sizing
+     * without absorbing leftover height from a stretched parent. A
+     * `min-content` track would instead receive the spanning item's whole
+     * height on its own, because it is the only spanned track with an
+     * intrinsic minimum.
+     */
     private function collapseFractionalGridRowTrack(string $track): string
     {
         $track = trim($track);
         if ( $this->isNonZeroFlexibleTrack($track) ) {
-            return 'min-content';
+            return 'minmax(auto,max-content)';
         }
         if ( 1 !== preg_match('/^repeat\(\s*(.+)\)$/i', $track, $matches) ) {
             return $track;
@@ -1317,6 +1449,10 @@ final class AuthorStyleRuleProjector
         if ( $this->receivesDefiniteBlockSize($element) || $this->percentageHeightFillsStretchedItem($element, $read) ) {
             return false;
         }
+        if ( $this->fillsStretchedItemUnderAuthorDomain($element, $authorStyles, $conditions) ) {
+            $conditionalSize = true;
+            return false;
+        }
         $ancestor = $element->parentNode;
         while ( $ancestor instanceof DOMElement && $ancestor !== $authorStyles->sourceBody() ) {
             if ( $this->isPositionedUnderConditions($ancestor, $conditions) ) {
@@ -1335,6 +1471,46 @@ final class AuthorStyleRuleProjector
             }
             $ancestor = $ancestor->parentNode;
         }
+        return false;
+    }
+
+    /**
+     * An unconditional fill can still resolve against a stretched grid or
+     * row-flex item whose container is laid out only under a condition, such
+     * as a two-column `@media` or `@container` grid. The percentage resolves
+     * there in the source, so it must not be rewritten globally. Read the
+     * stretch chain under each condition stack the author declared on it.
+     *
+     * @param list<string> $conditions
+     */
+    private function fillsStretchedItemUnderAuthorDomain(DOMElement $element, AuthorStyleAnalysis $authorStyles, array $conditions): bool
+    {
+        foreach ( self::restatableConditions($conditions) as $condition ) {
+            if ( '@mediaall' !== $condition ) {
+                return false;
+            }
+        }
+        $domains = array();
+        for ( $node = $element; $node instanceof DOMElement && $node !== $authorStyles->sourceBody(); $node = $node->parentNode ) {
+            foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'height', 'min-height', 'flex-grow', 'flex' ) as $property ) {
+                foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, $property)->conditionStacks() as $stack ) {
+                    $domains[serialize($stack)] = array_merge($conditions, $stack);
+                }
+            }
+            if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
+                break;
+            }
+        }
+        if ( count($domains) > 64 ) {
+            return false;
+        }
+        foreach ( $domains as $domain ) {
+            $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $domain);
+            if ( $this->percentageHeightFillsStretchedItem($element, $read) ) {
+                return true;
+            }
+        }
+
         return false;
     }
 

@@ -133,7 +133,7 @@ final class HtmlResultComposer
             'block_count'           => $this->countBlocks($blocks),
             'fallback_count'        => FallbackDiagnostic::countableFallbackCount($fallbacks),
             'diagnostic_count'      => count($diagnostics),
-            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
+            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1e6,
             'output_bytes'          => strlen($output),
             'selector_match_cache_hits' => $selectorCache->matchHits,
             'selector_match_cache_misses' => $selectorCache->matchMisses,

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/../fixtures/captured-components.php';
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
@@ -61,5 +62,47 @@ WordPressSitePlan::assertValid($fallback);
 $fallbackTemplates = ThemeTemplates::rendered($fallback);
 $fallbackPages = array_column($fallback['pages'], 'canonical_block_markup', 'slug');
 $assert(!str_contains($fallbackTemplates['front-page'] ?? '', 'wp:template-part') && str_contains($fallbackPages['home'] ?? '', 'wp:template-part'), 'A page that cannot be split safely keeps its references in place.');
+
+// A popup that a button in the content opens mounts at the end of its document,
+// after the footer. It is that route's content: neither its form nor its markup
+// keeps the route from the shared page template. A popup the footer bar opens
+// belongs to the frame.
+$popup = static fn (string $key, string $body): string => '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="' . $key . '" data-blocks-engine-capture-dialog-panel="' . $key . '">' . $body . '</div>';
+$trigger = static fn (string $key, string $label): string => '<button id="open-' . $key . '" type="button" data-blocks-engine-capture-disclosure-label="' . $label . '" data-blocks-engine-capture-dialog-trigger="' . $key . '" aria-controls="' . $key . '" aria-haspopup="dialog">' . $label . '</button>';
+$form = '<form action="/join" method="post"><label for="email">Email</label><input id="email" type="email" name="email"><button type="submit">Send</button></form>';
+$scoped = static fn (string $title, string $content): string => '<!doctype html><html><head><title>' . $title . '</title></head><body><div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-device-document="desktop" data-blocks-engine-capture-document-scope=""><div id="root"><header class="masthead"><nav><a href="index.html">Home</a><a href="about.html">About</a><a href="team.html">Team</a></nav></header><main><h1>' . $title . '</h1>' . $content . '</main><footer class="colophon"><p>Shared footer</p></footer><div class="cta"><p>Call us</p>' . $trigger('hours', 'Hours') . $popup('hours', '<p>Open daily</p>') . '</div></div></div></body></html>';
+$probe = static fn (string $key, string $label, string $body): array => array('status' => 'captured', 'trigger' => array('selector' => '#open-' . $key, 'tag' => 'button', 'label' => $label, 'ariaHaspopup' => 'dialog', 'dataBindings' => array()), 'dialog' => array('html' => $body, 'htmlBytes' => strlen($body), 'htmlTruncated' => false));
+$hours = $probe('hours', 'Hours', '<p>Open daily</p>');
+$popupPages = array(
+    'index' => array($scoped('Home', '<p>Welcome</p>'), array($hours)),
+    'about' => array($scoped('About', '<p>Who we are</p>'), array($hours)),
+    'team' => array($scoped('Team', $trigger('join', 'Join') . $popup('join', $form)), array($hours, $probe('join', 'Join', $form))),
+    'work' => array($scoped('Work', $trigger('filter', 'Filter') . $popup('filter', '<p>Newest first</p>')), array($hours, $probe('filter', 'Filter', '<p>Newest first</p>'))),
+);
+$files = $routes = $states = array();
+foreach ($popupPages as $name => [$html, $probes]) {
+    $url = 'https://example.test/' . ('index' === $name ? '' : $name . '.html');
+    $files[] = array('path' => $name . '.html', 'content' => $html);
+    $routes[] = array('url' => $url, 'path' => $name . '.html');
+    $states[] = array('sourceUrl' => $url, 'components' => captured_components($probes));
+}
+$files[] = array('path' => 'capture-receipt.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => $routes)));
+$files[] = array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => $states)));
+$popups = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($popups);
+$popupTemplates = ThemeTemplates::rendered($popups);
+$assert(array() === preg_grep('/^page-/', array_map('strval', array_keys($popupTemplates))), 'No route with a popup gets a template of its own: ' . implode(', ', array_keys($popupTemplates)));
+$assert(str_contains($popupTemplates['page'], '"slug":"header"') && str_contains($popupTemplates['page'], '"slug":"footer"'), 'The page template holds the shared header and footer.');
+$assert(1 === substr_count($popupTemplates['page'], '"blocksEngineDialog"') && str_contains($popupTemplates['page'], 'Open daily'), 'The popup that the footer bar opens stays in the template.');
+$own = array('home' => array(), 'about' => array(), 'team' => array('open-join', 'Send'), 'work' => array('open-filter', 'Newest first'));
+foreach ($popups['pages'] as $page) {
+    $markup = $page['canonical_block_markup'];
+    $assert(!str_contains($markup, 'masthead') && !str_contains($markup, 'colophon') && !str_contains($markup, 'wp:template-part') && !str_contains($markup, 'Open daily'), $page['slug'] . ' content holds no chrome.');
+    $needles = $own[$page['slug']];
+    $assert((array() === $needles ? 0 : 1) === substr_count($markup, '"data-blocks-engine-triggers":'), $page['slug'] . ' content holds only its own popup.');
+    if (array() !== $needles) $assert(str_contains($markup, 'id="' . $needles[0] . '"') && str_contains($markup, '"data-blocks-engine-triggers":"' . $needles[0] . '"') && str_contains($markup, $needles[1]), $page['slug'] . ' keeps the popup, its trigger and its body together.');
+}
+$binding = array_column($popups['runtime_declarations'], null, 'kind')['entity_collection']['payload']['entities'][0]['bindings'][0];
+$assert($binding['search_block_markup'] === substr(array_column($popups['pages'], 'canonical_block_markup', 'slug')['team'], $binding['position']['offset'], $binding['position']['length']), 'The form binding of the popup points at the form in the page content.');
 
 echo "shell-frame-hoist: ok\n";

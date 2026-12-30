@@ -11,6 +11,9 @@ interface ElementPresentationResolver
     /** @return array<string, mixed> */
     public function presentationAttributes(DOMElement $element, array $excludedGeometryProperties = array(), array $forcedGeometryProperties = array()): array;
 
+    /** The block `anchor` for an element's fragment identifier, distinct per document variant. */
+    public function fragmentAnchor(DOMElement $element): string;
+
     /** @return array<string, string> */
     public function presentationDeclarations(DOMElement $element): array;
 

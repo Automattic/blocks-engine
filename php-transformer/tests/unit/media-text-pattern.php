@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MediaTextPattern;
@@ -321,15 +322,14 @@ $assertContains('question-icon', (string) ($growRowBlock['innerBlocks'][1]['attr
 $assertContains('.question-text{flex:1 0 0px;width:1px', $growRowAssets, 'The text pane keeps its authored flex-grow sizing.');
 $assertSame(array(), $growRowResult['fallbacks'] ?? array(), 'The kept row emits no HTML fallback.');
 
-// Splits core/media-text can represent still promote: a percentage media pane
-// beside a growing text pane, panes that grow together, and a later
-// `flex-grow: 0` overriding a growing `flex` shorthand.
+// Items that divide the row themselves keep it; a later `flex-grow: 0`
+// overriding a growing `flex` shorthand does not divide it.
 foreach ( array(
-    'percentage media pane' => '<section style="display:flex"><figure style="width:40%"><img src="x.jpg" alt=""></figure><div style="flex:1 0 0px"><p>Copy</p></div></section>',
-    'panes grow together'   => '<section style="display:flex"><figure style="flex:1"><img src="x.jpg" alt=""></figure><div style="flex:1"><p>Copy</p></div></section>',
-    'grow overridden'       => '<style>.copy{flex:1}</style><section style="display:flex"><figure><img src="x.jpg" alt=""></figure><div class="copy" style="flex-grow:0"><p>Copy</p></div></section>',
-) as $label => $splitHtml ) {
-    $assertSame('core/media-text', $transformHtml($splitHtml)['blocks'][0]['blockName'] ?? null, 'Representable flex split still promotes to media-text: ' . $label . '.');
+    'percentage media pane' => array( 'core/group', '<section style="display:flex"><figure style="width:40%"><img src="x.jpg" alt=""></figure><div style="flex:1 0 0px"><p>Copy</p></div></section>' ),
+    'panes grow together'   => array( 'core/group', '<section style="display:flex"><figure style="flex:1"><img src="x.jpg" alt=""></figure><div style="flex:1"><p>Copy</p></div></section>' ),
+    'grow overridden'       => array( 'core/media-text', '<style>.copy{flex:1}</style><section style="display:flex"><figure><img src="x.jpg" alt=""></figure><div class="copy" style="flex-grow:0"><p>Copy</p></div></section>' ),
+) as $label => [$expectedBlock, $splitHtml] ) {
+    $assertSame($expectedBlock, $transformHtml($splitHtml)['blocks'][0]['blockName'] ?? null, 'Flex row beside a photo: ' . $label . '.');
 }
 $assertSame(
     'core/group',
@@ -533,19 +533,6 @@ $unsafeResolvedMedia = $match(
 $assertNull($unsafeResolvedMedia, 'Unsafe resolved media URL declines match.');
 $assertSame(0, $record['convertCalls'], 'Unsafe resolved media URL declines before text conversion.');
 
-// Width derives from media-child flex-basis, then width, and from two fr tracks.
-$fallbacks = array();
-$record = array();
-$flexBasisElement = $elementFromHtml('<section style="display:flex"><figure style="flex-basis:42%"><img src="basis.jpg"></figure><div><p>Basis</p></div></section>');
-$flexBasis = $match($flexBasisElement, array( $paragraph ), $fallbacks, $record);
-$assertSame(42, $flexBasis['attrs']['mediaWidth'] ?? null, 'Media flex-basis percentage derives width.');
-
-$fallbacks = array();
-$record = array();
-$widthElement = $elementFromHtml('<section style="display:flex"><figure style="width:37.6%"><img src="width.jpg"></figure><div><p>Width</p></div></section>');
-$width = $match($widthElement, array( $paragraph ), $fallbacks, $record);
-$assertSame(38, $width['attrs']['mediaWidth'] ?? null, 'Media width percentage rounds to nearest integer.');
-
 // Media-child style resolution failures decline and discard local fallbacks.
 $fallbacks = array( array( 'reason' => 'existing' ) );
 $record = array();
@@ -588,12 +575,6 @@ foreach ( array( 10 => 15, 14 => 15, 15 => 15, 85 => 85, 86 => 85, 90 => 85 ) as
     $actualWidth = $boundedWidth['attrs']['mediaWidth'] ?? null;
     $assertSame($expectedWidth, $actualWidth, 'mediaWidth clamps to inclusive 15..85 range: ' . $sourceWidth);
 }
-
-$fallbacks = array();
-$record = array();
-$flexContradictionElement = $elementFromHtml('<section style="display:flex;grid-template-columns:30% auto"><img style="width:41%" src="flex-width.jpg"><div><p>Flex width</p></div></section>');
-$flexContradiction = $match($flexContradictionElement, array( $paragraph ), $fallbacks, $record);
-$assertSame(41, $flexContradiction['attrs']['mediaWidth'] ?? null, 'Resolved flex ignores grid tracks and keeps media flex-basis/width fallback order.');
 
 // Vertical alignment mapping covers all core values.
 foreach ( array( 'flex-start' => 'top', 'start' => 'top', 'center' => 'center', 'flex-end' => 'bottom', 'end' => 'bottom' ) as $alignItems => $expectedAlignment ) {
@@ -733,12 +714,6 @@ $record = array();
 $invalidGridElement = $elementFromHtml('<section style="grid-template-columns:30% auto;grid-template-columns:banana"><img src="invalid-grid.jpg"><div><p>Invalid grid</p></div></section>');
 $invalidGridBlock = $match($invalidGridElement, array( $paragraph ), $fallbacks, $record);
 $assertSame(30, $invalidGridBlock['attrs']['mediaWidth'] ?? null, 'Invalid grid template does not override earlier valid tracks.');
-
-$fallbacks = array();
-$record = array();
-$invalidWidthElement = $elementFromHtml('<section style="display:flex"><img style="width:40%;width:banana" src="invalid-width.jpg"><div><p>Invalid width</p></div></section>');
-$invalidWidthBlock = $match($invalidWidthElement, array( $paragraph ), $fallbacks, $record);
-$assertSame(40, $invalidWidthBlock['attrs']['mediaWidth'] ?? null, 'Invalid media width does not override earlier percentage width.');
 
 // Authored direction/order rules reach strict gates for low-value direct children.
 $fallbacks = array( array( 'reason' => 'existing' ) );
@@ -1141,7 +1116,7 @@ $figureWrappedElement = $elementByClass(
 $figureWrapped = $match($figureWrappedElement, array( $paragraph ), $fallbacks, $record);
 $assertSame('core/media-text', $figureWrapped['blockName'] ?? null, 'Figure-wrapped image pane still matches core/media-text.');
 $assertSame('in', $figureWrapped['attrs']['mediaFigureClassName'] ?? null, 'Enclosing source figure class reaches mediaFigureClassName.');
-$assertTrue(! array_key_exists('className', $figureWrapped['attrs'] ?? array()), 'Enclosing source figure class does not leak onto the wrapper className.');
+$assertSame(MediaTextPattern::SOURCE_PADDING_CLASS, $figureWrapped['attrs']['className'] ?? null, 'Enclosing source figure class does not leak onto the wrapper className.');
 
 $fallbacks = array();
 $record = array();
@@ -1259,7 +1234,7 @@ $assertTrue(
 $revealImageResult = $transformHtml('<figure class="in"><img src="photo.jpg" width="100" height="100"></figure>');
 $assertSame('core/image', $revealImageResult['blocks'][0]['blockName'] ?? null, 'Image reveal fixture still converts to core/image.');
 $assertContains(
-    '<figure class="wp-block-image is-resized in blocks-engine-image">',
+    '<figure class="wp-block-image is-resized in blocks-engine-lowered-figure blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf blocks-engine-image">',
     (string) ($revealImageResult['blocks'][0]['innerHTML'] ?? ''),
     'Image case keeps preserving the source figure class on its own wrapper figure, exactly as before.'
 );
@@ -1478,7 +1453,7 @@ foreach ( array(
     'unequal growth alone' => array( '', 'flex:1', 'flex:1.2', '', false ),
     'visual decoration alone' => array( '', 'flex:1', 'flex:1;perspective:1000px', '', false ),
     'responsive row' => array( 'gap:80px', 'flex:1 1 0%;max-width:480px', 'flex:1.2 1 0%;perspective:1000px', '@media(max-width:600px){.row{flex-direction:column;gap:24px}.copy,.visual{max-width:100%;width:100%}}', false ),
-    'representable split' => array( '', 'flex:1', 'flex:1', '', true ),
+    'equal growth' => array( '', 'flex:1', 'flex:1', '', false ),
 ) as $label => [$rowStyle, $copyStyle, $visualStyle, $breakpoint, $promotes] ) {
     $source = '<style>body{margin:0}.row{max-width:1200px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;' . $rowStyle . '}'
         . '.copy{' . $copyStyle . '}.copy h2{font-size:46px;line-height:1.12;margin:0 0 25px}'
@@ -1530,7 +1505,7 @@ if ( '' !== $chrome && array() !== $geometryCases ) {
     $file = tempnam(sys_get_temp_dir(), 'flex-geometry-') . '.html';
     try {
         file_put_contents($file, '<!doctype html><body>' . $frames . '</body>');
-        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     } finally {
         unlink($file);
         unlink(substr($file, 0, -5));

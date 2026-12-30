@@ -20,9 +20,9 @@
     }
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/cover", "attrs": { "className": "hero-media blocks-engine-cover-consumed-background" } },
+    { "path": "blocks.0", "name": "core/cover", "attrs": { "className": "hero-media blocks-engine-cover-consumed-background blocks-engine-cover-source-sized blocks-engine-cover-inherit-color blocks-engine-cover-block-flow" } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/heading", "attrs": { "content": "Retreats", "level": 1 } },
-    { "path": "blocks.1", "name": "core/image", "attrs": { "url": "/assets/retreat.jpg", "alt": "Retreat house", "caption": "Explore the retreat", "href": "/retreats", "linkDestination": "custom", "className": "featured-card card-image be-inline-geometry-849d8678c1359595 blocks-engine-semantic-7d59bead30d3-0 blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf blocks-engine-inline-image-link" } },
+    { "path": "blocks.1", "name": "core/image", "attrs": { "url": "/assets/retreat.jpg", "alt": "Retreat house", "caption": "Explore the retreat", "href": "/retreats", "linkDestination": "custom", "className": "featured-card card-image be-inline-geometry-849d8678c1359595 blocks-engine-semantic-7d59bead30d3-0 blocks-engine-lowered-figure blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf blocks-engine-inline-image-link" } },
     { "path": "blocks.2", "name": "core/gallery" },
     { "path": "blocks.3", "name": "core/html", "attrs": { "content": "<span class=\"dicon\" aria-hidden=\"true\"></span>" } }
   ],
@@ -36,7 +36,7 @@
     { "path": "blocks.1.attrs.linkClass", "assert": "contains", "value": "media-link" },
     { "path": "serialized_blocks", "assert": "contains", "value": "href=\"/retreats\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "\"srcset\":\"/assets/one-large.jpg 900w\"" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "\"className\":\"gallery-cards blocks-engine-editor-anchor-pattern-gallery\"" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "\"className\":\"gallery-cards blocks-engine-editor-anchor-pattern-gallery blocks-engine-plain-gallery\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "dicon" },
     { "path": "source_reports.conversion_report.metrics.fallback_count", "assert": "equals", "value": 0 }
   ]

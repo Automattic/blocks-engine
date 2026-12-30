@@ -3,14 +3,24 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
@@ -43,17 +53,43 @@ final class AuthorStyleAnalysis
     private ?CssSelectorMatchCache $selectorMatchCache;
     /** @var list<array<string, mixed>> */
     private array $styleRules = array();
+    /** @var list<array<string, mixed>>|null */
+    private ?array $stateStyleRules = null;
+    /** @var list<string>|null */
+    private ?array $openedPanelClasses = null;
+    /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
+    private array $swappedClassRules = array();
+    /** @var list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> */
+    private array $latentColorRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
+    /** @var array<string, mixed>|null Subject index for the data-attribute compounds. */
+    private ?array $dataAttributeSelectorCompoundIndex = null;
+    private ?string $dataAttributeSelectorCompoundCollection = null;
+    /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
+    private array $propertyFamilyRules = array();
     /** @var array<string, mixed>|null */
     private ?array $styleRuleCandidateIndex = null;
+    private ?array $styleRuleMatchIndex = null;
     /** @var array<string, mixed>|null */
-    private ?array $subjectRuleCandidateIndex = null;
-    private ?string $subjectRuleCandidateCollection = null;
+    /** @var array<int, array<string, mixed>> */
+    private array $subjectRuleCandidateIndexes = array();
+    /** @var array<int, string> */
+    private array $subjectRuleCandidateCollections = array();
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
-    /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
+    /** @var list<string>|null */
+    private ?array $captureDevices = null;
+    /** @var array<string, list<array{parsed: array<string, mixed>, weight: list<int>}>>|null */
     private ?array $typeSubjectSelectors = null;
+
+    /** @var array<string, true>|null */
+    private ?array $namedTypes = null;
+    /** Selector text that reads an element's position among, or relation to, its siblings. */
+    private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
+    private const READS_BEFORE = 1;
+    private const READS_AFTER = 2;
+
     private readonly string $markerSeed;
     private int $markerCounter = 0;
     /** @var array{string, string} */
@@ -75,11 +111,11 @@ final class AuthorStyleAnalysis
     /** @var array<string, mixed>|false|null Subject index over journal selectors; false when one cannot be narrowed. */
     private array|false|null $journalSelectorIndex = null;
     private ?\DOMXPath $sourceXPath = null;
-    /** @var array{classes: array<string, true>, ids: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}|null */
+    /** @var array{classes: array<string, true>, ids: array<string, true>, attributes: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}|null */
     private ?array $markerContextPolicy = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $contextHashes = null;
-    /** @var \SplObjectStorage<DOMElement, string>|null */
+    /** @var \SplObjectStorage<DOMElement, array<int, string>>|null */
     private ?\SplObjectStorage $observableIdentities = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $siblingIdentities = null;
@@ -87,6 +123,11 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $siblingPositions = null;
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
+
+    /** Elements tested against position- and neighbour-reading selectors by {@see positionalParents()} and {@see isUnreadByOtherElements()}; exposed for a performance test. */
+    public static int $neighbourCandidateReads = 0;
+    /** @var list<array{0: list<string>, 1: list<string>}>|null */
+    private ?array $neighbourReaders = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $subtreeHashes = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
@@ -148,6 +189,35 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+    /** The authored sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return array() === $this->stylesheetAssets
+            ? $this->combinedCss
+            : self::canvasCssOf($this->stylesheetAssets, array_column($this->stylesheetAssets, 'content'));
+    }
+
+    /**
+     * Joins the sheets the editor canvas loads, each under its own media. The
+     * canvas shows the default device, so a sheet captured only for other
+     * devices never applies there.
+     *
+     * @param list<array<string, mixed>> $stylesheetAssets
+     * @param list<string> $contents One text per asset, in the same order.
+     */
+    public static function canvasCssOf(array $stylesheetAssets, array $contents): string
+    {
+        $sheets = array();
+        foreach ( $stylesheetAssets as $index => $asset ) {
+            $devices = $asset['capture_devices'] ?? array();
+            if ( ! StylesheetActivation::active($asset) || ( array() !== $devices && ! in_array('desktop', $devices, true) ) ) {
+                continue;
+            }
+            $sheets[] = MediaCondition::wrap(CssSyntaxScanner::closedAtEnd($contents[$index]), array( (string) ( $asset['media'] ?? '' ) ));
+        }
+        return implode("\n\n", $sheets);
+    }
+
     public function sourceBody(): DOMElement { return $this->sourceBody; }
 
     /** Whole-site subject evidence, never stylesheet inventory. */
@@ -180,6 +250,36 @@ final class AuthorStyleAnalysis
     public function sourceElementIds(): array { return array_keys($this->sourceElementsById); }
     /** @return list<DOMElement> */
     public function sourceElementsById(string $id): array { return $this->sourceElementsById[$id] ?? array(); }
+
+    /**
+     * Whether an element outside the matches repeats this one's id in the same
+     * device document, so the id does not name the matched element alone.
+     *
+     * @param array<array-key, DOMElement> $matches
+     */
+    public function idNamesOthers(DOMElement $element, array $matches): bool
+    {
+        foreach ( $this->sourceElementsById(trim($element->getAttribute('id'))) as $other ) {
+            if ( ! in_array($other, $matches, true) && self::deviceDocument($other) === self::deviceDocument($element) ) return true;
+        }
+        return false;
+    }
+
+    private static function deviceDocument(DOMElement $element): ?DOMElement
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) return $node;
+        }
+        return null;
+    }
+
+    /** Whether an author selector names this id. A colour (`color:#add`) is not a selector. */
+    public function selectsId(string $id): bool
+    {
+        $selector = '#' . CssIdent::escape($id);
+        return str_contains($this->combinedCss, $selector)
+            && 1 === preg_match('/' . preg_quote($selector, '/') . '(?![\w-])[^;{}]*\{/', $this->combinedCss);
+    }
     /** Author class attribute predicates bound to this document's source class tokens. */
     public function classAttributeSelectors(): ClassAttributeSelectorProjection
     {
@@ -204,17 +304,33 @@ final class AuthorStyleAnalysis
         }
         return $this->sourceClassMarkers[$class] ??= SourceClassIdentity::marker($class);
     }
-    /** @param list<array<string, mixed>> $rules */
-    public function installStyleRules(array $rules): void
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
+     * @param array<string, list<array{0: string, 1: array<string, mixed>}>> $swappedClassRules {@see self::rulesNamingSwappedClasses()}
+     * @param list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> $latentColorRules {@see self::rulesColoringOtherStates()}
+     */
+    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array()): void
     {
+        $this->latentColorRules = $latentColorRules;
+        $this->neighbourReadingSelectors = null;
+        $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
+        $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
+        $this->dataAttributeSelectorCompoundIndex = null;
+        $this->dataAttributeSelectorCompoundCollection = null;
+        $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
-        $this->subjectRuleCandidateIndex = null;
-        $this->subjectRuleCandidateCollection = null;
+        $this->styleRuleMatchIndex = null;
+        $this->subjectRuleCandidateIndexes = array();
+        $this->subjectVariantProperties = array();
+        $this->subjectRuleCandidateCollections = array();
         $this->captureOnlySelectors = null;
+        $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
+        $this->namedTypes = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
         $this->observableIdentities = null;
@@ -226,6 +342,298 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /**
+     * {@see self::styleRules()} together with the rules that apply only once
+     * script adds a class no element has in the document, in cascade order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function stateStyleRules(): array
+    {
+        return $this->stateStyleRules ?? $this->styleRules;
+    }
+
+    /**
+     * The author rules naming each class the capture overlay swaps between
+     * devices ({@see CaptureEvidence::DEVICE_CLASS}), as selector and
+     * declarations. A class only another device has matches nothing in this
+     * document, so {@see self::styleRules()} lacks its rules.
+     *
+     * @return list<array{0: string, 1: array<string, mixed>}>
+     */
+    public function swappedClassRules(string $class): array
+    {
+        return $this->swappedClassRules[$class] ?? array();
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rules Every author rule, before any is dropped as unmatchable.
+     * @return array<string, list<array{0: string, 1: array<string, mixed>}>>
+     */
+    public function rulesNamingSwappedClasses(array $rules): array
+    {
+        $swapped = array();
+        foreach ( $this->sourceElements as $element ) {
+            if ( $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) $swapped += array_fill_keys(self::swappedClasses($element) ?? array(), true);
+        }
+        $named = array();
+        if ( array() === $swapped ) return $named;
+        foreach ( $rules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = (string) $selector['selector'];
+                if ( ! str_contains($text, '.') || ! preg_match_all('/\.(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $text, $matches) ) continue;
+                foreach ( array_unique(array_map('stripslashes', $matches[1])) as $class ) {
+                    if ( isset($swapped[$class]) ) $named[$class][] = array($text, $rule['declarations']);
+                }
+            }
+        }
+        return $named;
+    }
+
+    /**
+     * Whether an author rule that does not apply to the element as captured
+     * could change its text colour in another state: once a class or attribute
+     * is set on it or around it (`.dark p`, `details[open] p`), in a dynamic
+     * state (`:target`, `:has(:checked)`), or in print. A colour that reads a
+     * custom property also changes with one redefined on an ancestor.
+     */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        $readsProperty = str_contains($color, 'var(');
+        $hex = CssColor::hex($color);
+        foreach ( $this->latentColorRules as $rule ) {
+            $value = $rule['declarations']['color'] ?? null;
+            if ( is_string($value) && ( null === $hex || CssColor::hex($value) !== $hex ) && $this->appliesInOtherState($element, $rule) ) {
+                return true;
+            }
+            if ( ! $readsProperty || array() === array_filter(array_keys($rule['declarations']), static fn (int|string $name): bool => str_starts_with((string) $name, '--')) ) {
+                continue;
+            }
+            for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+                if ( $this->appliesInOtherState($node, $rule) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @param array{selector: string, parsed: array<string, mixed>, offscreen: bool} $rule */
+    private function appliesInOtherState(DOMElement $element, array $rule): bool
+    {
+        return CssSelectorMatcher::matches($element, $rule['parsed'])['matches']
+            && ( $rule['offscreen'] || ! CssSelectorMatcher::matches($element, CssSelectorMatcher::parse($rule['selector']))['matches'] );
+    }
+
+    /**
+     * The author rules setting a text colour or a custom property, each with
+     * its selector freed of what a state can change: attributes, dynamic
+     * pseudo-classes, classes no element has, and all but one class of a
+     * compound (`.panel.active`).
+     *
+     * @param list<array<string, mixed>> $rules Every author rule, before any is dropped as unmatchable.
+     * @return list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}>
+     */
+    public function rulesColoringOtherStates(array $rules): array
+    {
+        $latent = array();
+        foreach ( $rules as $rule ) {
+            $declarations = array_filter($rule['declarations'], static fn (int|string $name): bool => 'color' === $name || str_starts_with((string) $name, '--'), ARRAY_FILTER_USE_KEY);
+            if ( array() === $declarations ) continue;
+            $offscreen = ! self::rendersOnScreen($rule['conditions'] ?? array());
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = (string) $selector['selector'];
+                $parsed = $this->stateFreeSelector($text);
+                if ( null === $parsed ) continue;
+                // `.close{color:…}` with no such element names another element,
+                // not a state of this one. On an ancestor, `.dark{--ink:…}` is one.
+                $colors = $this->namesOnlyAbsentSubject($text, $parsed) ? array_diff_key($declarations, array( 'color' => true )) : $declarations;
+                if ( array() !== $colors ) $latent[] = array( 'selector' => $text, 'parsed' => $parsed, 'offscreen' => $offscreen, 'declarations' => $colors );
+            }
+        }
+        return $latent;
+    }
+
+    /**
+     * Whether the subject is told only by classes or attributes a state-free
+     * selector drops.
+     *
+     * @param array<string, mixed> $stateFree
+     */
+    private function namesOnlyAbsentSubject(string $selector, array $stateFree): bool
+    {
+        $subject = $stateFree['compounds'][count($stateFree['compounds']) - 1];
+        if ( null !== $subject['type'] || array() !== array_merge($subject['classes'], $subject['ids'], $subject['any']) ) return false;
+        $bare = (string) preg_replace(array( '/\[(?:"[^"]*"|\'[^\']*\'|[^\]"\'])*\]/', '/(\((?:[^()]++|(?1))*\))/' ), array( '[]', '' ), $selector);
+        return 1 === preg_match('/[.\[][^\s>+~]*$/', trim($bare));
+    }
+
+    /** @return array<string, mixed>|null Null for a pseudo-element, which paints its own text. */
+    private function stateFreeSelector(string $selector): ?array
+    {
+        if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)(?![\w-])/i', $selector) ) return null;
+        $arguments = '(?:(\((?:[^()]++|(?1))*\)))?';
+        $free = (string) preg_replace('/\[(?:"[^"]*"|\'[^\']*\'|[^\]"\'])*\]/', '', trim($selector));
+        $free = (string) preg_replace_callback(
+            '/\.(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/',
+            fn (array $match): string => isset($this->sourceClasses[stripslashes($match[1])]) ? $match[0] : '',
+            $free
+        );
+        // Position is not a state, but one the matcher cannot read is dropped too.
+        $structural = '(?!(?:root|not|is|where|first-child|last-child|nth-child)(?![\w-]))';
+        foreach ( array( $structural, '' ) as $kept ) {
+            $candidate = (string) preg_replace('/(?<!\\\\):' . $kept . '[a-z-]+' . $arguments . '/i', '', $free);
+            // A compound left empty matches any element.
+            $candidate = (string) preg_replace('/\s*([>+~])\s*/', '$1', $candidate);
+            $candidate = (string) preg_replace('/^(?=[\s>+~]|$)|(?<=[\s>+~])(?=[>+~]|$)/', '*', $candidate);
+            $parsed = CssSelectorMatcher::parse($candidate);
+            if ( $parsed['supported'] ) break;
+        }
+        if ( ! $parsed['supported'] ) return null;
+        foreach ( $parsed['compounds'] as $index => $compound ) {
+            if ( 2 > count($compound['classes']) ) continue;
+            $one = static fn (string $class): array => array( 'compounds' => array( array( 'type' => null, 'classes' => array( $class ), 'ids' => array(), 'any' => array() ) + $compound ), 'combinators' => array() );
+            $parsed['compounds'][$index]['any'][] = array( 'alternatives' => array_map($one, $compound['classes']), 'specificity' => 0 );
+            $parsed['compounds'][$index]['classes'] = array();
+        }
+        return $parsed;
+    }
+
+    /**
+     * The classes an element does not have on every device its record names,
+     * its captured classes included; null when the record cannot be read.
+     *
+     * @return list<string>|null
+     */
+    public static function swappedClasses(DOMElement $element): ?array
+    {
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if ( ! is_array($record) || array() === $record || $record !== array_filter($record, 'is_string') ) return null;
+        $devices = array_values(array_map(SourceDom::tokens(...), $record));
+        $recorded = array_unique(array_merge(...$devices));
+        $devices[] = array_intersect(SourceDom::classNames($element), $recorded);
+        return array_values(array_diff($recorded, array_intersect(...$devices)));
+    }
+
+    /**
+     * Whether the selector could match if its subject gained one class the
+     * document does not use (`.panel.active`), if a captured panel had the
+     * classes it was observed to open with (`nav.open ul`), or if a control
+     * had toggled the one class no element has (`header.open nav`).
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function selectorAwaitsClass(array $parsed): bool
+    {
+        if ( array() !== $this->openedPanelClasses() ) {
+            $opened = $parsed;
+            foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+                $opened['compounds'][$index]['classes'] = array_values(array_diff($compound['classes'] ?? array(), $this->openedPanelClasses()));
+            }
+            if ( $opened !== $parsed && $this->selectorCanMatch($opened) ) {
+                return true;
+            }
+        }
+        $written = $parsed;
+        $removed = array();
+        $named = false;
+        foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+            $toggled = array_filter($compound['classes'] ?? array(), $this->isToggledClass(...));
+            array_push($removed, ...$toggled);
+            $written['compounds'][$index]['classes'] = array_values(array_diff($compound['classes'] ?? array(), $toggled));
+            $named = $named || null !== ($compound['type'] ?? null) || array() !== ($compound['ids'] ?? array()) || array() !== $written['compounds'][$index]['classes'];
+        }
+        if ( $named && 1 === count(array_unique($removed)) && $this->selectorCanMatch($written) ) {
+            return true;
+        }
+        $last = count($parsed['compounds'] ?? array()) - 1;
+        $classes = $parsed['compounds'][$last]['classes'] ?? array();
+        $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
+        if ( 1 !== count($absent) || 2 > count($classes) ) {
+            return false;
+        }
+        $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
+
+        return $this->selectorCanMatch($parsed);
+    }
+
+    private ?bool $hasDisclosureControl = null;
+
+    /**
+     * Whether a class can only come from a script that opens something: no
+     * element has it, and a control on the page says it opens and closes one.
+     * The scripts themselves need not be here; an import can drop them first.
+     */
+    public function isToggledClass(string $class): bool
+    {
+        if ( isset($this->sourceClasses[$class]) ) return false;
+        if ( null === $this->hasDisclosureControl ) {
+            $this->hasDisclosureControl = false;
+            foreach ( $this->sourceElements as $element ) {
+                if ( $element->hasAttribute('aria-expanded') ) {
+                    $this->hasDisclosureControl = true;
+                    break;
+                }
+            }
+        }
+
+        return $this->hasDisclosureControl;
+    }
+
+    /** @return list<string> Classes the document's captured panels gain by opening, and its menu items on the pages of their section. */
+    private function openedPanelClasses(): array
+    {
+        if ( null === $this->openedPanelClasses ) {
+            $this->openedPanelClasses = array();
+            foreach ( $this->sourceElements as $element ) {
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
+                if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
+                $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
+                array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));
+            }
+        }
+
+        return $this->openedPanelClasses;
+    }
+
+    /** @return list<string> Captured devices that some author sheet is limited to. */
+    public function captureDevices(): array
+    {
+        return $this->captureDevices ??= array_values(array_unique(array_merge(...array_map(
+            static fn (array $rule): array => $rule['capture_devices'] ?? array(),
+            $this->styleRules
+        ))));
+    }
+
+    /**
+     * Rules in source order that declare a property of a family, with the
+     * families they declare in first-declaration order. Derived once per
+     * installation and family map: a declaration's family never depends on
+     * the element asking.
+     *
+     * @param array<string, string> $propertyFamilies Family name => property pattern.
+     * @return list<array{rule: array<string, mixed>, families: list<string>}>
+     */
+    public function propertyFamilyRules(array $propertyFamilies): array
+    {
+        $key = serialize($propertyFamilies);
+        if ( isset($this->propertyFamilyRules[ $key ]) ) return $this->propertyFamilyRules[ $key ];
+        $entries = array();
+        foreach ( $this->styleRules as $rule ) {
+            $set = array();
+            foreach ( array_keys(ArrayField::array($rule, 'declarations')) as $property ) {
+                $property = strtolower((string) $property);
+                foreach ( $propertyFamilies as $family => $pattern ) {
+                    if ( 1 === preg_match($pattern, $property) ) {
+                        $set[ $family ] = true;
+                    }
+                }
+            }
+            if ( array() !== $set ) $entries[] = array('rule' => $rule, 'families' => array_keys($set));
+        }
+        return $this->propertyFamilyRules[ $key ] = $entries;
     }
 
     /**
@@ -254,22 +662,117 @@ final class AuthorStyleAnalysis
     }
 
     /**
+     * Candidate data predicates, in author order. Each entry describes one
+     * compound, including compounds originally on the left of a combinator.
+     * The caller still checks the match and which attributes it can carry.
+     *
+     * @return list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>
+     */
+    public function dataAttributeSelectorCompoundCandidates(DOMElement $element): array
+    {
+        $this->dataAttributeSelectorCompoundIndex ??= CssSubjectIndex::build(array_map(
+            static fn (array $entry): array => $entry + array('parsed_selector' => $entry['parsed']),
+            $this->dataAttributeSelectorCompounds()
+        ), true);
+
+        $collection = $this->dataAttributeSelectorCompoundCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('data-attribute-selector-compounds');
+        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $this->dataAttributeSelectorCompoundIndex);
+    }
+
+    /**
      * Whole author rules in source order whose subjects could name the element.
      * Unlike the projection index, retain all conditions and unsupported selectors.
+     * Use value keys only when the caller matches the selectors as authored.
      *
      * @return list<array<string, mixed>>
      */
-    public function subjectRuleCandidates(DOMElement $element): array
+    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false): array
     {
-        $this->subjectRuleCandidateIndex ??= CssSubjectIndex::buildForSelectorLists(
+        $mode = (int) $attributeValues;
+        $index = $this->subjectRuleCandidateIndexes[$mode] ??= CssSubjectIndex::buildForSelectorLists(
             $this->styleRules,
             static fn (array $rule): array => array_map(
                 static fn (array $selector): array => $selector['parsed'] ?? array(),
                 $rule['selectors']
-            )
+            ),
+            $attributeValues
         );
-        $this->subjectRuleCandidateCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
-        return $this->selectorMatchCache()->styleRuleCandidates($element, $this->subjectRuleCandidateCollection, $this->subjectRuleCandidateIndex);
+        $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
+        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
+    }
+
+    /** @var array<string, array<string, mixed>> Properties by element key. */
+    private array $subjectVariantProperties = array();
+
+    private ?CssSelectorMatchCache $subjectVariantCache = null;
+
+    private int $subjectVariantRevision = 0;
+
+    /**
+     * The properties, as keys, a rule limited to a device or a condition
+     * declares among the element's {@see subjectRuleCandidates()}. Callers
+     * ask about one property at a time, and few elements have any.
+     *
+     * @return array<string, mixed>
+     */
+    public function subjectVariantProperties(DOMElement $element): array
+    {
+        $cache = $this->selectorMatchCache();
+        if ( $cache !== $this->subjectVariantCache || $cache->revision() !== $this->subjectVariantRevision ) {
+            $this->subjectVariantCache = $cache;
+            $this->subjectVariantRevision = $cache->revision();
+            $this->subjectVariantProperties = array();
+        }
+        $key = $cache->elementKey($element);
+        if ( isset($this->subjectVariantProperties[$key]) ) {
+            return $this->subjectVariantProperties[$key];
+        }
+        $properties = array();
+        foreach ( $this->subjectRuleCandidates($element, attributeValues: true) as $rule ) {
+            if ( array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array()) ) {
+                $properties += $rule['declarations'];
+            }
+        }
+        return $this->subjectVariantProperties[$key] = $properties;
+    }
+
+    /**
+     * Whether saving the element without its content would change what
+     * `:empty` answers for it, and an author rule for it asks. Whitespace and
+     * elements count as content for `:empty`; comments do not.
+     */
+    public function emptyingChangesRules(DOMElement $element): bool
+    {
+        $hasContent = false;
+        foreach ( $element->childNodes as $child ) {
+            $hasContent = $hasContent || $child instanceof DOMElement || ( $child instanceof \DOMText && '' !== $child->data );
+        }
+        if ( ! $hasContent ) {
+            return false;
+        }
+        foreach ( $this->subjectRuleCandidates($element) as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                if ( 1 === preg_match('/:empty(?![\w-])/i', (string) ( $selector['selector'] ?? '' )) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether any author selector names this element type, at any place in it. */
+    public function namesType(string $tag): bool
+    {
+        if ( null === $this->namedTypes ) {
+            $this->namedTypes = array();
+            foreach ( $this->styleRules as $rule ) {
+                foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
+                    $parsed = CssSelectorMatcher::pseudoElementHost((string) ( $candidate['selector'] ?? '' ))['parsed'] ?? $candidate['parsed'] ?? array();
+                    foreach ( $parsed['type_spans'] ?? array() as $span ) $this->namedTypes[strtolower((string) $span['name'])] = true;
+                }
+            }
+        }
+        return isset($this->namedTypes[$tag]);
     }
 
     /**
@@ -278,23 +781,24 @@ final class AuthorStyleAnalysis
      *
      * @return list<array{parsed: array<string, mixed>, weight: list<int>}>
      */
-    public function typeSubjectSelectors(): array
+    public function typeSubjectSelectors(string $tag): array
     {
-        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors;
+        if ( null !== $this->typeSubjectSelectors ) return $this->typeSubjectSelectors[$tag] ?? array();
         $selectors = array();
         foreach ( $this->styleRules as $rule ) {
             foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
                 $parsed = $candidate['parsed'] ?? array();
                 if ( ! ( $parsed['supported'] ?? false ) || str_contains((string) ( $candidate['selector'] ?? '' ), '::')
-                    || null === ( CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
+                    || null === ( $type = CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null )
                 ) {
                     continue;
                 }
                 $weight = CssSelectorMatcher::specificityCounts($parsed);
-                $selectors[] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
+                $selectors[strtolower($type)][] = array( 'parsed' => $parsed, 'weight' => array( $weight['ids'], $weight['classes'], $weight['types'] ) );
             }
         }
-        return $this->typeSubjectSelectors = $selectors;
+        $this->typeSubjectSelectors = $selectors;
+        return $selectors[$tag] ?? array();
     }
 
     /**
@@ -446,8 +950,8 @@ final class AuthorStyleAnalysis
      * any document that loads the rule. With document-seeded markers, a
      * stylesheet shared by N pages therefore projected to N different texts.
      * Here the seed hashes the author CSS identity, the document type, the
-     * element's subtree (observable attributes and text presence for semantic
-     * and RichText targets; full text for other marker contracts), and
+     * element's subtree (observable attributes and text presence for semantic,
+     * RichText and table targets; full text for other marker contracts), and
      * every ancestor, with its siblings and position wherever a positional
      * selector observes them (positionalParents()). Two
      * documents give one element the same marker only when all of that
@@ -456,9 +960,13 @@ final class AuthorStyleAnalysis
      *
      * Around the element, a class or id attribute is reduced to what author
      * CSS can observe of it: the class and id tokens it names, and the outcome
-     * of each `[class…=…]` / `[id…=…]` predicate. CMS pages stamp per-page
+     * of each `[class…=…]` / `[id…=…]` predicate. An ancestor's `data-*`
+     * attribute that no selector names keeps its name only. CMS pages stamp per-page
      * tokens on the body and the content wrappers (`page-id-12`, `post-12`);
      * keeping them would give shared chrome a different marker on every page.
+     * A native control beside text joins its line, so a control target also
+     * hashes the siblings {@see LayoutParticipation::lineSiblingIdentity()}.
+     *
      * (`:has()` could observe any part of the document, but the source
      * matcher never evaluates it, so no marker or rule arm depends on it.)
      *
@@ -473,7 +981,9 @@ final class AuthorStyleAnalysis
             }
             return $this->allocateStableMarker(
                 $kind,
-                "context\0" . $kind . "\0\0" . $this->contextIdentity($element) . "\0" . $this->subtreeHash($element, in_array($kind, array('semantic', 'richtext'), true))
+                "context\0" . $kind . "\0\0" . $this->contextIdentity($element) . "\0" . $this->subtreeHash($element, in_array($kind, array('semantic', 'richtext', 'table'), true))
+                    . ('table' === $kind ? "\0" . self::captionPresence($element) : '')
+                    . ('control' === $kind ? LayoutParticipation::lineSiblingIdentity($element) : '')
             );
         });
     }
@@ -527,7 +1037,7 @@ final class AuthorStyleAnalysis
             // Asset URL values are inputs, not a reason to decline. The
             // prepared stylesheet supplies rebased URLs; ChromeJournal's
             // page digest keys inline relative URLs by their resolved targets.
-            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false);
+            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false, $rule['capture_devices'] ?? array());
         }
         return hash('sha256', serialize(array($this->documentTypeIdentity($element), $this->journalAtRuleIdentity, $rules)));
     }
@@ -651,10 +1161,11 @@ final class AuthorStyleAnalysis
     }
 
     /**
-     * What author CSS can observe of a class or id attribute: the `.name` and
-     * `#name` tokens it names, and every `[class…=…]` / `[id…=…]` predicate.
+     * What author CSS can observe of an attribute: the `.name` and `#name`
+     * tokens it names, every `[class…=…]` / `[id…=…]` predicate, and the
+     * names of the attributes any selector reads.
      *
-     * @return array{classes: array<string, true>, ids: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}
+     * @return array{classes: array<string, true>, ids: array<string, true>, attributes: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}
      */
     private function markerContextPolicy(): array
     {
@@ -662,7 +1173,7 @@ final class AuthorStyleAnalysis
             return $this->markerContextPolicy;
         }
         $css = $this->combinedCss;
-        $policy = array( 'classes' => array(), 'ids' => array(), 'predicates' => array(), 'raw' => false );
+        $policy = array( 'classes' => array(), 'ids' => array(), 'attributes' => array(), 'predicates' => array(), 'raw' => false );
         // Any `.name` / `#name` token, escapes resolved. Over-collecting (a
         // hex colour, a file extension) only keeps a token that is harmless.
         if ( preg_match_all('/([.#])((?:[A-Za-z0-9_\x80-\xff-]|\\\\.)+)/s', $css, $tokens, PREG_SET_ORDER) ) {
@@ -673,6 +1184,15 @@ final class AuthorStyleAnalysis
                     continue;
                 }
                 $policy['.' === $token[1] ? 'classes' : 'ids'][strtolower(stripslashes($token[2]))] = true;
+            }
+        }
+        if ( preg_match_all('/\[\s*(?:[^\s\]|=]*\|)?((?:[^\s\]=~|^$*\\\\]|\\\\.)+)/s', $css, $names) ) {
+            foreach ( $names[1] as $name ) {
+                if ( 1 === preg_match('/\\\\[0-9a-fA-F]/', $name) ) {
+                    $policy['raw'] = true;
+                    continue;
+                }
+                $policy['attributes'][strtolower(stripslashes($name))] = true;
             }
         }
         if ( preg_match_all('/\[\s*(class|id)\s*([~|^$*]?)=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s\]]*))\s*([is]?)\s*\]/i', $css, $attributes, PREG_SET_ORDER) ) {
@@ -709,14 +1229,16 @@ final class AuthorStyleAnalysis
     }
 
     /**
-     * The element's start tag. In context (`$observable`) its class and id
-     * keep only what author CSS can observe of them, plus whether it is empty.
+     * The element's start tag. With `$observable` its class and id keep only
+     * what author CSS can observe of them, plus whether it is empty. In the
+     * `$context` of another element its unread `data-*` values go too.
      */
-    private function startTagIdentity(DOMElement $element, bool $observable = false): string
+    private function startTagIdentity(DOMElement $element, bool $observable = false, bool $context = false): string
     {
         if ( $observable ) {
             $this->observableIdentities ??= new \SplObjectStorage();
-            if ( isset($this->observableIdentities[$element]) ) return $this->observableIdentities[$element];
+            $known = $this->observableIdentities[$element] ?? array();
+            if ( isset($known[(int) $context]) ) return $known[(int) $context];
         }
         $tag = strtolower($element->tagName);
         $attributes = array();
@@ -758,11 +1280,24 @@ final class AuthorStyleAnalysis
                 if ( isset($attributes['id']) && ! isset($policy['ids'][strtolower($attributes['id'])]) ) {
                     $attributes['id'] = '';
                 }
+                // A record's own data (`data-record="42"`) differs on every
+                // page. Conversion can read an element's own values, so only
+                // the elements around it give theirs up.
+                if ( $context ) {
+                    foreach ( $attributes as $name => $value ) {
+                        if ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') && ! isset($policy['attributes'][$name]) ) {
+                            $attributes[$name] = '';
+                        }
+                    }
+                }
             }
         }
         ksort($attributes);
         $identity = $tag . "\0" . json_encode($attributes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        if ( $observable ) $this->observableIdentities[$element] = $identity;
+        if ( $observable ) {
+            $known[(int) $context] = $identity;
+            $this->observableIdentities[$element] = $known;
+        }
         return $identity;
     }
 
@@ -781,6 +1316,8 @@ final class AuthorStyleAnalysis
             return $this->positionalParents;
         }
         $parents = new \SplObjectStorage();
+        $cache = new CssSelectorMatchCache();
+        $read = array();
         foreach ( $this->styleRules as $rule ) {
             foreach ( $rule['selectors'] as $selector ) {
                 $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
@@ -795,9 +1332,17 @@ final class AuthorStyleAnalysis
                         continue;
                     }
                     $prefix = array('supported' => true, 'compounds' => array_slice($compounds, 0, $index + 1), 'combinators' => array_slice($combinators, 0, $index));
-                    foreach ( $this->selectorCandidates($prefix) as $candidate ) {
+                    // Rules sharing the part up to here find the same elements.
+                    $key = serialize($prefix);
+                    if ( isset($read[$key]) ) {
+                        continue;
+                    }
+                    $read[$key] = true;
+                    $walks = array();
+                    foreach ( $this->positionedCandidates($prefix) as $candidate ) {
+                        ++self::$neighbourCandidateReads;
                         $parent = $candidate->parentNode;
-                        if ( $parent instanceof DOMElement && ! isset($parents[$parent]) && CssSelectorMatcher::matches($candidate, $prefix)['matches'] ) {
+                        if ( $parent instanceof DOMElement && ! isset($parents[$parent]) && CssSelectorMatcher::matches($candidate, $prefix, false, $cache, $walks)['matches'] ) {
                             $parents[$parent] = true;
                         }
                     }
@@ -805,6 +1350,348 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->positionalParents = $parents;
+    }
+
+    /**
+     * Elements that can match a selector, in no particular order. A subject
+     * with no name of its own (`.list > :nth-child(3)`) is read from the
+     * children of its named parent instead of from the whole page.
+     *
+     * @param array<string, mixed> $parsed
+     * @return list<DOMElement>
+     */
+    private function positionedCandidates(array $parsed): array
+    {
+        $compounds = $parsed['compounds'];
+        $own = $this->compoundCandidates(CssSelectorCompoundInspector::rightmost($compounds));
+        $holders = null === $own && '>' === ($parsed['combinators'][count($compounds) - 2] ?? null)
+            ? $this->compoundCandidates($compounds[count($compounds) - 2])
+            : null;
+        if ( null === $holders ) {
+            return $own ?? $this->sourceElements;
+        }
+        // The indexes hold the body's descendants; the body and its ancestors
+        // are parents too.
+        for ( $holder = $this->sourceBody; $holder instanceof DOMElement; $holder = $holder->parentNode ) {
+            $holders[] = $holder;
+        }
+        $children = array();
+        foreach ( $holders as $holder ) {
+            foreach ( $holder->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    $children[] = $child;
+                }
+            }
+        }
+        return $children;
+    }
+
+    /** @var list<array<string, mixed>>|null */
+    private ?array $neighbourReadingSelectors = null;
+
+    /** @return list<array<string, mixed>> Parses whose match reads more than the subject and its ancestors. */
+    private function neighbourReadingSelectors(): array
+    {
+        $reading = array();
+        foreach ( $this->styleRules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
+                if ( ($parsed['supported'] ?? false) && ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed) && $this->selectorCanMatch($parsed) ) {
+                    $reading[serialize($parsed)] = $parsed;
+                }
+            }
+        }
+        return array_values($reading);
+    }
+
+    /**
+     * Whether every other element would match the same author selectors with
+     * this one gone: none reads it as a neighbour, counts it or finds it inside.
+     */
+    public function isUnreadByOtherElements(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( null === $parent ) {
+            return true;
+        }
+        $own = new \SplObjectStorage();
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $own[$node] = true;
+        }
+        // A selector reading only ancestors and siblings can tell just inside
+        // the parent that one of its children is gone.
+        $near = new \SplObjectStorage();
+        if ( $parent instanceof DOMElement ) {
+            foreach ( SourceDom::descendantElements($parent) as $node ) {
+                $near[$node] = true;
+            }
+        }
+        $watched = array();
+        foreach ( $this->neighbourReadingSelectors ??= $this->neighbourReadingSelectors() as $parsed ) {
+            $local = $parent instanceof DOMElement && CssSelectorMatcher::readsOnlyAncestorsAndSiblings($parsed);
+            $candidates = $local ? $this->positionedCandidates($parsed) : $this->selectorCandidates($parsed);
+            $others = array_filter($candidates, static fn (DOMElement $candidate): bool => ! isset($own[$candidate]) && ( ! $local || isset($near[$candidate]) ));
+            if ( array() !== $others ) {
+                self::$neighbourCandidateReads += count($others);
+                $watched[] = array( $parsed, $others, CssSelectorMatcher::filterMatching($others, $parsed, true) );
+            }
+        }
+        $next = $element->nextSibling;
+        $parent->removeChild($element);
+        try {
+            foreach ( $watched as [$parsed, $others, $matched] ) {
+                if ( $matched !== CssSelectorMatcher::filterMatching($others, $parsed, true) ) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $parent->insertBefore($element, $next);
+        }
+    }
+
+    /**
+     * Whether author CSS may tell that the element is gone from among its
+     * siblings: a rule reads the position or the neighbours of something that
+     * could be the element or a sibling, in this or another state.
+     */
+    public function omissionMayBeObserved(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement ) {
+            return true;
+        }
+        $children = 0;
+        foreach ( $parent->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                ++$children;
+                if ( $this->neighboursMayBeRead($child) ) {
+                    return true;
+                }
+            }
+        }
+
+        // Without its only element, the parent itself may become `:empty`.
+        return 1 === $children && $this->neighboursMayBeRead($parent);
+    }
+
+    /**
+     * Whether an author rule may read the element's position or neighbours: a
+     * structural pseudo-class, either side of `+` / `~`, or `:has()`. Unlike
+     * {@see self::positionalParents()} this counts rules that match nothing
+     * yet, since moving or omitting an element can make them match. Names are
+     * read from the selector text: one shared class, id or attribute is enough
+     * for a compound, and one that names nothing could be any element where
+     * its ancestors could be the element's.
+     */
+    public function neighboursMayBeRead(DOMElement $element): bool
+    {
+        foreach ( $this->neighbourReaders ??= $this->collectNeighbourReaders() as [$compounds, $combinators] ) {
+            if ( self::chainMayReach($element, $compounds, $combinators, count($compounds) - 1) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $compounds
+     * @param list<string> $combinators
+     */
+    private static function chainMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
+    {
+        return self::compoundMayBe($element, $compounds[$index]) && self::ancestorsMayReach($element, $compounds, $combinators, $index);
+    }
+
+    /**
+     * Whether the compounds before `$index` could be the element's ancestors.
+     *
+     * @param list<string> $compounds
+     * @param list<string> $combinators
+     */
+    private static function ancestorsMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
+    {
+        // Siblings share their ancestors, so a compound before `+` or `~`
+        // leaves those before it to be found where the element is.
+        while ( in_array($combinators[$index - 1] ?? null, array( '+', '~' ), true) ) {
+            --$index;
+        }
+        $combinator = $combinators[$index - 1] ?? null;
+        if ( ! in_array($combinator, array( ' ', '>' ), true) ) {
+            return true;
+        }
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( self::chainMayReach($ancestor, $compounds, $combinators, $index - 1) ) {
+                return true;
+            }
+            if ( '>' === $combinator ) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static function compoundMayBe(DOMElement $element, string $compound): bool
+    {
+        if ( str_contains($compound, '\\') ) {
+            return true;
+        }
+        if ( 1 === preg_match('/^[a-z][\w-]*/i', $compound, $type) && strtolower($type[0]) !== strtolower($element->tagName) ) {
+            return false;
+        }
+        if ( 0 === preg_match_all('/[.#][\w-]+|\[[\w-]+/', $compound, $named) ) {
+            return true;
+        }
+
+        return array() !== array_intersect($named[0], self::selectorNames($element));
+    }
+
+    /** @return list<string> The element's classes, id and attributes as a compound names them. */
+    private static function selectorNames(DOMElement $element): array
+    {
+        $names = array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element));
+        $names[] = '#' . trim(SourceDom::attr($element, 'id'));
+        foreach ( $element->attributes as $attribute ) {
+            $names[] = '[' . $attribute->nodeName;
+        }
+
+        return $names;
+    }
+
+    /**
+     * The author selector that may read other neighbours once `$folded`, the
+     * boxes a single-child wrapper folds into, innermost included, stand in
+     * the wrapper's place among its siblings; null when none can. They lose
+     * the position of an only child, and their names gain the wrapper's
+     * neighbours. A side on which the wrapper has no sibling reads the same
+     * before and after, and so does a compound that already names the wrapper
+     * itself. Names count as in {@see self::neighboursMayBeRead()}, so rules
+     * that match nothing yet count too.
+     *
+     * @param \Closure(): list<DOMElement> $foldedBoxes Resolved only when a rule reads a side the wrapper has siblings on.
+     */
+    public function neighbourRuleChangedByFold(DOMElement $wrapper, \Closure $foldedBoxes): ?string
+    {
+        $sides = ( null !== $wrapper->previousElementSibling ? self::READS_BEFORE : 0 )
+            | ( null !== $wrapper->nextElementSibling ? self::READS_AFTER : 0 );
+        if ( 0 === $sides ) {
+            return null;
+        }
+        $folded = null;
+        foreach ( $this->neighbourReaders ??= $this->collectNeighbourReaders() as [$compounds, $combinators, $reads, $positional, $selector] ) {
+            if ( 0 === ( $reads & $sides ) ) {
+                continue;
+            }
+            $folded ??= $foldedBoxes();
+            $last = count($compounds) - 1;
+            $namesWrapper = self::compoundNames($wrapper, $compounds[$last]);
+            foreach ( $folded as $element ) {
+                if ( ! self::compoundMayBe($element, $compounds[$last]) ) {
+                    continue;
+                }
+                if ( ( $positional && self::chainMayReach($element, $compounds, $combinators, $last) )
+                    || ( ! $namesWrapper && self::ancestorsMayReach($wrapper, $compounds, $combinators, $last) ) ) {
+                    return $selector;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether the element carries every name of the compound, where {@see self::compoundMayBe()} asks for one. */
+    private static function compoundNames(DOMElement $element, string $compound): bool
+    {
+        if ( str_contains($compound, '\\') || ! self::compoundMayBe($element, $compound) ) {
+            return false;
+        }
+        preg_match_all('/[.#][\w-]+|\[[\w-]+/', $compound, $named);
+
+        return array() === array_diff($named[0], self::selectorNames($element));
+    }
+
+    /**
+     * Each compound whose position or neighbours a rule reads, with those
+     * before it, all without their arguments; the sides it reads siblings
+     * on, whether by position, and the selector it comes from.
+     *
+     * @return list<array{0: list<string>, 1: list<string>, 2: int, 3: bool, 4: string}>
+     */
+    private function collectNeighbourReaders(): array
+    {
+        $readers = array();
+        // Of an attribute only the name counts; a value could change.
+        $collect = static function ( string $selector, string $source, bool $all = false ) use ( &$collect, &$readers ): void {
+            $followsSibling = 1 === preg_match('/^\s*[+~]/', $selector);
+            $selector = (string) preg_replace(array( '/\[\s*([\w-]+)[^\]]*\]/', '/\[(?![\w-]+\])[^\]]*\]/' ), array( '[$1]', '' ), $selector);
+            if ( 1 !== preg_match(self::NEIGHBOUR_READER, $selector) && ! $all ) {
+                return;
+            }
+            $tokens = CssSelectorTokenizer::tokenize(ltrim($selector, " \t\n\r\f>+~"));
+            if ( ! $tokens['supported'] ) {
+                $readers['*'] = array( array( '*' ), array(), self::READS_BEFORE | self::READS_AFTER, true, $source );
+                return;
+            }
+            $plain = array_map(static function ( string $compound ): string {
+                do {
+                    $compound = (string) preg_replace('/\([^()]*\)/', '', $compound, -1, $removed);
+                } while ( 0 < $removed );
+                return $compound;
+            }, $tokens['compounds']);
+            // Nothing precedes or contains the root element, so a selector
+            // that puts it after a combinator (`*:first-child+html .x`, an old
+            // browser hack) matches nothing, whatever folds.
+            if ( array() !== preg_grep('/^html(?![\w-])|:root(?![\w-])/i', array_slice($plain, 1)) ) {
+                return;
+            }
+            foreach ( $tokens['compounds'] as $index => $compound ) {
+                $beside = array_intersect(array( $tokens['combinators'][$index - 1] ?? '', $tokens['combinators'][$index] ?? '' ), array( '+', '~' ));
+                if ( $all || array() !== $beside || 1 === preg_match(self::NEIGHBOUR_READER, $compound) ) {
+                    $position = self::positionSides($compound);
+                    $reads = $position
+                        | ( ( 0 === $index && $followsSibling ) || in_array($tokens['combinators'][$index - 1] ?? '', array( '+', '~' ), true) ? self::READS_BEFORE : 0 )
+                        | ( in_array($tokens['combinators'][$index] ?? '', array( '+', '~' ), true) || 1 === preg_match('/:has\((?:[^()]*,)?\s*[+~]/i', $compound) ? self::READS_AFTER : 0 );
+                    $reader = array( array_slice($plain, 0, $index + 1), array_slice($tokens['combinators'], 0, $index), $reads, 0 !== $position );
+                    $readers[json_encode($reader)] = array( ...$reader, $source );
+                }
+            }
+            // `:has()` reads whatever its argument names, wherever that is.
+            preg_match_all('/:has(\((?:[^()]++|(?1))*\))/i', $selector, $relations);
+            foreach ( $relations[1] as $argument ) {
+                foreach ( CssStylesheetTransformer::splitSelectorList(substr($argument, 1, -1)) ?? array( '*' ) as $relative ) {
+                    $collect($relative, $source, true);
+                }
+            }
+        };
+        ( new CssStylesheetTransformer() )->visitStyleRules($this->combinedCss, static function ( string $prelude ) use ( $collect, &$readers ): void {
+            if ( 1 !== preg_match(self::NEIGHBOUR_READER, $prelude) ) {
+                return;
+            }
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+            if ( null === $selectors ) {
+                $readers['*'] = array( array( '*' ), array(), self::READS_BEFORE | self::READS_AFTER, true, $prelude );
+            }
+            foreach ( $selectors ?? array() as $selector ) {
+                $collect($selector, trim($selector));
+            }
+        });
+
+        return array_values($readers);
+    }
+
+    /** The sides a compound's own pseudo-classes read siblings on, those in its arguments included. */
+    private static function positionSides(string $compound): int
+    {
+        // The argument of `:has()` names other elements, collected apart.
+        $compound = (string) preg_replace('/:has(\((?:[^()]++|(?1))*\))/i', '', $compound);
+        $sides = 1 === preg_match('/:(?:first|only)-(?:child|of-type)|:nth-(?:child|of-type)/i', $compound) ? self::READS_BEFORE : 0;
+        $sides |= 1 === preg_match('/:(?:last|only)-(?:child|of-type)|:nth-last-/i', $compound) ? self::READS_AFTER : 0;
+        // A sibling combinator inside `:is()` or `:not()` may read either side.
+        $arguments = (string) preg_replace('/:nth-[\w-]+\([^()]*\)/i', '', $compound);
+
+        return 1 === preg_match('/[+~]/', $arguments) ? self::READS_BEFORE | self::READS_AFTER : $sides;
     }
 
     /**
@@ -828,7 +1715,7 @@ final class AuthorStyleAnalysis
                 foreach ( $parent->childNodes as $child ) {
                     if ( $child instanceof DOMElement ) {
                         $this->siblingPositions[$child] = count($siblings);
-                        $siblings[] = $this->startTagIdentity($child, true);
+                        $siblings[] = $this->startTagIdentity($child, true, true);
                     }
                 }
                 $identityList = implode("\0", $siblings);
@@ -845,10 +1732,17 @@ final class AuthorStyleAnalysis
             hash_update($context, $this->siblingIdentities[$parent]);
             $hash = hash_final($context);
         } else {
-            $hash = hash('sha256', $prefix . $this->startTagIdentity($element, true));
+            $hash = hash('sha256', $prefix . $this->startTagIdentity($element, true, true));
         }
         $this->contextHashes[$element] = $hash;
         return $hash;
+    }
+
+    /** A blank caption places nothing, so the table's own rules can differ by it. */
+    private static function captionPresence(DOMElement $table): string
+    {
+        $caption = SourceDom::firstChildElement($table, 'caption');
+        return null !== $caption && '' !== trim($caption->textContent) ? 'caption' : '';
     }
 
     /** Semantic targets need CSS-observable text presence, not prose identity. */
@@ -926,6 +1820,12 @@ final class AuthorStyleAnalysis
     {
         $this->sourcePaths ??= new \WeakMap();
         return $this->sourcePaths[$element] ??= $element->getNodePath() ?? '';
+    }
+
+    /** Read node paths again after source elements were removed. */
+    public function forgetSourcePaths(): void
+    {
+        $this->sourcePaths = null;
     }
 
     /** @var \WeakMap<DOMElement, string>|null */
@@ -1026,10 +1926,37 @@ final class AuthorStyleAnalysis
     /** @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int} */
     public function styleRuleCandidateIndex(): array
     {
-        if ( null !== $this->styleRuleCandidateIndex ) {
-            return $this->styleRuleCandidateIndex;
+        return $this->styleRuleCandidateIndex ??= $this->buildStyleRuleCandidateIndex();
+    }
+
+    /** @return array<string, mixed> Candidates for matching unchanged author selectors. */
+    public function styleRuleMatchIndex(): array
+    {
+        return $this->styleRuleMatchIndex ??= $this->buildStyleRuleCandidateIndex(static fn (): bool => true);
+    }
+
+    /**
+     * Value keys are safe only for selectors whose attribute predicates the
+     * caller matches unchanged. Other selectors retain name-based buckets.
+     *
+     * @param (callable(string): bool)|null $canIndexAttributeValues
+     * @return array{universal: list<array<string, mixed>>, ids: array<string, list<array<string, mixed>>>, classes: array<string, list<array<string, mixed>>>, tags: array<string, list<array<string, mixed>>>, attributes: array<string, list<array<string, mixed>>>, total: int}
+     */
+    public function buildStyleRuleCandidateIndex(?callable $canIndexAttributeValues = null): array
+    {
+        $index = CssSubjectIndex::build(array());
+        foreach ($this->styleRuleCandidateEntries() as $entry) {
+            $selector = $entry['rule'];
+            $buckets = CssSubjectIndex::buckets($selector['parsed'], true, null !== $canIndexAttributeValues && $canIndexAttributeValues($selector['selector']));
+            CssSubjectIndex::insert($index, $buckets, $entry);
+            ++$index['total'];
         }
-        $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => 0);
+        return $index;
+    }
+
+    /** @return iterable<array{order: int, sequence: int, rule: array<string, mixed>}> */
+    public function styleRuleCandidateEntries(): iterable
+    {
         $sequence = 0;
         foreach ( $this->styleRules as $rule ) {
             if ( ! self::rendersOnScreen($rule['conditions'] ?? array()) ) {
@@ -1043,17 +1970,13 @@ final class AuthorStyleAnalysis
                 if ( ! ($parsed['supported'] ?? false) && ! ($selector['direct_child_parsed']['supported'] ?? false) ) {
                     continue;
                 }
-                $buckets = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::buckets($parsed, true);
-                $entry = array(
+                yield array(
                     'order' => $rule['order'],
                     'sequence' => $sequence++,
                     'rule' => array_merge($selector, array('declarations' => $rule['declarations'], 'rule_order' => $rule['order'], 'key' => $rule['order'] . ':' . $selectorIndex, 'source_path' => $rule['source_path'] ?? '', 'source_hash' => $rule['source_hash'] ?? '')),
                 );
-                \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::insert($index, $buckets, $entry);
-                ++$index['total'];
             }
         }
-        return $this->styleRuleCandidateIndex = $index;
     }
 
     /**

@@ -25,9 +25,9 @@ $assert = static function (bool $ok, string $message): void {
 foreach (array(':is(', ':where(') as $wrapper) {
     $selector = str_repeat($wrapper, 40) . '.target' . str_repeat(')', 40);
     $assert(!CssSelectorMatcher::parse($selector)['supported'], 'Deep functional selectors must remain unsupported');
-    $stream = (new CssStylesheetWalk(new CssRuleTreeCache(), 'test.css', '', array('display'), 4096, 8))
+    $stream = (new CssStylesheetWalk(new CssRuleTreeCache(), 'test.css', array('display'), 4096, 8))
         ->stream($selector . '{display:block}', null);
-    $assert($selector === ($stream[0]['selector'] ?? null) && false === ($stream[0]['parsed_selector']['supported'] ?? null), 'Stylesheet analysis must report the nested selector as unsupported');
+    $assert($selector === ($stream[0]['selectors'][0]['selector'] ?? null) && false === ($stream[0]['selectors'][0]['parsed_selector']['supported'] ?? null), 'Stylesheet analysis must report the nested selector as unsupported');
 }
 
 $dom = new DOMDocument();

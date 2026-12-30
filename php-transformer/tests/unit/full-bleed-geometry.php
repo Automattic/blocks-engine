@@ -53,6 +53,11 @@ foreach ( array( array( 135, 1170, 1440 ), array( 20, 350, 390 ) ) as [ $parentL
     $assert($carrierRight === $visibleCoverRight, 'carrier clipping prevents an oversized cover descendant from overflowing at ' . $viewport . 'px');
 }
 
+// A percentage max-width keeps the box in its container, so nothing breaks out.
+$capped = static fn (string $style): string => json_encode(( new HtmlTransformer() )->transform('<main><div><p>Soup</p><img class="photo" src="soup.jpg" alt="Soup" style="height:auto;width:100vw;' . $style . '"></div></main>')->toArray()['assets'] ?? array(), JSON_THROW_ON_ERROR);
+$assert(! str_contains($capped('max-width:100%'), '-50vw'), 'a 100vw image capped at its container is not moved to the viewport edge');
+$assert(str_contains($capped(''), '-50vw'), 'an uncapped 100vw image still breaks out');
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Full-bleed geometry unit tests: {$failures} failed, {$passes} passed\n");
     exit(1);

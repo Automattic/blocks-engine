@@ -68,7 +68,7 @@ $frontendUnchanged = false;
     $assert(!$editor || !preg_match('/(?:^|;)\s*position\s*:\s*fixed\b/i', $body), 'No editor rule may set position:fixed.');
     if (!str_contains($selector, '.pin') || str_contains($selector, 'header')) return;
     if ($editor && str_contains($selector, ':root .editor-styles-wrapper')) {
-        $editorPlacement = str_contains($body, 'grid-row:1;grid-column:1/-1;align-self:start');
+        $editorPlacement = $editorPlacement || str_contains($body, 'grid-row:1;grid-column:1/-1;align-self:start');
         $assert(!str_contains($body, 'z-index:'), 'Do not invent a stacking level absent from the source.');
     }
     if (!$editor && 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none' === $body) {

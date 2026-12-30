@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
@@ -29,7 +31,7 @@ final class RuntimeAttributesRuntime
 
     public static function source(): string
     {
-        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR), <<<'PHP'
+        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__TRANSFORM_TOGGLE__', '__TRANSFORM_TOGGLE_TRIGGER__', '__FIELD_REVEAL__', '__FIELD_REVEAL_TRIGGER__', '__CHOICE_SCROLLER__', '__PANEL_CLASS_TOGGLE__', '__DIALOG_TRIGGER_LABEL__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__', '__TAB_ATTRIBUTES__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::DOCUMENT_SCOPE, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::TRANSFORM_TOGGLE, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CaptureEvidence::FIELD_REVEAL, CaptureEvidence::FIELD_REVEAL_TRIGGER, CapturedChoiceGroupProjector::SCROLLER_ATTRIBUTE, CapturedPanelClassProjector::ATTRIBUTE, CaptureEvidence::DIALOG_TRIGGER_LABEL, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR, RenderMetadataVocabulary::TAB_ATTRIBUTES), <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
     $control_label = true === ( $block['attrs']['metadata']['blocksEngineControlLabel'] ?? null );
@@ -94,18 +96,43 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
                     }
                 }
             }
-            if ( 'button' === ( $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) ) {
+            $control_tag = $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null;
+            if ( in_array( $control_tag, array( 'button', 'a', 'span', 'i', 'b', 'em', 'strong', 'small' ), true ) ) {
                 // Core's editor keeps a selectable group; the published control
-                // must remain a native button, without an extra containing box.
-                $content = preg_replace( '/^<div\b/', '<button', $content, 1 );
+                // must remain a native button, and an icon inside it the inline
+                // element it was, without an extra containing box.
+                $content = preg_replace( '/^<div\b/', '<' . $control_tag, $content, 1 );
                 if ( null === $content ) return $original;
-                return preg_replace( '/<\/div>\s*$/', '</button>', $content, 1 ) ?? $original;
+                return preg_replace( '/<\/div>\s*$/', '</' . $control_tag . '>', $content, 1 ) ?? $original;
             }
             return $content;
         }
     }
+    // Core saves tab buttons bare; what a source tab carried lands on its button.
+    $tab_attributes = $block['attrs']['metadata']['__TAB_ATTRIBUTES__'] ?? null;
+    if ( 'core/tab-list' === ( $block['blockName'] ?? '' ) && is_array( $tab_attributes ) ) {
+        $tabs = new WP_HTML_Tag_Processor( $content );
+        foreach ( $tab_attributes as $tab ) {
+            if ( ! $tabs->next_tag( 'button' ) ) break;
+            $entrance = is_array( $tab ) ? $tab['__VIEWPORT_ENTRANCE__'] ?? null : null;
+            if ( is_string( $entrance ) ) $tabs->set_attribute( '__VIEWPORT_ENTRANCE__', $entrance );
+        }
+        $content = $tabs->get_updated_html();
+    }
     $attributes = $block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null;
     if ( ! is_array( $attributes ) || array() === $attributes || '' === $content ) return $content;
+    // A button's accessible name and disabled state belong to its control, not
+    // core's wrapper.
+    if ( 'core/button' === ( $block['blockName'] ?? '' ) && ( is_string( $attributes['aria-label'] ?? null ) || isset( $attributes['disabled'] ) ) ) {
+        $link = new WP_HTML_Tag_Processor( $content );
+        if ( $link->next_tag( array( 'class_name' => 'wp-block-button__link' ) ) ) {
+            if ( is_string( $attributes['aria-label'] ?? null ) && null === $link->get_attribute( 'aria-label' ) ) $link->set_attribute( 'aria-label', $attributes['aria-label'] );
+            // A link an author gave the button in the editor makes it usable.
+            if ( isset( $attributes['disabled'] ) && null === $link->get_attribute( 'href' ) ) $link->set_attribute( 'disabled', true );
+            $content = $link->get_updated_html();
+        }
+        unset( $attributes['aria-label'], $attributes['disabled'] );
+    }
     $processor = new WP_HTML_Tag_Processor( $content );
     if ( ! $processor->next_tag() ) return $content;
     $entrance = $attributes['__VIEWPORT_ENTRANCE__'] ?? null;
@@ -141,7 +168,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
         elseif ( $state !== json_decode( $entrance, true ) ) $attributes['__VIEWPORT_ENTRANCE__'] = wp_json_encode( $state );
     }
     foreach ( $attributes as $name => $value ) {
-        if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'role', 'hidden', '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__' ), true, true ) ) continue;
+        if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'role', 'lang', 'dir', 'hidden', 'inert', 'tabindex', '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__TRANSFORM_TOGGLE__', '__TRANSFORM_TOGGLE_TRIGGER__', '__FIELD_REVEAL__', '__FIELD_REVEAL_TRIGGER__', '__CHOICE_SCROLLER__', '__PANEL_CLASS_TOGGLE__', '__DIALOG_TRIGGER_LABEL__' ), true, true ) ) continue;
         if ( null === $processor->get_attribute( $name ) ) $processor->set_attribute( $name, '' === $value ? true : $value );
     }
     return $processor->get_updated_html();

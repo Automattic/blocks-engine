@@ -36,7 +36,8 @@ use DOMText;
  * so they never produce a finding; nothing is tolerated without that evidence.
  * Accepted removals are element-scoped and evidence-backed: text that is
  * aria-hidden or visually hidden (sr-only classes, clip), stylesheet
- * `display:none` at every viewport, fallbacks that already name a loss,
+ * `display:none` at every viewport or a stylesheet-clipped screen-reader
+ * box, fallbacks that already name a loss,
  * navigation toggles the session superseded, disclosure controls a native
  * core/navigation re-renders, and WordPress login/comment forms a dynamic
  * block renders with its own labels.

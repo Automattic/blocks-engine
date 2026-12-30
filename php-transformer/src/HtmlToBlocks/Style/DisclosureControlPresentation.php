@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
-use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -27,6 +26,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
  */
 final class DisclosureControlPresentation
 {
+    /** Starts the class a core/details carries for the CSS of the control its summary replaces. */
+    public const SUMMARY_MARKER_PREFIX = 'blocks-engine-disclosure-summary-';
+
     public const SUMMARY_CONTENT_CARRIER_CLASS = 'blocks-engine-summary-content-carrier';
 
     /** Text that is only whitespace or a disclosure glyph is not label text. */
@@ -65,27 +67,87 @@ final class DisclosureControlPresentation
      * `iconPosition` is `left` when the source renders its toggle icon before
      * the label, and empty otherwise (core's default, the inline end).
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string}
+     * `iconElements` are the control's elements that core's icon slot now
+     * paints; the label must not hold them as well.
+     *
+     * `lostIcons` are the label's SVGs that nothing in the block shows.
+     *
+     * `drawings` are the label's graphics that are no indicator, such as a
+     * product picture. The label keeps them.
+     *
+     * `drawsOwnIcon` is set when the toggle needs no icon slot of core's: its
+     * label draws the indicator, or its own `::before`/`::after` do.
+     *
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, drawsOwnIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
         $toggle = $this->disclosureControlPresentation($control, 'blocks-engine-accordion-toggle-', $row);
-        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row);
+        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row, $toggle['iconElements'][0] ?? null, $toggle['drawings']);
+        $drawsOwnIcon = $toggle['generatedIcon'] || ( array() === $toggle['iconElements'] && '' === $toggle['iconSvg'] && $this->labelDrawsIcon($control) );
+        unset($toggle['generatedIcon']);
 
-        return $toggle;
+        return $toggle + array('drawsOwnIcon' => $drawsOwnIcon);
+    }
+
+    /**
+     * The icons of a summary that its open state replaces, as images: the
+     * editor keeps an image when the title is edited, and drops inline SVG.
+     *
+     * @return list<array{element: DOMElement, markup: string}>
+     */
+    public function replacedIconImages(DOMElement $control): array
+    {
+        $svgs = SvgDisclosureIndicator::svgs($control);
+        $images = array();
+        foreach ( ( new SvgDisclosureIndicator($this->styles, $this->svg) )->replacedIcons($control) as $icon ) {
+            $markup = (string) $this->drawingMarkup($svgs[ $icon['index'] ]);
+            if ( '' !== $markup ) {
+                $images[] = array('element' => $svgs[ $icon['index'] ], 'markup' => $markup);
+            }
+        }
+
+        return $images;
+    }
+
+    /** A drawing as the image the label's rich text can hold, or null when it cannot. */
+    public function drawingMarkup(DOMElement $svg): ?string
+    {
+        $markup = $this->svg->inlineSvgRichTextImageMarkup($svg, false);
+
+        return '' === $markup ? null : $markup;
+    }
+
+    /**
+     * Whether an empty element of the label draws a generated box, such as an
+     * icon font glyph. It stays in the label, so core's own icon would be a
+     * second one. A source that swaps two icons only below a breakpoint is
+     * the usual case: core's one slot cannot show either at every width.
+     */
+    private function labelDrawsIcon(DOMElement $control): bool
+    {
+        foreach ( $control->getElementsByTagName('*') as $element ) {
+            if ( '' === trim($element->textContent) && null === $element->firstElementChild && $this->styles->generatesPseudoElementBox($element) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * Which side of the label the source toggle renders its icon on.
      *
-     * The icon is the first rendered SVG, `aria-hidden` element or `icon`
-     * classed element in the control (or else its header row) that holds no
-     * label text. Its visual order against the label is resolved where the
+     * The icon is the element core's slot paints, else the first rendered SVG,
+     * `aria-hidden` element or `icon` classed element in the control (or else
+     * its header row) that holds no label text. Its visual order against the label is resolved where the
      * two branch apart: a flex row orders them by `order` and DOM position,
      * reversed by `row-reverse`; inline content orders them by DOM position.
      * Returns `left` only when the icon is proven to precede the label.
+     *
+     * @param list<DOMElement> $drawings Graphics of the label that are no icon.
      */
-    private function accordionIconPosition(DOMElement $control, ?DOMElement $row): string
+    private function accordionIconPosition(DOMElement $control, ?DOMElement $row, ?DOMElement $painted, array $drawings): string
     {
         $glyph = self::GLYPH_PATTERN;
         foreach ( array( $control, $row ) as $scope ) {
@@ -113,10 +175,11 @@ final class DisclosureControlPresentation
             if ( null === $label ) {
                 return '';
             }
-            $icon = null;
-            foreach ( $scope->getElementsByTagName('*') as $candidate ) {
+            $icon = null !== $painted && self::nodeContains($scope, $painted) ? $painted : null;
+            foreach ( null === $icon ? $scope->getElementsByTagName('*') : array() as $candidate ) {
                 if ( ! $candidate instanceof DOMElement
                     || self::nodeContains($candidate, $label)
+                    || array() !== array_filter($drawings, static fn (DOMElement $drawing): bool => $candidate->isSameNode($drawing) || self::nodeContains($candidate, $drawing))
                     || 1 !== preg_match($glyph, $candidate->textContent)
                     || CssValueInspector::hidesBox($this->styles->resolvedPresentationDeclarations($candidate))
                 ) {
@@ -185,7 +248,7 @@ final class DisclosureControlPresentation
         return '';
     }
 
-    private static function nodeContains(DOMElement $ancestor, \DOMNode $node): bool
+    private static function nodeContains(\DOMNode $ancestor, \DOMNode $node): bool
     {
         for ( $current = $node->parentNode; null !== $current; $current = $current->parentNode ) {
             if ( $current->isSameNode($ancestor) ) {
@@ -204,16 +267,18 @@ final class DisclosureControlPresentation
      * address it through the list structure core/accordion replaces, so the
      * resolved, unconditional box is stated on the block itself. A family the
      * source conditions per viewport is left to the source cascade: an inline
-     * reference-viewport value would outrank the author's responsive rule.
+     * reference-viewport value would outrank the author's responsive rule. So
+     * is a family the open state changes, which must follow each click.
      *
      * @return array<string, string>
      */
     public function accordionItemBox(DOMElement $item): array
     {
         $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($item));
+        $stateful = $this->statefulBoxFamilies($item, $declarations);
         $box = array();
         foreach ( $declarations as $property => $value ) {
-            if ( ! preg_match('/^(?:padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property) ) {
+            if ( ! preg_match('/^(padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property, $family) || in_array($family[1], $stateful, true) ) {
                 continue;
             }
             if ( array() !== $this->styles->conditionalStyle()->declaredPresentation($item, $property)->conditional() ) {
@@ -222,7 +287,68 @@ final class DisclosureControlPresentation
             $box[$property] = $this->styles->customProperties->resolve($value, $item);
         }
 
-        return $box;
+        return $box + $this->dividerBorders($item, $box);
+    }
+
+    /**
+     * Hairlines the source draws as an empty painted element at an item's edge,
+     * as the item's borders: the item block saves only a heading and a panel.
+     * An item with a border or padding of its own on that edge is left alone,
+     * because its border would not lie where the line does.
+     *
+     * @param array<string, string> $box The item's own box.
+     * @return array<string, string>
+     */
+    private function dividerBorders(DOMElement $item, array $box): array
+    {
+        if ( preg_grep('/^border/', array_keys($box)) ) {
+            return array();
+        }
+        $borders = array();
+        foreach ( array('top' => $item->firstElementChild, 'bottom' => $item->lastElementChild) as $side => $line ) {
+            if ( null === $line || CssValueInspector::isNonZero($box[ 'padding-' . $side ] ?? $box['padding'] ?? '')
+                || '' !== trim($line->textContent) || null !== $line->firstElementChild || ! in_array(strtolower($line->tagName), array('div', 'span', 'hr'), true)
+                || $this->styles->generatesPseudoElementBox($line) ) {
+                continue;
+            }
+            $drawn = array_map(
+                fn (string $value): string => CssValueInspector::carriableDeclarationValue($this->styles->customProperties->resolve($value, $line)),
+                $this->styles->authorViewport->atViewport($line, array('display', 'visibility', 'position', 'width', 'height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'border', 'border-width', 'opacity', 'background', 'background-color', 'background-image'), StyleResolver::DESKTOP_REFERENCE_WIDTH)
+            );
+            $color = $drawn['background-color'] ?? $drawn['background'] ?? '';
+            if ( CssValueInspector::hidesBox($drawn) || ( 'div' !== strtolower($line->tagName) && 'block' !== ( $drawn['display'] ?? '' ) )
+                || ! in_array($drawn['position'] ?? 'static', array('static', 'relative'), true)
+                || ! in_array($drawn['width'] ?? 'auto', array('auto', '100%'), true)
+                || 1 !== preg_match('/^[1-4](?:\.\d+)?px$/', $drawn['height'] ?? '')
+                || 1.0 !== (float) ( $drawn['opacity'] ?? '1' )
+                || preg_match('/url\(|gradient\(|\s(?![^(]*\))/', $color) || ! CssValueInspector::backgroundPaints($color) || isset($drawn['background-image'])
+                || array_filter(array_intersect_key($drawn, array_flip(array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'border', 'border-width'))), CssValueInspector::isNonZero(...)) ) {
+                continue;
+            }
+            $borders += array('border-' . $side . '-width' => $drawn['height'], 'border-' . $side . '-style' => 'solid', 'border-' . $side . '-color' => $color);
+        }
+
+        return $borders;
+    }
+
+    /**
+     * The families of a `<details>` box that differ between its two states.
+     *
+     * @param array<string, string> $captured The captured state's declarations.
+     * @return list<string>
+     */
+    private function statefulBoxFamilies(DOMElement $item, array $captured): array
+    {
+        if ( 'details' !== strtolower($item->tagName) || ! $this->styles->readsOpenAttribute() ) {
+            return array();
+        }
+        $other = SourceDisclosureState::read($item, ! $item->hasAttribute('open'), fn (DOMElement $toggled): array => $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($toggled))) ?? $captured;
+
+        return array_values(array_filter(array('padding', 'border'), static function (string $family) use ($captured, $other): bool {
+            $sides = static fn (array $declarations): array => array_filter($declarations, static fn (string $property): bool => str_starts_with($property, $family), ARRAY_FILTER_USE_KEY);
+
+            return $sides($captured) != $sides($other);
+        }));
     }
 
     /**
@@ -236,10 +362,12 @@ final class DisclosureControlPresentation
      * Delivered as CSS keyed on a marker the details block carries, not as
      * markup: adding attributes to `<summary>` would diverge from core's save
      * shape and invalidate the block.
+     *
+     * @param DOMElement|null $header The source element the summary replaces, when it wraps the control.
      */
-    public function disclosureSummaryMarker(DOMElement $summary): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
     {
-        return $this->disclosureControlPresentation($summary, 'blocks-engine-disclosure-summary-')['className'];
+        return $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header)['className'];
     }
 
     /**
@@ -251,12 +379,12 @@ final class DisclosureControlPresentation
      * condition — flattening that to the reference viewport's value would show
      * a small-screen control on every screen.
      *
-     * @return array{className: string, iconSvg: string}
+     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, generatedIcon: bool}
      */
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
         $conditionalDisplay = $this->styles->conditionalStyle()->conditionalDisplayRules($control);
-        $isSummary = str_starts_with($prefix, 'blocks-engine-disclosure-summary-');
+        $isSummary = str_starts_with($prefix, self::SUMMARY_MARKER_PREFIX);
         $isAccordionToggle = str_starts_with($prefix, 'blocks-engine-accordion-toggle-');
         $hasContentCarrier = $isSummary && $this->summaryHasContentCarrier($control);
         $css = $this->disclosureControlCarriedCss(
@@ -272,14 +400,36 @@ final class DisclosureControlPresentation
             $css = '' !== $css ? $css . ';list-style:none' : 'list-style:none';
         }
         $icon = array();
+        $generated = null;
         $iconSource = null;
+        $iconElements = array();
+        $lostIcons = array();
+        $drawings = array();
+        $unpainted = false;
         $summaryHasMarker = null;
+        $summaryDeclarations = null;
+        $openCss = '';
+        // A summary keeps the source's own icon, which shows one state only.
+        $replacedIcons = $isSummary ? ( new SvgDisclosureIndicator($this->styles, $this->svg) )->replacedIcons($control) : array();
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
-            $iconSource = isset($icon['svg']) ? $control : null;
             if ( array() === $icon && $row instanceof DOMElement && ! $row->isSameNode($control) ) {
                 $icon = $this->accordionIcon($row);
-                $iconSource = isset($icon['svg']) ? $row : null;
+            }
+            $iconElements = $icon['elements'] ?? array();
+            $iconSource = isset($icon['image']) ? $iconElements[0] : null;
+            $lostIcons = $icon['lost'] ?? array();
+            $drawings = $icon['drawings'] ?? array();
+            $indicator = new SvgDisclosureIndicator($this->styles, $this->svg);
+            foreach ( $control->getElementsByTagName('img') as $image ) {
+                if ( array() === array_filter($iconElements, static fn (DOMElement $element): bool => SourceDom::elementContains($element, $image)) && $indicator->leadsAsDrawing($image, $control) ) {
+                    $drawings[] = $image;
+                }
+            }
+            $unpainted = isset($icon['unpainted']);
+            unset($icon['elements'], $icon['image'], $icon['lost'], $icon['drawings'], $icon['unpainted']);
+            if ( array() === $icon && ! $unpainted && ! self::isCoreToggle($control) && ! $this->labelDrawsIcon($control) ) {
+                $generated = ( new PaintedDisclosureIndicator($this->styles) )->generatedByControl($control, $row ?? $control);
             }
             $summaryDeclarations = 'summary' === strtolower($control->tagName) ? $this->styles->resolvedPresentationDeclarations($control) : null;
             if ( null !== $summaryDeclarations ) {
@@ -291,6 +441,15 @@ final class DisclosureControlPresentation
                 $summaryDeclarations += $authorBox;
             }
             $css = $this->accordionToggleBoxCss($control, $row, $iconSource, $css, $summaryDeclarations);
+            if ( null !== $summaryDeclarations && null !== SourceDisclosureState::details($control) && $this->styles->readsOpenAttribute() ) {
+                $box = fn (DOMElement $summary): string => $this->accordionToggleBoxCss(
+                    $summary, null, $iconSource,
+                    $this->disclosureControlCarriedCss($summary, array() !== $conditionalDisplay),
+                    $this->styles->resolvedPresentationDeclarations($summary) + $authorBox
+                );
+                $css = SourceDisclosureState::read($control, false, $box) ?? $css;
+                $openCss = $this->openToggleCss($css, SourceDisclosureState::read($control, true, $box) ?? $css);
+            }
         }
         // The carrier is label content, not a second disclosure box. In
         // particular, copying summary's UA list-item display creates a second
@@ -306,20 +465,39 @@ final class DisclosureControlPresentation
         // Flex/button-like disclosures use the carrier as their authored
         // interactive layout. Native list-item summaries must not do so.
         $nativeSummaryDisplay = $this->styles->resolvedPresentationDeclarations($control)['display'] ?? 'list-item';
-        if ( $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true) ) {
+        $carrierHoldsBox = $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true);
+        if ( $carrierHoldsBox ) {
             $carrierCss = $this->disclosureControlCarriedCss($control, array() !== $conditionalDisplay, true, true);
+            if ( $this->shrinksToContent($control) ) {
+                // The carrier is a span: as a block it would fill the summary.
+                $carrierCss .= ';width:fit-content';
+            } elseif ( 'space-between' === CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'justify-content') ) {
+                // The carrier is the summary's flex item. Unless it takes the
+                // free space, an indicator it generates stays beside the label.
+                // Other alignments keep the label's size: an indicator that the
+                // summary itself generates has to stay next to it.
+                $carrierCss = 'flex-grow:1;min-width:0;' . $carrierCss;
+            }
+            // The carrier's parent is core's summary, a list item. The source
+            // control inherited its display from the box it sat in.
+            $inherited = $this->displayedAs($control->parentNode);
+            $conditionalDisplay = array_map(static fn (string $display): string => 'inherit' === CssValueInspector::comparable($display) ? $inherited : $display, $conditionalDisplay);
         }
         // A native summary lowered to an accordion toggle carries its resting
         // gap (accordionToggleBoxCss); its conditioned gap travels the same way
         // its conditioned padding does, or the label wraps at the wrong width.
-        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary || null !== $summaryDeclarations);
+        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary || null !== $summaryDeclarations, $carrierHoldsBox);
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
-        if ( '' !== $titleCss && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
+        // A label the source wraps in one element beside its icon is a flex item too.
+        $labelElements = array_filter(iterator_to_array($control->childNodes), static fn (\DOMNode $node): bool => ( $node instanceof DOMElement || '' !== trim($node->textContent ?? '') ) && ! in_array($node, $iconElements, true) && ! array_filter($iconElements, static fn (DOMElement $painted): bool => self::nodeContains($node, $painted)));
+        $wrapsLabel = $isAccordionToggle && isset($icon['closed']) && 1 === count($labelElements) && reset($labelElements) instanceof DOMElement;
+        if ( ( '' !== $titleCss || $wrapsLabel || ( null !== $summaryDeclarations && null !== $iconSource ) ) && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
             // The retained source label was a flex item. Core's extra title
-            // span must not turn it into inline text and change its wrapping.
-            $titleCss .= ';display:contents';
+            // span must not turn it into inline text and change its wrapping,
+            // nor grow and push the icon away from the label.
+            $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
         }
         if ( $isAccordionToggle && in_array($controlDisplay, array('grid', 'inline-grid'), true) ) {
             // A grid control places each label part and its icon in its own
@@ -328,18 +506,40 @@ final class DisclosureControlPresentation
             $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
             $css = $this->accordionToggleGridTracksCss($control, $css);
         }
-        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
-            return array('className' => '', 'iconSvg' => '');
+        if ( null !== $generated ) {
+            $icon = array_diff_key($generated['states'], array('toggle' => true));
+            [$css, $titleCss] = $this->generatedIndicatorLayout($control, $generated['owner'], $css, $titleCss, true === $summaryHasMarker, str_contains($icon['after_closed'] ?? '', 'float:right'), array() !== $conditionalDisplay);
+            $css .= isset($generated['states']['toggle']) ? ';' . $generated['states']['toggle'] : '';
+        }
+        $wrapperBoxCss = array();
+        if ( $row instanceof DOMElement ) {
+            $wrapperBoxCss = $isAccordionToggle ? $this->accordionHeadingBoxCss($control, $row) : $this->summaryWrapperBoxCss($control, $row, $carrierHoldsBox);
+            if ( $carrierHoldsBox && array() !== $wrapperBoxCss && 'button' === strtolower($control->tagName) ) {
+                // The summary now takes the carrier's height. Browsers size a
+                // button by its border box, but the carrier is a span.
+                $carrierCss .= ( '' !== $carrierCss ? ';' : '' ) . 'box-sizing:border-box';
+            }
+        }
+        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss && array() === $replacedIcons ) {
+            return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => false);
         }
 
-        $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey), 0, 12);
+        // Core's own `+` stands in for a source indicator that cannot be painted.
+        $showsSlot = ( array() !== $icon && null === $generated ) || ( $unpainted && true !== $summaryHasMarker );
+        $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' ) . ( $showsSlot && array() === $icon ? '|core-icon' : '' );
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss ) . ( array() === $replacedIcons ? '' : '|icons:' . serialize($replacedIcons) )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
             } else {
                 $this->support->registerDisclosureSummaryPresentation($marker, $css, $suppressMarker);
             }
+        }
+        if ( '' !== $openCss ) {
+            $this->support->registerAccordionToggleOpenPresentation($marker, $openCss);
+        }
+        if ( array() !== $replacedIcons ) {
+            $this->support->registerDisclosureSummaryIcons($marker, $replacedIcons, $hasContentCarrier);
         }
         if ( '' !== $carrierCss ) {
             $this->support->registerDisclosureSummaryContentCarrierPresentation($marker, $carrierCss);
@@ -349,6 +549,9 @@ final class DisclosureControlPresentation
         }
         if ( array() !== $conditionalPresentation ) {
             $this->support->registerDisclosureControlConditionalPresentation($marker, $conditionalPresentation);
+        }
+        if ( array() !== $wrapperBoxCss ) {
+            $this->support->registerDisclosureWrapperBox($marker, $wrapperBoxCss);
         }
         if ( '' !== $titleCss ) {
             // Core inserts a title span around the source label. Its own line
@@ -360,10 +563,270 @@ final class DisclosureControlPresentation
             $this->support->registerAccordionIconPresentation($marker, array_diff_key($icon, array('svg' => true)));
         }
         if ( null !== $summaryHasMarker ) {
-            $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, array() !== $icon);
+            $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, $showsSlot);
         }
 
-        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '');
+        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements, 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => null !== $generated);
+    }
+
+    /**
+     * The box core/accordion-heading must hold around a toggle with a padding
+     * of its own: the margins and paddings of the source header row, and of
+     * every element between that row and the control, per viewport width.
+     *
+     * The heading replaces those elements without their classes. Left alone it
+     * would drop their boxes and take the author's bare heading rules instead.
+     * Nothing is stated unless every side is a known length at every width.
+     *
+     * @return array<int, string> Declarations by the width they start at; none when the box is unknown.
+     */
+    private function accordionHeadingBoxCss(DOMElement $control, DOMElement $row): array
+    {
+        $controlBox = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($control));
+        if ( $row->isSameNode($control) || array() === preg_grep('/^padding(?:-|$)/', array_keys($controlBox)) ) {
+            return array();
+        }
+
+        return $this->wrapperBoxCss($control, $row, $this->accordionHeadingBoxAtWidth(...));
+    }
+
+    /**
+     * The box of the elements between a disclosure's control and its header,
+     * which core/details replaces with a bare summary, per viewport width.
+     *
+     * A carrier span that holds the control's own box leaves the summary to
+     * stand for the wrappers: a padded block sized by its content. Otherwise
+     * the summary is the control, and the wrappers' box goes around it.
+     *
+     * @return array<int, string> Declarations by the width they start at; none when the wrappers add no known box.
+     */
+    private function summaryWrapperBoxCss(DOMElement $control, DOMElement $header, bool $carrierHoldsBox): array
+    {
+        if ( $header->isSameNode($control) ) {
+            return array();
+        }
+        $css = $this->wrapperBoxCss($control, $header, function (DOMElement $control, array $elements, float $width) use ($carrierHoldsBox): string {
+            $boxes = $this->wrapperBoxesAtWidth($elements, $width);
+            if ( null === $boxes ) {
+                return '';
+            }
+            if ( $carrierHoldsBox ) {
+                return 'margin:' . self::boxShorthand($boxes['margin']) . ';padding:' . self::boxShorthand($boxes['padding'])
+                    . '!important;display:block!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important';
+            }
+            $fills = '100%' === CssValueInspector::declared($this->styles->conditionalStyle()->resolvedDeclarationsAtWidth($control, $width), 'width');
+
+            return 'margin:' . self::boxShorthand(array_map(array_merge(...), $boxes['margin'], $boxes['padding'])) . ( $fills ? ';width:auto' : '' );
+        });
+
+        return array() === preg_grep('/^margin:[^;]*[1-9]|;padding:[^;]*[1-9]/', $css) ? array() : $css;
+    }
+
+    /**
+     * @param callable(DOMElement, list<DOMElement>, float): string $atWidth The declarations at one width, or '' when unknown.
+     * @return array<int, string>
+     */
+    private function wrapperBoxCss(DOMElement $control, DOMElement $row, callable $atWidth): array
+    {
+        $elements = array();
+        for ( $element = $control->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
+            $elements[] = $element;
+            if ( $element->isSameNode($row) ) {
+                break;
+            }
+        }
+        $widths = $this->boxViewportWidths($elements);
+        $css = array();
+        $previous = null;
+        foreach ( $widths as $index => $width ) {
+            $box = $atWidth($control, $elements, $width);
+            if ( '' === $box ) {
+                return array();
+            }
+            if ( $box !== $previous ) {
+                $css[0 === $index ? 0 : (int) ceil($width)] = $box;
+                $previous = $box;
+            }
+        }
+
+        return $css;
+    }
+
+    /**
+     * The widths, narrowest first, at which a box or line height of these
+     * elements can change; none when a condition other than a viewport width
+     * changes one.
+     *
+     * @param list<DOMElement> $elements
+     * @return list<float>
+     */
+    private function boxViewportWidths(array $elements): array
+    {
+        $properties = array('font-size', 'line-height');
+        foreach ( array('margin', 'padding') as $family ) {
+            array_push($properties, $family, $family . '-top', $family . '-right', $family . '-bottom', $family . '-left');
+        }
+        $length = '\(\s*(?:min|max)-width\s*:\s*[\d.]+(?:px|r?em)\s*\)';
+        $widths = array();
+        foreach ( $elements as $element ) {
+            foreach ( $properties as $property ) {
+                foreach ( $this->styles->conditionalStyle()->declaredPresentation($element, $property)->conditional() as $queries => $_ ) {
+                    foreach ( explode('{', (string) $queries) as $query ) {
+                        if ( 1 !== preg_match('/^@media\s*(?:(?:only\s+)?(?:screen|all)\s+and\s+)?' . $length . '(?:\s*and\s*' . $length . ')*$/i', $query) ) {
+                            return array();
+                        }
+                    }
+                }
+            }
+            array_push($widths, ...$this->styles->conditionalStyle()->propertyViewportWidths($element, $properties));
+        }
+        $widths = array_values(array_unique($widths, SORT_REGULAR));
+        sort($widths, SORT_NUMERIC);
+
+        return $widths;
+    }
+
+    /** @param list<DOMElement> $elements From the control's parent out to the row. */
+    private function accordionHeadingBoxAtWidth(DOMElement $control, array $elements, float $width): string
+    {
+        $boxes = $this->wrapperBoxesAtWidth($elements, $width);
+        if ( null === $boxes ) {
+            return '';
+        }
+        $css = array_map(self::boxShorthand(...), $boxes);
+        // An inline control sits on a line of the element around it, which can
+        // be taller than the control.
+        $line = $this->surroundingLineHeight($control, $width);
+        if ( '' !== $line ) {
+            $css += array(
+                'box-sizing'    => 'border-box',
+                'display'       => 'grid',
+                'align-content' => 'center',
+                'min-height'    => 'calc(' . implode(' + ', array_merge($boxes['padding'][0], array($line), $boxes['padding'][2])) . ')',
+            );
+        }
+
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($css);
+    }
+
+    /**
+     * The lengths each side of the row's own margin holds, and those that pad
+     * the control inside the row; null when a side is no known length.
+     *
+     * @param list<DOMElement> $elements From the control's parent out to the row.
+     * @return array{margin: list<list<string>>, padding: list<list<string>>}|null
+     */
+    private function wrapperBoxesAtWidth(array $elements, float $width): ?array
+    {
+        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
+        $row = count($elements) - 1;
+        foreach ( $elements as $index => $element ) {
+            foreach ( array('margin', 'padding') as $family ) {
+                foreach ( $this->boxSidesAtWidth($element, $family, $width) as $side => $length ) {
+                    $isNegative = str_starts_with($length, '-');
+                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $index === $row && 'margin' === $family ) ) ) {
+                        return null;
+                    }
+                    if ( (float) $length !== 0.0 ) {
+                        $boxes[$index === $row ? $family : 'padding'][$side][] = $length;
+                    }
+                }
+            }
+        }
+
+        return $boxes;
+    }
+
+    /** @param list<list<string>> $sides Lengths to add up on the top, right, bottom and left. */
+    private static function boxShorthand(array $sides): string
+    {
+        return implode(' ', array_map(static fn (array $lengths): string => match ( count($lengths) ) {
+            0 => '0',
+            1 => $lengths[0],
+            default => 'calc(' . implode(' + ', $lengths) . ')',
+        }, $sides));
+    }
+
+    private function surroundingLineHeight(DOMElement $control, float $width): string
+    {
+        $parent = $control->parentNode;
+        $display = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
+        if ( ! $parent instanceof DOMElement
+            || ! in_array($display, 'button' === strtolower($control->tagName) ? array('', 'inline-block', 'inline-flex') : array('inline-block', 'inline-flex'), true)
+            || in_array(CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($parent), 'display'), array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
+        ) {
+            return '';
+        }
+        $size = $this->textValueAtWidth($parent, 'font-size', $width);
+        $line = $this->textValueAtWidth($parent, 'line-height', $width);
+        $length = '/^\d*\.?\d+(?:px|rem)$/D';
+        if ( 1 === preg_match($length, $line) ) {
+            return $line;
+        }
+
+        return 1 === preg_match('/^\d*\.?\d+$/D', $line) && 1 === preg_match($length, $size) ? $line . ' * ' . $size : '';
+    }
+
+    private function textValueAtWidth(DOMElement $element, string $property, float $width): string
+    {
+        $conditional = $this->styles->conditionalStyle();
+        if ( array() === $conditional->declaredPresentation($element, $property)->conditional() ) {
+            return trim($this->styles->typography()->resolvedInheritedTypographyValue($element, $property));
+        }
+        $value = $conditional->resolvedDeclarationsAtWidth($element, $width)[$property] ?? '';
+
+        return trim(CssValueInspector::withoutImportant($this->styles->customProperties->resolve($value, $element)));
+    }
+
+    /**
+     * The element's margin or padding at a viewport width as top, right,
+     * bottom and left; a side that cannot be placed is an empty string.
+     *
+     * @return list<string>
+     */
+    private function boxSidesAtWidth(DOMElement $element, string $family, float $width): array
+    {
+        // An undeclared margin above or below a heading is the browser's, not zero.
+        $sides = 'margin' === $family && 1 === preg_match('/^h[1-6]$/i', $element->tagName) ? array('', '0', '', '0') : array('0', '0', '0', '0');
+        $names = array('top', 'right', 'bottom', 'left');
+        foreach ( $this->styles->conditionalStyle()->resolvedDeclarationsAtWidth($element, $width) as $property => $value ) {
+            $value = trim(CssValueInspector::withoutImportant($this->styles->customProperties->resolve($value, $element)));
+            if ( $family === $property ) {
+                $sides = CssValueInspector::expandBoxShorthand($value);
+            } elseif ( str_starts_with($property, $family . '-') ) {
+                $side = array_search(substr($property, strlen($family) + 1), $names, true);
+                if ( false === $side ) {
+                    return array('', '', '', '');
+                }
+                $sides[$side] = $value;
+            }
+        }
+
+        return array_map(static fn (string $side): string => (string) preg_replace('/^(-?)\./', '${1}0.', $side), $sides);
+    }
+
+    /**
+     * Whether the source control is a button that sizes itself to its content.
+     *
+     * A button without a width of its own does so even when displayed as a
+     * block; only the item of a flex or grid container is sized by that
+     * container instead.
+     */
+    private function shrinksToContent(DOMElement $control): bool
+    {
+        return 'button' === strtolower($control->tagName)
+            && in_array(CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'width'), array('', 'auto'), true)
+            && ! in_array($this->displayedAs($control->parentNode), array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
+    }
+
+    private function displayedAs(?\DOMNode $element): string
+    {
+        if ( ! $element instanceof DOMElement ) {
+            return 'block';
+        }
+        $display = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($element), 'display');
+
+        return '' !== $display && 'inherit' !== $display ? $display : $this->styles->defaultTagDisplay($element);
     }
 
     /**
@@ -371,10 +834,11 @@ final class DisclosureControlPresentation
      *
      * Core lays the toggle out as a flex row (title, then icon) and pads it
      * through the destination theme's `spacing-20` preset. The source header's
-     * own padding is therefore always stated — `0` when the source has none —
-     * so row height never depends on the destination spacing scale. A summary
-     * keeps its authored layout; only a list-item summary needs block flow on
-     * the button (with any visible marker recovered on the title separately).
+     * own padding is therefore always stated — `0` on every side the source
+     * leaves out — so row height never depends on the destination spacing
+     * scale. A summary keeps its authored layout; only a list-item summary
+     * needs block flow on the button (with any visible marker recovered on the
+     * title separately).
      * Other controls keep core's flex row and the carried icon's gap/alignment.
      *
      * @param array<string, string>|null $summaryDeclarations
@@ -398,14 +862,12 @@ final class DisclosureControlPresentation
             foreach ( $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($row)) as $property => $value ) {
                 if ( $isPadding($property) ) {
                     $carried[$property] = $value;
-                    $hasPadding = true;
                 }
             }
         }
         // Core's own saved toggle (re-reading engine or editor output) already
         // has core's padding as its source padding; zeroing it would change it.
-        $isCoreToggle = in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true);
-        $box = $hasPadding || $isCoreToggle ? array() : array('padding' => '0');
+        $box = isset($carried['padding']) || self::isCoreToggle($control) ? array() : array('padding' => '0');
         if ( $iconSource instanceof DOMElement ) {
             $iconLayout = $this->accordionIconRowLayout($iconSource);
             if ( null !== $summaryDeclarations && isset($carried['gap']) ) {
@@ -415,6 +877,80 @@ final class DisclosureControlPresentation
         }
 
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($box, $carried));
+    }
+
+    /** Whether the control is the toggle core itself saves. */
+    private static function isCoreToggle(DOMElement $control): bool
+    {
+        return in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true);
+    }
+
+    /**
+     * The toggle and title presentation that lets the toggle's own generated
+     * box fall where the source element's did.
+     *
+     * Core's toggle is a flex row whose title grows. The source label and its
+     * generated box were laid out by the element that drew the box, so its
+     * layout is restated and the title stops growing.
+     *
+     * @return array{string, string} The toggle's and the title's declarations.
+     */
+    private function generatedIndicatorLayout(DOMElement $control, DOMElement $owner, string $css, string $titleCss, bool $hasMarker, bool $floatsRight, bool $displayIsConditional): array
+    {
+        $own = $owner->isSameNode($control);
+        $source = $this->styles->resolvedPresentationDeclarations($owner);
+        $display = CssValueInspector::declared($source, 'display');
+        $layout = array('overflow' => 'visible');
+        $title = array();
+        if ( in_array($display, array('flex', 'inline-flex', 'grid', 'inline-grid'), true) ) {
+            $layout['display'] = str_ends_with($display, 'grid') ? 'grid' : 'flex';
+            $layout['align-items'] = 'normal';
+            foreach ( array_intersect_key($source, array_flip(array('align-items', 'justify-content', 'gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap'))) as $property => $value ) {
+                $value = CssValueInspector::carriableDeclarationValue($this->styles->customProperties->resolve($value, $owner));
+                if ( '' !== $value ) {
+                    $layout[ $property ] = $value;
+                }
+            }
+            // The control's label parts were themselves the flex items. A
+            // wrapper instead held the whole control as one item.
+            $controlBox = $this->styles->resolvedPresentationDeclarations($control);
+            $fills = '100%' === CssValueInspector::declared($controlBox, 'width') || CssValueInspector::isNonZero(CssValueInspector::declared($controlBox, 'flex-grow'))
+                || 1 === preg_match('/^(?:auto|[1-9])/', CssValueInspector::declared($controlBox, 'flex'));
+            $title = $own ? array('display' => 'contents') : ( $fills ? array() : array('flex' => '0 1 auto') );
+        } elseif ( $hasMarker ) {
+            // The title holds the list marker as a block of its own; the row
+            // keeps the generated box on the title's line, after the label or,
+            // where it floated, at the far end.
+            $layout += array('display' => 'flex', 'align-items' => 'baseline');
+            $title = $floatsRight ? array() : array('flex' => '0 1 auto');
+        } else {
+            $layout['display'] = 'block';
+        }
+        if ( $displayIsConditional ) {
+            unset($layout['display']);
+        }
+        if ( $own && $this->shrinksToContent($control)
+            && in_array(strtolower($this->styles->typography()->authoredInheritedPropertyWinner($control->parentNode instanceof DOMElement ? $control->parentNode : $control, 'text-align')), array('', 'left', 'start'), true)
+        ) {
+            $layout['width'] = 'fit-content';
+        }
+        $analyzer = $this->styles->stylesheetRuleAnalyzer();
+
+        return array(
+            $analyzer->cssDeclarationString(array_merge(SourceDeclarations::parse($css), $layout)),
+            $analyzer->cssDeclarationString(array_merge(SourceDeclarations::parse($titleCss), $title)),
+        );
+    }
+
+    /** What an open row's toggle declares differently; a property only the closed one states is unset. */
+    private function openToggleCss(string $closed, string $open): string
+    {
+        $closed = SourceDeclarations::parse($closed);
+        $open = SourceDeclarations::parse($open);
+
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(
+            array_fill_keys(array_keys(array_diff_key($closed, $open)), 'unset') + array_diff_assoc($open, $closed)
+        );
     }
 
     /** The source control's grid tracks, restated with its carried box. */
@@ -470,13 +1006,13 @@ final class DisclosureControlPresentation
     /**
      * The flex row that holds the source label and its end icon.
      *
+     * @param DOMElement $iconSource The outermost source element that holds only the icon.
      * @return array<string, string>
      */
     private function accordionIconRowLayout(DOMElement $iconSource): array
     {
-        $svg = $iconSource->getElementsByTagName('svg')->item(0);
         $layout = array('column-gap' => '0');
-        for ( $node = $svg?->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+        for ( $node = $iconSource->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
             $declarations = $this->styles->resolvedPresentationDeclarations($node);
             $display = strtolower(trim((string) ($declarations['display'] ?? '')));
             $direction = CssValueInspector::declared($declarations, 'flex-direction') ?: 'row';
@@ -495,7 +1031,7 @@ final class DisclosureControlPresentation
                 }
                 break;
             }
-            if ( $node->isSameNode($iconSource) ) {
+            if ( '' !== trim($node->textContent) ) {
                 break;
             }
         }
@@ -503,15 +1039,17 @@ final class DisclosureControlPresentation
         return $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($layout);
     }
 
-    /** Core owns the icon span; carry matching text-icon geometry or passive SVG artwork.
-     * Expanded class/style attributes come from a verified producer drive.
-     * No icon shape or vendor class name defines an expanded-state rotation.
-     * @return array<string, string>
+    /**
+     * Core owns the icon span; carry matching text-icon geometry, a painted
+     * indicator or passive SVG artwork.
+     *
+     * @return array<string, string|bool|list<DOMElement>>
      */
     private function accordionIcon(DOMElement $control): array
     {
-        $icons = $control->getElementsByTagName('svg');
-        if ( 0 === $icons->length && ! in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true) ) {
+        $icon = ( new SvgDisclosureIndicator($this->styles, $this->svg) )->presentation($control);
+        if ( isset($icon['closed']) || isset($icon['unpainted']) ) return $icon;
+        if ( ! self::isCoreToggle($control) ) {
             // Core's text icon has a fixed 1.2em box. A source using the same
             // glyph with an intrinsic box must not acquire that minimum height.
             // Core saves the same `+` glyph in its icon slot, whichever
@@ -521,81 +1059,14 @@ final class DisclosureControlPresentation
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($span));
                 $box = array_intersect_key($declarations, array_flip(array('width', 'height', 'min-width', 'min-height', 'font-size', 'line-height', 'color', 'font-family')));
                 $css = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
-                return array('closed' => $css, 'open' => $css);
+                return $icon + array('closed' => $css, 'open' => $css);
             }
             // An empty element the source paints with its own box and
             // generated boxes is the indicator; core's slot restates it.
-            return ( new PaintedDisclosureIndicator($this->styles) )->presentation($control);
+            return $icon + ( new PaintedDisclosureIndicator($this->styles) )->presentation($control);
         }
-        if ( 1 !== $icons->length ) return array();
-        $svg = $icons->item(0);
-        if ( ! $svg instanceof DOMElement || ! SourceDom::svgHasDrawableContent($svg) ) return array();
-        foreach (array('class', 'style') as $attribute) {
-            if ($svg->hasAttribute(CaptureEvidence::DISCLOSURE_CLOSED_PREFIX . $attribute)
-                && $svg->getAttribute($attribute) !== $svg->getAttribute(CaptureEvidence::DISCLOSURE_CLOSED_PREFIX . $attribute)) return array();
-        }
-        $declarations = $this->styles->resolvedPresentationDeclarations($svg);
-        $dimensions = array();
-        foreach ( array('width', 'height') as $property ) {
-            $value = trim((string) ($declarations[$property] ?? $svg->getAttribute($property)));
-            if ( is_numeric($value) ) $value .= 'px';
-            if ( ! preg_match('/^\d+(?:\.\d+)?(?:px|em|rem)$/', $value) ) return array();
-            $dimensions[$property] = $value;
-        }
-        $clone = $svg->cloneNode(true);
-        if ( ! $clone instanceof DOMElement ) return array();
-        $inline = SourceDeclarations::parse($clone->getAttribute('style'));
-        unset($inline['transform'], $inline['rotate']);
-        $color = (string) ($declarations['color'] ?? $this->styles->typography()->authoredInheritedPropertyWinner($svg, 'color'));
-        if ( '' !== $color ) {
-            $color = $this->styles->customProperties->resolve($color, $svg);
-            $paint = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array('color' => $color));
-            $inline = array_merge($inline, $paint);
-        }
-        $clone->setAttribute('style', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
-        // Producer state annotations describe the capture, not the artwork.
-        foreach ( iterator_to_array($clone->attributes) as $attribute ) {
-            if ( str_starts_with($attribute->nodeName, CaptureEvidence::ATTRIBUTE_PREFIX) ) $clone->removeAttribute($attribute->nodeName);
-        }
-        $markup = SvgMaterializer::ensureSvgImageNamespace($this->svg->inlineSvgMarkup($clone));
-        if ( ! SourceDom::isSafeSvgContent($markup) ) return array();
-        $base = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($dimensions)
-            . ';display:inline-block;flex-shrink:0;font-size:0;line-height:0;transform:none;rotate:none'
-            . ';background-image:url("data:image/svg+xml,' . rawurlencode($markup) . '");background-repeat:no-repeat;background-position:center;background-size:contain';
-        $stateCss = fn (array $values): string => $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(
-            array('transform' => 'none', 'rotate' => 'none'),
-            array_intersect_key($values, array_flip(array('transform', 'rotate', 'transform-origin', 'translate', 'scale', 'opacity', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay')))
-        ));
-        $closed = $this->styles->resolvedSourceStateDeclarations($svg);
-        $expanded = $svg->cloneNode(true);
-        if ( ! $expanded instanceof DOMElement ) return array();
-        foreach ( array('class', 'style') as $attribute ) {
-            if ( $svg->hasAttribute(CaptureEvidence::DISCLOSURE_OPEN_PREFIX . $attribute) ) {
-                $expanded->setAttribute($attribute, $svg->getAttribute(CaptureEvidence::DISCLOSURE_OPEN_PREFIX . $attribute));
-            }
-        }
-        // A detached state clone loses the source ancestors that author rules
-        // address. The native-identity selector cache already distinguishes
-        // replacement nodes; reuse it with the clone connected in that slot.
-        $parent = $svg->parentNode;
-        if (null === $parent) return array();
-        $parent->replaceChild($expanded, $svg);
-        try {
-            $open = $this->styles->resolvedSourceStateDeclarations($expanded);
-        } finally {
-            $parent->replaceChild($svg, $expanded);
-        }
-        // The background artwork is the editor's rendering; the frontend renders
-        // the actual SVG into the slot, which carries the state transform itself.
-        // Rasterizing the vector before transforming it measurably changes its
-        // antialiased paint, so the live vector owns the observed motion.
-        return array(
-            'closed' => $base . ';' . $stateCss($closed),
-            'open' => $stateCss($open),
-            'vector_closed' => 'display:block;width:100%;height:100%;' . $stateCss($closed),
-            'vector_open' => $stateCss($open),
-            'svg' => $markup,
-        );
+
+        return $icon;
     }
 
     /**
@@ -687,17 +1158,30 @@ final class DisclosureControlPresentation
     }
 
     /** @return array<string, string> */
-    private function conditionalPresentation(DOMElement $control, bool $carrySummaryLayout = false): array
+    private function conditionalPresentation(DOMElement $control, bool $carrySummaryLayout = false, bool $carrierHoldsBox = false): array
     {
         $rules = array();
         // These are the same visual families the bare core trigger cannot
         // retain. Preserve viewport conditions instead of baking a scalar box.
-        $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content');
+        $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content', 'text-align');
         if ( $carrySummaryLayout ) {
             $properties = array_merge($properties, array('gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap'));
         }
+        // The summary's own border, background and shadow are reset under a
+        // box-holding carrier, so author rules aimed at the summary no longer
+        // paint them; the conditioned values travel with the carrier's box.
+        if ( $carrierHoldsBox ) {
+            $properties = array_merge($properties, array(
+                'border', 'border-width', 'border-style', 'border-color',
+                'border-top', 'border-right', 'border-bottom', 'border-left',
+                'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+                'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+                'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+                'background', 'box-shadow',
+            ));
+        }
         foreach ( $properties as $property ) {
-            foreach ( $this->styles->conditionalStyle()->declaredPresentation($control, $property)->conditional() as $condition => $value ) {
+            foreach ( $this->styles->conditionalStyle()->restatableConditionalValues($control, $property, $properties) as $condition => $value ) {
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
                 $rules[$condition] = array_merge($rules[$condition] ?? array(), $declarations);
             }

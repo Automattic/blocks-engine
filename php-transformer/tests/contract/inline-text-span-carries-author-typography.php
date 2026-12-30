@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // A Stencil top banner: an inline-block cell zeroes font-size to kill
@@ -19,8 +20,7 @@ $markup = (string) ($result['serialized_blocks'] ?? '');
 $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
 $native = '<!doctype html><html><head><style>' . $css . '</style></head><body>' . $markup . '</body></html>';
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
-if ('' === $chrome) throw new RuntimeException('Chromium is required for the span typography contract.');
+$chrome = HeadlessChrome::find(true);
 $probe = '<script>const link=document.querySelector(\'a[href^="tel:"]\');const range=document.createRange();range.selectNodeContents(link.closest(".store-number"));'
     . 'document.body.dataset.measured=JSON.stringify([getComputedStyle(link).fontSize,range.toString().replace(/\s+/g," ").trim(),Math.round(range.getBoundingClientRect().height)]);</script>';
 $measure = static function (string $document) use ($chrome, $probe): ?array {
@@ -29,7 +29,7 @@ $measure = static function (string $document) use ($chrome, $probe): ?array {
     unlink($base);
     file_put_contents($temp, str_replace('</body>', $probe . '</body>', $document));
     try {
-        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --window-size=800,600 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --window-size=800,600 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
     } finally {
         unlink($temp);
     }

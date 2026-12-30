@@ -292,7 +292,7 @@ final class FontMaterializationPlanBuilder
         $css = array();
         foreach ( $faces as $face ) {
             $weight = 'range' === ($face['weight']['kind'] ?? '') ? $face['weight']['min'] . ' ' . $face['weight']['max'] : (string) ($face['weight']['value'] ?? 400);
-            $css[] = '@font-face{font-family:"' . str_replace('"', '\\"', $face['family']) . '";font-style:' . $face['style'] . ';font-weight:' . $weight . ';src:url("' . str_replace('"', '\\"', $face['source_url']) . '");}';
+            $css[] = '@font-face{font-family:"' . addcslashes($face['family'], '"\\') . '";font-style:' . $face['style'] . ';font-weight:' . $weight . ';src:url("' . str_replace('"', '\\"', $face['source_url']) . '");}';
         }
         return implode("\n", $css);
     }
@@ -419,7 +419,7 @@ final class FontMaterializationPlanBuilder
                     $descriptors[$name] = $value;
                 }
                 if ( ! isset($descriptors['font-family']) || ! preg_match('/url\(\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s\)]+))\s*\)/i', $descriptors['src'] ?? '', $sourceMatch) ) continue;
-                $family = $this->normalizeFamily($descriptors['font-family']);
+                $family = CssFontFamily::name(preg_replace('/\s*!important\s*$/i', '', $descriptors['font-family']) ?? $descriptors['font-family']);
                 $sourceUrl = html_entity_decode((string) (($sourceMatch[1] ?? '') ?: ($sourceMatch[2] ?? '') ?: ($sourceMatch[3] ?? '')), ENT_QUOTES | ENT_HTML5);
                 if ( '' === $family || $this->isWebSafeFontFamily($family) || $this->isInvalidFontFamily($family) || ! $this->isEligibleDirectFontSourceUrl($sourceUrl) ) continue;
                 $style = strtolower($descriptors['font-style'] ?? 'normal');
@@ -832,23 +832,9 @@ final class FontMaterializationPlanBuilder
         foreach ($texts[0] as $text) {
             $value = HtmlSerialization::tagAttribute($text, 'font-family');
             if ('' === $value && preg_match('/\bfont-family\s*:\s*([^;}]+)/i', $text, $match)) $value = $match[1];
-            foreach ($this->fontFamilyList($value) as $family) $families[strtolower($family)] = $family;
+            foreach (CssFontFamily::names($value) as $family) $families[strtolower($family)] = $family;
         }
         return array_values($families);
-    }
-
-    /** @return array<int,string> */
-    private function fontFamilyList(string $value): array
-    {
-        $families = array(); $current = ''; $quote = '';
-        foreach (str_split($value) as $character) {
-            if ('' !== $quote) { if ($character === $quote) $quote = ''; else $current .= $character; continue; }
-            if ('"' === $character || "'" === $character) { $quote = $character; continue; }
-            if (',' === $character) { $family = trim($current); if ('' !== $family) $families[] = $family; $current = ''; continue; }
-            $current .= $character;
-        }
-        $family = trim($current); if ('' !== $family) $families[] = $family;
-        return $families;
     }
 
     private function normalizeFamily(string $family): string

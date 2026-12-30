@@ -16,7 +16,7 @@ if (!preg_match('/<div\b[^>]*class="([^"]*\bhero\b[^"]*)"[^>]*>(?:\s|<!--.*?-->)
 }
 foreach (array(
     ':where(.blocks-engine-background-image-host){position:relative}',
-    ':root .blocks-engine-background-image-host>.blocks-engine-background-image{position:absolute;inset:0;margin:0}',
+    ':root .blocks-engine-background-image-host>.blocks-engine-background-image{position:absolute;inset:0;margin:0;border-radius:inherit;overflow:hidden}',
     'min-height:417px',
     'max-height:600px',
     'object-fit:cover',

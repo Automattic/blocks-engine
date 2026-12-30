@@ -6,7 +6,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use DOMDocument;
 use DOMElement;
 
 /** Context-free handoff of self-contained SVG artwork to native media consumers. */
@@ -64,20 +63,9 @@ final class StandaloneSvgAsset
     /** @return array{status:string,width?:int,height?:int} */
     public static function inspect(string $bytes): array
     {
-        if ( '' === trim($bytes) || strlen($bytes) > 2 * 1024 * 1024 || preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i', $bytes) ) {
-            return array( 'status' => 'invalid_svg' );
-        }
-        $document = new DOMDocument();
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $loaded = $document->loadXML($bytes, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
-        }
-        $root = $document->documentElement;
-        // The byte check above cannot see declarations in other encodings.
-        if ( ! $loaded || null !== $document->doctype || ! $root instanceof DOMElement || 'svg' !== $root->tagName || 'http://www.w3.org/2000/svg' !== $root->namespaceURI ) {
+        $document = strlen($bytes) <= 2 * 1024 * 1024 ? SvgSanitizer::parse($bytes) : null;
+        $root = $document?->documentElement;
+        if ( ! $root instanceof DOMElement || 'svg' !== $root->tagName || 'http://www.w3.org/2000/svg' !== $root->namespaceURI ) {
             return array( 'status' => 'invalid_svg' );
         }
         // A standalone SVG renders as its own image document, so its own CSS
@@ -117,8 +105,7 @@ final class StandaloneSvgAsset
         }
         // The passive check runs on a copy without editor metadata. The shared
         // SVG policy also checks the original bytes, including that metadata.
-        $strict = SvgSanitizer::parse($bytes);
-        if ( null === $strict || ! SvgSanitizer::accepts($strict) ) {
+        if ( ! SvgSanitizer::accepts($document) ) {
             return array( 'status' => 'unsupported_svg_content' );
         }
         $width = self::length($root->getAttribute('width'));

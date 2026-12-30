@@ -63,6 +63,24 @@ $out = ( new HtmlTransformer() )->transform(
 $css = $cssOf($out);
 $assert(! preg_match('/wp-block-buttons\{width:1059px/', $css), 'a flex card button does not take the track width beyond its card', $css);
 
+// A float is sized by its content, so the walk ends there too. The padded link
+// fills that box with its outer width instead of adding padding to `width:100%`.
+$out = ( new HtmlTransformer() )->transform(
+    '<style>.section{width:900px}.tabs{list-style:none;margin:0;padding:0}.tabs li{float:left;max-width:100%}.tabs a{display:block;height:44px;line-height:44px;padding:0 22px;background:#263238;color:#fff}.more{display:flex;width:56px;height:44px}</style>'
+    . '<main><div class="section"><ul class="tabs"><li><a href="/one">First tab</a></li><li><a href="/two">Second tab</a></li><li><div class="more"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg></div></li></ul></div></main>'
+)->toArray();
+$css = $cssOf($out);
+$assert(! preg_match('/wp-block-buttons\{width:900px/', $css), 'a button in a float does not take the width of the section around the float', $css);
+$assert(1 === preg_match('/wp-block-button__link\{box-sizing:border-box;width:100%/', $css), 'a padded link fills its line with its outer box', $css);
+
+// A width that a media query changes is not one width to fix on the button.
+$out = ( new HtmlTransformer() )->transform(
+    '<style>.strip{width:1100px}.btn{display:block;padding:10px 20px;background:#444;color:#fff}@media(min-width:1600px){.strip{width:1400px}}</style>'
+    . '<main><div class="strip"><div class="item"><a class="btn" href="/soups">Soups</a></div></div></main>'
+)->toArray();
+$css = $cssOf($out);
+$assert(str_contains((string) ( $out['serialized_blocks'] ?? '' ), 'wp:button') && ! preg_match('/wp-block-buttons\{[^}]*width:1100px/', $css), 'a button does not take one width of a responsive ancestor', $css);
+
 if ( $failures > 0 ) {
     exit(1);
 }

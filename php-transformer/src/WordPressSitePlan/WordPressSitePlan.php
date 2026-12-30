@@ -32,6 +32,7 @@ final class WordPressSitePlan
     /** Marks the post-content block of a template that holds a page's hoisted layout frame. */
     public const FRAME_CONTENT_CLASS = 'blocks-engine-frame-content';
     public const LISTING_QUERY_CLASS = 'blocks-engine-listing-query';
+    public const UNCAPTURED_LISTING_CLASS = 'blocks-engine-uncaptured-listing';
     public const MAX_UNRESOLVED_NAVIGATION_DIAGNOSTICS = 50;
 
     /**
@@ -99,7 +100,7 @@ final class WordPressSitePlan
      */
     public function fromCompilerInput(array $data, WordPressSitePlanInput $input): array
     {
-        return (new SitePlanRun($data, $input, $this->strictMissingMedia, $this->timer))->plan();
+        return SitePlanRun::plan($data, $input, $this->strictMissingMedia, $this->timer);
     }
 
     /**
@@ -130,7 +131,7 @@ final class WordPressSitePlan
         // Hash the actual content, including identity and resolution, so a mutated
         // plan cannot reuse a previous success by retaining its declared identity.
         static $validated = array();
-        $contentHash = self::contentHash(serialize($plan));
+        $contentHash = self::validationFingerprint($plan);
         if (isset($validated[$contentHash])) return;
         if ( self::SCHEMA !== ($plan['schema'] ?? null) ) {
             throw new InvalidArgumentException('WordPress site plan has an unsupported schema.');
@@ -238,7 +239,7 @@ final class WordPressSitePlan
         $routeSources = array(); foreach ($plan['routes'] as $route) { self::unique($routeSources, $route['source_path'], 'route source'); $page = $pagesBySource[$route['source_path']] ?? null; if (!is_array($page) || $route['target_path'] !== $page['route']['path'] || $route['target_slug'] !== $page['slug']) throw new InvalidArgumentException('WordPress site plan routes do not match canonical page routes.'); }
         if (count($routeSources) !== count($pagePaths)) throw new InvalidArgumentException('WordPress site plan must export every canonical page route.');
         // Source identities compare case-insensitively, as unique() keys them.
-        PlanReporting::assertValid($plan['reporting'], array_merge($pagePaths, array_change_key_case(array_fill_keys(array_filter(array_column($plan['templates'], 'source_path'), 'is_string'), true), CASE_LOWER)), $tokens, $plan['diagnostics']);
+        PlanReporting::assertValid($plan['reporting'], array_merge($pagePaths, array_change_key_case(array_fill_keys(array_keys(SharedTagTemplate::reportingSources($plan['templates'])), true), CASE_LOWER)), $tokens, $plan['diagnostics']);
         PageOperations::assertValid($plan['operations'], $plan['pages']);
         $templateTargets = array();
         foreach ( $plan['templates'] as $template ) {
@@ -252,7 +253,7 @@ final class WordPressSitePlan
             self::assertTokens($template['canonical_block_markup'], $tokens);
             LocalBrowserReferences::assertNone($template['canonical_block_markup']);
         }
-        ArchiveEntities::assertArchiveTemplates(array_merge($plan['taxonomy_entities'], $plan['author_entities']), $plan['templates']);
+        ArchiveEntities::assertArchiveTemplates(array_merge($plan['taxonomy_entities'], $plan['author_entities']), $plan['templates'], $plan[ClassPublisher::MAP_KEY] ?? array());
         $writeTargets = array();
         $writesByTarget = array();
         foreach ( $plan['writes'] as $write ) {
@@ -317,6 +318,26 @@ final class WordPressSitePlan
     // injected script, a `src` it sets, a URL it constructs. Inserting a node
     // (`appendChild`, `insertBefore`) names no URL: a copy button's scratch
     // textarea or a rendered list item references nothing the write must hold.
+
+    /** Hash one row at a time so duplicate markup and payloads never form one large string. */
+    private static function validationFingerprint(array $plan): string
+    {
+        $hash = hash_init('sha256');
+        foreach ($plan as $key => $value) {
+            hash_update($hash, serialize($key));
+            if (!is_array($value)) {
+                hash_update($hash, serialize($value));
+                continue;
+            }
+            hash_update($hash, 'a:' . count($value) . ':{');
+            foreach ($value as $rowKey => $row) {
+                hash_update($hash, serialize($rowKey));
+                hash_update($hash, serialize($row));
+            }
+            hash_update($hash, '}');
+        }
+        return hash_final($hash);
+    }
 
     /** @param array<string,string> $tokens */
     public static function assertTokens(string $content, array $tokens): void { if (preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $content, $matches)) foreach ($matches[1] as $token) if (!isset($tokens[$token])) throw new InvalidArgumentException('WordPress site plan contains an undeclared reference token.'); }

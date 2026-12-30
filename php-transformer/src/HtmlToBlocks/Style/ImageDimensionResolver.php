@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -25,7 +26,7 @@ use DOMElement;
  */
 final class ImageDimensionResolver
 {
-    public function __construct(private readonly StyleResolver $styles)
+    public function __construct(private readonly StyleResolver $styles, private readonly HtmlTransformerSession $session)
     {
     }
 
@@ -261,12 +262,26 @@ final class ImageDimensionResolver
         if ( '' !== $inline && ! in_array(strtolower($inline), array( 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
             return $this->imageDimensionValue($inline);
         }
+        if ( 'width' === $property && $this->heightAlwaysFollowsAttributeWidth($image) ) {
+            // `height:auto`, which core saves beside a lone width, is what the
+            // conditions state too: nothing is left for projection to change.
+            return HtmlDimensionAttribute::cssLength(SourceDom::attr($image, 'width'));
+        }
         if ( $this->styles->imageBox()->imageAxisVariesByViewport($image, $property)
             || $this->styles->imageBox()->imageAxisVariesByViewport($image, $other) ) {
             // Core saves a missing opposite axis as auto when one dimension
             // is present. Leave both axes to projection when either varies,
             // so that auto cannot override responsive stylesheet sizing.
             return '';
+        }
+        if ( 'width' === $property ) {
+            $height = $this->imageStylesheetDimension($image, 'height');
+            if ( '' !== $height && '' === $this->imageDimensionValue($height) ) {
+                // Core cannot save a calculated height (`clamp(…)`, `calc(…)`),
+                // and saves `height:auto` beside a width of its own, which
+                // would override it. The stylesheet sizes both axes instead.
+                return '';
+            }
         }
         $stylesheet = $this->imageStylesheetDimension($image, $property);
         if ( $this->percentageRuleMovesToFigure($image, $property, $stylesheet) ) {
@@ -448,6 +463,30 @@ final class ImageDimensionResolver
     }
 
     /**
+     * Whether the image's `100%` height is a share of its grid area rather
+     * than of its parent's box.
+     *
+     * The two differ when the row takes its size from the image: a portrait
+     * photo in a 48px grid box makes an `auto` or `fr` row taller than 48px,
+     * keeps its own ratio there and is clipped by the box, not by
+     * `object-fit`. The parent's fixed height is then not the image's size.
+     */
+    public function fillsGridArea(DOMElement $image): bool
+    {
+        $parent = $image->parentNode;
+        if ( ! $parent instanceof DOMElement || '100%' !== $this->parentSizedDimension($image, 'height') ) {
+            return false;
+        }
+        foreach ( array( $this->styles->authorViewport->reference($parent, array( 'display' )), $this->styles->authorViewport->collapsed($parent, array( 'display' )) ) as $declarations ) {
+            if ( in_array(CssValueInspector::declared($declarations, 'display'), array( 'grid', 'inline-grid' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The fixed length of the wrapper a `100%`-sized image fills on this axis.
      *
      * Walks up through wrappers the image (or the wrapper below) is the only
@@ -512,6 +551,69 @@ final class ImageDimensionResolver
         }
 
         return null;
+    }
+
+    /**
+     * Whether the image's percentage width resolves against a shrink-to-fit
+     * box between it and the figure (`figure > div{display:inline-block}`).
+     *
+     * That box takes its width from the image, so the image shows at its
+     * natural width, limited to the space available. core/image keeps no box
+     * between the figure and the image; there the same percentage would
+     * stretch the image across the figure.
+     */
+    public function fillsShrinkToFitFrame(DOMElement $image, DOMElement $figure): bool
+    {
+        for ( $frame = $image->parentNode; $frame instanceof DOMElement && ! $frame->isSameNode($figure); $frame = $frame->parentNode ) {
+            $properties = array( 'width', 'display', 'float' );
+            $shrinks = null;
+            foreach ( array( $this->styles->authorViewport->reference($frame, $properties), $this->styles->authorViewport->collapsed($frame, $properties) ) as $declarations ) {
+                $width = CssValueInspector::declared($declarations, 'width');
+                if ( ! in_array($width, array( '', 'auto', '100%', 'fit-content', 'max-content' ), true) ) {
+                    return false;
+                }
+                $shrink = in_array($width, array( 'fit-content', 'max-content' ), true)
+                    || ( '100%' !== $width && ( 'inline-block' === CssValueInspector::declared($declarations, 'display')
+                        || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true) ) );
+                if ( null !== $shrinks && $shrink !== $shrinks ) {
+                    return false;
+                }
+                $shrinks = $shrink;
+            }
+            if ( $shrinks ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The `vertical-align` that puts an image on its figure's line where its
+     * `inline-block` frame was, or '' when the frame is not on that line at
+     * every viewport, or the image is hidden at one.
+     */
+    public function inlineFrameVerticalAlign(DOMElement $image, DOMElement $figure): string
+    {
+        $frame = $image->parentNode;
+        if ( ! $frame instanceof DOMElement || true !== $frame->parentNode?->isSameNode($figure) ) {
+            return '';
+        }
+        $values = fn (DOMElement $element, string $property): array => array_unique(array_map(
+            CssValueInspector::comparable(...),
+            $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array()
+        ));
+        if ( array( 'inline-block' ) !== array_values($values($frame, 'display'))
+            || array() !== array_diff($values($frame, 'float'), array( 'none' ))
+            || in_array('none', $values($image, 'display'), true) ) {
+            return '';
+        }
+        // `vertical-align` does not apply to a block image: there the frame's
+        // own alignment places it.
+        $display = CssValueInspector::declared($this->styles->authorViewport->reference($image, array( 'display' )), 'display');
+        $aligned = in_array($display, array( '', 'inline', 'inline-block' ), true) ? $image : $frame;
+
+        return CssValueInspector::declared($this->styles->authorViewport->reference($aligned, array( 'vertical-align' )), 'vertical-align') ?: 'baseline';
     }
 
     /** @param array<string, string> $declarations */
@@ -586,7 +688,12 @@ final class ImageDimensionResolver
      *
      * A viewport-invariant dimension ({@see imageDisplayDimension()}) answers
      * this directly. Otherwise the width is read from the author cascade at
-     * the desktop and mobile reference viewports. A captured responsive
+     * the desktop and mobile reference viewports. A definite, non-percentage
+     * height with an `auto` width also sets it there: the used width is that
+     * height times the image's aspect ratio, whichever candidate is chosen,
+     * not the intrinsic width a `w` descriptor derives from `sizes`. A
+     * percentage height can resolve to `auto` against its container, so it
+     * does not count. A captured responsive
      * document variant is displayed only inside its own viewport branch, so a
      * reference viewport where that document is `display:none` places no
      * demand on the image: a width declared in that branch's
@@ -608,7 +715,13 @@ final class ImageDimensionResolver
                 continue;
             }
             $displayed = true;
-            if ( '' === $this->imageDimensionValue(CssValueInspector::withoutImportant($this->styles->authorViewport->$atViewport($image, array( 'width' ))['width'] ?? '')) ) {
+            $declarations = $this->styles->authorViewport->$atViewport($image, array( 'width', 'height' ));
+            $width = CssValueInspector::withoutImportant($declarations['width'] ?? '');
+            if ( '' !== $this->imageDimensionValue($width) ) {
+                continue;
+            }
+            $height = $this->imageDimensionValue(CssValueInspector::withoutImportant($declarations['height'] ?? ''));
+            if ( '' === $height || str_ends_with($height, '%') || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
                 return false;
             }
         }
@@ -639,7 +752,45 @@ final class ImageDimensionResolver
             (string) ($this->styles->imageBox()->imageShapeDeclarations($image)[$property]['value'] ?? '')
         )));
 
-        return in_array($value, array( 'auto', 'initial', 'unset' ), true);
+        return in_array($value, array( 'auto', 'initial', 'unset' ), true)
+            || ( 'inherit' === $value && 'height' === $property && $this->parentHeightIsAuto($image) );
+    }
+
+    /**
+     * Whether nothing sizes the parent's height at any viewport, so an image
+     * that inherits it (`.post img{height:inherit}`) computes to `auto`.
+     */
+    private function parentHeightIsAuto(DOMElement $image): bool
+    {
+        $parent = $image->parentNode;
+        if ( ! $parent instanceof DOMElement || isset(SourceDeclarations::inline($parent)['height']) ) {
+            return false;
+        }
+
+        return ! $this->styles->imageBox()->imageAxisVariesByViewport($parent, 'height')
+            && in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant(
+                (string) ($this->styles->presentationDeclarations($parent)['height'] ?? '')
+            )), array( '', 'auto' ), true);
+    }
+
+    /**
+     * Whether the width attribute alone sizes this image at every viewport:
+     * author CSS never states a width, and each height it states, conditioned
+     * or not, is `auto`.
+     */
+    private function heightAlwaysFollowsAttributeWidth(DOMElement $image): bool
+    {
+        $box = $this->styles->imageBox();
+        if ( ! $box->imageAxisVariesByViewport($image, 'height')
+            || $box->imageAxisVariesByViewport($image, 'width')
+            || '' !== $this->imageStylesheetDimension($image, 'width')
+            || $this->authorResolvesDimensionToAuto($image, 'width')
+            || isset(SourceDeclarations::inline($image)['height']) ) {
+            return false;
+        }
+
+        return $box->everyStatedValue($image, 'height', fn (string $value): bool => 'auto' === $value
+            || ( 'inherit' === $value && $this->parentHeightIsAuto($image) ));
     }
 
     /**
@@ -660,14 +811,39 @@ final class ImageDimensionResolver
         $parsed = CssSelectorMatcher::parse($selector);
 
         return (bool) ($parsed['supported'] ?? false)
-            && ! CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()));
+            && ( ! CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()))
+                || $this->namesOnlyPositionedImages($image, $selector, $parsed) );
+    }
+
+    /**
+     * A bare `img` rule moves to the figure as well when every image it names
+     * is out of flow: the figure then owns the positioned box.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private function namesOnlyPositionedImages(DOMElement $image, string $selector, array $parsed): bool
+    {
+        if ( 1 !== preg_match('/^img\b/i', substr($selector, (int) ($parsed['rightmost_compound_span']['start'] ?? 0))) ) {
+            return false;
+        }
+        $document = $image->ownerDocument;
+        foreach ( null === $document ? array( $image ) : $document->getElementsByTagName('img') as $candidate ) {
+            if ( ( $candidate->isSameNode($image) || CssSelectorMatcher::matches($candidate, $parsed)['matches'] )
+                && ! in_array(CssValueInspector::comparable((string) ( $this->styles->structuralPresentationDeclarations($candidate)['position'] ?? '' )), array( 'absolute', 'fixed' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** A viewport-invariant source dimension that native core/image can carry. */
     public function imageStylesheetDimension(DOMElement $image, string $property): string
     {
         $declaration = $this->styles->imageBox()->imageShapeDeclarations($image)[$property] ?? array();
-        if (!is_array($declaration) || ! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array())) {
+        if (!is_array($declaration)
+            || (! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array())
+                && ! $this->styles->imageBox()->conditionsRestateDeclaration($image, $property))) {
             return '';
         }
         $value = trim(CssValueInspector::withoutImportant((string) ($declaration['value'] ?? '')));
@@ -716,16 +892,39 @@ final class ImageDimensionResolver
             && 1 === preg_match('/^(?:\d+|\d*\.\d+)v(?:w|h)$/i', $second);
     }
 
+    /**
+     * Rewrite an inline image size that stands for "fill the parent" as the
+     * `100%` it is, before any reader resolves the image's dimensions:
+     *
+     * - a viewport-unit pair (see {@see imageViewportPairFillsParent()});
+     * - a pixel axis a page script measured from the parent. The capture
+     *   froze the value the script wrote at the capture viewport, but box-tree
+     *   evidence shows the image's border box is its parent's content box at
+     *   every captured viewport and not that pixel size at some of them. A
+     *   pixel axis the evidence never contradicts stays as authored.
+     */
     public function fillParentImageViewportPair(DOMElement $image): void
     {
         $declarations = SourceDeclarations::inline($image);
         $width = trim(CssValueInspector::withoutImportant((string) ($declarations['width'] ?? '')));
         $height = trim(CssValueInspector::withoutImportant((string) ($declarations['height'] ?? '')));
-        if ( ! $this->imageViewportPairFillsParent($width, $height) ) {
+        if ( $this->imageViewportPairFillsParent($width, $height) ) {
+            $fills = array( 'width', 'height' );
+        } else {
+            $pixels = array();
+            foreach ( array( 'width' => $width, 'height' => $height ) as $axis => $value ) {
+                if ( 1 === preg_match('/^(?:\d+|\d*\.\d+)px$/i', $value) ) {
+                    $pixels[$axis] = (float) $value;
+                }
+            }
+            $fills = array() === $pixels ? array() : $this->session->boxTreeWrapperEvidence()->parentFilledAxesUnlike($image, $pixels);
+        }
+        if ( array() === $fills ) {
             return;
         }
-        $declarations['width'] = '100%';
-        $declarations['height'] = '100%';
+        foreach ( $fills as $axis ) {
+            $declarations[$axis] = '100%';
+        }
         $style = array();
         foreach ( $declarations as $property => $value ) {
             $style[] = $property . ':' . $value;

@@ -50,11 +50,11 @@ $reanchored = 0;
 $inheritedTargets = array();
 $landingClasses = array_intersect_key($routeClasses, $landing);
 foreach ($plan['assets'] as $asset) {
-    if ('css' !== ($asset['kind'] ?? null) || !str_contains((string) $asset['content'], ':has(> #SITE_')) continue;
+    if ('css' !== ($asset['kind'] ?? null) || 1 !== preg_match('/:has\(> (?::is\()?#SITE_/', (string) $asset['content'])) continue;
     preg_match_all('/([^{}]+)\\{([^{}]*(?:display:\\s*none|line-height:\\s*(?:37|41)px)[^{}]*)\\}/', (string) $asset['content'], $rules, PREG_SET_ORDER);
     foreach ($rules as $rule) {
         foreach (CssStylesheetTransformer::splitSelectorList($rule[1]) ?? array() as $arm) {
-            if (!str_contains($arm, ':has(> #SITE_')) continue;
+            if (1 !== preg_match('/:has\(> (?::is\()?#SITE_/', $arm)) continue;
             // The wrapper arm matches only on routes every route gate in the
             // selector admits.
             $routes = $routeClasses;

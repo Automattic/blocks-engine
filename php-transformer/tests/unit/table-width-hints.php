@@ -46,4 +46,8 @@ foreach (array(' 42 ' => '42px', '12.5%' => '12.5%', '20px' => '20px', '.5' => '
     $caseCss = $cssOf($compile('<main><table width="' . $input . '"><tr><th>A</th><th>B</th></tr><tr><td>C</td><td>D</td></tr></table></main>'));
     $assert(null === $expected ? ! str_contains($caseCss, 'blocks-engine-presentational-hints') : str_contains($caseCss, '>table){width:' . $expected . '}'), 'width hint validation: ' . $input);
 }
+$alignCss = $cssOf($compile('<style>@layer x{.own{text-align:left}}</style><main><table><tr><td>Session</td><td align="right">60</td></tr><tr align="center"><td>Row</td><td class="own" align="right">1</td></tr></table></main>'));
+$assert(str_contains($alignCss, '>tr:nth-child(1)>:nth-child(2)){text-align:right}'), 'a cell keeps its align hint');
+$assert(str_contains($alignCss, '>tr:nth-child(2)){text-align:center}'), 'a row keeps its align hint');
+$assert(! str_contains($alignCss, '>tr:nth-child(2)>:nth-child(2)){text-align:right}'), 'author alignment replaces the hint');
 fwrite(STDOUT, "Table width hint tests passed.\n");

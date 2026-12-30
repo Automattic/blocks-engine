@@ -67,7 +67,7 @@ try {
     window.buttonDefinition = null;
     window.wp = {
       blocks: { registerBlockType: (_name, definition) => { window.buttonDefinition = definition; } },
-      blockEditor: { InspectorControls: 'inspector' },
+      blockEditor: { useBlockProps: (props) => props, InspectorControls: 'inspector' },
       components: { PanelBody: 'panel', TextControl: 'text-control', SelectControl: 'select-control', ToggleControl: 'toggle-control' },
       element: { Fragment: 'fragment', RawHTML: 'raw-html', createElement: (type, props, ...children) => ({ type, props: props || {}, children }) },
     };

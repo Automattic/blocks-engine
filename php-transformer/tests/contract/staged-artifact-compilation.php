@@ -475,12 +475,15 @@ $assert(5 === count($reader->reads) && !in_array('payload:assets/logo.png', $rea
 $reader->reads = array();
 $referencedReceipts = array();
 foreach ($referencedPages as $referencedPage) $referencedReceipts[] = (new ArtifactCompiler())->compilePreparedPage($referencedShared, $referencedPage, $reader);
-$pagePayloadsRemoved = new class implements PayloadReader { public array $reads = array(); public function read(array $reference): string { $this->reads[] = $reference['id']; throw new InvalidArgumentException('page payload access is forbidden at terminal assembly'); } };
+// The shared plan names its text by reference instead of serializing it, so
+// terminal assembly reads shared payloads, never page payloads.
+$sharedPayloads = array_intersect_key($payloads, array_flip(array_column(array_column($referencedShared['artifact']['files'], 'payload_reference'), 'id')));
+$pagePayloadsRemoved = new class($sharedPayloads) implements PayloadReader { public array $reads = array(); public function __construct(private array $payloads) {} public function read(array $reference): string { if (isset($this->payloads[$reference['id']])) return $this->payloads[$reference['id']]; $this->reads[] = $reference['id']; throw new InvalidArgumentException('page payload access is forbidden at terminal assembly'); } };
 $referenceResult = (new ArtifactCompiler())->compose($referencedShared, array_reverse($referencedReceipts), $pagePayloadsRemoved);
 $receiptResult = $referenceResult->toArray();
-$assert(array() === $pagePayloadsRemoved->reads && $canonical($referencedResult) === $canonical($receiptResult), 'Compiled receipts compose with a reader that rejects every payload access and preserve the complete canonical result.');
+$assert(array() === $pagePayloadsRemoved->reads && $canonical($referencedResult) === $canonical($receiptResult), 'Compiled receipts compose with a reader that rejects every page payload access and preserve the complete canonical result.');
 $referenceCompactView = (new WordPressSitePlanView())->compact($referenceResult->toWordPressSitePlanView());
-$assert(array() === $pagePayloadsRemoved->reads && $referenceCompactView === $referenceResult->toCompactWordPressSitePlanView() && 0 === ($referenceResult->metrics['html_document_transform_count'] ?? null) && 0 === ($referenceResult->metrics['normalization_count'] ?? null), 'Compact staged projection preserves the reference-backed result view exactly without terminal payload reads or losing terminal metrics.');
+$assert(array() === $pagePayloadsRemoved->reads && $referenceCompactView === $referenceResult->toCompactWordPressSitePlanView() && 0 === ($referenceResult->metrics['html_document_transform_count'] ?? null) && 0 === ($referenceResult->metrics['normalization_count'] ?? null), 'Compact staged projection preserves the reference-backed result view exactly without page payload reads or losing terminal metrics.');
 $assert($referencedShared['digest'] === $compiler->prepareShared($referencedArtifact, new class($payloads) implements PayloadReader { public function __construct(private array $payloads) {} public function read(array $reference): string { return $this->payloads[$reference['id']]; } } )['digest'], 'Reference-backed shared plan digests are deterministic.');
 $pageOnlyArtifact = array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'payload_reference' => $referencedArtifact['files'][4]['payload_reference'])));
 $pageOnlyShared = $compiler->prepareShared($pageOnlyArtifact, $reader);
@@ -559,10 +562,11 @@ $assertReferenceReceiptEquality = static function (array $artifact, string $mess
     $shared = (new ArtifactCompiler())->prepareShared($artifact, $reader);
     $receipts = array();
     foreach ($shared['analysis']['page_ids'] as $pageId) $receipts[] = (new ArtifactCompiler())->compilePage($artifact, $shared, $pageId, $reader);
-    $terminalReader = new class implements PayloadReader { public int $reads = 0; public function read(array $reference): string { ++$this->reads; throw new InvalidArgumentException('terminal payload access'); } };
+    $sharedPayloads = array_intersect_key($payloads, array_flip(array_column(array_column($shared['artifact']['files'], 'payload_reference'), 'id')));
+    $terminalReader = new class($sharedPayloads) implements PayloadReader { public int $reads = 0; public function __construct(private array $payloads) {} public function read(array $reference): string { if (isset($this->payloads[$reference['id']])) return $this->payloads[$reference['id']]; ++$this->reads; throw new InvalidArgumentException('terminal page payload access'); } };
     $staged = (new ArtifactCompiler())->compose($shared, array_reverse($receipts), $terminalReader)->toArray();
     $assert(0 === $terminalReader->reads && $canonical($inline) === $canonical($staged), $message);
-    $assert(0 === ($staged['metrics']['html_document_transform_count'] ?? null) && 0 === ($staged['metrics']['normalization_count'] ?? null) && 0 === ($staged['metrics']['analysis_count'] ?? null), $message . ' Terminal composition performs no reads or work.');
+    $assert(0 === ($staged['metrics']['html_document_transform_count'] ?? null) && 0 === ($staged['metrics']['normalization_count'] ?? null) && 0 === ($staged['metrics']['analysis_count'] ?? null), $message . ' Terminal composition performs no page reads or work.');
 };
 $assertReferenceReceiptEquality($capturedDialogArtifact, 'Fully reference-backed captured dialogs preserve the exact complete canonical result.');
 $assertReferenceReceiptEquality(array('entrypoint' => 'index.html', 'files' => array(
@@ -603,7 +607,7 @@ $selectedPlan = (new ArtifactCompiler())->preparePage($multiPageReferenceArtifac
 $assert(array('shared-css', 'page-2') === $boundedReader->reads, 'A multi-page reference-backed page preparation reads only its selected page plus bounded shared inputs.');
 $boundedReader->reads = array();
 $selectedReceipt = (new ArtifactCompiler())->compilePreparedPage($multiPageShared, $selectedPlan, $boundedReader);
-$assert(array('page-2') === $boundedReader->reads, 'A reference-backed page worker reads only its selected page after shared catalog preparation.');
+$assert(array('shared-css', 'page-2') === $boundedReader->reads, 'A reference-backed page worker reads only its selected page plus the shared text its plan references.');
 $terminalNoRead = new class implements PayloadReader { public int $reads = 0; public function read(array $reference): string { ++$this->reads; throw new InvalidArgumentException('terminal read'); } };
 $throws(static fn() => (new ArtifactCompiler())->compose($multiPageShared, array($selectedReceipt), $terminalNoRead), 'Incomplete multi-page receipt composition fails before terminal payload access.');
 $assert(0 === $terminalNoRead->reads, 'Incomplete terminal composition performs zero payload reads.');

@@ -40,7 +40,7 @@ foreach ($texts as $text) {
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                     // The source matcher does not implement :has(). Resolve the
                     // generated direct-child carrier against this saved tree.
-                    $selector = preg_replace_callback('/(?::where\()?:has\(> (\.[\w.-]+|#[\w-]+)\)\)?/', static function (array $match) use ($text): string {
+                    $selector = preg_replace_callback('/:has\(> (\.[\w.-]+|#[\w-]+)\)/', static function (array $match) use ($text): string {
                         for ($parent = $text->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
                             foreach ($parent->childNodes as $child) {
                                 if ($child instanceof DOMElement && CssSelectorMatcher::matches($child, CssSelectorMatcher::parse($match[1]), true)['matches']) {

@@ -2,6 +2,7 @@ import { defineConfig } from 'tsup';
 
 export default defineConfig({
   entry: {
+    'core/index': 'src/core/index.ts',
     cli: 'src/cli.ts',
     index: 'src/index.ts',
     'internals/index': 'src/internals/index.ts',

@@ -18,7 +18,7 @@ $markup = (string) ((new HtmlTransformer())->transform(
     array()
 )->toArray()['serialized_blocks'] ?? '');
 
-if (1 !== preg_match('/<!-- wp:group \{[^\n]*"className":"title"[^\n]*\} -->.*<h2 class="wp-block-heading" style="([^"]*)"/s', $markup, $match)) {
+if (1 !== preg_match('/<!-- wp:group \{[^\n]*"className":"title [^\n]*\} -->.*<h2 class="wp-block-heading blocks-engine-synthetic-heading" style="([^"]*)"/s', $markup, $match)) {
     $failures[] = 'decorated heading keeps the source-classed wrapper and an inner heading: ' . $markup;
 } else {
     foreach (array('font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform', 'font-style') as $property) {
@@ -29,6 +29,19 @@ if (1 !== preg_match('/<!-- wp:group \{[^\n]*"className":"title"[^\n]*\} -->.*<h
 }
 if (!str_contains($markup, 'wp:separator')) {
     $failures[] = 'the decoration stays a separate block: ' . $markup;
+}
+
+// A heading with block content becomes a group; the author's rules for the
+// heading tag, conditional ones included, follow it there.
+$lowered = (new HtmlTransformer())->transform(
+    '<style>h3{margin:0 0 8px;line-height:1.2}@media(max-width:600px){h3{line-height:1.8}}</style><main><h3><a href="/a/">Entry</a><p>1 May</p></h3></main>',
+    array()
+)->toArray();
+$css = implode('', array_column($lowered['assets'], 'content'));
+if (!str_contains($lowered['serialized_blocks'], '"className":"blocks-engine-subject-tag-h3"} -->')
+    || str_contains($lowered['serialized_blocks'], 'margin')
+    || 2 !== substr_count($css, ':is(h3,:where(.blocks-engine-subject-tag-h3)){')) {
+    $failures[] = 'heading tag rules reach the group a heading lowers to: ' . $lowered['serialized_blocks'];
 }
 
 // A logo heading inside a navigation link paints the link label. It keeps its
@@ -50,4 +63,4 @@ if ($failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);
 }
-echo "Decorated heading typography: 10 passed\n";
+echo "Decorated heading typography: 11 passed\n";

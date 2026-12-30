@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -61,9 +62,11 @@ final class ThemeJsonProjection
      * @param list<string> $documentPaths All documents to which site-wide styles apply.
      * @param list<string> $evidenceDocumentPaths Documents that retire author stylesheets.
      * @param list<string> $syntheticDocumentPaths Generated route parents among $documentPaths: they have no source rendering to preserve, so they never veto a shared default.
+     * @param list<string> $unstyledDocumentPaths Documents that author no styles: their routes restore the browser's root, link and heading typography and colour (UnstyledDocuments), so they do not veto those.
+     * @param list<string> $markups Markup whose inline styles can request font weights.
      * @return array{assets:array<int,array<string,mixed>>,theme:array<string,mixed>,provenance:array<int,array<string,mixed>>,presets:array<string,array<string,string>>,responsive_breakpoints:array<string,mixed>|null}
      */
-    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array()): array
+    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array(), array $unstyledDocumentPaths = array(), array $markups = array()): array
     {
         $this->authorDefinitionsRetired = array() !== $evidenceDocumentPaths;
         $deliveryAssets = $assets;
@@ -71,7 +74,8 @@ final class ThemeJsonProjection
         // Projecting the initially preferred set into permanent Global Styles
         // would keep its values active after the source selects another set.
         $assets = array_filter($assets, static fn(array $asset): bool => StylesheetActivation::active($asset) && '' === ($asset['stylesheet_activation']['title'] ?? ''));
-        $variables = $this->customProperties($assets, $documentPaths);
+        $colorVariables = array();
+        $variables = $this->customProperties($assets, array_values(array_diff($documentPaths, $unstyledDocumentPaths)), $colorVariables);
         // Registration order, including order-only statements, precedes rule order.
         $layerRanks = array();
         foreach ($assets as $asset) {
@@ -90,7 +94,7 @@ final class ThemeJsonProjection
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
             $path = (string) ($asset['source_path'] ?? $asset['path'] ?? '');
             $hash = (string) ($asset['content_hash'] ?? $asset['hash'] ?? hash('sha256', $asset['content']));
-            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors) use (&$candidates, &$contenders, &$conditionalProperties, &$unrepresentableProperties, &$fontFamilyStacks, $assetIndex, $path, $hash, $variables, $layerRanks): void {
+            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors) use (&$candidates, &$contenders, &$conditionalProperties, &$unrepresentableProperties, &$fontFamilyStacks, $assetIndex, $path, $hash, $variables, $colorVariables, $layerRanks): void {
                 // Cascade layers qualify where a declaration sits in the source
                 // cascade but leave it unconditional; media, supports, container,
                 // scope, and starting-style ancestors make it cascade-conditional.
@@ -118,6 +122,11 @@ final class ThemeJsonProjection
                 $resolved = array();
                 foreach ($this->nonImportantDeclarationMap($body) as $name => $value) {
                     if (in_array($name, self::VARIABLE_REFERENCED_PROPERTIES, true) || in_array($name, array('color', 'background-color'), true)) $value = $this->resolveVariableReferences($value, $variables);
+                    // `background: var(--ground)` is a background colour when every
+                    // definition of the variable is one. Where pages define it
+                    // differently the root reads the variable, not one page's colour.
+                    if ('background' === $name && 'body' === strtolower(trim($prelude)) && 1 === preg_match('/^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/', $value, $reference)
+                        && isset($colorVariables[$reference[1]]) && str_contains($variables[$reference[1]] ?? '', 'var(')) $name = 'background-color';
                     $resolved[$name] = $value;
                     if ('font-family' === $name && $this->representable('body', 'font-family', $value) && !in_array(strtolower($value), self::CSS_WIDE_KEYWORDS, true)) $fontFamilyStacks[$value] = true;
                 }
@@ -191,12 +200,15 @@ final class ThemeJsonProjection
             if (isset($elementFamilies[$key])) unset($selected[$elementFamilies[$key]]);
             $elementFamilies[$key] = $index;
         }
-        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()));
+        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()), $unstyledDocumentPaths);
         $responsiveBreakpoints = ResponsiveBreakpoints::fromAssets($assets);
         $theme = $this->theme($selected, $presets, $this->fontFaces($assets, $documentPaths), $responsiveBreakpoints['viewport'], $system);
         if (null !== $system) $theme = $this->withSystem($theme, $system, $presets, array_replace($this->authoredElementProperties($deliveryAssets, $variables), $contestedProperties));
         $deliveryAssets = $this->withoutRegisteredFontFaces($deliveryAssets, $assets, $theme);
-        $theme = self::withCollapsedFontFaceWeights($theme);
+        $theme = self::withCollapsedFontFaceWeights($theme, static fn(): ?array => RequestedFontWeights::find(
+            array_values(array_filter(array_map(static fn(array $asset): mixed => 'css' === ($asset['kind'] ?? null) ? $asset['content'] ?? null : null, $deliveryAssets), 'is_string')),
+            $markups
+        ));
 
         return array('assets' => $deliveryAssets, 'theme' => $theme, 'provenance' => array_values(array_map(static fn(array $candidate): array => array('source_path' => $candidate['path'], 'source_hash' => $candidate['hash'], 'selector' => $candidate['selector'], 'property' => $candidate['property'], 'value' => $candidate['value']), $selected)), 'presets' => $presets, 'responsive_breakpoints' => $responsiveBreakpoints['report']);
     }
@@ -274,10 +286,12 @@ final class ThemeJsonProjection
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
      * @param array<string,list<string>> $raised Per target and property, the documents raising their own value.
+     * @param list<string> $unstyledDocumentPaths Documents that restore the browser's own value of a restorable property.
      * @return array<int,array<string,mixed>>
      */
-    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array()): array
+    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array(), array $unstyledDocumentPaths = array()): array
     {
+        $unstyled = array_fill_keys($unstyledDocumentPaths, true);
         $raised = array_map(static fn(array $sources): array => array_fill_keys($sources, true), array_filter($raised));
         $candidates = array_values(array_filter($candidates, static function (array $candidate) use ($raised, $assets): bool {
             $own = $raised[$candidate['target'] . "\n" . $candidate['property']] ?? null;
@@ -297,12 +311,13 @@ final class ThemeJsonProjection
                 elseif (is_string($scope['source_path'] ?? null)) $evidence[$key]['documents'][$scope['source_path']] = true;
             }
         }
-        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised): bool {
+        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised, $unstyled): bool {
             $entry = $evidence[$candidate['target'] . "\n" . $candidate['property']];
             if (1 !== count($entry['values'])) return false;
             if (!empty($entry['global'])) return true;
             if (array() === $documentPaths) return false;
-            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
+            $restorable = in_array($candidate['property'], UnstyledDocuments::PROPERTIES, true) && !in_array($candidate['target'], array('layout', 'element:button'), true);
+            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !($restorable && isset($unstyled[$path])) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
             return true;
         }));
     }
@@ -364,9 +379,10 @@ final class ThemeJsonProjection
      *
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
+     * @param array<string,true> $colors Receives the properties every definition of which is a colour.
      * @return array<string,string>
      */
-    private function customProperties(array $assets, array $documentPaths): array
+    private function customProperties(array $assets, array $documentPaths, array &$colors = array()): array
     {
         $variables = array();
         $definitions = array();
@@ -408,6 +424,10 @@ final class ThemeJsonProjection
             foreach ($documentPaths as $path) if (!isset($coverage[$name]['documents'][$path])) $conflicts[$name] = true;
         }
         foreach ($scoped as $name => $_) if (!isset($variables[$name])) $conflicts[$name] = true;
+        foreach ($definitions as $name => $values) {
+            $values = array_merge(array_values($values), array_keys($scoped[$name] ?? array()));
+            if (array() === array_filter($values, static fn(int|string $value): bool => null === CssColor::hex((string) $value))) $colors[$name] = true;
+        }
         // A route-dependent variable is unresolved, including when a use has a
         // fallback: that fallback does not win where the variable is defined.
         foreach ($conflicts as $name => $_) $variables[$name] = 'var(' . $name . ')';
@@ -447,6 +467,8 @@ final class ThemeJsonProjection
     private function fontFaces(array $assets, array $documentPaths): array
     {
         $rules = $this->fontFaceRules($assets);
+        $conditional = self::conditionalFontFamilies($rules, $assets);
+        $rules = array_values(array_filter($rules, static fn(array $rule): bool => !isset($conditional[strtolower($rule['face']['family'])])));
         // Resource inventory order is not cascade order (notably A,B,A).
         // Global registration follows the first document's source sequence;
         // assets without instances retain their inventory slots.
@@ -477,6 +499,34 @@ final class ThemeJsonProjection
     }
 
     /**
+     * Lowercase families with a face in a stylesheet some document loads under
+     * a media condition. WordPress prints theme.json faces at every width and
+     * after the stylesheets, so such a family stays whole in its source CSS.
+     * Two stylesheets that split all widths and state the same faces are not
+     * a condition.
+     *
+     * @param list<array{asset:int,start:int,end:int,top_level:bool,complete:bool,face:array<string,mixed>}> $rules
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,true>
+     */
+    private static function conditionalFontFamilies(array $rules, array $assets): array
+    {
+        $faces = array();
+        foreach ($rules as $rule) {
+            $asset = $assets[$rule['asset']];
+            foreach ($asset['stylesheet_instances'] ?? array(array('media' => $asset['media'] ?? '')) as $instance) {
+                $media = strtolower(trim((string) ($instance[CaptureEvidence::SOURCE_MEDIA] ?? $instance['media'] ?? '')));
+                if (in_array($media, array('', 'all', 'screen'), true)) continue;
+                $faces[strtolower($rule['face']['family'])][$media][self::fontFaceKey($rule['face'])] = true;
+            }
+        }
+        return array_map(static fn(): bool => true, array_filter($faces, static function (array $byMedia): bool {
+            $conditions = array_keys($byMedia);
+            return 2 !== count($conditions) || $byMedia[$conditions[0]] !== $byMedia[$conditions[1]] || !MediaCondition::splitEveryWidth($conditions[0], $conditions[1]);
+        }));
+    }
+
+    /**
      * Every @font-face rule whose face theme.json can register, with the
      * asset and byte span it occupies and whether theme.json states all of it.
      *
@@ -504,7 +554,8 @@ final class ThemeJsonProjection
                 foreach (CssRuleAnalyzer::declarationList($body) as ['name' => $name, 'value' => $value]) {
                     if (!CssPropertyName::startsLikeNumber($name)) $properties[strtolower($name)] = $value;
                 }
-                $family = isset($properties['font-family']) ? trim($properties['font-family'], " \t\n\r\0\x0B\"'") : '';
+                // Browsers ignore a face whose family is not valid CSS.
+                $family = CssFontFamily::isValid($properties['font-family'] ?? '') ? CssFontFamily::name($properties['font-family']) : '';
                 if ('' === $family || !isset($properties['src'])) continue;
                 $src = null;
                 $urls = preg_match_all('/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i', $properties['src'], $found) ? $found[2] : array();
@@ -622,13 +673,18 @@ final class ThemeJsonProjection
      * a whole-hundred weight and every file/subset variant of it lists the
      * same unbroken run of weights. For any whole-hundred requested weight,
      * font matching then picks the same file at the same used weight as the
-     * separate faces did, including the clamped weight outside the run.
+     * separate faces did, including the clamped weight outside the run. A
+     * requested weight between two hundreds of the run (560) would render
+     * as itself instead of as one of those faces, so the run then stays
+     * separate, as it does when some requested weight is unknown.
      *
      * @param array<string,mixed> $theme
+     * @param callable(): (list<float>|null) $requestedWeights Read only when a run could collapse.
      * @return array<string,mixed>
      */
-    private static function withCollapsedFontFaceWeights(array $theme): array
+    private static function withCollapsedFontFaceWeights(array $theme, callable $requestedWeights): array
     {
+        $requested = false;
         foreach ($theme['settings']['typography']['fontFamilies'] ?? array() as $index => $family) {
             if (!is_array($family) || !is_array($family['fontFace'] ?? null) || count($family['fontFace']) < 2) continue;
             $typefaces = array();
@@ -653,6 +709,9 @@ final class ThemeJsonProjection
                     $run = $numbers;
                 }
                 if (null === $run || count($run) < 2) continue;
+                if (false === $requested) $requested = $requestedWeights();
+                if (null === $requested) return $theme;
+                foreach ($requested as $weight) if ($weight > $run[0] && $weight < $run[count($run) - 1] && 0.0 !== fmod($weight, 100)) continue 2;
                 foreach ($variants as $weights) {
                     $positions = array_keys($weights);
                     $collapsed[$positions[0]] = $run[0] . ' ' . $run[count($run) - 1];
@@ -802,6 +861,7 @@ final class ThemeJsonProjection
         foreach ($system->fontFamilies as $family) { $presets['font-family'][$family['fontFamily']] = $family['slug']; $presets['names']['font-family|' . $family['slug']] = $family['name']; }
         foreach ($system->fontSizes as $size) { $presets['font-size'][$size['size']] = $size['slug']; $presets['names']['font-size|' . $size['slug']] = $size['name']; }
         foreach ($system->spacing as $step) { $presets['spacing'][$step['size']] = $step['slug']; $presets['names']['spacing|' . $step['slug']] = $step['name']; }
+        foreach ($system->gradients as $gradient) { $presets['gradient'][$gradient['gradient']] = $gradient['slug']; $presets['names']['gradient|' . $gradient['slug']] = $gradient['name']; }
         return $presets;
     }
 
@@ -1081,6 +1141,8 @@ final class ThemeJsonProjection
         $settings = array();
         $names = $presets['names'] ?? array();
         if (array() !== $presets['color']) $settings['color']['palette'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['color|' . $slug] ?? $slug, 'color' => $value), array_keys($presets['color']), $presets['color']);
+        if (null !== $system && array() !== $system->derivedColors) $settings['custom']['color'] = $system->derivedColors;
+        if (array() !== ($presets['gradient'] ?? array())) $settings['color']['gradients'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['gradient|' . $slug] ?? $slug, 'gradient' => $value), array_keys($presets['gradient']), $presets['gradient']);
         if (array() !== $presets['font-family']) {
             $families = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['font-family|' . $slug] ?? $slug, 'fontFamily' => $value), array_keys($presets['font-family']), $presets['font-family']);
             foreach ($families as $index => $family) {
@@ -1088,13 +1150,17 @@ final class ThemeJsonProjection
                 foreach (CssFontFamily::names($stack) as $token) {
                     if (!isset($names['font-family|' . $family['slug']]) && 1 === preg_match('/^[A-Za-z][A-Za-z0-9 _.\'-]*$/', $token)) { $families[$index]['name'] = $token; break; }
                 }
-                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackReferencesFamily($stack, (string) ($face['family'] ?? ''))));
+                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackLeadsWithFamily($stack, (string) ($face['family'] ?? ''))));
                 // Supplemental block-only families already load through their
                 // source stylesheets. Do not register a second global copy of
                 // those faces merely to expose the stack as an editable token.
                 $blockOnly = false;
                 foreach ($system?->fontFamilies ?? array() as $preset) if ($preset['slug'] === $family['slug'] && 0 === $preset['weight']) $blockOnly = true;
-                if (!$blockOnly && array() !== $familyFaces) $families[$index]['fontFace'] = $familyFaces;
+                $faceStack = $blockOnly || array() === $familyFaces ? null : FontFacePresetFamily::stack($stack);
+                if (null !== $faceStack) {
+                    $families[$index]['fontFamily'] = $faceStack;
+                    $families[$index]['fontFace'] = $familyFaces;
+                }
             }
             $settings['typography']['fontFamilies'] = $families;
         }
@@ -1179,14 +1245,14 @@ final class ThemeJsonProjection
 
     /** @param array<string,string> $presets */
     private function presetValue(array $presets, string $value, string $type): string { return isset($presets[$value]) ? 'var:preset|' . $type . '|' . $presets[$value] : $value; }
-    /** Whether a font-family stack names a typeface, quote- and case-insensitively. */
-    private static function stackReferencesFamily(string $stack, string $family): bool
+    /**
+     * Whether a font-family stack leads with a typeface, quote-, escape-
+     * and case-insensitively. WordPress registers every fontFace of a preset under
+     * its stack's first family, so only that family's faces may attach.
+     */
+    private static function stackLeadsWithFamily(string $stack, string $family): bool
     {
-        if ('' === $family) return false;
-        foreach (CssFontFamily::names($stack) as $token) {
-            if (0 === strcasecmp($token, $family)) return true;
-        }
-        return false;
+        return '' !== $family && 0 === strcasecmp(CssFontFamily::names($stack)[0] ?? '', $family);
     }
     private function hashedPresetSlug(string $group, string $value): string
     {

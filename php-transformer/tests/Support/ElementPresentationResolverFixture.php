@@ -23,6 +23,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function presentationAttributes(DOMElement $element, array $excludedGeometryProperties = array(), array $forcedGeometryProperties = array()): array
     { return ($this->presentationAttributes)($element, $excludedGeometryProperties, $forcedGeometryProperties); }
 
+    public function fragmentAnchor(DOMElement $element): string
+    { return $element->getAttribute('id'); }
+
     public function presentationDeclarations(DOMElement $element): array
     { return null === $this->presentationDeclarations ? array() : ($this->presentationDeclarations)($element); }
 
@@ -50,13 +53,23 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function conditionalStyle(): ConditionalPresentation
     {
         return new class implements ConditionalPresentation {
+            public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array { return array(); }
             public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
             { return DeclaredPresentation::none(); }
 
             public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool
             { return false; }
 
+            public function authoredControlPresentation(DOMElement $element, array $properties): array
+            { return array(); }
+
+            public function restatableConditionalValues(DOMElement $element, string $property, array $carried, ?callable $excludeSelector = null): array
+            { return array(); }
+
             public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
+            { return false; }
+
+            public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool
             { return false; }
         };
     }

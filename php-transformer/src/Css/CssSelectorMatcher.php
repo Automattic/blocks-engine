@@ -8,6 +8,14 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
+// Compiled to opcodes only when named: matching calls these millions of times a page.
+use function array_key_exists;
+use function chr;
+use function count;
+use function is_array;
+use function ord;
+use function strlen;
+
 /** Parses a conservative CSS selector subset and matches it without mutating a DOM. */
 final class CssSelectorMatcher
 {
@@ -68,13 +76,13 @@ final class CssSelectorMatcher
      *
      * @return array{selector:string,suffix:string,parsed:array<string,mixed>}|null
      */
-    public static function pseudoElementHost(string $selector): ?array
+    public static function pseudoElementHost(string $selector, bool $cache = true): ?array
     {
         $selector = trim($selector);
         if (1 !== preg_match('/(:{1,2}(?:before|after))$/i', $selector, $suffix)) return null;
         $host = substr($selector, 0, -strlen($suffix[1]));
         if ('' === trim($host)) $host = '*';
-        $parsed = self::parse($host);
+        $parsed = self::parse($host, $cache);
         if (!$parsed['supported'] || null !== $parsed['pseudo_state_suffix_span']) return null;
         return array('selector' => $host, 'suffix' => $suffix[1], 'parsed' => $parsed);
     }
@@ -101,9 +109,10 @@ final class CssSelectorMatcher
     );
 
     /**
+     * @param bool $cache Whether to insert a new parse into the shared cache.
      * @return array{supported: bool, reason: string|null, compounds: list<array<string, mixed>>, combinators: list<string>, type_spans: list<array{start: int, end: int, name: string, compound: int}>, rightmost_compound_span: array{start: int, end: int}|null, pseudo_state_suffix_span: array{start: int, end: int}|null, rightmost_rewrite_end: int|null}
      */
-    public static function parse(string $selector): array
+    public static function parse(string $selector, bool $cache = true): array
 	{
 		if ( strlen($selector) > self::MAX_SELECTOR_BYTES ) {
 			return self::unsupported('selector-limit');
@@ -111,21 +120,52 @@ final class CssSelectorMatcher
 		if ( array_key_exists($selector, self::$parsed) ) {
 			return self::$parsed[$selector];
 		}
+		if ( isset(self::$packed[$selector]) ) {
+			$parsed = unserialize(self::$packed[$selector], array( 'allowed_classes' => false ));
+			if ( $cache ) self::retainParse($selector, $parsed, strlen(self::$packed[$selector]));
+			return $parsed;
+		}
+		++self::$parses;
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
-		$bytes = strlen(serialize($parsed));
+		// Callers that retain their own match data need not also populate
+		// the shared cache with a second representation of it.
+		if ( ! $cache ) {
+			return $parsed;
+		}
+		$packed = serialize($parsed);
+		$bytes = strlen($packed);
 		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
 			return $parsed;
 		}
-		// Past either bound, drop the oldest entries instead of freezing the cache.
-		foreach ( self::$parsedBytes as $oldest => $size ) {
-			if ( count(self::$parsed) < self::PARSE_CACHE_ENTRY_BUDGET && self::$parsedTotal + $bytes <= self::PARSE_CACHE_BYTE_BUDGET ) break;
-			unset(self::$parsed[$oldest], self::$parsedBytes[$oldest]);
-			self::$parsedTotal -= $size;
+		if ( self::$packedTotal + $bytes > self::PACKED_PARSE_BYTE_BUDGET ) {
+			foreach ( self::$packed as $oldest => $text ) {
+				if ( self::$packedTotal + $bytes <= intdiv(self::PACKED_PARSE_BYTE_BUDGET, 8) * 7 ) break;
+				unset(self::$packed[$oldest]);
+				self::$packedTotal -= strlen($text);
+			}
+		}
+		self::$packed[$selector] = $packed;
+		self::$packedTotal += $bytes;
+		self::retainParse($selector, $parsed, $bytes);
+		return $parsed;
+	}
+
+	/** @param array<string, mixed> $parsed */
+	private static function retainParse(string $selector, array $parsed, int $bytes): void
+	{
+		// Past either bound, drop the oldest entries instead of freezing the
+		// cache. Dropping while iterating copies the table once, so an eighth
+		// goes at a time rather than one parse per insert.
+		if ( count(self::$parsed) >= self::PARSE_CACHE_ENTRY_BUDGET || self::$parsedTotal + $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
+			foreach ( self::$parsedBytes as $oldest => $size ) {
+				if ( count(self::$parsed) < intdiv(self::PARSE_CACHE_ENTRY_BUDGET, 8) * 7 && self::$parsedTotal + $bytes <= intdiv(self::PARSE_CACHE_BYTE_BUDGET, 8) * 7 ) break;
+				unset(self::$parsed[$oldest], self::$parsedBytes[$oldest]);
+				self::$parsedTotal -= $size;
+			}
 		}
 		self::$parsed[$selector] = $parsed;
 		self::$parsedBytes[$selector] = $bytes;
 		self::$parsedTotal += $bytes;
-		return $parsed;
 	}
 
     /**
@@ -146,6 +186,25 @@ final class CssSelectorMatcher
      * their heap size is about four times it, so 2 MiB holds about 8 MB.
      */
     private const PARSE_CACHE_BYTE_BUDGET = 2097152;
+
+    /**
+     * Serialized parses, oldest first. A page's passes each read all of its
+     * selectors in stylesheet order, so once they outgrow the bound above,
+     * every pass finds the ones it needs already dropped. Serialized, a parse
+     * takes a quarter of the heap and a fraction of the time to restore.
+     *
+     * @var array<string, string>
+     */
+    private static array $packed = array();
+    private static int $packedTotal = 0;
+    private const PACKED_PARSE_BYTE_BUDGET = 4194304;
+    private static int $parses = 0;
+
+    /** Selectors parsed from their text so far; observable for tests. */
+    public static function parseCount(): int
+    {
+        return self::$parses;
+    }
 
     /** Serialized bytes the parse cache holds; observable for tests. */
     public static function parseCacheBytes(): int
@@ -411,7 +470,7 @@ final class CssSelectorMatcher
      * unsupported rather than matching on the alternatives it can read.
      *
      * @param list<string> $alternatives
-     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>}>, specificity: int}|null
+     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>}>, specificity: int, classPositions?: array<string, int>}|null
      */
     private static function parseSelectorListArgument(array $alternatives, bool $zeroSpecificity): ?array
     {
@@ -431,6 +490,15 @@ final class CssSelectorMatcher
             }
         }
 
+        // A list of bare classes needs one match step per alternative. Look
+        // up the first hit by class token instead of calling matchesAt for
+        // every alternative (including all the misses on non-root elements).
+        $positions = array();
+        foreach ($alternatives as $position => $alternative) {
+            if (1 !== preg_match('/^\.([a-zA-Z_][a-zA-Z0-9_-]*)$/D', trim($alternative), $class)) return $group;
+            $positions[$class[1]] ??= $position;
+        }
+        $group['classPositions'] = $positions;
         return $group;
     }
 
@@ -445,7 +513,7 @@ final class CssSelectorMatcher
      * this matcher cannot read keeps the whole selector unsupported rather
      * than matching on the alternatives it can read.
      *
-     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int}|null
+     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int, subtreeKey: ?string, directChildren: bool}|null
      */
     private static function parseRelativeSelectorListArgument(string $argument): ?array
     {
@@ -453,7 +521,7 @@ final class CssSelectorMatcher
         if ( null === $alternatives ) {
             return null;
         }
-        $group = array( 'alternatives' => array(), 'specificity' => 0 );
+        $group = array( 'alternatives' => array(), 'specificity' => 0, 'subtreeKey' => $argument, 'directChildren' => true );
         foreach ( $alternatives as $alternative ) {
             $alternative = trim($alternative);
             if ( '' === $alternative ) {
@@ -471,6 +539,13 @@ final class CssSelectorMatcher
             if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
                 return null;
             }
+            // Start strictly inside the anchor, and never read back out of
+            // it through a functional pseudo's complex selector.
+            if ( '+' === $anchor || '~' === $anchor ) $group['subtreeKey'] = null;
+            if ( '>' !== $anchor || count($parsed['compounds']) !== 1 ) $group['directChildren'] = false;
+            foreach ( $parsed['compounds'] as $compound ) {
+                if ( ! self::isSubjectOnlyCompound($compound) ) $group['subtreeKey'] = null;
+            }
             $group['alternatives'][] = array( 'compounds' => $parsed['compounds'], 'combinators' => $parsed['combinators'], 'anchor' => $anchor );
             $group['specificity'] = max($group['specificity'], self::specificity($parsed));
         }
@@ -483,9 +558,13 @@ final class CssSelectorMatcher
      * are detachable dynamic suffixes; callers must explicitly account for them.
      *
      * @param array<string, mixed> $selector Result of parse().
+     * @param array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>} $walks
+     *        Ancestor-walk results to reuse and extend. Pass the same array
+     *        only for selectors that differ in nothing but their subject, on
+     *        a document that has not changed.
      * @return array{supported: bool, matches: bool}
      */
-    public static function matches(DOMElement $element, array $selector, bool $accountForPseudoStateSuffix = false, ?CssSelectorMatchCache $cache = null): array
+    public static function matches(DOMElement $element, array $selector, bool $accountForPseudoStateSuffix = false, ?CssSelectorMatchCache $cache = null, array &$walks = array()): array
     {
         if ( ! ($selector['supported'] ?? false) ) {
             return array( 'supported' => false, 'matches' => false );
@@ -493,9 +572,8 @@ final class CssSelectorMatcher
         if ( null !== ($selector['pseudo_state_suffix_span'] ?? null) && ! $accountForPseudoStateSuffix ) {
             return array( 'supported' => false, 'matches' => false );
         }
-        $memo = array();
         $steps = self::MAX_MATCH_STEPS;
-        $matches = self::matchesAt($element, $selector['compounds'], $selector['combinators'], count($selector['compounds']) - 1, $cache, $memo, $steps);
+        $matches = self::matchesAt($element, $selector['compounds'], $selector['combinators'], count($selector['compounds']) - 1, $cache, $walks, $steps);
         if ( $steps < 0 ) {
             return array('supported' => false, 'matches' => false);
         }
@@ -605,6 +683,42 @@ final class CssSelectorMatcher
         return true;
     }
 
+    /**
+     * Whether a selector reads only its subject, the subject's ancestors, and
+     * the tags, attributes and order of the siblings of either: nothing in it
+     * reads an element's content (`:has()`, `:empty`). A part this method does
+     * not recognise counts as reading more.
+     *
+     * @param mixed $selector Result of parse(), or one of its nested selectors.
+     */
+    public static function readsOnlyAncestorsAndSiblings($selector): bool
+    {
+        static $known = array(
+            'type' => true, 'universal' => true, 'classes' => true, 'ids' => true, 'attributes' => true,
+            'not' => true, 'any' => true, 'nth_child' => true, 'nth_type' => true, 'last_type' => true,
+            'first_child' => true, 'last_child' => true, 'root' => true,
+            'resting_state_negations' => true, 'zero_specificity' => true, 'forced_zero_specificity' => true,
+        );
+        if ( ! is_array($selector) || ! is_array($selector['compounds'] ?? null) ) {
+            return false;
+        }
+        foreach ( $selector['compounds'] as $compound ) {
+            if ( ! is_array($compound) || array() !== array_diff_key($compound, $known) ) {
+                return false;
+            }
+            $nested = $compound['not'] ?? array();
+            foreach ( $compound['any'] ?? array() as $group ) {
+                array_push($nested, ...($group['alternatives'] ?? array( null )));
+            }
+            foreach ( $nested as $argument ) {
+                if ( ! self::readsOnlyAncestorsAndSiblings($argument) ) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** @param array<string, mixed> $compound */
     private static function isSubjectOnlyCompound(array $compound, bool $ancestors = false): bool
     {
@@ -643,25 +757,127 @@ final class CssSelectorMatcher
     }
 
     /**
-     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     * What each compound left of the subject requires, when those compounds,
+     * the combinators and the subject's own sibling position are all the
+     * selector reads beside its subject. Null when it reads more: a `:has()`,
+     * or an argument of `:not()` or `:is()` that carries a combinator.
      *
-     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
-     * compound, so a complex one — anything carrying a combinator — makes the
-     * whole selector unsupported and invisible to the resolver. Tailwind v4
-     * writes every sibling-spacing utility in exactly that shape
-     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
-     * drop the spacing: the resolver fell back to the preflight `margin:0` and
-     * baked that zero inline, where the author's rule could no longer win it.
+     * If an element meets no compound's requirements, it can stand for none
+     * of them, so moving it between an ancestor and a descendant leaves the
+     * selector's result on that descendant as it was.
      *
-     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
-     * selects exactly what `X` selects and contributes no specificity, so the
-     * argument is parsed on its own and every compound is scored zero. Spans
-     * stay measured against the original selector by shifting them past the
-     * prefix, so selector rewriting still edits the real text.
-     *
-     * @return array<string, mixed>|null
+     * @param array<string, mixed> $selector Result of parse().
+     * @return list<list<list<string>>>|null Per compound, {@see requiredTokens()}.
      */
-    private static function parseWhollyZeroedSelector(string $selector): ?array
+    public static function relativeRequirements(array $selector): ?array
+    {
+        $compounds = $selector['compounds'] ?? array();
+        if ( ! ($selector['supported'] ?? false) || array() === $compounds ) {
+            return null;
+        }
+        foreach ( $compounds as $compound ) {
+            if ( ! self::readsOwnPositionOnly($compound) ) {
+                return null;
+            }
+        }
+        return array_map(self::requiredTokens(...), array_slice($compounds, 0, -1));
+    }
+
+    /**
+     * Tokens an element must carry to match the compound: one of each list.
+     * `.class`, `#id`, `[attribute`, `[attribute="value"]` in lower case
+     * ({@see self::attributeValueToken()}) and `<tag`. An id is also met by the
+     * editor anchor class standing in for it. A superset filter: carrying
+     * them does not prove a match. An `:is()` or `:where()` requires a token
+     * of one of its alternatives, unless one of them requires none.
+     *
+     * @param array<string, mixed> $compound
+     * @return list<list<string>>
+     */
+    public static function requiredTokens(array $compound): array
+    {
+        $required = array();
+        foreach ( $compound['ids'] ?? array() as $id ) {
+            $required[] = array( '#' . $id, '.' . EngineMarker::editorAnchorClass((string) $id) );
+        }
+        foreach ( $compound['classes'] ?? array() as $class ) {
+            $required[] = array( '.' . $class );
+        }
+        foreach ( $compound['attributes'] ?? array() as $attribute ) {
+            $required[] = array( '=' === ($attribute['operator'] ?? null) ? self::attributeValueToken($attribute['name'], (string) $attribute['value']) : '[' . $attribute['name'] );
+        }
+        if ( null !== ($compound['type'] ?? null) ) {
+            $required[] = array( '<' . strtolower($compound['type']) );
+        }
+        foreach ( $compound['any'] ?? array() as $group ) {
+            $tokens = array();
+            foreach ( $group['alternatives'] ?? array() as $alternative ) {
+                $compounds = $alternative['compounds'] ?? array();
+                $first = array() === $compounds ? null : (self::requiredTokens($compounds[count($compounds) - 1])[0] ?? null);
+                if ( null === $first ) {
+                    continue 2;
+                }
+                array_push($tokens, ...$first);
+            }
+            if ( array() !== $tokens ) {
+                $required[] = array_values(array_unique($tokens));
+            }
+        }
+        return $required;
+    }
+
+    /**
+     * The token of an attribute with one exact value. Its case is folded, so
+     * the token holds whether the matcher compares that value with its case
+     * or, as for an `i` flag or an HTML enumerated attribute, without it. A
+     * `class` value is the whole list, which merging class names rewrites, so
+     * its token names the attribute alone.
+     */
+    public static function attributeValueToken(string $name, string $value): string
+    {
+        $name = strtolower($name);
+        return 'class' === $name ? '[class' : '[' . $name . '="' . strtolower($value) . '"]';
+    }
+
+    /**
+     * Whether a compound reads only the element, its place among its
+     * siblings and its own content. A part this method does not recognise
+     * counts as reading more.
+     *
+     * @param mixed $compound
+     */
+    private static function readsOwnPositionOnly($compound): bool
+    {
+        static $known = array(
+            'type' => true, 'universal' => true, 'classes' => true, 'ids' => true, 'attributes' => true,
+            'not' => true, 'any' => true, 'nth_child' => true, 'nth_type' => true, 'last_type' => true,
+            'first_child' => true, 'last_child' => true, 'root' => true, 'empty' => true,
+            'resting_state_negations' => true, 'zero_specificity' => true, 'forced_zero_specificity' => true,
+        );
+        if ( ! is_array($compound) || array() !== array_diff_key($compound, $known) ) {
+            return false;
+        }
+        $nested = $compound['not'] ?? array();
+        foreach ( $compound['any'] ?? array() as $group ) {
+            array_push($nested, ...($group['alternatives'] ?? array( null )));
+        }
+        foreach ( $nested as $selector ) {
+            if ( 1 !== count($selector['compounds'] ?? array()) || ! self::readsOwnPositionOnly($selector['compounds'][0]) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The argument `parse()` reads for a selector that is nothing but one
+     * `:where(...)`, with its byte offset in the original text; null for any
+     * other selector. Compound spans measured on the original text do not
+     * line up with such a parse, so callers measure them on this argument.
+     *
+     * @return array{selector: string, offset: int}|null
+     */
+    public static function whollyZeroedArgument(string $selector): ?array
     {
         $trimmed = trim($selector);
         if ( 0 !== stripos($trimmed, ':where(') || ! str_ends_with($trimmed, ')') ) {
@@ -696,19 +912,45 @@ final class CssSelectorMatcher
         }
 
         $inner = substr($trimmed, $prefix, -1);
-        if ( '' === trim($inner) ) {
+        if ( '' === trim($inner) || 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
             return null;
         }
 
-        if ( 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
+        return array( 'selector' => $inner, 'offset' => strlen($selector) - strlen(ltrim($selector)) + $prefix );
+    }
+
+    /**
+     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     *
+     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
+     * compound, so a complex one — anything carrying a combinator — makes the
+     * whole selector unsupported and invisible to the resolver. Tailwind v4
+     * writes every sibling-spacing utility in exactly that shape
+     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
+     * drop the spacing: the resolver fell back to the preflight `margin:0` and
+     * baked that zero inline, where the author's rule could no longer win it.
+     *
+     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
+     * selects exactly what `X` selects and contributes no specificity, so the
+     * argument is parsed on its own and every compound is scored zero. Spans
+     * stay measured against the original selector by shifting them past the
+     * prefix, so selector rewriting still edits the real text.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function parseWhollyZeroedSelector(string $selector): ?array
+    {
+        $argument = self::whollyZeroedArgument($selector);
+        if ( null === $argument ) {
             return null;
         }
+        $inner = $argument['selector'];
         $parsed = self::parseUncached($inner);
         if ( ! $parsed['supported'] ) {
             return $parsed;
         }
 
-        $shift = strlen($selector) - strlen(ltrim($selector)) + $prefix;
+        $shift = $argument['offset'];
         foreach ( $parsed['compounds'] as $index => $compound ) {
             $compound['forced_zero_specificity'] = true;
             $parsed['compounds'][ $index ] = $compound;
@@ -927,7 +1169,7 @@ final class CssSelectorMatcher
                     $hasSimple = true;
                     continue;
                 }
-                if ( '(' === ($source[ $offset ] ?? '') || ! $isRightmost || ! in_array($lowerName, array( 'hover', 'focus', 'active', 'visited' ), true) ) {
+                if ( '(' === ($source[ $offset ] ?? '') || ! $isRightmost || ! in_array($lowerName, array( 'hover', 'focus', 'active', 'visited', 'disabled' ), true) ) {
                     return null;
                 }
                 if ( null === $suffix ) {
@@ -1051,10 +1293,17 @@ final class CssSelectorMatcher
 
         ++$offset;
         $value = '';
-        while ( $offset < strlen($source) && $source[ $offset ] !== $quote ) {
-            if ( "\n" === $source[ $offset ] || "\r" === $source[ $offset ] || "\f" === $source[ $offset ] ) {
-                return null;
+        $length = strlen($source);
+        $stops = $quote . "\\\n\r\f";
+        while ( $offset < $length ) {
+            $run = strcspn($source, $stops, $offset);
+            if ( $run > 0 ) {
+                $value .= substr($source, $offset, $run);
+                $offset += $run;
             }
+            $next = $source[$offset] ?? '';
+            if ( $quote === $next ) break;
+            if ( '\\' !== $next ) return null;
             $escape = self::escape($source, $offset);
             if ( null === $escape ) {
                 $value .= $source[ $offset ];
@@ -1079,18 +1328,14 @@ final class CssSelectorMatcher
             return null;
         }
         $value = $first;
-        while ( $offset < strlen($source) ) {
+        do {
+            if ( 1 === preg_match('/\G[-_a-zA-Z0-9\x80-\xff]+/', $source, $run, 0, $offset) ) {
+                $value .= $run[0];
+                $offset += strlen($run[0]);
+            }
             $escape = self::escape($source, $offset);
-            if ( null !== $escape ) {
-                $value .= $escape;
-                continue;
-            }
-            if ( ! self::isIdentifierCharacter($source[ $offset ]) ) {
-                break;
-            }
-            $value .= $source[ $offset ];
-            ++$offset;
-        }
+            if ( null !== $escape ) $value .= $escape;
+        } while ( null !== $escape );
         return $value;
     }
 
@@ -1167,9 +1412,10 @@ final class CssSelectorMatcher
 
     /** @param list<array<string, mixed>> $compounds @param list<string> $combinators */
     /**
-     * @param array<string, array{bool, DOMElement}> $memo Ancestor-walk
-     *        results for one selector, keyed by compound index and element
-     *        id; each entry holds its element so the id stays unique.
+     * @param array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>} $memo
+     *        Ancestor-walk results for the compounds left of the subject,
+     *        keyed by compound index and element id, and the elements those
+     *        ids name.
      * @param int $steps Remaining work. A negative value aborts matching,
      *        including when a false result would otherwise satisfy a negation.
      */
@@ -1206,23 +1452,25 @@ final class CssSelectorMatcher
         $visited = array();
         $found = false;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            $key = ($index - 1) . ':' . spl_object_id($parent);
-            if ( isset($memo[ $key ]) ) {
-                $found = $memo[ $key ][0];
+            $id = spl_object_id($parent);
+            if ( isset($memo['found'][ $index - 1 ][ $id ]) ) {
+                $found = $memo['found'][ $index - 1 ][ $id ];
                 break;
             }
-            if ( self::matchesAt($parent, $compounds, $combinators, $index - 1, $cache, $memo, $steps) ) {
-                $found = true;
-                $memo[ $key ] = array( true, $parent );
-                break;
-            }
+            $matches = self::matchesAt($parent, $compounds, $combinators, $index - 1, $cache, $memo, $steps);
             if ( $steps < 0 ) return false;
-            $visited[ $key ] = $parent;
+            $visited[ $id ] = $parent;
+            if ( $matches ) {
+                $found = true;
+                break;
+            }
         }
         // An ancestor above a visited one answers for it too: true when one
-        // matched, false when none did up to the root.
-        foreach ( $visited as $key => $node ) {
-            $memo[ $key ] = array( $found, $node );
+        // matched, false when none did up to the root. The memo holds each
+        // node, so PHP cannot give its object id to another one.
+        foreach ( $visited as $id => $node ) {
+            $memo['found'][ $index - 1 ][ $id ] = $found;
+            $memo['nodes'][ $id ] = $node;
         }
         return $found;
     }
@@ -1266,6 +1514,16 @@ final class CssSelectorMatcher
             }
         }
         foreach ( $compound['any'] ?? array() as $group ) {
+            if (null !== $cache && isset($group['classPositions'])) {
+                $limit = $position = count($group['alternatives']);
+                foreach ($classes ??= $cache->classTokens($element) as $class) {
+                    $position = min($position, $group['classPositions'][$class] ?? $limit);
+                    if (0 === $position) break;
+                }
+                $steps -= min($position + 1, $limit);
+                if ($steps < 0 || $position === $limit) return false;
+                continue;
+            }
             $matched = false;
             foreach ( $group['alternatives'] as $alternative ) {
                 $memo = array();
@@ -1339,9 +1597,28 @@ final class CssSelectorMatcher
      * leftward from a rightmost candidate, as negations do, could satisfy
      * `:has(.a .b)` through an `.a` above the element.
      *
-     * @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int} $group
+     * @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int, subtreeKey?: ?string, directChildren?: bool} $group
      */
     private static function matchesHasGroup(DOMElement $element, array $group, ?CssSelectorMatchCache $cache, int &$steps): bool
+    {
+        $key = $group['subtreeKey'] ?? null;
+        $subtree = null === $key ? null : $cache?->subtreeKey($element, $group['directChildren'] ?? false);
+        if (null === $subtree || null === $cache || null === $key) return self::walkHasGroup($element, $group, $cache, $steps);
+        $result = $cache->hasResult($key, $subtree);
+        if (null !== $result) {
+            // Reuse the answer, not its match budget. In particular, a
+            // budget failure must not become a successful negation.
+            $steps -= $result >> 1;
+            return $steps >= 0 && 1 === ($result & 1);
+        }
+        $before = $steps;
+        $matches = self::walkHasGroup($element, $group, $cache, $steps);
+        if ($steps >= 0) $cache->storeHasResult($key, $subtree, (($before - $steps) << 1) | (int) $matches);
+        return $matches;
+    }
+
+    /** @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>} $group */
+    private static function walkHasGroup(DOMElement $element, array $group, ?CssSelectorMatchCache $cache, int &$steps): bool
     {
         foreach ( $group['alternatives'] as $alternative ) {
             $compounds = $alternative['compounds'];
@@ -1383,6 +1660,7 @@ final class CssSelectorMatcher
      */
     private static function matchesRelativeFrom(DOMElement $element, array $compounds, array $combinators, int $index, ?CssSelectorMatchCache $cache, int &$steps): bool
     {
+        if (null !== $cache) ++$cache->relativeChecks;
         if ( --$steps < 0 || ! self::matchesCompound($element, $compounds[ $index ], $cache, $steps) ) {
             return false;
         }
@@ -1459,11 +1737,84 @@ final class CssSelectorMatcher
         } else {
             $actual = $element->getAttribute($attribute['name']);
         }
+        return self::attributeValueMatches($attribute, $actual);
+    }
+
+    /**
+     * The name and exact value of an attribute the subject of a supported
+     * selector must carry to match, or null when it names none.
+     *
+     * @param array<string, mixed> $selector
+     * @return array{0: string, 1: string}|null
+     */
+    public static function requiredSubjectAttribute(array $selector): ?array
+    {
+        foreach ( $selector['compounds'][count($selector['compounds']) - 1]['attributes'] ?? array() as $attribute ) {
+            if ( '=' === $attribute['operator'] && 'i' !== $attribute['flag'] && ! isset(self::CASE_INSENSITIVE_ATTRIBUTES[ strtolower($attribute['name']) ]) ) {
+                return array( $attribute['name'], (string) $attribute['value'] );
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The ids, classes and exact attribute values a supported selector needs
+     * on ancestors of its subject, as {@see ancestorTokens()} names them. A
+     * compound followed by a child or descendant combinator always names an
+     * ancestor: siblings share theirs.
+     *
+     * @param array<string, mixed> $selector
+     * @return list<string>
+     */
+    public static function requiredAncestorTokens(array $selector): array
+    {
+        $tokens = array();
+        foreach ( $selector['combinators'] as $index => $combinator ) {
+            if ( '>' !== $combinator && ' ' !== $combinator ) continue;
+            $compound = $selector['compounds'][$index];
+            foreach ( $compound['ids'] as $id ) $tokens['#' . $id] = true;
+            foreach ( $compound['classes'] as $class ) $tokens['.' . $class] = true;
+            $attribute = self::requiredSubjectAttribute(array( 'compounds' => array( $compound ) ));
+            if ( null !== $attribute ) $tokens['[' . $attribute[0] . '=' . $attribute[1]] = true;
+        }
+        return array_map('strval', array_keys($tokens));
+    }
+
+    /**
+     * What an element offers its descendants' {@see requiredAncestorTokens()}.
+     *
+     * @return array<string, true>
+     */
+    public static function ancestorTokens(DOMElement $element): array
+    {
+        $tokens = array( '#' . $element->getAttribute('id') => true );
+        foreach ( preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class ) {
+            $tokens['.' . $class] = true;
+            $anchoredId = EngineMarker::editorAnchorId($class);
+            if ( null !== $anchoredId ) $tokens['#' . $anchoredId] = true;
+        }
+        foreach ( $element->attributes ?? array() as $attribute ) {
+            $tokens['[' . $attribute->nodeName . '=' . $attribute->value] = true;
+        }
+        return $tokens;
+    }
+
+    /**
+     * Whether a parsed attribute condition holds for an attribute whose value is `$actual`.
+     *
+     * @param array{name: string, operator: string|null, value: string|null, flag: string|null} $attribute
+     */
+    public static function attributeValueMatches(array $attribute, string $actual): bool
+    {
         if ( null === $attribute['operator'] ) {
             return true;
         }
 
         $expected = (string) $attribute['value'];
+        if ( '=' === $attribute['operator'] && ( $actual === $expected || strlen($actual) !== strlen($expected) ) ) {
+            // Case folding changes neither answer.
+            return $actual === $expected;
+        }
         $flag = $attribute['flag'] ?? ( isset(self::CASE_INSENSITIVE_ATTRIBUTES[ strtolower($attribute['name']) ]) ? 'i' : null );
         if ( 'i' === $flag ) {
             $actual = strtolower($actual);
@@ -1483,11 +1834,6 @@ final class CssSelectorMatcher
     private static function isIdentifierStartCharacter(string $character): bool
     {
         return ctype_alpha($character) || '_' === $character || ('' !== $character && ord($character) >= 0x80);
-    }
-
-    private static function isIdentifierCharacter(string $character): bool
-    {
-        return self::isIdentifierStartCharacter($character) || ctype_digit($character) || '-' === $character;
     }
 
     private static function utf8(int $codepoint): string

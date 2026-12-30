@@ -16,7 +16,7 @@ $result = (new HtmlTransformer())->transform(
 $figure = $result['blocks'][0] ?? array();
 $quote = $figure['innerBlocks'][0] ?? array();
 $caption = $figure['innerBlocks'][1] ?? array();
-$captionClass = $caption['attrs']['className'] ?? '';
+$captionClass = (string) preg_replace('/^.* /', '', (string) ($caption['attrs']['className'] ?? ''));
 $authorCss = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'author-css' === ($asset['source'] ?? '')), 'content'));
 if ('' === $captionClass || !str_contains($authorCss, '.' . $captionClass) || !str_contains($authorCss, 'font-size:9px')) {
     throw new RuntimeException('Caption rules must follow the independent paragraph carrier');

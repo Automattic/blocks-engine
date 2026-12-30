@@ -63,6 +63,23 @@ final class TemplateSlugs
     }
 
     /**
+     * Keep each listed override's shell binding as it was in `$before` when a
+     * change to its generic template's placement would alter the binding the
+     * override inherits.
+     *
+     * @param array<string,mixed> $part @param array<string,mixed> $before @param list<string> $slugs
+     * @return array<string,mixed>
+     */
+    public static function withInheritedBindings(array $part, array $before, array $slugs): array
+    {
+        foreach ($slugs as $slug) {
+            $bound = self::partBindsTemplate($before, $slug);
+            if ($bound !== self::partBindsTemplate($part, $slug)) $part['placement'][$bound ? 'template_slugs' : 'excluded_template_slugs'][] = $slug;
+        }
+        return $part;
+    }
+
+    /**
      * A route override is cut from its generic template (`page`, `single` or
      * `single-<type>`), so it inherits only the shell that template binds. A
      * route variant bound to other routes' templates does not reach it.
@@ -102,6 +119,7 @@ final class TemplateSlugs
     /** Source-owned native templates share the taxonomy presentation path. */
     public static function forArchive(array $entity): string
     {
+        if ('date' === $entity['kind']) return DateArchives::templateSlug($entity['archive']);
         return ('author' === $entity['kind'] ? 'author-' : ('post_tag' === ($entity['taxonomy'] ?? null) ? 'tag-' : 'category-')) . $entity['slug'];
     }
 
@@ -109,7 +127,9 @@ final class TemplateSlugs
      * Pages whose terminal slugs collide get a readable route-qualified
      * template (`page-north-about`), as an editor would name it; a short
      * route hash disambiguates only when the readable key is itself taken.
-     * The front page is never qualified.
+     * The front page is never qualified, and neither is a parent page that only
+     * gives its children an address: it has no layout of its own, so it renders
+     * through the generic page template.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<int,array<string,mixed>>
@@ -121,7 +141,7 @@ final class TemplateSlugs
         $claimedTemplates = $templateOwners;
         foreach ($pages as &$page) {
             $key = self::forPage($page);
-            if (empty($page['entrypoint']) && 1 < count($templateOwners[$key] ?? array())) {
+            if (empty($page['entrypoint']) && empty($page['synthetic']) && 1 < count($templateOwners[$key] ?? array())) {
                 $prefix = 'page' === ($page['post_type'] ?? null) ? 'page-' : 'single-' . $page['post_type'] . '-';
                 $routeSlug = trim((string) preg_replace('/[^a-z0-9]+/', '-', RouteSlug::identityPath((string) $page['route']['path'])), '-');
                 $template = $prefix . ('' === $routeSlug ? RouteSlug::identitySegment($page['slug']) : $routeSlug);

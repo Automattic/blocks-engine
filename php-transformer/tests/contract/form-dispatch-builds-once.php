@@ -17,6 +17,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ReadableFormBlockBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormLayoutGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
@@ -76,5 +77,16 @@ foreach ( array( array( 40, 80 ), array( 80, 160 ) ) as [ $small, $large ] ) {
     $ratio = $visits[$large] / max(1, $visits[$small]);
     $assert($ratio < 2.5, 'Doubling the labelled controls at most about doubles the label scans (' . $small . ' -> ' . $large . ').', json_encode($visits) . ' ratio ' . round($ratio, 2));
 }
+
+// The layout, step-track and presentation analyses ask the same selectors
+// about the same controls as the page's own cascade, so most of their
+// questions are answered by a match the compile already holds.
+$analysisCache = new HtmlTransformerAnalysisCache();
+( new HtmlTransformer(analysisCache: $analysisCache) )->transform(str_replace('.label{font-weight:600}', 'form .label{font-weight:600}form .input{padding:8px;border:1px solid}', $survey(6)));
+$assert(
+    $analysisCache->sourceSelectorMatchHits > 2 * $analysisCache->sourceSelectorMatchExecutions,
+    'Form analyses reuse the compile\'s selector matches.',
+    'executed ' . $analysisCache->sourceSelectorMatchExecutions . ', reused ' . $analysisCache->sourceSelectorMatchHits
+);
 
 echo "form-dispatch-builds-once: ok\n";

@@ -23,4 +23,13 @@ $xpath = new DOMXPath($document);
 if (1 !== $xpath->query('//div[contains(concat(" ",normalize-space(@class)," ")," blocks-engine-css-owned-layout ")]//figure/a[@href="/home/" and @target="_self" and contains(@class,"destination")]//img[@src="logo.png"]')->length) {
     throw new RuntimeException('Retain the custom presentation host around the linked native image.');
 }
+// A span between the link and the host lays out as a container only once its
+// display is authored; until then the source link stays around the chain.
+foreach (array('.row{display:flex}.avatar{display:inline-block}' => true, '.avatar{display:inline-block}' => false) as $css => $native) {
+    $markup = (new HtmlTransformer())->transform('<style>' . $css . '</style><a href="/profile/"><div><span class="row"><span class="avatar"><media-frame data-image-info="{}"><img src="face.png" alt="Author"></media-frame></span></span></div></a>')->toArray()['serialized_blocks'];
+    $linked = 1 === preg_match('~class="wp-block-group row .*class="wp-block-group avatar .*<figure[^>]*><a href="/profile/"[^>]*><img~s', $markup);
+    if ($native !== $linked || $native === str_contains($markup, '/layout-shell')) {
+        throw new RuntimeException('Linked avatar through spans: ' . $css . "\n" . $markup);
+    }
+}
 echo "Custom host native image link regression passed\n";

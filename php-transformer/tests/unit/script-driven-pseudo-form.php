@@ -37,4 +37,11 @@ $types = array_column(is_array($form) ? $form['controls'] : array(), 'type', 'ta
 if ('submit' !== ($types['button'] ?? null)) {
     throw new RuntimeException('contact fields, plain button: the closing button is the submit control.');
 }
+// A dropdown button chooses a value; the group's action is the button after it.
+$out = (new HtmlTransformer())->transform('<main><div class="step"><div class="fields"><label for="e">Email</label><input type="email" id="e"><label for="n">Name</label><input id="n"><div><label>Referrer type</label><button type="button" role="combobox" aria-expanded="false">Select type...</button></div></div><div class="actions"><button type="button">Continue</button></div></div></main>')->toArray();
+$form = current(array_filter($out['fallbacks'] ?? array(), static fn (array $f): bool => 'html_form_fallback' === ($f['diagnostic_code'] ?? '')));
+$buttons = array_column(array_filter(is_array($form) ? $form['controls'] : array(), static fn (array $control): bool => 'button' === $control['tag']), 'type', 'text');
+if (array('Select type...' => 'button', 'Continue' => 'submit') !== $buttons) {
+    throw new RuntimeException('a dropdown button is not the submit control: ' . json_encode($buttons));
+}
 echo "Script-driven pseudo-form passed.\n";

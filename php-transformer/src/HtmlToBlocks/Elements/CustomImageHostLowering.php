@@ -73,12 +73,13 @@ final class CustomImageHostLowering implements ElementConverter
         // interactive hosts must keep their original inline control topology.
         // An enclosing button is not such a host: a button whose children
         // reach block conversion carries them as native blocks, as it does a
-        // bare image.
+        // bare image. Author rules that match the host's own attributes are no
+        // reason either: they are projected onto a class that the figure or
+        // Group standing for the host carries.
         if (!$this->runtimeIslands->isSafeTransparentCustomElement($host)
             || ($this->hasBlockFigureDisplay($host) && !$host->hasAttribute('data-image-info'))
             || $this->runtimeIslands->isRuntimeDomTarget($host)
-            || array() !== $this->sourceElementDescription->interactiveAttributes($host)
-            || $this->hasHostSemanticMarker($host)) {
+            || array() !== $this->sourceElementDescription->interactiveAttributes($host)) {
             return null;
         }
         // Unknown host data may describe presentation that native media does
@@ -157,6 +158,49 @@ final class CustomImageHostLowering implements ElementConverter
     }
 
     /**
+     * Lowers `a > box… > host > img`, where the link has no identity of its
+     * own: the image carries the link (core/image's own href, as for a link
+     * straight around the host) and each presentation box between the link
+     * and the host stays a native container in source order. Returns null,
+     * keeping the retained link shell, when the host has no native image, its
+     * own box would still need a layout shell, or a box is neither a div nor a
+     * span whose display is authored.
+     *
+     * @param list<DOMElement> $boxes Outermost first.
+     * @return array<string, mixed>|null
+     */
+    public function linkedNativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, DOMElement $link): ?array
+    {
+        foreach ($boxes as $box) {
+            // An authored display lays a span out exactly as a div.
+            if ('div' !== strtolower($box->tagName)
+                && ('span' !== strtolower($box->tagName) || ! isset($this->styleResolver->structuralPresentationDeclarations($box)['display']))) {
+                return null;
+            }
+        }
+        // A linked host without captured image metadata or a picture keeps
+        // its own layout shell ({@see self::nativeImageIn()}); the link shell
+        // around the chain then stays the single retained wrapper.
+        $picture = $image->parentNode;
+        if (! $host->hasAttribute('data-image-info')
+            && ! ($picture instanceof DOMElement && 'picture' === strtolower($picture->tagName) && $picture !== $host)) {
+            return null;
+        }
+        $block = $this->nativeImageIn($host, $image, $link);
+        if (null === $block || ! str_starts_with((string) $block['blockName'], 'core/')) {
+            return null;
+        }
+        foreach (array_reverse($boxes) as $box) {
+            if ('span' === strtolower($box->tagName)) {
+                $this->session->authorSelectorProjectionState()->ensureTagMarker('span');
+            }
+            $block = $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($box), array($block), $box);
+            $block['_native_custom_wrapper_hook'] = true;
+        }
+        return $block;
+    }
+
+    /**
      * Keep a captured `fill` rendition at its source scale where the box
      * changes aspect ({@see FillRenditionViewBox}).
      *
@@ -171,21 +215,6 @@ final class CustomImageHostLowering implements ElementConverter
         }
         $block['attrs']['className'] = SourceDom::mergeClassNames((string) ($block['attrs']['className'] ?? ''), $carrier);
         return $this->blockFactory->rebuild($block, $block['attrs']);
-    }
-
-    /**
-     * Author selector semantics that depend on the host itself. A marker placed
-     * only because an ancestor matched an attribute test (a captured device
-     * document's `[data-…] .host`) is a class on the host's own class list,
-     * which the retained host box keeps like any other class.
-     */
-    private function hasHostSemanticMarker(DOMElement $host): bool
-    {
-        $projections = $this->session->authorSelectorProjectionState();
-        return array() !== array_diff(
-            $projections->semanticMarkersForElement($host),
-            $projections->ancestorContextAttributeMarkers(SourceDom::sourceElementIdentity($host))
-        );
     }
 
     /**

@@ -50,7 +50,7 @@ declarations through the `Css` readers.
 | Custom property declarations | `CssRuleAnalyzer::customProperties($css)` |
 | Splitting values or lists at top level | `CssValueSplitter::splitTopLevel()`, `CssValueSplitter::splitTopLevelWhitespace()` |
 | Selectors: parsing, matching, specificity | `CssSelectorMatcher::parse()`, `CssSelectorMatcher::specificityCounts()`, `CssSelectorTokenizer::tokenize()` |
-| Lengths, colors, fonts | `CssLength::toPx()`, `CssColor::parse()`, `CssFontShorthand::expand()`, `CssFontFamily::names()` |
+| Lengths, colors, fonts | `CssLength::toPx()`, `CssColor::parse()`, `CssFontShorthand::expand()`, `CssFontFamily::names()`, `CssFontFamily::stackKey()` to compare stacks |
 | DOM attributes and markup | `SourceDom` |
 
 To decide which declaration wins on an element, ask the cascade

@@ -59,10 +59,11 @@ class CapturedDialogBlockContract
      * The closed/opened presentation of a dropdown adopted in place from an
      * existing source panel: the `class` and `style` the panel rests with
      * (authored CSS decides whether it shows while closed) and the ones the
-     * source gave it open. Capture-only class tokens are dropped. A malformed
-     * state yields no rows.
+     * source gave it open. Capture-only class tokens are dropped. `modal` is
+     * kept when the capture observed a modal rather than a dropdown. A
+     * malformed state yields no rows.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true}
      */
     public static function restingState(mixed $state): array
     {
@@ -80,6 +81,7 @@ class CapturedDialogBlockContract
                 $out[$side][$name] = '' === $value ? null : $value;
             }
         }
+        if (true === ($state['modal'] ?? null)) $out['modal'] = true;
         return $out;
     }
 
@@ -205,21 +207,36 @@ class CapturedDialogBlockContract
             return node ? { node: node, binding: { closed: { 'class': row.closed[ 'class' ] || '' }, opened: { 'class': row.opened[ 'class' ] || '' } } } : null;
         } ).filter( Boolean );
     }
+    // The text the trigger showed while its panel was open. The block root or
+    // the authored control carries it. Only the observed closed text is
+    // swapped, so a label edited since stays as written.
+    function boundLabel( trigger ) {
+        var root = control( trigger ), label;
+        try { label = JSON.parse( trigger.getAttribute( '__DIALOG_TRIGGER_LABEL__' ) || root.getAttribute( '__DIALOG_TRIGGER_LABEL__' ) ); } catch ( error ) { return []; }
+        if ( ! label || 'string' !== typeof label.closed || 'string' !== typeof label.opened ) return [];
+        var walker = document.createTreeWalker( root, NodeFilter.SHOW_TEXT );
+        while ( walker.nextNode() ) if ( walker.currentNode.nodeValue.replace( /\s+/g, ' ' ).trim() === label.closed ) return [ { text: walker.currentNode, closed: walker.currentNode.nodeValue, opened: label.opened } ];
+        return [];
+    }
     function applyBindings( dialog, bound ) {
         var applied = [];
         bound.forEach( function( entry ) {
+            if ( entry.text ) { entry.text.nodeValue = entry.opened; return; }
             var node = entry.node, binding = entry.binding;
             replay( node, binding.closed, binding.opened );
             var added = tokens( binding.opened[ 'class' ] ).filter( function( token ) { return tokens( binding.closed[ 'class' ] ).indexOf( token ) < 0; } );
             applied.push( { node: node, binding: binding, lifted: added.length ? maskedDeclarations( node, added ) : {} } );
         } );
-        dialog.addEventListener( 'close', function restore() {
+        function restore() {
             dialog.removeEventListener( 'close', restore );
+            bound.forEach( function( entry ) { if ( entry.text ) entry.text.nodeValue = entry.closed; } );
             applied.forEach( function( entry ) {
                 replay( entry.node, entry.binding.opened, entry.binding.closed );
                 Object.keys( entry.lifted ).forEach( function( name ) { entry.node.style.setProperty( name, entry.lifted[ name ][ 0 ], entry.lifted[ name ][ 1 ] ); } );
             } );
-        } );
+        }
+        dialog.addEventListener( 'close', restore );
+        return restore;
     }
     // Read a property's settled value: a replayed class change may still be
     // transitioning, and the panel should take the paint it transitions to.
@@ -249,6 +266,38 @@ class CapturedDialogBlockContract
         dialog.style.setProperty( '--blocks-engine-dropdown-layer', layer );
         dialog.style.setProperty( '--blocks-engine-dropdown-top', Math.max( 0, Math.round( host.getBoundingClientRect().bottom ) ) + 'px' );
     }
+    // The panel's own place was observed beside one card. Opened from another
+    // card, it moves by the distance between the two controls.
+    function placeRepeated( dialog, trigger, triggers ) {
+        var from = control( triggers.find( shown ) || trigger ).getBoundingClientRect();
+        var to = control( trigger ).getBoundingClientRect();
+        dialog.style.translate = Math.round( to.left - from.left ) + 'px ' + Math.round( to.top - from.top ) + 'px';
+    }
+    // Source script placed the panel against its trigger. The inline position it
+    // left holds only for the layout it was captured in, so the open panel moves
+    // to the same offset from this trigger, kept inside the page's width.
+    function placeAnchored( dialog, trigger, anchor ) {
+        var box = [ dialog ].concat( Array.from( dialog.querySelectorAll( '*' ) ) ).find( function( node ) { return [ 'absolute', 'fixed' ].indexOf( window.getComputedStyle( node ).position ) > -1; } );
+        if ( ! box ) return;
+        box.style.translate = '';
+        var at = box.getBoundingClientRect(), to = control( trigger ).getBoundingClientRect();
+        var left = Math.max( 0, Math.min( to.left + anchor[ 0 ], document.documentElement.clientWidth - at.width ) );
+        box.style.translate = Math.round( left - at.left ) + 'px ' + Math.round( to.top + anchor[ 1 ] - at.top ) + 'px';
+        // The source can hold its open panel outside a card that hides its
+        // overflow. A fixed panel is not cut there; it follows the page's scroll.
+        if ( 'fixed' === box.style.position || ! isCut( box ) ) return;
+        box.style.width = at.width + 'px';
+        box.style.position = 'fixed';
+        placeAnchored( dialog, trigger, anchor );
+    }
+    function isCut( box ) {
+        var at = box.getBoundingClientRect();
+        for ( var node = box.parentElement; node && node !== document.body; node = node.parentElement ) {
+            var edge = node.getBoundingClientRect();
+            if ( 'visible' !== getComputedStyle( node ).overflowY && ( at.top < edge.top || at.bottom > edge.bottom || at.left < edge.left || at.right > edge.right ) ) return true;
+        }
+        return false;
+    }
     // The control a person operates: the trigger itself or the native button
     // or link a block wrapper holds.
     function control( trigger ) {
@@ -269,12 +318,58 @@ class CapturedDialogBlockContract
         var text = ( control.textContent || '' ).trim().toLowerCase();
         return label.indexOf( 'close' ) > -1 || [ 'close', 'x', '\u00d7' ].indexOf( text ) > -1 ? control : null;
     }
+    // A modal that names its source fragment opens for it: on arrival, when
+    // the hash changes, and from a same-page link no trigger binds. It rests
+    // hidden, so the browser has nothing to scroll to. If another rendered
+    // element holds the id, the fragment is an ordinary jump to that element.
+    var modals = [];
+    function rendered( node ) {
+        var style = getComputedStyle( node );
+        if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
+        var rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+    function openFragment( hash ) {
+        var name = hash.slice( 1 );
+        try { name = decodeURIComponent( name ); } catch ( error ) {}
+        if ( ! name ) return false;
+        var named = modals.filter( function( modal ) { return modal.name === name; } );
+        if ( ! named.length || named.some( function( modal ) { return modal.dialog.hasAttribute( 'open' ); } ) ) return false;
+        var target = document.getElementById( name );
+        if ( target && rendered( target ) ) return false;
+        // Device documents each hold a copy: open the one whose trigger shows.
+        var modal = named.find( function( item ) { return item.triggers.some( shown ); } ) || named[ 0 ];
+        modal.open( modal.triggers.find( shown ) || modal.triggers[ 0 ] );
+        return true;
+    }
+    function shown( trigger ) { return rendered( control( trigger ) ); }
+    // A plain activation of a link to a place in this page, outside the panel.
+    // The panel would cover that place, so following the link dismisses it, as
+    // core/navigation's overlay does. An empty or unmatched fragment is often a
+    // script's control, and a link within the panel leaves the visitor in it.
+    function leavesPanel( event, dialog ) {
+        if ( event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ) return false;
+        var link = event.target.closest && event.target.closest( 'a[href]' );
+        if ( ! link || ! link.hash || link.hasAttribute( 'download' ) || ( link.target && '_self' !== link.target ) ) return false;
+        if ( link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search ) return false;
+        var fragment;
+        try { fragment = decodeURIComponent( link.hash.slice( 1 ) ); } catch ( error ) { return false; }
+        var name = CSS.escape( fragment );
+        var places = Array.from( document.querySelectorAll( '[id="' + name + '"],a[name="' + name + '"],[__RESPONSIVE_FRAGMENT__="' + name + '"]' ) );
+        return places.length ? ! places.some( function( place ) { return dialog.contains( place ); } ) : 'top' === fragment.toLowerCase();
+    }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
-        var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
+        var triggers = tokens( dialog.getAttribute( 'data-blocks-engine-triggers' ) ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
+        // A post loop can drop or repeat ids even when another opener still
+        // resolves by id. Core Button carries the target on its wrapper;
+        // other captured controls retain the original binding marker.
+        var extra = dialog.id ? Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"],.wp-block-button[aria-controls="' + CSS.escape( dialog.id ) + '"]' ) ).filter( function( trigger ) { return triggers.indexOf( trigger ) < 0; } ) : [];
+        var repeated = extra.length > 0;
+        triggers = triggers.concat( extra );
         if ( ! triggers.length ) return;
         dialog.dataset.blocksEngineMounted = 'true';
-        var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ) ); } );
+        var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ), boundLabel( trigger ) ); } );
         // The capture observed a dropdown: it opens without making the page
         // inert, its source trigger toggles it, and Escape returns focus to
         // that trigger. Anything else keeps the modal contract.
@@ -287,7 +382,8 @@ class CapturedDialogBlockContract
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
-        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
+        // A captured modal opens by click only, even from a navigation item.
+        function isOverflowTrigger( trigger ) { return panel && true !== resting.modal && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -300,11 +396,32 @@ class CapturedDialogBlockContract
                 if ( sameAnchor ) node.removeAttribute( 'id' );
             } );
         }
+        // The capture runtime left a closed panel to authored CSS only while
+        // its trigger was concealed (a desktop nav whose phone toggle is
+        // hidden). A rendered trigger kept it hidden until opened, whatever
+        // its resting class says: the source may close it on a descendant
+        // that was captured open. Trigger visibility follows breakpoints and
+        // revealed drawers, so it is observed rather than read once.
+        if ( panel ) {
+            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( shown ) ); };
+            settle();
+            window.addEventListener( 'resize', settle );
+            if ( window.ResizeObserver ) {
+                var watcher = new ResizeObserver( settle );
+                triggers.forEach( function( trigger ) { watcher.observe( control( trigger ) ); } );
+            }
+        }
         function replayPanels( from, to ) { panels.forEach( function( node ) { replay( node, from, to ); } ); }
-        function expanded( value ) { if ( dropdown ) triggers.forEach( function( trigger ) { control( trigger ).setAttribute( 'aria-expanded', value ? 'true' : 'false' ); } ); }
+        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        // A modal's gallery thumbnails select a slide; every other control
+        // that opens a panel says whether it is open.
+        function expanded( value ) { triggers.forEach( function( trigger ) {
+            var node = control( trigger );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value && ( ! dropdown || trigger === opener ) ? 'true' : 'false' );
+        } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
-        dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
+        dialog.addEventListener( 'close', function() { expanded( false ); if ( added ) { added.remove(); added = null; } if ( panel ) replayPanels( resting.opened, resting.closed ); } );
         if ( dropdown ) document.addEventListener( 'keydown', function( event ) {
             if ( 'Escape' !== event.key || ! dialog.hasAttribute( 'open' ) ) return;
             event.preventDefault();
@@ -318,20 +435,61 @@ class CapturedDialogBlockContract
         if ( dropdown ) window.addEventListener( 'resize', function() {
             if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
         } );
-        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) {
-            if ( event.target !== control( trigger ) || control( trigger ).matches( 'button,a' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
+        // A button by role alone, a link with no target included, gets no
+        // click from the browser when a key activates it.
+        function activateByKey( event, node ) {
+            if ( event.defaultPrevented || event.target !== node || node.matches( 'button,a[href]' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
             event.preventDefault();
-            control( trigger ).click();
-        } ); } );
+            node.click();
+        }
+        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) { activateByKey( event, control( trigger ) ); } ); } );
+        dialog.addEventListener( 'keydown', function( event ) {
+            var closer = event.target.matches( '[role="button"]' ) && closeControl( event.target, dialog );
+            if ( closer ) activateByKey( event, closer );
+        } );
+        // A panel the source opened over the whole page covers its own trigger.
+        // Where the source kept that trigger above the panel as the close
+        // control, the panel holds none, so one is offered at the same spot.
+        var added = null;
+        function offerClose( trigger ) {
+            if ( ! panel || true !== resting.modal || added ) return;
+            if ( Array.from( dialog.querySelectorAll( 'button,a,[role="button"]' ) ).some( function( node ) { return node.getClientRects().length && closeControl( node, dialog ); } ) ) return;
+            added = document.createElement( 'button' );
+            added.type = 'button';
+            added.setAttribute( 'data-blocks-engine-dialog-close', 'added' );
+            added.setAttribute( 'aria-label', 'Close' );
+            added.textContent = '\u00d7';
+            dialog.appendChild( added );
+            var at = control( trigger ).getBoundingClientRect();
+            var box = added.getBoundingClientRect();
+            if ( ! at.width || ! at.height || at.left < 0 || at.top < 0 || at.right > document.documentElement.clientWidth || at.bottom > window.innerHeight ) return;
+            added.style.right = 'auto';
+            added.style.left = ( at.left + at.width / 2 - box.width / 2 ) + 'px';
+            added.style.top = ( at.top + at.height / 2 - box.height / 2 ) + 'px';
+        }
+        var restoreOpener;
+        var place = null;
+        if ( dropdown ) window.addEventListener( 'scroll', function() { if ( place ) place(); }, { passive: true } );
         function openDropdown( trigger ) {
+            // Moving an open menu to another control must not queue a close
+            // event that would reset the new opener and panel after the move.
+            var alreadyOpen = dialog.hasAttribute( 'open' );
+            if ( alreadyOpen && restoreOpener ) restoreOpener();
             opener = trigger;
-            applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            restoreOpener = applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
-            if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
+            if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
+            if ( ! alreadyOpen ) {
+                if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            }
+            place = function() { if ( anchor && dialog.hasAttribute( 'open' ) ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] ); };
+            place();
+            offerClose( trigger );
             expanded( true );
         }
-        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // A resting non-modal panel bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
             if ( ! isOverflowTrigger( trigger ) ) return;
@@ -346,7 +504,13 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
-        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        function openModal( trigger ) {
+            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
+        }
+        var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
+        if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
             var index;
@@ -361,12 +525,11 @@ class CapturedDialogBlockContract
             }
             event.preventDefault();
             if ( dropdown ) {
-                if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
+                if ( ! dialog.hasAttribute( 'open' ) || opener !== trigger ) openDropdown( trigger );
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
-            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            openModal( trigger );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );
                 if ( carousel ) carousel.dispatchEvent( new CustomEvent( 'blocks-engine-carousel-select', { detail: { index: index } } ) );
@@ -375,8 +538,20 @@ class CapturedDialogBlockContract
         // A source close control inside the panel still closes it. Outside
         // clicks are not given a meaning the capture did not observe.
         dialog.addEventListener( 'click', function( event ) { if ( ( ! dropdown && event.target === dialog ) || closeControl( event.target, dialog ) ) close(); } );
+        // Closing before the link's default action lets the browser scroll and
+        // move focus against the closed layout.
+        dialog.addEventListener( 'click', function( event ) { if ( dialog.hasAttribute( 'open' ) && leavesPanel( event, dialog ) ) close(); } );
     }
-    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount ); }
+    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount );
+        if ( ! modals.length ) return;
+        openFragment( location.hash );
+        window.addEventListener( 'hashchange', function() { openFragment( location.hash ); } );
+        document.addEventListener( 'click', function( event ) {
+            var link = event.target.closest && event.target.closest( 'a[href*="#"]' );
+            if ( ! link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || ( link.target && '_self' !== link.target ) ) return;
+            if ( link.origin === location.origin && link.pathname === location.pathname && link.search === location.search && openFragment( link.hash ) ) event.preventDefault();
+        } );
+    }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
 } )();
 JS;
@@ -395,17 +570,25 @@ JS;
         // closed rule: the panel's own resting class and authored CSS decide
         // where it shows while closed (a desktop nav whose phone toggle
         // opens it, or a class-hidden menu that shows only once opened).
+        // That holds only while its triggers are concealed: the view script
+        // marks the panel while one renders, and a marked panel rests hidden.
         // A modal whose source panel positions itself keeps the source's own
         // placement: the user agent's box geometry (padding, border, auto
         // margins, insets and size caps) is reset under its rules. Canvas
         // paint stays as the backdrop for panel layers that paint over it.
+        // The close button added to such a panel sits above those layers and
+        // out of flow, so it stays visible and moves none of the content.
         $style = 'dialog[data-blocks-engine-triggers]:not([open]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]:not([open]):not([data-blocks-engine-resting="authored"]){display:none!important}'
-            . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content{display:none!important}'
-            . '[data-blocks-engine-resting] > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
+            . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers][data-blocks-engine-trigger-rendered]:not([open]){display:none!important}'
+            . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content,dialog[data-blocks-engine-triggers] > .captured-dialog-closed-content{display:none!important}'
+            . ':is([data-blocks-engine-resting],dialog[data-blocks-engine-triggers]) > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="in-place"]){position:static;inset:auto;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0;background-color:transparent;color:inherit;overflow:visible}'
-            . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}';
+            . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}'
+            . '[data-blocks-engine-dialog-close="added"]{min-width:44px;min-height:44px;margin:0;padding:0;border:0;background:transparent;color:inherit;font-size:32px;line-height:1;cursor:pointer}'
+            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647}'
+            . ':not(dialog)[data-blocks-engine-resting-state] > [data-blocks-engine-dialog-close="added"]{position:fixed;top:0;right:0;z-index:2147483647}';
 
         return array(
             'name' => self::LOCAL_NAME,
@@ -427,7 +610,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_TRIGGER_LABEL__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_TRIGGER_LABEL, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

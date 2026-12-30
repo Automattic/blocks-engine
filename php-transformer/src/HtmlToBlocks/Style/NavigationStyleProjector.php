@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -12,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -25,6 +27,14 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  */
 final class NavigationStyleProjector
 {
+    /** Marks an item with the background it restates in the open overlay, completed by a hash of it. */
+    public const ROW_BACKGROUND_CLASS_PREFIX = 'blocks-engine-navigation-row-background-';
+
+    /** Marks an item its source sizes to its content, in a menu with full rows. */
+    public const CONTENT_ROW_CLASS = 'blocks-engine-navigation-content-row';
+
+    /** Parent-link padding marker, completed by a hash of the padding it restates. */
+    public const PARENT_LINK_PADDING_CLASS_PREFIX = 'blocks-engine-navigation-parent-link-padding-';
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -48,21 +58,38 @@ final class NavigationStyleProjector
             }
         }
         $result = array();
+        // A replaced menu panel often paints its sheet with a filled layer
+        // behind the links rather than on a box around them.
+        if ( $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
+            foreach ( NavigationDiscovery::menuPanelBoxes($navigation) as $drawn ) {
+                $boxes[] = $drawn['box'];
+                foreach ( $drawn['layers'] as $layer ) {
+                    if ( $this->fillsItsBox($layer) ) {
+                        array_push($boxes, ...SourceDom::subtreeElements($layer));
+                    }
+                }
+            }
+        }
         foreach ($boxes as $box) {
             $result[] = $box;
             foreach ($box->childNodes as $child) {
                 if (!$child instanceof DOMElement || $child->childElementCount > 0 || '' !== trim($child->textContent ?? '')) continue;
-                $values = $this->styleResolver->cascade->collapsedViewportDeclarations($child, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
-                if ('absolute' !== ($values['position'] ?? '')) continue;
-                $full = in_array($values['inset'] ?? '', array('0', '0px'), true);
-                if (!$full) {
-                    $full = true;
-                    foreach (array('top', 'right', 'bottom', 'left') as $side) $full = $full && in_array($values[$side] ?? '', array('0', '0px'), true);
-                }
-                if ($full) $result[] = $child;
+                if ($this->fillsItsBox($child)) $result[] = $child;
             }
         }
         return $result;
+    }
+
+    /** An out-of-flow layer pinned to every edge of its containing box. */
+    private function fillsItsBox(DOMElement $layer): bool
+    {
+        $values = $this->styleResolver->cascade->collapsedViewportDeclarations($layer, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
+        if ('absolute' !== ($values['position'] ?? '')) return false;
+        if (in_array($values['inset'] ?? '', array('0', '0px'), true)) return true;
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            if (!in_array($values[$side] ?? '', array('0', '0px'), true)) return false;
+        }
+        return true;
     }
 
     /**
@@ -138,8 +165,9 @@ final class NavigationStyleProjector
                     continue;
                 }
 
-                $expectedMarker = 'blocks-engine-direct-navigation-link-color-' . substr(hash('sha256', $safeColor), 0, 12);
                 $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+                $conditional = $this->session->generatedSupportStylesheetState()->navigationLinkConditionalColors($classes);
+                $expectedMarker = 'blocks-engine-direct-navigation-link-color-' . substr(self::navigationColorHash($safeColor, null, $conditional), 0, 12);
                 if ( ! in_array($expectedMarker, $classes, true) ) {
                     continue;
                 }
@@ -147,7 +175,7 @@ final class NavigationStyleProjector
                 $selector = '.wp-block-navigation.blocks-engine-direct-navigation '
                     . '.wp-block-navigation-item.' . $expectedMarker
                     . '>.wp-block-navigation-item__content';
-                $rules[$selector] = $selector . '{color:' . $safeColor . '}';
+                $rules[$selector] = $selector . '{color:' . $safeColor . '}' . self::conditionalColorRules($selector, $conditional);
             }
         }
 
@@ -158,6 +186,7 @@ final class NavigationStyleProjector
 
     public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss = '', string $serializedBlocks = ''): void
     {
+        $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         $rules = array_merge(
             $this->session->generatedSupportStylesheetState()->navigationEditorTypographyRules(),
             $this->session->generatedSupportStylesheetState()->navigationEditorItemStyleRules()
@@ -181,7 +210,7 @@ final class NavigationStyleProjector
             $engineRules[] = ':root .editor-styles-wrapper ' . $image . '{visibility:visible!important}'
                 . ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '){visibility:visible!important}';
             foreach ( self::hiddenImageCarrierBoxRules(
-                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $anchorProjectionCss ),
                 $image
             ) as $boxRule ) {
                 $rules[] = $boxRule;
@@ -193,21 +222,34 @@ final class NavigationStyleProjector
                 $engineRules[] = $boxRule;
             }
         }
-        // An inline layout carrier is `display:contents` so its inline content
-        // lays out in the source's own box. In the editor that paragraph is
-        // the RichText root, and a boxless element cannot take focus: putting
-        // the caret in it to replace its text (a `<time>` date line) left focus
-        // outside, and the typed text never reached the block (issue #5797).
-        // Give the carrier an inline box only while it is being edited: at
-        // rest the canvas keeps the front end's boxless layout, and the front
-        // end never matches this editor-only rule.
+        // A control the source clips away until it takes focus or hover has a box,
+        // but its image paints nothing and the block beneath takes every click.
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
+            foreach ( self::clippedImageCarrierRules(
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $anchorProjectionCss ),
+                'figure.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '.wp-block-image'
+            ) as $clipRule ) {
+                $rules[] = $clipRule;
+            }
+        }
+        // A boxless RichText root cannot take focus. Hover reaches the carrier
+        // through its painted child before the first click and gives the root
+        // a box; selection or focus keeps it editable after the pointer leaves.
+        // At rest it still matches the frontend's boxless layout. A block-styled
+        // bold label can make Chromium lose the insertion point when replacing
+        // all text, so keep that format inline during the interaction. Hover
+        // cannot reach a carrier through a click-through link; that carrier
+        // keeps the block box it takes at rest (EngineSupportCss).
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
-            $rules[] = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:is(.is-selected,:focus){display:inline}';
+            $carrier = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:not([inert]):not(:has(>a)):is(:hover,.is-selected,:focus)';
+            $unstyled = $carrier . ':not([style*=margin],[style*=padding],[style*=border])';
+            $rules[] = $unstyled . '{display:inline}'
+                . $unstyled . ':has(>:is(b,strong):only-child){display:block}'
+                . $carrier . '>:is(b,strong):only-child{display:inline}';
         }
         foreach ( self::focusedEmptyRichTextRepairRules($projectedAuthorCss) as $repairRule ) {
             $rules[] = $repairRule;
         }
-        $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         if ( '' !== $anchorProjectionCss ) {
             $rules[] = $anchorProjectionCss;
             // The anchor projection restates author rules on the deterministic
@@ -282,8 +324,11 @@ final class NavigationStyleProjector
             // controls at the top of the document. Withhold that picker, and
             // reserve no height for it: the source layer is painted out of
             // normal flow, so any reserved height displaces every block after
-            // it and moves the composition down the canvas.
-            $engineRules[] = $selector . '{min-height:0!important;overflow:hidden!important}'
+            // it and moves the composition down the canvas. Leave its overflow
+            // to the source: a hidden overflow makes the box a new formatting
+            // context, and an empty clearfix group then clears only its own
+            // floats, so the blocks after it slide up under a floated column.
+            $engineRules[] = $selector . '{min-height:0!important}'
                 . $selector . '>*{display:none!important}'
                 // Core's large empty-group placeholder has a more specific
                 // display declaration than the generic child selector.
@@ -303,6 +348,7 @@ final class NavigationStyleProjector
         foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
+        array_push($rules, ...( new OffCanvasDrawers($this->session, $this->styleResolver->authorViewport) )->editorRestRules());
 
         $this->context->materializeStylesheetAsset($rules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor');
         $this->context->materializeStylesheetAsset($engineRules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor', EngineMarker::ENGINE_OWNED_STYLESHEET_ROLE);
@@ -378,23 +424,59 @@ final class NavigationStyleProjector
      *
      * The hiding rule's own selector, under its own conditions, decides which
      * groups are restored: a carrier the source hides until a runtime reveals
-     * it is matched, and any other carrier keeps its authored display.
+     * it is matched, and any other carrier keeps its authored display. A rule
+     * under a width condition is a device view, not a runtime state: the image
+     * shows at the other widths, so its hidden copy (a phone icon on desktop)
+     * stays hidden in the canvas as it does for a visitor.
      *
      * @param list<string> $stylesheets
      * @return list<string>
      */
     private static function hiddenImageCarrierBoxRules(array $stylesheets, string $image): array
     {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/display\s*:\s*none/i', $stylesheet)),
+            static fn (array $declarations): bool => 'none' === CssValueInspector::declared($declarations, 'display'),
+            '.wp-block-group:has(>' . $image . ')',
+            'display:block!important'
+        );
+    }
+
+    /**
+     * Unclip an image in the editor only where an author rule clips it, or a
+     * box holding nothing but images, entirely away. A clipped box with other
+     * content is a closed panel or drawer and stays closed; the 1px
+     * screen-reader box has no room for an image, clipped or not.
+     *
+     * @param list<string> $stylesheets
+     * @return list<string>
+     */
+    private static function clippedImageCarrierRules(array $stylesheets, string $image): array
+    {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/\bclip(?:-path)?\s*:/i', $stylesheet)),
+            static fn (array $declarations): bool => CssValueInspector::clipsAwayBox($declarations) && ! CssValueInspector::isVisuallyClippedBox($declarations),
+            ':is(' . $image . ',' . $image . ' img,.wp-block-group:has(' . $image . '):not(:has(.block-editor-block-list__block:not(.wp-block-group,.wp-block-image))))',
+            'clip:auto!important;clip-path:none!important'
+        );
+    }
+
+    /**
+     * Restate `$restored` in the canvas for each `$carrier` an author rule
+     * hides, under that rule's own selectors and conditions.
+     *
+     * @param array<string> $stylesheets
+     * @param callable(array<string, string>): bool $hides
+     * @return list<string>
+     */
+    private static function restoredCarrierRules(array $stylesheets, callable $hides, string $carrier, string $restored): array
+    {
         $selectorsByConditions = array();
         foreach ( $stylesheets as $stylesheet ) {
-            if ( ! preg_match('/display\s*:\s*none/i', $stylesheet) ) {
-                continue;
-            }
             ( new CssStylesheetTransformer() )->visitStyleRules(
                 $stylesheet,
-                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions): void {
-                    $display = strtolower(trim((string) ( SourceDeclarations::parse($body)['display'] ?? '' )));
-                    if ( 'none' !== trim((string) preg_replace('/\s*!\s*important$/', '', $display)) ) {
+                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions, $hides): void {
+                    if ( ! $hides(SourceDeclarations::parse($body)) || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
                         return;
                     }
                     $key = implode('{', $ancestors);
@@ -412,8 +494,8 @@ final class NavigationStyleProjector
 
         $rules = array();
         foreach ( $selectorsByConditions as $entry ) {
-            $rule = ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '):is('
-                . implode(',', array_keys($entry['selectors'])) . '){display:block!important}';
+            $rule = ':root .editor-styles-wrapper ' . $carrier . ':is('
+                . implode(',', array_keys($entry['selectors'])) . '){' . $restored . '}';
             foreach ( array_reverse($entry['ancestors']) as $ancestor ) {
                 $rule = $ancestor . '{' . $rule . '}';
             }
@@ -437,15 +519,16 @@ final class NavigationStyleProjector
         // identities. Only restate selectors with an id it does not cover.
         // Keep the projected pass for those remaining ids: its ancestor hooks
         // may have been rewritten to classes that survive in the editor.
-        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis()));
-        $stylesheets = array($this->session->authorStyleAnalysis()->combinedCss());
-        if ( '' !== trim($projectedAuthorCss) ) {
+        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis(), $this->session->authorSelectorProjectionState()->releasedIds()));
+        $stylesheets = array($this->session->authorStyleAnalysis()->canvasCss());
+        $hasProjectedCss = '' !== trim($projectedAuthorCss);
+        if ( $hasProjectedCss ) {
             $stylesheets[] = $projectedAuthorCss;
         }
 
         $projections = array();
         foreach ( $stylesheets as $index => $stylesheet ) {
-            $projection = $this->projectEditorAnchorStylesheet($stylesheet, $ids, 0 === $index ? $uncoveredIds : $ids);
+            $projection = $this->projectEditorAnchorStylesheet($stylesheet, $ids, 0 === $index ? $uncoveredIds : $ids, 0 === $index && $hasProjectedCss);
             if ( '' !== $projection ) {
                 $projections[] = $projection;
             }
@@ -454,8 +537,13 @@ final class NavigationStyleProjector
         return trim(implode("\n", $projections));
     }
 
-    /** @param array<string, bool> $ids @param array<string, bool> $uncoveredIds */
-    private function projectEditorAnchorStylesheet(string $stylesheet, array $ids, array $uncoveredIds): string
+    /**
+     * @param array<string, bool> $ids
+     * @param array<string, bool> $uncoveredIds
+     * @param bool $skipPseudoElements Whether the projected sheet restates `::before`/`::after`
+     *        rules instead: only it knows which generated boxes must not render them.
+     */
+    private function projectEditorAnchorStylesheet(string $stylesheet, array $ids, array $uncoveredIds, bool $skipPseudoElements): string
     {
         $stateMarkers = $this->session->authorSelectorProjectionState()->attributeNegationMarkers();
 
@@ -463,12 +551,19 @@ final class NavigationStyleProjector
         // transform retains non-style rules (fonts, keyframes, imports) and
         // even returns malformed input unchanged. None belongs in this asset.
         $repairs = array();
+        // The page drops a definition-only clip carrier for its native shape,
+        // so the canvas must not restate a reference to the missing element.
+        $clips = SvgDefinitionClips::replacements($this->session->authorStyleAnalysis()->sourceBody(), $this->styleResolver);
         ( new CssStylesheetTransformer() )->visitStyleRules(
             $stylesheet,
-            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $stateMarkers, &$repairs): void {
+            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $skipPseudoElements, $stateMarkers, $clips, &$repairs): void {
+                $body = SvgDefinitionClips::rewrite($body, $clips);
                 $projected = array();
                 $transported = array();
                 foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    if ( $skipPseudoElements && 1 === preg_match('/:{1,2}(?:before|after)\s*$/i', $selector) ) {
+                        continue;
+                    }
                     // Ignore only the exact alternatives emitted by the main
                     // projection, not arbitrary :is() lists containing an id.
                     $uncovered = preg_replace_callback(
@@ -521,13 +616,46 @@ final class NavigationStyleProjector
         return trim(implode("\n", $repairs));
     }
 
+    /** @var array<string, string> Guarded repairs by original and projected selector. */
+    private array $guardedAnchorRepairs = array();
+
     /** Limit late repairs to subjects the original selector no longer reaches. */
     private function guardEditorAnchorRepair(string $projected, string $original): string
     {
+        return $this->guardedAnchorRepairs[$original . "\0" . $projected] ??= self::guardedAnchorRepair($projected, $original);
+    }
+
+    /**
+     * Where the projected selector's rightmost compound ends, read from the
+     * original's parse. Projection only replaces ids, so both end in the same
+     * state or pseudo-element suffix unless that suffix names an id. Null
+     * when only the projected selector's own parse can tell.
+     *
+     * @param array<string, mixed> $parsed The original, or its pseudo-element host.
+     */
+    private static function projectedRewriteEnd(string $projected, string $original, array $parsed): ?int
+    {
+        $end = $parsed['rightmost_rewrite_end'] ?? null;
+        if ( ! $parsed['supported'] || null === $end || strlen($projected) > 1024 || substr_count($projected, '(') > 16 ) {
+            return null;
+        }
+        $suffix = substr($original, $end);
+        return str_ends_with($projected, $suffix) && ! str_contains($suffix, '#') ? strlen($projected) - strlen($suffix) : null;
+    }
+
+    private static function guardedAnchorRepair(string $projected, string $original): string
+    {
         $originalHost = CssSelectorMatcher::pseudoElementHost($original);
-        $projectedHost = CssSelectorMatcher::pseudoElementHost($projected);
+        $end = null === $originalHost || trim($original) === $original
+            ? self::projectedRewriteEnd($projected, $original, $originalHost['parsed'] ?? CssSelectorMatcher::parse($original)) : null;
+        if ( null !== $end ) {
+            return substr($projected, 0, $end) . ':where(:not(' . ($originalHost['selector'] ?? $original) . '))' . substr($projected, $end);
+        }
+        // Nothing reads a projected repair's parse again: keep it from
+        // displacing the authored selectors every later pass reads.
+        $projectedHost = CssSelectorMatcher::pseudoElementHost($projected, false);
         $subject = $originalHost['selector'] ?? $original;
-        $parsed = $projectedHost['parsed'] ?? CssSelectorMatcher::parse($projected);
+        $parsed = $projectedHost['parsed'] ?? CssSelectorMatcher::parse($projected, false);
         $end = $parsed['rightmost_rewrite_end'] ?? null;
         if ( ! $parsed['supported'] || null === $end || ! CssSelectorMatcher::parse($subject)['supported'] ) {
             // Unsupported selectors must retain their existing repair rather
@@ -1911,6 +2039,39 @@ final class NavigationStyleProjector
         );
     }
 
+    /**
+     * Restore the source padding core replaces on a submenu's parent link: in
+     * the open overlay, and on one inside another dropdown. The closed row
+     * keeps the author's own cascade, and the rule names the item's direct
+     * content, so the links in its submenu are not reached.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationParentLinkPaddingRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::PARENT_LINK_PADDING_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $label = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $selector = '.wp-block-navigation__responsive-container.is-menu-open ' . $label . ',.wp-block-navigation .has-child .wp-block-navigation__submenu-container>' . $label;
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationParentLinkPadding($class) as $padding ) {
+                $declarations = array();
+                foreach ( $padding['declarations'] as $property => $value ) $declarations[] = $property . ':' . $value;
+                $rule = $selector . '{' . implode(';', $declarations) . '}';
+                $css .= '' === $padding['condition'] ? $rule : $padding['condition'] . '{' . $rule . str_repeat('}', substr_count($padding['condition'], '{') + 1);
+            }
+            if ( '' !== $css ) $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+        }
+
+        return $rules;
+    }
+
     /** Restate an authored anchor's relative line-height on Core's rendered anchor. */
     public function navigationAnchorLineHeightRules(string $serializedBlocks): array
     {
@@ -1941,11 +2102,41 @@ final class NavigationStyleProjector
     }
 
     /**
+     * Restate the source background core clears on every item of the open
+     * overlay, with the importance core clears it with. The rule names the open
+     * container, so the closed row keeps the author's own cascade.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationRowBackgroundRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::ROW_BACKGROUND_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationRowBackground($class) as [ 'condition' => $condition, 'value' => $value ] ) {
+                $rule = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '{background-color:' . $value . '!important}';
+                $css .= '' === $condition ? $rule : $condition . '{' . $rule . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+            if ( '' !== $css ) {
+                $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
      * Restore a navigation icon beside a label core/navigation-link kept.
      *
      * Unlike {@see self::navigationLinkIconRules()}'s icon-only replacement,
-     * the label stays visible; the icon is projected as a leading `::before`
-     * mark so the anchor reads icon-then-label like its source.
+     * the label stays visible; the icon is projected as a `::before` or
+     * `::after` mark so the anchor reads in its source's order.
      *
      * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
      *
@@ -1953,8 +2144,8 @@ final class NavigationStyleProjector
      */
     public function navigationLinkLeadingIconRules(string $serializedBlocks): array
     {
-        $prefix = 'blocks-engine-navigation-link-leading-icon-';
-        if ( ! str_contains($serializedBlocks, $prefix)
+        $prefix = '/^blocks-engine-navigation-link-(leading|trailing)(-label)?-icon-/';
+        if ( 1 !== preg_match('/blocks-engine-navigation-link-(?:leading|trailing)(?:-label)?-icon-/', $serializedBlocks)
             || ! preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s*(\{.*?\})\s*\/?-->/s', $serializedBlocks, $matches, PREG_SET_ORDER)
         ) {
             return array();
@@ -1968,7 +2159,7 @@ final class NavigationStyleProjector
             }
 
             foreach ( SourceDom::tokens((string) ($attrs['className'] ?? '')) as $class ) {
-                if ( ! str_starts_with($class, $prefix) ) {
+                if ( 1 !== preg_match($prefix, $class, $side) ) {
                     continue;
                 }
                 $declarations = $this->session->generatedSupportStylesheetState()->navigationLinkLeadingIcon($class);
@@ -1976,8 +2167,12 @@ final class NavigationStyleProjector
                     continue;
                 }
                 $content = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
-                $rules[$class] = $content . '::before{' . $declarations . '}'
-                    . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $content . '::before');
+                $icon = $content . ( isset($side[2]) ? '>.wp-block-navigation-item__label' : '' ) . ( 'trailing' === $side[1] ? '::after' : '::before' );
+                // The author's rule can make this link a flex box too. Its gap would
+                // then come on top of the icon's margin.
+                $rules[$class] = ( $this->session->generatedSupportStylesheetState()->navigationLinkIconHoldsGap($class) ? $content . '{column-gap:0!important}' : '' )
+                    . $icon . '{' . $declarations . '}'
+                    . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $icon);
             }
         }
 
@@ -2013,6 +2208,7 @@ final class NavigationStyleProjector
         $defaultColors = array();
         $defaultSuffixes = array();
         $defaultContents = array();
+        $defaultConditional = array();
         foreach ( $matches as $match ) {
             $attrs = json_decode($match[1], true);
             if ( ! is_array($attrs) ) {
@@ -2041,23 +2237,31 @@ final class NavigationStyleProjector
             if ( null === $stateMask ) {
                 continue;
             }
-            $expectedClass = $prefix . hash('sha256', $color . "\0" . $stateMask);
+            $conditional = $this->session->generatedSupportStylesheetState()->navigationLinkConditionalColors($classes);
+            $colorHash = self::navigationColorHash($color, $stateMask, $conditional);
+            $expectedClass = $prefix . $colorHash;
             $restingSuffix = $this->navigationColorRestingSuffix($stateMask);
             if ( in_array($expectedClass, $classes, true) ) {
                 $content = isset($attrs['metadata']['blocksEngineNavigationAnchor'])
                     ? ' .wp-block-navigation-item__content'
                     : '>.wp-block-navigation-item__content';
+                if ( ' ' === $content[0] && str_contains($serializedBlocks, 'wp:navigation-submenu ') && str_contains($serializedBlocks, NavigationDefaultLinkPresentation::CLASS_PREFIX) ) {
+                    // A submenu's links can rest at the browser's own colour.
+                    $content .= ':not(:where(.' . $expectedClass . ' .wp-block-navigation__submenu-container *))';
+                }
                 $selector = '.wp-block-navigation .wp-block-navigation-item.' . $expectedClass
                     . $content . $restingSuffix;
-                $rules[$expectedClass] = $selector . '{color:' . $color . '}';
+                $rules[$expectedClass] = $selector . '{color:' . $color . '}' . self::conditionalColorRules($selector, $conditional);
                 $defaultColors[$expectedClass] = $color;
                 $defaultSuffixes[$expectedClass] = $restingSuffix;
                 $defaultContents[$expectedClass] = $content;
+                $defaultConditional[$expectedClass] = $conditional;
             }
 
             if ( in_array('blocks-engine-current-navigation-item', $classes, true) ) {
-                $currentColors[$currentPrefix . hash('sha256', $color . "\0" . $stateMask)] = array(
+                $currentColors[$currentPrefix . $colorHash] = array(
                     'color' => $color,
+                    'conditional' => $conditional,
                     'state_mask' => $stateMask,
                 );
             }
@@ -2083,12 +2287,17 @@ final class NavigationStyleProjector
                         // current item's rule stays more specific.
                         $item = '.has-text-color.' . $className . ' .wp-block-navigation-item.' . $className;
                         $restingSuffix = $defaultSuffixes[$className];
-                        $rules['owned:' . $className] = $item . $restingSuffix . ',' . $item . $defaultContents[$className] . $restingSuffix . '{color:inherit}';
+                        // The navigation's own colour has no conditions, so
+                        // the links state the ones the source has.
+                        $selector = $item . $restingSuffix . ',' . $item . $defaultContents[$className] . $restingSuffix;
+                        $rules['owned:' . $className] = $selector . '{color:inherit}' . self::conditionalColorRules($selector, $defaultConditional[$className]);
                     }
                     if ( isset($defaultColors[$className]) && in_array('blocks-engine-native-responsive-navigation', $classes, true) ) {
                         $selector = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $className;
-                        $rules['responsive:' . $className] = $selector . '>.wp-block-navigation__responsive-container-open,'
-                            . $selector . ' .wp-block-navigation__responsive-container-close{color:' . $defaultColors[$className] . '}';
+                        $selector .= '>.wp-block-navigation__responsive-container-open,'
+                            . $selector . ' .wp-block-navigation__responsive-container-close';
+                        $rules['responsive:' . $className] = $selector . '{color:' . $defaultColors[$className] . '}'
+                            . self::conditionalColorRules($selector, $defaultConditional[$className]);
                     }
                     if ( ! isset($currentColors[$className]) ) {
                         continue;
@@ -2102,7 +2311,8 @@ final class NavigationStyleProjector
                         . ' .wp-block-navigation-item.current-menu-item>.wp-block-navigation-item__content' . $restingSuffix
                         . ',.wp-block-navigation.' . $className . '.' . $className
                         . ' .wp-block-navigation-item>.wp-block-navigation-item__content[aria-current]' . $restingSuffix;
-                    $rules['current:' . $className] = $selector . '{color:' . $currentColors[$className]['color'] . '}';
+                    $rules['current:' . $className] = $selector . '{color:' . $currentColors[$className]['color'] . '}'
+                        . self::conditionalColorRules($selector, $currentColors[$className]['conditional']);
                 }
             }
         }
@@ -2111,6 +2321,35 @@ final class NavigationStyleProjector
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css),
             array_values($rules)
         );
+    }
+
+    /**
+     * Identity of the rule a link-colour marker class stands for. Items share
+     * a rule only when they agree on the colour, on the interaction states it
+     * excludes and on every colour the source sets under a condition.
+     *
+     * @param array<string, string> $conditional
+     */
+    public static function navigationColorHash(string $color, ?int $stateMask, array $conditional): string
+    {
+        return hash('sha256', $color . (null === $stateMask ? '' : "\0" . $stateMask)
+            . (array() === $conditional ? '' : "\0" . serialize($conditional)));
+    }
+
+    /**
+     * The colours a source sets under a condition, restated on a selector.
+     * They follow the selector's unconditional rule in the source's order.
+     *
+     * @param array<string, string> $conditional
+     */
+    private static function conditionalColorRules(string $selector, array $conditional): string
+    {
+        $css = '';
+        foreach ( $conditional as $condition => $color ) {
+            $css .= $condition . '{' . $selector . '{color:' . $color . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+        }
+
+        return $css;
     }
 
     /** @param list<string> $classes */

@@ -7,6 +7,7 @@
  */
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 $fixture = (string) file_get_contents(__DIR__ . '/fixtures/nested-device-only-shared-chrome.html');
@@ -23,7 +24,7 @@ foreach (array('header' => 'masthead', 'footer' => 'colophon') as $area => $id) 
     $parts = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => $area === ($part['area'] ?? null)));
     if (1 !== count($parts)) $fail("Expected one shared {$area} part.");
     $dom = new DOMDocument();
-    @$dom->loadHTML('<?xml encoding="utf-8"?><body>' . $parts[0]['canonical_block_markup'] . '</body>');
+    @$dom->loadHTML('<?xml encoding="utf-8"?><body>' . DeviceGateRender::markup((string) $parts[0]['canonical_block_markup']) . '</body>');
     $xpath = new DOMXPath($dom);
     if ('header' === $area) {
         // Every compiled grid/placement predicate must still select the same

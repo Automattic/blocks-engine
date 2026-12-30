@@ -90,7 +90,7 @@ $assert($canonicalViewRejected, 'WordPress site plan materialization rejects can
 try { (new WordPressSitePlanView())->compact($compactPlanView); $compactViewRejected = false; } catch (InvalidArgumentException) { $compactViewRejected = true; }
 $assert($compactViewRejected, 'WordPress site plan compaction rejects compact v2 views');
 $assert(($simple['source_reports']['editability_report'] ?? null) === ($simplePlanView['editability_report'] ?? null), 'WordPress site plan view preserves the producer-owned editability report exactly');
-$assert(array('schema', 'metrics', 'block_types', 'documents', 'signals', 'signal_totals', 'design_system') === array_keys($simplePlanView['editability_report'] ?? array()) && EditabilityReport::SCHEMA === ($simplePlanView['editability_report']['schema'] ?? null), 'WordPress site plan view exposes the current versioned editability report shape');
+$assert(array('schema', 'metrics', 'block_types', 'documents', 'signals', 'signal_totals', 'design_system') === array_values(array_diff(array_keys($simplePlanView['editability_report'] ?? array()), array('kept_wrappers'))) && EditabilityReport::SCHEMA === ($simplePlanView['editability_report']['schema'] ?? null), 'WordPress site plan view exposes the current versioned editability report shape');
 $boundedEditabilityReport = (new EditabilityReport())->fromDocuments(array('large.html' => array('blocks' => array_fill(0, 101, array('blockName' => 'core/group', 'attrs' => array(), 'innerBlocks' => array(), 'innerHTML' => '')))));
 $boundedPlanResult = $simple;
 $boundedPlanResult['source_reports']['editability_report'] = $boundedEditabilityReport;
@@ -131,7 +131,7 @@ $assert(strlen((string) $simple['serialized_blocks']) === ($simple['metrics']['o
 $assert(2 === ($simple['metrics']['block_count'] ?? null), 'artifact metrics expose nested block count');
 $assert(0 === ($simple['metrics']['fallback_count'] ?? null), 'artifact metrics expose fallback count');
 $assert(0 === ($simple['metrics']['diagnostic_count'] ?? null), 'artifact metrics expose diagnostic count');
-$assert(is_float($simple['metrics']['transform_duration_ms'] ?? null), 'artifact metrics expose transform duration');
+$assert(is_float($simple['metrics']['transform_duration_ms'] ?? null), 'artifact metrics expose transform duration', get_debug_type($simple['metrics']['transform_duration_ms'] ?? null) . ' ' . var_export($simple['metrics']['transform_duration_ms'] ?? null, true));
 $assert(!isset($simple['source_reports']['materialization_plan']), 'artifact omits the superseded materialization plan projection');
 $assert('index.html' === ($simple['source_reports']['wordpress_site_plan']['source']['entry_path'] ?? ''), 'canonical plan exposes entry path');
 

@@ -53,6 +53,34 @@ foreach ( $navigationComments[1] as $json ) {
 $assert('mobile' === ($overlayByClass['desktop-only'] ?? null), 'the header nav still collapses behind the mobile overlay');
 $assert('never' === ($overlayByClass['city-links'] ?? null), 'a content nav visible at every width does not collapse behind the mobile overlay');
 
+// A footer menu is not the desktop half of a menu elsewhere on the page, even
+// when that menu repeats its links under a mobile-looking class (#8910). Real
+// device pairs still merge, wherever both copies sit.
+$links = '<a href="/a">A one</a><a href="/b">B two</a><a href="/c">C three</a>';
+$pairCss = '<style>.narrow{display:none}@media(max-width:700px){.wide{display:none}.narrow{display:block}}</style>';
+$pair = '<nav class="wide">' . $links . '</nav><div class="narrow mobile"><nav>' . $links . '</nav></div>';
+$menus = array(
+    'footer menu beside a header copy' => array( '<div class="mobile">' . $links . '</div><footer><nav class="subject">' . $links . '</nav></footer>', 'subject', false ),
+    'contentinfo menu beside a header copy' => array( '<div class="mobile">' . $links . '</div><div role="contentinfo"><nav class="subject">' . $links . '</nav></div>', 'subject', false ),
+    'header desktop/mobile pair' => array( $pairCss . '<header>' . $pair . '</header>', 'wide', true ),
+    'desktop/mobile pair inside one footer' => array( $pairCss . '<footer>' . $pair . '</footer>', 'wide', true ),
+    'desktop and mobile footers' => array( $pairCss . '<footer><nav class="wide">' . $links . '</nav></footer><footer class="narrow mobile"><nav>' . $links . '</nav></footer>', 'wide', true ),
+);
+foreach ( $menus as $name => list( $body, $class, $merges ) ) {
+    $markup = (string) (( new HtmlTransformer() )->transform('<!doctype html><html><head></head><body>' . $body . '</body></html>')->toArray()['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:navigation (\{.*?\}) (\/?)-->(?:(.*?)<!-- \/wp:navigation -->)?/s', $markup, $found, PREG_SET_ORDER);
+    $subject = null;
+    foreach ( $found as $match ) {
+        $attrs = json_decode($match[1], true);
+        if ( in_array($class, explode(' ', (string) ($attrs['className'] ?? '')), true) ) {
+            $subject = $attrs + array( 'links' => substr_count($match[3] ?? '', '<!-- wp:navigation-link') );
+        }
+    }
+    $assert(($merges ? 'mobile' : 'never') === ($subject['overlayMenu'] ?? null), $name . ': overlay mode');
+    $assert($merges === str_contains((string) ($subject['className'] ?? ''), 'blocks-engine-merged-device-navigation'), $name . ': merged marker');
+    $assert(3 === ($subject['links'] ?? 0), $name . ': keeps its links');
+}
+
 if ( 0 !== $failures ) {
     exit(1);
 }

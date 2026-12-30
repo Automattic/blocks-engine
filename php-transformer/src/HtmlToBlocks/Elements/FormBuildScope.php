@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormLayoutGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormStepTrackDetector;
@@ -81,9 +82,9 @@ final class FormBuildScope
      * @param list<array<string, mixed>> $stylesheets
      * @return array<string, mixed>|null
      */
-    public static function stepTrack(DOMElement $form, array $graph, array $stylesheets, string $inlineCss): ?array
+    public static function stepTrack(DOMElement $form, array $graph, array $stylesheets, string $inlineCss, ?CssSelectorMatchCache $matchCache = null): ?array
     {
-        return self::remember($form, 'step_track', array( $graph, $stylesheets, $inlineCss ), static fn (): ?array => (new FormStepTrackDetector())->detect($form, $graph, $stylesheets, $inlineCss));
+        return self::remember($form, 'step_track', array( $graph, $stylesheets, $inlineCss ), static fn (): ?array => (new FormStepTrackDetector($matchCache))->detect($form, $graph, $stylesheets, $inlineCss));
     }
 
     /**
@@ -97,11 +98,11 @@ final class FormBuildScope
      * @param list<array<string, mixed>>|null $structure The graph's in-process node list.
      * @return array<string, mixed>
      */
-    public static function layoutGraph(DOMElement $form, ?array $controlElements, array $stylesheets, string $inlineCss, ?array &$structure = null): array
+    public static function layoutGraph(DOMElement $form, ?array $controlElements, array $stylesheets, string $inlineCss, ?array &$structure = null, ?CssSelectorMatchCache $matchCache = null): array
     {
-        $build = static function () use ($form, $controlElements, $stylesheets, $inlineCss): array {
+        $build = static function () use ($form, $controlElements, $stylesheets, $inlineCss, $matchCache): array {
             $nodes = array();
-            $graph = (new FormLayoutGraphBuilder($controlElements))->build($form, $stylesheets, $inlineCss, $nodes);
+            $graph = (new FormLayoutGraphBuilder($controlElements, $matchCache))->build($form, $stylesheets, $inlineCss, $nodes);
 
             return array( $graph, $nodes );
         };

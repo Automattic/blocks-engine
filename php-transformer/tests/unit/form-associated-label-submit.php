@@ -183,6 +183,31 @@ $assert(
     json_encode($labelOf($plainMarkerForm))
 );
 
+// A visible label names the field; an aria-label supplies the name only when
+// the page shows no label text.
+$firstLabel = static function (string $field, string $css = '') use ($transformer): string {
+    $html = '<style>' . $css . '</style><main><form method="post" action="#">' . $field . '<button type="submit">Send</button></form></main>';
+    foreach ( $transformer->transform($html)->toArray()['fallbacks'] ?? array() as $fallback ) {
+        if ( isset($fallback['controls'][0]) ) {
+            return (string) ($fallback['controls'][0]['label'] ?? '');
+        }
+    }
+
+    return '';
+};
+$srOnly = '.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}';
+foreach ( array(
+    'visible label over a longer aria-label' => array('Contact Number', '<label for="p">Contact Number<span aria-hidden="true">*</span></label><input id="p" type="tel" aria-label="Contact Number. Phone" required>', ''),
+    'visible label of a textarea' => array('Notes', '<label for="p">Notes</label><textarea id="p" aria-label="Notes, long answer"></textarea>', ''),
+    'visually hidden label' => array('Contact Number. Phone', '<label class="sr" for="p">Contact</label><input id="p" type="tel" aria-label="Contact Number. Phone">', $srOnly),
+    'label in a visually hidden wrapper' => array('Contact Number. Phone', '<div class="sr"><label for="p">Contact</label></div><input id="p" type="tel" aria-label="Contact Number. Phone">', $srOnly),
+    'label that shows only a marker' => array('Contact Number', '<label for="p">*</label><input id="p" type="tel" aria-label="Contact Number" required>', ''),
+    'aria-label without a label' => array('Contact Number', '<input id="p" type="tel" aria-label="Contact Number">', ''),
+) as $case => [$expected, $field, $css] ) {
+    $actual = $firstLabel($field, $css);
+    $assert($expected === $actual, '7: ' . $case, json_encode($actual));
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, PHP_EOL . "form associated-label/submit tests: {$passes} passed, {$failures} FAILED" . PHP_EOL);
     exit(1);

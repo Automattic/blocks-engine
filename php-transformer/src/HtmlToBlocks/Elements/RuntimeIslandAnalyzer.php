@@ -62,12 +62,40 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
     public function isRuntimeCanvasTarget(DOMElement $element): bool
     {
-        return $this->session->fallbackEmitter()->isRuntimeCanvasTarget($element);
+        return $this->session->runtimeSelectorState()->targetsCanvas($element);
+    }
+
+    /**
+     * Whether the element is a canvas that stays blank: no shipped script
+     * names it, and it has no fallback content or accessible name to keep.
+     */
+    public function isInertCanvas(DOMElement $element): bool
+    {
+        if ( 'canvas' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '') || 0 !== SourceDom::childElementCount($element) ) {
+            return false;
+        }
+        // The effect attribute binds the canvas block's own view script.
+        foreach ( array( 'aria-label', 'aria-labelledby', 'title', 'data-blocks-engine-canvas-effect' ) as $attribute ) {
+            if ( '' !== trim(SourceDom::attr($element, $attribute)) ) {
+                return false;
+            }
+        }
+
+        return array() === SourceDom::eventMetadata($element)
+            && ! $this->isRuntimeCanvasTarget($element)
+            && ! $this->isRuntimeDomTarget($element)
+            && ! DataAttributeReferences::isCanvasScriptReferenced($this->session, $element);
     }
 
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
-        if ('' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE))) return true;
+        // The dialog's view script finds a close control it can name without
+        // the capture binding; any other one closes only through it.
+        $captureClose = '' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE));
+        if ($captureClose && ! SourceDom::isNamedDialogCloseControl($element)) return true;
+        // The capture's disclosure script addresses every close control by
+        // that binding. A projected dialog no longer closes through it.
+        $spentSelector = $captureClose && SourceDom::isInsideProjectedDialog($element) ? '[' . CaptureEvidence::DIALOG_CLOSE . ']' : null;
         $id = trim(SourceDom::attr($element, 'id'));
         if ( '' !== $id && $this->session->runtimeSelectorState()->hasDom('#' . $id) && ! $this->isPresentationalRuntimeSelector('#' . $id) ) {
             return true;
@@ -80,7 +108,7 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         }
 
         foreach ( array_keys($this->session->runtimeSelectorState()->domSelectors()) as $selector ) {
-            if ( ! $this->isPresentationalRuntimeSelector((string) $selector) && $this->elementMatchesRuntimeSelector($element, (string) $selector) ) {
+            if ( $selector !== $spentSelector && ! $this->isPresentationalRuntimeSelector((string) $selector) && $this->elementMatchesRuntimeSelector($element, (string) $selector) ) {
                 return true;
             }
         }
@@ -127,6 +155,31 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             if ( ! $this->isPresentationalRuntimeSelector((string) $selector) && $this->elementMatchesRuntimeSelector($element, (string) $selector) ) $selectors[] = (string) $selector;
         }
         return array_values(array_unique($selectors));
+    }
+
+    /**
+     * Whether a table without rows must stay the source `<table>`. Scripts fill
+     * such tables, often through lookups the selector evidence cannot read
+     * (`#rows tbody`), so an id is enough. Malformed markup can also leave
+     * content between the sections, which no block can own.
+     */
+    public function shouldPreserveRowlessTable(DOMElement $table): bool
+    {
+        if ( $this->isRuntimeDomTarget($table) || $this->hasRuntimeTargetInSubtree($table) ) {
+            return true;
+        }
+        foreach ( SourceDom::subtreeElements($table) as $element ) {
+            if ( '' !== SourceDom::attr($element, 'id') || array() !== SourceDom::eventMetadata($element) ) {
+                return true;
+            }
+            if ( null === SourceDom::ancestorElement($element, 'caption')
+                && ! in_array(strtolower($element->tagName), array( 'table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot' ), true)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Core table rows and sections cannot save selector hooks, even when populated. */
@@ -179,16 +232,37 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             return false;
         }
 
-        if ( $this->appShellRuntimeTargetCount($element, 2) < 2 ) {
+        // Every container asks this about its whole subtree. Few carry a
+        // signal, so read those before matching descendants against every
+        // runtime selector.
+        if ( ! $this->hasRuntimeAppRootToken($element)
+            && ( in_array($tagName, array( 'body', 'main' ), true) || ! $this->hasWorkspaceSurface($element) )
+        ) {
             return false;
         }
 
-        $signals = $this->runtimeAppShellSignals($element);
-        if ( in_array($tagName, array( 'body', 'main' ), true) && ! in_array('app_root_token', $signals, true) ) {
-            return false;
+        // A frame around the site's own navigation is the page layout. Its
+        // chrome and content convert natively, and the script surfaces inside
+        // it are judged on their own.
+        return $this->appShellRuntimeTargetCount($element, 2) >= 2 && ! $this->holdsSiteNavigation($element);
+    }
+
+    /** Whether a subtree holds a navigation landmark with links of its own. */
+    private function holdsSiteNavigation(DOMElement $element): bool
+    {
+        foreach ( SourceDom::descendantElements($element) as $descendant ) {
+            if ( 'nav' !== strtolower($descendant->tagName) && 'navigation' !== SourceDom::role($descendant) ) {
+                continue;
+            }
+            $links = 0;
+            foreach ( $descendant->getElementsByTagName('a') as $link ) {
+                if ( '' !== trim(SourceDom::attr($link, 'href')) && 2 <= ++$links ) {
+                    return true;
+                }
+            }
         }
 
-        return in_array('app_root_token', $signals, true) || in_array('workspace_surface', $signals, true);
+        return false;
     }
 
     /**
@@ -560,6 +634,10 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     public function runtimeAttributesCarriedBy(DOMElement $element, string $blockName): array
     {
         $attributes = $this->authorSelectorAttributesCarriedBy($element);
+        // Generated content reads its text from the element's own attribute
+        // (`content:attr(data-initials)`), which no core block saves.
+        $read = array_flip($this->session->sourceStyleResolutionState()->generatedContentDataAttributes($element));
+        if (array() !== $read) $attributes += array_intersect_key(\Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::staticAttributes(SourceDom::htmlAttributes($element)), $read);
         if (! ('core/navigation' === $blockName && 'nav' === strtolower($element->tagName))
             && ! ('core/paragraph' === $blockName && $this->retainsRuntimeParagraph($element))) return $attributes;
         if (! $this->isRuntimeDomTarget($element)) return $attributes;
@@ -588,11 +666,9 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         $sourceAttributes = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::staticAttributes(SourceDom::htmlAttributes($element));
         if (array() === array_filter(array_keys($sourceAttributes), static fn (string $name): bool => str_starts_with($name, 'data-'))) return array();
         $author = $this->session->authorStyleAnalysis();
-        foreach ($author->dataAttributeSelectorCompounds() as $selector) {
+        foreach ($author->dataAttributeSelectorCompoundCandidates($element) as $selector) {
             $carried = array_intersect_key($sourceAttributes, array_flip($selector['names']));
-            if (array() === $carried) continue;
-            $parsed = $selector['parsed'];
-            if (!($parsed['supported'] ?? false) || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
+            if (array() === $carried || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $selector['parsed'])['matches']) continue;
             $marker = $this->session->authorSelectorProjectionState()->attributeMarker($element->getNodePath() ?? '', $selector['selector']);
             if ('' !== $marker) continue;
             foreach ($carried as $name => $value) {
@@ -787,6 +863,18 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         return true;
     }
 
+    /**
+     * Whether an element with a motion word in its class or id may move: it
+     * presents motion, or a script of the page spells out one of its names. A
+     * slider whose script the page no longer loads does neither.
+     */
+    public function isMotionSurface(DOMElement $element): bool
+    {
+        return $this->sourceElementClassifier->hasMotionStructureToken($element)
+            && ( $this->session->runtimeSelectorState()->mayNameMotion(array_values(array_filter(array_merge(SourceDom::classNames($element), array( trim(SourceDom::attr($element, 'id')) )))))
+                || $this->hasMotionPresentation($element) );
+    }
+
     /** Class/id motion words alone do not establish a runtime-owned surface. */
     private function hasMotionPresentation(DOMElement $element): bool
     {
@@ -832,6 +920,10 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     {
         foreach ( SourceDom::descendantElements($element) as $descendant ) {
             $tagName = strtolower($descendant->tagName);
+            // Only these can be a surface; skip the ancestor walk for the rest.
+            if ( ! in_array($tagName, array( 'canvas', 'iframe', 'textarea' ), true) && ! $descendant->hasAttribute('contenteditable') ) {
+                continue;
+            }
             // Templates and their contents are inert, not visitor workspaces.
             if ( 'template' === $tagName || SourceDom::hasNonAuthoredAncestor($descendant) ) {
                 continue;

@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
@@ -24,6 +27,10 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
  */
 final class ThemeBootstrap
 {
+    /** Every stylesheet handle this bootstrap enqueues starts with it. */
+    private const HANDLE_PREFIX = 'blocks-engine-';
+    private const INSTANCE_HANDLE_PREFIX = self::HANDLE_PREFIX . 'instance-';
+
     public const EDITOR_CORE_IMAGE_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-image img{pointer-events:auto!important}';
 
     public const EDITOR_POST_TITLE_INTERACTION_CSS = ':root .editor-post-title{position:relative;z-index:100000;pointer-events:auto!important}';
@@ -61,9 +68,23 @@ final class ThemeBootstrap
      * Gutenberg's query-template editor can expose a core/post-meta key
      * before its post context resolves; the frontend binding remains live.
      */
+    private const EDITOR_UNCAPTURED_LISTING_CSS = ':root .editor-styles-wrapper .' . WordPressSitePlan::UNCAPTURED_LISTING_CLASS . ' p.wp-block-post-template{display:none}';
+
     public const EDITOR_LISTING_QUERY_CSS = ':root .editor-styles-wrapper .blocks-engine-listing-overlay{display:none}:root .editor-styles-wrapper .blocks-engine-listing-bound-meta{display:none}';
 
-    public const LISTING_QUERY_CSS = '.wp-block-query.blocks-engine-listing-query,.wp-block-query.blocks-engine-listing-query .wp-block-post-template,.wp-block-query.blocks-engine-listing-query .wp-block-post,.wp-block-query.blocks-engine-listing-query .wp-block-post-content{display:contents;list-style:none;margin:0;padding:0}.blocks-engine-listing-query .blocks-engine-authored-excerpt>p{margin:0}.blocks-engine-listing-overlay{width:auto}.blocks-engine-listing-card{position:relative}.blocks-engine-listing-card>.blocks-engine-listing-overlay{position:absolute;inset:0;z-index:2}.blocks-engine-listing-card>.blocks-engine-listing-background{position:absolute;inset:0;margin:0;pointer-events:none;z-index:0}.blocks-engine-listing-background img{width:100%;height:100%;object-fit:cover}.blocks-engine-listing-card>:not(.blocks-engine-listing-background):not(.blocks-engine-listing-overlay){position:relative;z-index:1}';
+    /**
+     * Native listing transport. An authored excerpt was a source paragraph
+     * whose margins only the author's cascade set; Core's unlayered
+     * `:where(.wp-block-post-excerpt)` block-gap margins would otherwise beat
+     * a layered author margin. `div:where()` outranks Core's zero-specificity
+     * default but not an unlayered author class, and `revert-layer` rolls
+     * the wrapper back to the author's layered value.
+     */
+    public const LISTING_QUERY_CSS = '.wp-block-query.blocks-engine-listing-query,.wp-block-query.blocks-engine-listing-query .wp-block-post-template:not(.is-layout-grid),.wp-block-query.blocks-engine-listing-query :not(.is-layout-grid)>.wp-block-post,.wp-block-query.blocks-engine-listing-query .wp-block-post-content{display:contents;list-style:none;margin:0;padding:0}div:where(.blocks-engine-authored-excerpt){margin-top:revert-layer;margin-bottom:revert-layer}.blocks-engine-listing-query .blocks-engine-authored-excerpt>p{margin:0}.blocks-engine-listing-overlay{width:auto}.blocks-engine-listing-card{position:relative}.blocks-engine-listing-card>.blocks-engine-listing-overlay{position:absolute;inset:0;z-index:2}.blocks-engine-listing-card>.blocks-engine-listing-background{position:absolute;inset:0;margin:0;pointer-events:none;z-index:0}.blocks-engine-listing-background img{width:100%;height:100%;object-fit:cover}.blocks-engine-listing-card>:not(.blocks-engine-listing-background):not(.blocks-engine-listing-overlay){position:relative;z-index:1}.blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){height:auto!important}'
+        // Only an actual featured image takes over sizing the row. Otherwise a
+        // float with positioned text inside can collapse and clip its title.
+        . '.blocks-engine-listing-query .is-layout-grid>.wp-block-post:has(.wp-block-post-featured-image.blocks-engine-listing-flow img) .blocks-engine-listing-flow-height:not(#be-i-0):not(#be-i-0){height:auto!important}'
+        . '.blocks-engine-listing-query .is-layout-grid .blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){position:relative!important;inset:auto!important;width:auto!important}';
 
     /**
      * A generated theme reproduces captured text, so WordPress typographic
@@ -172,17 +193,20 @@ PHP;
      * at every source width. Core's content filter would offer the materialized
      * attachment's generated renditions as srcset candidates, so a narrow
      * viewport decodes resized bytes the source never served. Such an image
-     * keeps its single `src`; images the importer did not lower (no
-     * `blocks-engine-image` figure) and authored families keep core behavior.
+     * keeps its single `src`, also when metadata records its loading hints;
+     * images the importer did not lower (no `blocks-engine-image` figure),
+     * replaced images and authored families keep core behavior.
      */
     public const SINGLE_SOURCE_IMAGE_RUNTIME = <<<'PHP'
 $blocks_engine_single_source_images = new ArrayObject();
 add_filter( 'render_block_core/image', static function ( string $content, array $block ) use ( $blocks_engine_single_source_images ): string {
-    if ( isset( $block['attrs']['metadata']['blocksEngineImageSelection'] ) ) return $content;
+    $selection = $block['attrs']['metadata']['blocksEngineImageSelection'] ?? null;
+    if ( is_array( $selection ) && ( ! isset( $selection['src'] ) || array_intersect_key( $selection, array( 'srcset' => 1, 'picture' => 1, 'sources' => 1, 'generatedCandidates' => 1 ) ) ) ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'FIGURE' ) || ! $tag->has_class( 'blocks-engine-image' ) ) return $content;
     if ( ! $tag->next_tag( 'IMG' ) || null !== $tag->get_attribute( 'srcset' ) ) return $content;
     $src = $tag->get_attribute( 'src' );
+    if ( is_array( $selection ) && $src !== $selection['src'] ) return $content;
     if ( is_string( $src ) && '' !== $src ) $blocks_engine_single_source_images[ $src ] = true;
     return $content;
 }, 10, 2 );
@@ -204,6 +228,13 @@ PHP;
     public const DOCUMENT_ID_EXPRESSION = "(int) apply_filters( 'blocks_engine_document_id', is_singular() ? get_queried_object_id() : 0 )";
 
     /**
+     * The front end renders a framed Post Content block without its element, so
+     * the page's blocks are the frame's own grid or flex items. The editor
+     * needs that element, which would otherwise be the frame's only item.
+     */
+    public const EDITOR_FRAME_CONTENT_CSS = ':root .editor-styles-wrapper .wp-block-post-content.' . WordPressSitePlan::FRAME_CONTENT_CLASS . '{display:contents}';
+
+    /**
      * Every stylesheet functionsPhp() can inline for the frontend or the
      * editor canvas, whichever of them a given theme ends up enqueuing.
      */
@@ -214,9 +245,13 @@ PHP;
             self::EDITOR_POST_TITLE_INTERACTION_CSS,
             self::EDITOR_LINK_INTERACTION_CSS,
             self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS,
+            self::EDITOR_FRAME_CONTENT_CSS,
             self::FRONTEND_SHELL_TRANSPORT_CSS,
+            WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
+            self::EDITOR_UNCAPTURED_LISTING_CSS,
+            IntrinsicFeaturedImage::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }
@@ -246,6 +281,26 @@ PHP;
     }
 
     /**
+     * PHP expression for the served document's route. A page serves its page
+     * URI; a post or other non-page document the plan materialized serves its
+     * planned route, found by reconciliation identity, so its recorded current
+     * sources and section ancestry resolve as they do on pages.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function servedRouteExpression(array $pages): string
+    {
+        $routes = array();
+        foreach ($pages as $page) {
+            if ('page' !== ($page['post_type'] ?? 'page') && is_string($page['reconciliation_identity'] ?? null) && is_string($page['route']['path'] ?? null)) $routes[$page['reconciliation_identity']] = '/' . trim($page['route']['path'], '/');
+        }
+        ksort($routes, SORT_STRING);
+        $page = "'/' . trim( (string) get_page_uri( \$document ), '/' )";
+        if (array() === $routes) return "is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? {$page} : null )";
+        return "is_front_page() ? '/' : ( 0 === \$document ? null : ( 'page' === get_post_type( \$document ) ? {$page} : ( " . BootstrapData::literal($routes) . "[ (string) get_post_meta( \$document, '_blocks_engine_reconciliation_identity', true ) ] ?? null ) ) )";
+    }
+
+    /**
      * The route stylesheet table in two parts. `selection` picks the request's
      * route sequences and sets the route flag; it runs before the first flag-guarded
      * enqueue and the route sequences, so
@@ -254,112 +309,52 @@ PHP;
      * their cascade position.
      *
      * @param array<string,array<string,mixed>> $routes
-     * @param array<string,array<string,mixed>> $deviceFallbacks
      * @return array{selection:list<string>,enqueue:list<string>}
      */
-    private static function routeStylesheetTable(array $routes, array $deviceFallbacks, string $deviceStylesheetSource): array
+    private static function routeStylesheetTable(array $routes, bool $leads = false): array
     {
-        $sequences = $indices = $matches = $fallbacks = array();
-        foreach ($routes as $source => $route) {
-            $key = serialize($route['styles']);
-            if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $route['styles']; }
+        $sequences = $indices = $matches = $files = $borrowed = array();
+        foreach ($routes as $route) {
+            // A style is its file's number, with its media unless it is `all`.
+            $styles = array();
+            foreach ($route['styles'] as [$path, $media, $copy]) {
+                $file = $files[$path] ??= count($files);
+                if (null !== $copy) $borrowed[$file] = array(self::encodedAssetUrlPath($copy['target_path']), implode(' ', $copy['classes']));
+                $styles[] = in_array($media, array('', 'all'), true) ? $file : array($file, $media);
+            }
+            $key = serialize($styles);
+            if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $styles; }
             // Handles belong to occurrences, not resources: never intern them
             // into a sequence shared by different source documents.
-            $delivery = '[' . $indices[$key] . ',' . BootstrapData::literal($route['handles']) . ']';
-            if (isset($deviceFallbacks[$source]['positions'])) {
-                $fallbacks[$source] = array(array($indices[$key], $route['handles']), $deviceFallbacks[$source]['positions'], $deviceFallbacks[$source]['originals'] ?? array());
-                $delivery = '$blocks_engine_device_style_fallbacks[' . var_export($source, true) . '][0]';
-            }
-            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = ' . $delivery . ';';
-        }
-        $tables = array(
-            '    $blocks_engine_style_sequences = ' . BootstrapData::literal($sequences) . ';',
-            '    $blocks_engine_style_routes = [];',
-        );
-        $selection = array('    $blocks_engine_route_styles = array() !== $blocks_engine_style_routes;');
-        $enqueue = array(
-            '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
-            '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( $handles[$position], get_theme_file_uri( $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
-            '    }',
-        );
-        if (array() !== $fallbacks) {
-            // Keep the route's handles and sequence, and enqueue only the
-            // device-related occurrences when it serves as a fallback.
-            $tables[] = '    $blocks_engine_device_style_fallbacks = ' . BootstrapData::literal($fallbacks) . ';';
-            $selection[] = '    if ( ! $blocks_engine_route_styles && isset( $blocks_engine_device_style_fallbacks[ ' . $deviceStylesheetSource . ' ] ) ) {';
-            $selection[] = '        [[$sequence, $handles], $positions, $originals] = $blocks_engine_device_style_fallbacks[ ' . $deviceStylesheetSource . ' ];';
-            $selection[] = '        $blocks_engine_style_routes[] = [$sequence, array_intersect_key( $handles, array_fill_keys( $positions, true ) ), $originals];';
-            $selection[] = '    }';
-            $enqueue = array(
-                '    foreach ( $blocks_engine_style_routes as $delivery ) {',
-                '        [$sequence, $handles] = $delivery;',
-                '        foreach ( $handles as $position => $handle ) {',
-                '            $style = $blocks_engine_style_sequences[$sequence][$position];',
-                '            wp_enqueue_style( $handle, get_theme_file_uri( $delivery[2][$position] ?? $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
-                '        }',
-                '    }',
-            );
+            $handles = array_map(static fn(string $handle): string => substr($handle, strlen(self::INSTANCE_HANDLE_PREFIX)), $route['handles']);
+            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = [' . $indices[$key] . ',' . BootstrapData::literal(implode(' ', $handles)) . '];';
         }
         return array(
-            'selection' => array_merge($tables, $matches, $selection),
-            'enqueue' => $enqueue,
+            'selection' => array_merge(array(
+                '    $blocks_engine_style_files = ' . BootstrapData::literal(array_map('strval', array_keys($files))) . ';',
+                '    $blocks_engine_style_sequences = ' . BootstrapData::literal($sequences) . ';',
+                '    $blocks_engine_style_routes = [];',
+            ), $matches, array(
+                '    $blocks_engine_route_styles = array() !== $blocks_engine_style_routes;',
+            )),
+            'enqueue' => array_merge(array() === $borrowed ? array() : array(
+                // Another entry's view selected this route: it borrows the
+                // identity, and loads a lighter copy where it renders nothing
+                // the copy leaves out.
+                '    if ( is_singular() && get_queried_object_id() !== $blocks_engine_page_id ) foreach ( ' . BootstrapData::literal($borrowed) . ' as $file => [$copy, $classes] ) if ( $blocks_engine_renders_none_of( $classes ) ) $blocks_engine_style_files[$file] = $copy;',
+            ), array(
+                '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
+                '        $handles = explode( \' \', $handles );',
+                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) ' . ($leads ? '$blocks_engine_enqueue_style' : 'wp_enqueue_style') . '( \'' . self::INSTANCE_HANDLE_PREFIX . '\' . $handles[$position], ' . ($leads ? '$blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ]' : 'get_theme_file_uri( $blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ] ), array()') . ', null, is_array( $style ) ? $style[1] : \'all\' );',
+                '    }',
+            )),
         );
-    }
-
-    /**
-     * A native route uses the device runtime of its shared post design or the
-     * captured chrome its template renders. The entry capture is the default
-     * when a template has no captured chrome owner with a device runtime.
-     *
-     * @param array<string,list<string>> $fallbacks
-     * @param array<string,string> $postSources
-     * @param list<array<string,mixed>> $templates
-     * @param list<array<string,mixed>> $parts
-     * @param array<int,array<string,mixed>> $capturedDocuments
-     * @return array{lines:list<string>,sources:array<string,true>}
-     */
-    private static function deviceFallbackSelection(array $fallbacks, array $postSources, array $templates, array $parts, array $capturedDocuments): array
-    {
-        $default = array_key_first($fallbacks);
-        foreach ($capturedDocuments as $document) if (!empty($document['entrypoint']) && isset($fallbacks[$document['source_path']])) {
-            $default = $document['source_path'];
-            break;
-        }
-        $parts = array_column($parts, null, 'slug');
-        $templateSources = array();
-        foreach ($templates as $template) {
-            preg_match_all('/<!-- wp:template-part\s+\{[^}]*"slug"\s*:\s*"([^"]+)"/', $template['canonical_block_markup'], $matches);
-            foreach (array_unique(array_merge($matches[1], $template['shell_frame'] ?? array())) as $slug) {
-                $part = $parts[$slug] ?? array();
-                $placement = $part['placement'] ?? array();
-                $contributors = $part['provenance']['sources'] ?? array();
-                $sources = array_merge(array($placement['source_path'] ?? ''), $placement['source_paths'] ?? array(), isset($contributors[$default]) ? array($default) : array(), array_keys($contributors));
-                foreach ($sources as $source) {
-                    if (!isset($fallbacks[$source])) continue;
-                    $templateSources[$template['slug']] = $source;
-                    continue 3;
-                }
-            }
-        }
-        $captured = self::compactStylesheetCondition(array_map(PageStylesheets::documentScope(...), $capturedDocuments));
-        $lines = array(
-            '    $blocks_engine_device_source = \'\';',
-            '    if ( ! ( ' . ($captured ?: 'false') . ' ) ) {',
-            '        $blocks_engine_template_slug = explode( \'//\', $GLOBALS[\'_wp_current_template_id\'] ?? \'\', 2 )[1] ?? \'\';',
-            '        $blocks_engine_device_source = ( ' . BootstrapData::literal($templateSources) . ' )[ $blocks_engine_template_slug ] ?? ' . var_export($default, true) . ';',
-        );
-        foreach ($postSources as $template => $source) {
-            $condition = self::bootstrapScopeCondition(array('kind' => 'post_template', 'template' => $template));
-            $lines[] = '        if ( ' . $condition . ' ) $blocks_engine_device_source = ' . var_export($source, true) . ';';
-        }
-        $lines[] = '    }';
-        return array('lines' => $lines, 'sources' => array_fill_keys(array_merge(array($default), array_values($templateSources), array_values($postSources)), true));
     }
 
     /** @param array<int,array<string,mixed>> $assets */
-    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): string
+    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array()): string
     {
-        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks, $collectionCss)['source'];
+        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks, $collectionCss, $postDateMonths)['source'];
     }
 
     /**
@@ -383,13 +378,66 @@ PHP;
      */
     public static function templateAssetTokens(array $tokens, array $documents, array $fallbacks = array()): array
     {
-        $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), $documents);
-        foreach ($fallbacks as $fallback) if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks']) $markup[] = (string) json_encode($fallback['readable_blocks'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), array_merge($documents, self::fallbackDocuments($fallbacks)));
         $referenced = array();
         foreach ($markup as $content) if (preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '([^}]+)\}\}/', $content, $matches)) $referenced += array_fill_keys($matches[1], true);
         $covered = array();
         foreach ($tokens as $token) if (isset($referenced[$token['token'] ?? null]) && is_string($token['target_path'] ?? null)) $covered[WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}'] = $token['target_path'];
         return $covered;
+    }
+
+    /**
+     * The readable blocks a form provider renders in place of the page's form,
+     * as documents to search for the markers their render filters depend on.
+     *
+     * @param array<int,mixed> $fallbacks The plan's `quality.fallbacks`.
+     * @return list<array{canonical_block_markup:string}>
+     */
+    private static function fallbackDocuments(array $fallbacks): array
+    {
+        $documents = array();
+        foreach ($fallbacks as $fallback) {
+            if (!is_array($fallback) || !is_array($fallback['readable_blocks'] ?? null) || array() === $fallback['readable_blocks']) continue;
+            $documents[] = array('canonical_block_markup' => (string) json_encode(array($fallback['readable_blocks'], array_column(ArrayField::array($fallback, 'controls'), 'image')), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
+        return $documents;
+    }
+
+    /**
+     * The device document each part's references sit in, for the parts whose
+     * references all sit in a document of one device. A site that also has
+     * another device's document hides one of them, and a template must never
+     * sit in the hidden one, so such a site gets none.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<int,array<string,mixed>> $documents
+     * @return array<string,string>
+     */
+    private static function partDevices(array $templates, array $documents): array
+    {
+        $attribute = '/"(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')":"([a-z]+)"/';
+        $devices = $all = array();
+        foreach ($documents as $document) if (preg_match_all($attribute, (string) ($document['canonical_block_markup'] ?? ''), $matches)) $all += array_flip($matches[1]);
+        if (1 !== count($all)) return array();
+        foreach ($templates as $template) {
+            $markup = (string) ($template['canonical_block_markup'] ?? '');
+            if (!str_contains($markup, 'wp:template-part ')) continue;
+            $index = new BlockMarkupIndex($markup);
+            $tokens = array_column($index->tokens(), null, 'offset');
+            foreach ($index->ranges() as $range) {
+                if ('template-part' !== $tokens[$range['offset']]['name']) continue;
+                $slug = json_decode($tokens[$range['offset']]['attributes'], true)['slug'] ?? null;
+                if (!is_string($slug)) continue;
+                $device = '';
+                for ($parent = $index->parent($range); null !== $parent && '' === $device; $parent = $index->parent($parent)) {
+                    if (preg_match($attribute, $tokens[$parent['offset']]['attributes'], $match)) $device = $match[1];
+                }
+                $devices[$slug][$device] = true;
+            }
+        }
+        $single = array();
+        foreach ($devices as $slug => $found) if (1 === count($found) && !isset($found[''])) $single[$slug] = (string) array_key_first($found);
+        return $single;
     }
 
     /**
@@ -400,7 +448,7 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @return array{source:string,units:list<array{hook:string,feature:string}>}
      */
-    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): array
+    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array()): array
     {
         $units = array();
         $served = 0;
@@ -428,9 +476,15 @@ PHP;
         if (array() === array_filter($css, static fn(array $asset): bool => !is_string($asset['content'] ?? null))) {
             $rootPages = DocumentRootContext::withoutUnreferencedRouteClasses($rootPages, array_merge(array_column($css, 'content'), array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? ''), array_merge($templates, $parts, $pages))));
         }
-        $rootContext = DocumentRootContext::bootstrap($rootPages);
+        $sharedTag = array_column($templates, null, 'slug')['tag']['shared_tag_archives'][0]['source_path'] ?? null;
+        $donors = PresentationDonors::identities($assets, $templates, $parts, $pages);
+        $rootContext = DocumentRootContext::bootstrap($rootPages, $sharedTag, $donors);
+        if (self::markupContains(array_merge($templates, $parts), 'blocksEngineArchiveTitleCarrier')) $lines[] = SharedTagTemplate::titleBootstrap();
+        if (self::markupContains(array_merge($templates, $parts), 'href="#blocks-engine-archive-')) $lines[] = SharedTagTemplate::linksBootstrap();
         if ('' !== $rootContext) $lines[] = $rootContext;
         self::serve($lines, $served, $units, 'document_attributes');
+        if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
+        if (self::markupContains($documents, 'blocksEngineOptionalListingField') || self::markupContains($documents, 'blocksEngineCapturedListingImage')) $lines[] = ListingFieldProjection::optionalBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
         self::serve($lines, $served, $units, 'listing_fields');
@@ -440,7 +494,7 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$classes = \$block['attrs']['metadata']['blocksEngineLinkClass'] ?? ''; if ( ! is_string( \$classes ) || '' === \$classes ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) foreach ( preg_split( '/\\s+/', \$classes ) ?: array() as \$class ) \$tag->add_class( \$class ); return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'post_title_link_class');
-        if (self::markupContains($documents, 'blocksEngineIcon')) {
+        if (self::rendersAccordionIcons($documents)) {
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
@@ -456,7 +510,7 @@ PHP;
             $lines[] = ImageMapRuntime::source();
         }
         self::serve($lines, $served, $units, 'image_selection');
-        $iframeEmbeds = IframeEmbedRuntime::source($documents);
+        $iframeEmbeds = IframeEmbedRuntime::source($documents, $tokens);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;
         self::serve($lines, $served, $units, 'iframe_embeds');
         if (self::markupContains($documents, 'blocks-engine-image')) {
@@ -467,51 +521,43 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/read-more', static function ( string \$content, array \$block ): string { if ( ! in_array( 'blocks-engine-listing-overlay', preg_split( '/\\s+/', (string) ( \$block['attrs']['className'] ?? '' ) ) ?: array(), true ) ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) { \$tag->set_attribute( 'aria-hidden', 'true' ); \$tag->set_attribute( 'tabindex', '-1' ); } return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'listing_overlay');
-        $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void {";
+        $hasReadMoreCarrier = self::markupContains($documents, ListingReadMoreProjection::CARRIER);
+        $hasDateCarrier = self::markupContains($documents, ListingReadMoreProjection::DATE_CARRIER);
+        $hasLowercaseDate = self::markupContains($documents, ListingReadMoreProjection::LOWERCASE_DATE);
+        if ($hasReadMoreCarrier || $hasDateCarrier || $hasLowercaseDate) $lines[] = ListingReadMoreProjection::bootstrap($hasReadMoreCarrier, $hasDateCarrier, $hasLowercaseDate);
+        self::serve($lines, $served, $units, 'listing_read_more');
+        // Core enqueues the block style variation sheet ahead of the theme's
+        // sheets, and that sheet depends on Global Styles. A view holding one
+        // styled block would so print Global Styles before the source CSS, and
+        // a source reset would outrank the site's edits on that view alone.
+        // Enqueued after Global Styles, it leaves them where every other view
+        // prints them.
+        $lines[] = "if ( remove_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 1 ) ) add_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 11 );";
+        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
+        $unownedViews = UnownedViewStylesheets::runtime($stylesheetEnqueues);
+        if (null !== $unownedViews) $lines[] = $unownedViews;
+        // A sheet's lead loads directly ahead of it, whichever copy a view picks.
+        $leads = array();
+        foreach (RouteSharedRules::leads($assets) as $target => $lead) $leads[self::encodedAssetUrlPath($target)] = $leads[$target] = array(self::encodedAssetUrlPath($lead['target_path']), $lead['content_hash']);
+        if (array() !== $leads) {
+            $lines[] = '$blocks_engine_style_leads = ' . BootstrapData::literal($leads) . ';';
+            $lines[] = '$blocks_engine_enqueue_style = static function ( string $handle, string $file, ?string $version, string $media = \'all\' ) use ( $blocks_engine_style_leads ): void {';
+            $lines[] = '    [ $lead, $hash ] = $blocks_engine_style_leads[ $file ] ?? array( null, null );';
+            $lines[] = '    if ( null !== $lead ) wp_enqueue_style( $handle . \'-lead\', get_theme_file_uri( $lead ), array(), null === $version ? null : $hash, $media );';
+            $lines[] = '    wp_enqueue_style( $handle, get_theme_file_uri( $file ), array(), $version, $media );';
+            $lines[] = '};';
+        }
+        $captured = array_merge(null === $unownedViews ? array() : array('$blocks_engine_renders_none_of'), array() === $leads ? array() : array('$blocks_engine_enqueue_style'));
+        $lines[] = "add_action( 'wp_enqueue_scripts', static function ()" . (array() === $captured ? '' : ' use ( ' . implode(', ', $captured) . ' )') . ": void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
         $lines[] = "    \$blocks_engine_page_identity = \$blocks_engine_page_id ? get_post_meta( \$blocks_engine_page_id, '_blocks_engine_reconciliation_identity', true ) : '';";
         $lines[] = "    \$blocks_engine_page_uri = \$blocks_engine_page_id && '' === \$blocks_engine_page_identity && 'page' === get_post_type( \$blocks_engine_page_id ) ? trim( get_page_uri( \$blocks_engine_page_id ), '/' ) : null;";
+        // Local to this callback: a view no captured document owns selects its
+        // donor's sheets, while scripts keep reading the entry's own identity.
+        if (array() !== $donors) $lines[] = "    \$blocks_engine_donor = blocks_engine_presentation_donor(); if ( '' !== \$blocks_engine_donor ) [ \$blocks_engine_page_id, \$blocks_engine_page_identity ] = array( -1, \$blocks_engine_donor );";
         $importLoaded = self::importLoadedStylesheets($assets);
         $stylesheetAttributes = array();
-        $deviceScripts = DocumentScripts::deviceRuntimes($scripts);
-        $postRepresentatives = array() === $deviceScripts ? null : array();
-        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments, $postRepresentatives);
-        $frontendEnqueues = array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => 'editor' !== ($enqueue['asset']['stylesheet_target'] ?? 'both') && !isset($importLoaded[$enqueue['asset']['target_path']]));
-        $deviceFallbacks = $replayed = array();
-        $deviceStylesheetSource = '$blocks_engine_device_source';
-        if (array() !== $deviceScripts) {
-            $postRuntimes = array();
-            foreach (array_keys($deviceScripts) as $source) if (isset($postRepresentatives[$source])) {
-                $representative = $postRepresentatives[$source];
-                $postRuntimes[$representative] ??= isset($deviceScripts[$representative]) ? $representative : $source;
-            }
-            $postDeviceSources = array();
-            foreach ($stylesheetEnqueues as $enqueue) {
-                if (isset($enqueue['route'], $postRuntimes[$enqueue['route']]) && 'post_template' === $enqueue['scope']['kind']) {
-                    $postDeviceSources[$enqueue['scope']['template']] = $postRuntimes[$enqueue['route']];
-                }
-            }
-            $capturedDocuments = array_filter(array_merge($pages, $rootDocuments), static fn(array $document): bool => empty($document['synthetic']));
-            $selection = self::deviceFallbackSelection($deviceScripts, $postDeviceSources, $templates, $parts, $capturedDocuments);
-            $deviceScripts = array_intersect_key($deviceScripts, $selection['sources']);
-            $lines = array_merge($lines, $selection['lines']);
-            $aliases = array();
-            foreach (array_keys($deviceScripts) as $source) {
-                $stylesheetSource = $postRepresentatives[$source] ?? $source;
-                $deviceFallbacks[$stylesheetSource] = array();
-                if ($source !== $stylesheetSource) $aliases[$source] = $stylesheetSource;
-            }
-            if (array() !== $aliases) {
-                $deviceStylesheetSource = '$blocks_engine_device_stylesheet_source';
-                $lines[] = '    ' . $deviceStylesheetSource . ' = ( ' . BootstrapData::literal($aliases) . ' )[ $blocks_engine_device_source ] ?? $blocks_engine_device_source;';
-            }
-            foreach ($frontendEnqueues as $enqueue) {
-                if (isset($enqueue['route'], $deviceFallbacks[$enqueue['route']]) && !empty($enqueue['device_replay'])) {
-                    $path = $enqueue['fallback_target_path'] ?? $enqueue['asset']['target_path'];
-                    $replayed[$path][$enqueue['route']] = true;
-                }
-            }
-        }
+        $hasDefaultDeviceMedia = false;
         // A shared sheet names many pages and post designs. Number them once
         // per request, so each sheet's condition lists numbers rather than
         // restating every page's identity and every design's template test.
@@ -521,15 +567,16 @@ PHP;
         // Each source document's ordered stylesheet instances form one route
         // block; a repeated resource gets one handle per instance, same URI.
         if (array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => isset($enqueue['route']))) $lines[] = '    $blocks_engine_route_styles = false;';
-        $routeRows = array();
+        $routeRows = $routeKeys = array();
         // The route table sits where the first route instance falls in the
         // stylesheet order, so sheets ordered ahead of the author CSS (the
         // engine reset sheets that also declare the cascade layer order) keep
         // their place in the document. Pinning the table at the top would let
         // a route's author sheet name its layers first and invert that order.
         $routePosition = $fallbackPosition = null;
-        foreach ($frontendEnqueues as $enqueue) {
+        foreach ($stylesheetEnqueues as $enqueue) {
             $asset = $enqueue['asset'];
+            if ('editor' === ($asset['stylesheet_target'] ?? 'both') || isset($importLoaded[$asset['target_path']])) continue;
             // Stylesheet-set membership travels on every instance's link.
             if (isset($asset['stylesheet_activation'])) {
                 $state = $asset['stylesheet_activation'];
@@ -539,38 +586,30 @@ PHP;
             }
             $deviceAttributes = PageStylesheets::deviceAttributes($enqueue);
             if (isset($deviceAttributes[CaptureEvidence::DEVICE_STYLE])) $stylesheetAttributes[$enqueue['handle']] = ($stylesheetAttributes[$enqueue['handle']] ?? array()) + $deviceAttributes;
+            $hasDefaultDeviceMedia = $hasDefaultDeviceMedia || !empty($enqueue['default_device_media']);
             $media = '' !== $enqueue['media'] ? ', ' . var_export($enqueue['media'], true) : '';
-            $call = "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( " . var_export(self::encodedAssetUrlPath($asset['target_path']), true) . " ), array(), null{$media} );";
+            $file = UnownedViewStylesheets::file($enqueue, self::encodedAssetUrlPath(...));
+            $call = array() === $leads ? "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( {$file} ), array(), null{$media} );" : "\$blocks_engine_enqueue_style( " . var_export($enqueue['handle'], true) . ", {$file}, null{$media} );";
+            if (array() !== $leads && isset($stylesheetAttributes[$enqueue['handle']])) $stylesheetAttributes[$enqueue['handle'] . '-lead'] = $stylesheetAttributes[$enqueue['handle']];
             if (isset($enqueue['route'])) {
                 if (null === $routePosition) $routePosition = count($lines);
-                $key = $enqueue['route'];
-                $routeRows[$key]['condition'] = $enqueue['condition'];
-                $style = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $stylesheetAttributes[$enqueue['handle']] ?? array());
-                $routeRows[$key]['styles'][] = $style;
+                $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
+                $routeRows[$key]['condition'] = null === $sharedTag ? $enqueue['condition'] : str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $enqueue['condition']);
+                $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $enqueue['borrowed'] ?? null);
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
-                if (isset($deviceFallbacks[$key]) && !empty($enqueue['device_replay'])) {
-                    $position = array_key_last($routeRows[$key]['styles']);
-                    $deviceFallbacks[$key]['positions'][] = $position;
-                    if (isset($enqueue['fallback_target_path'])) $deviceFallbacks[$key]['originals'][$position] = self::encodedAssetUrlPath($enqueue['fallback_target_path']);
-                }
                 continue;
             }
             // A fallback reads the flag the route table sets: the table goes first.
             if (!empty($enqueue['fallback']) && null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
             if (!empty($enqueue['fallback']) && null === $fallbackPosition) $fallbackPosition = count($lines);
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
-            if (array() !== $deviceFallbacks && !empty($enqueue['fallback'])) {
-                // A flat device sheet has no usable device/media state. Other
-                // fallback sheets stay unless this source actually replays them.
-                $sources = !empty($enqueue['device_sheet']) ? $deviceFallbacks : ($replayed[$asset['target_path']] ?? array());
-                if (count($sources) === count($deviceFallbacks)) $condition .= " && '' === {$deviceStylesheetSource}";
-                elseif (array() !== $sources) $condition .= ' && ! in_array( ' . $deviceStylesheetSource . ', ' . BootstrapData::literal(array_keys($sources)) . ', true )';
-            }
+            if (null !== $sharedTag) $condition = str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $condition);
+            if (PrevailingTextStyles::owns($asset)) $condition = PrevailingTextStyles::ownPageCondition($condition, $asset);
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
         if (null !== $routePosition) {
-            $table = self::routeStylesheetTable($routeRows, $deviceFallbacks, $deviceStylesheetSource);
+            $table = self::routeStylesheetTable($routeRows, array() !== $leads);
             array_splice($lines, $routePosition, 0, $table['enqueue']);
             // The selection sets the route flag ahead of the first fallback
             // that reads it, even one ordered before every route instance.
@@ -578,7 +617,7 @@ PHP;
         }
         $attributes = array();
         foreach ($scripts as $script) {
-            $handle = DocumentScripts::handle($script);
+            $handle = 'blocks-engine-script-' . substr(hash('sha256', $script['identity']), 0, 12);
             $source = null !== $script['local_target'] ? "get_theme_file_uri( " . var_export(self::encodedAssetUrlPath($script['local_target']), true) . " ) . " . var_export($script['suffix'], true) : var_export($script['url'], true);
             $args = array('in_footer' => 'body' === $script['placement']);
             if ($script['async'] && !$script['module']) $args['strategy'] = 'async';
@@ -586,11 +625,12 @@ PHP;
             $lines[] = "    wp_register_script( " . var_export($handle, true) . ", {$source}, array(), null, " . var_export($args, true) . " );";
             $attributes[$handle] = array_filter(array('type' => $script['type'], 'nomodule' => $script['nomodule'], 'integrity' => $script['integrity'], 'crossorigin' => $script['crossorigin'], 'referrerpolicy' => $script['referrerpolicy'], 'fetchpriority' => $script['fetchpriority'], 'async' => $script['async'] && $script['module'], 'defer' => $script['defer'] && ($script['async'] || $script['module'])), static fn(mixed $value): bool => false !== $value && null !== $value);
         }
-        if (array() !== $deviceScripts) {
-            $lines[] = '    $blocks_engine_device_scripts = ' . BootstrapData::literal($deviceScripts) . ';';
-            $lines[] = '    foreach ( $blocks_engine_device_scripts[ $blocks_engine_device_source ] ?? [] as $handle ) wp_enqueue_script( $handle );';
+        if (array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => !empty($enqueue['fallback']) && !empty($enqueue['default_device_media'])) && array() !== $routeRows) {
+            foreach (self::fallbackDeviceScripts($scripts, $assets) as $identity) $lines[] = "    if ( ! \$blocks_engine_route_styles ) wp_enqueue_script( " . var_export('blocks-engine-script-' . substr(hash('sha256', $identity), 0, 12), true) . " );";
         }
         $lines[] = "}, 1 );";
+        $borrowedSelection = self::borrowedDeviceSelection($scripts, $assets);
+        if (null !== $borrowedSelection) $lines[] = $borrowedSelection;
         self::serve($lines, $served, $units, 'stylesheets');
         $stylesheetAttributes = array_filter($stylesheetAttributes, static fn(array $state): bool => array('rel' => 'stylesheet') !== $state);
         if (array() !== $stylesheetAttributes) {
@@ -607,6 +647,11 @@ PHP;
             $lines[] = "add_filter( 'css_do_concat', static function ( \$do_concat, \$handle ) use ( \$blocks_engine_stylesheet_attributes ) { return isset( \$blocks_engine_stylesheet_attributes[ \$handle ] ) ? false : \$do_concat; }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'stylesheet_attributes');
+        $sourceText = PrevailingTextStyles::restyleRuntime($stylesheetEnqueues);
+        if ('' !== $sourceText) $lines[] = $sourceText;
+        self::serve($lines, $served, $units, 'source_text_restyle');
+        if ($hasDefaultDeviceMedia) $lines[] = self::deviceStylesheetFallbackGuard();
+        self::serve($lines, $served, $units, 'device_stylesheet_fallback');
         $templateAssetTokens = self::templateAssetTokens($tokens, $documents, $fallbacks);
         if (array() !== $templateAssetTokens) {
             $lines[] = '$blocks_engine_template_asset_tokens = ' . var_export($templateAssetTokens, true) . ';';
@@ -618,7 +663,9 @@ PHP;
             // and 404s on others once the server URL-decodes the request path.
             // Percent-encode every segment in the emitted URL only, leaving the
             // on-disk path -- and therefore the theme-file lookup -- untouched.
-            $lines[] = "    \$references = array(); foreach ( \$blocks_engine_template_asset_tokens as \$token => \$path ) { if ( isset( \$blocks_engine_template_attachment_ids[ \$token ] ) ) { \$references[ \$token ] = wp_get_attachment_url( \$blocks_engine_template_attachment_ids[ \$token ] ) ?: ''; continue; } \$uri = get_theme_file_uri( \$path ); \$references[ \$token ] = str_ends_with( \$uri, \$path ) ? substr( \$uri, 0, -strlen( \$path ) ) . implode( '/', array_map( 'rawurlencode', explode( '/', \$path ) ) ) : \$uri; }";
+            // Look up only the tokens this content holds: an attachment URL costs
+            // queries, and this runs for every template and rendered part.
+            $lines[] = "    \$references = array(); foreach ( \$blocks_engine_template_asset_tokens as \$token => \$path ) { if ( ! str_contains( \$content, \$token ) ) continue; if ( isset( \$blocks_engine_template_attachment_ids[ \$token ] ) ) { \$references[ \$token ] = wp_get_attachment_url( \$blocks_engine_template_attachment_ids[ \$token ] ) ?: ''; continue; } \$uri = get_theme_file_uri( \$path ); \$references[ \$token ] = str_ends_with( \$uri, \$path ) ? substr( \$uri, 0, -strlen( \$path ) ) . implode( '/', array_map( 'rawurlencode', explode( '/', \$path ) ) ) : \$uri; }";
             $lines[] = '    return strtr( $content, $references );';
             $lines[] = '};';
             $lines[] = "add_filter( 'get_block_file_template', static function ( \$template, string \$id, string \$type ) use ( \$blocks_engine_resolve_template_assets ) { if ( \$template instanceof WP_Block_Template && \$template->has_theme_file && get_stylesheet() === \$template->theme ) \$template->content = \$blocks_engine_resolve_template_assets( \$template->content ); return \$template; }, 10, 3 );";
@@ -634,16 +681,18 @@ PHP;
             $sourcePaths = is_array($part['placement']['source_paths'] ?? null) ? $part['placement']['source_paths'] : array((string) ($part['placement']['source_path'] ?? preg_replace('/#.*$/', '', (string) ($part['source_path'] ?? ''))));
             foreach ($sourcePaths as $sourcePath) if (is_string($sourcePath) && '' !== $sourcePath && '' !== (string) ($part['slug'] ?? '')) $partSlugsBySource[$sourcePath][] = (string) $part['slug'];
         }
+        $editorCopies = EditorCanvasStylesheets::copies($assets);
         foreach ($stylesheetEnqueues as $enqueue) {
             $asset = $enqueue['asset'];
             if (!StylesheetActivation::active($asset) || 'frontend' === ($asset['stylesheet_target'] ?? 'both') || isset($importLoaded[$asset['target_path']])) continue;
+            $asset = array_replace($asset, array_intersect_key($editorCopies[$asset['target_path']] ?? array(), array('target_path' => true, 'content_hash' => true)));
             $partSlugs = array();
             foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $owner) foreach ($partSlugsBySource[(string) ($owner['source_path'] ?? '')] ?? array() as $slug) $partSlugs[$slug] = true;
             foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $editorScope) {
                 // The editor matches a post design by its template alone, so
                 // that design's member posts share one scope and one entry.
                 if ('post_template' === ($editorScope['kind'] ?? null)) unset($editorScope['source_path']);
-                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::editorStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
+                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::defaultDeviceStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
                 if (isset($editorStyleKeys[$key = serialize($style)])) continue;
                 $editorStyleKeys[$key] = true;
                 $editorStyles[] = $style;
@@ -682,20 +731,44 @@ PHP;
                 }
                 $replay[] = $entry;
             }
+            // Consecutive entries that differ only by file and handle (one
+            // document's sheets) are one run; it lists file, handle, file, …
+            $runs = $slugSets = array();
+            foreach ($replay as $entry) {
+                $entry += array(3 => '', 4 => false, 5 => array());
+                $slugs = array_search($entry[5], $slugSets, true);
+                if (false === $slugs) { $slugs = count($slugSets); $slugSets[] = $entry[5]; }
+                $context = array($entry[1], $slugs, $entry[3], $entry[4]);
+                $style = array($entry[0], substr($entry[2], strlen(self::HANDLE_PREFIX)));
+                $last = array_key_last($runs);
+                if (null !== $last && array_slice($runs[$last], 1) === $context) array_push($runs[$last][0], ...$style);
+                else $runs[] = array($style, ...$context);
+            }
+            // The enqueue's version is the whole content hash: editor evidence
+            // identifies each generated sheet by that hash in its URL.
+            $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0)), $files);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
-            $lines[] = BootstrapData::table('blocks_engine_presentation_styles', $files);
-            $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($replay) . ';';
+            $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
+            $lines[] = '$blocks_engine_presentation_slugs = ' . BootstrapData::literal($slugSets) . ';';
+            $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($runs) . ';';
             $lines[] = '$blocks_engine_presentation_sequence = array();';
-            $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( (array) $entry[1] as $scope ) { $style = $blocks_engine_presentation_styles[ $entry[0] ]; $style[\'scopes\'] = array( $blocks_engine_presentation_scopes[ $scope ] ); $style[\'handle\'] = $entry[2]; $style[\'media\'] = $entry[3] ?? \'\'; $style[\'fallback\'] = $entry[4] ?? false; $style[\'template_part_slugs\'] = $entry[5] ?? array(); $blocks_engine_presentation_sequence[] = $style; }';
-            $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor ): bool {";
+            // functions.php runs in the global scope: only $entry, $style and
+            // $scope are borrowed there.
+            $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( array_chunk( $entry[0], 2 ) as $style ) foreach ( (array) $entry[1] as $scope ) {';
+            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 ), 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
+            $lines[] = '}';
+            $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor, string \$donor = '' ): bool {";
             $lines[] = "    \$matches = \$site_editor; if ( ! \$matches && \$post instanceof WP_Post ) foreach ( \$style['scopes'] as \$scope ) {";
             $lines[] = "        if ( 'wp_template_part' === \$post->post_type && in_array( basename( (string) \$post->post_name ), \$style['template_part_slugs'], true ) ) { \$matches = true; break; }";
             $lines[] = "        if ( 'global' === \$scope['kind'] ) { \$matches = true; break; }";
+            if (array() !== $donors) $lines[] = "        if ( '' !== \$donor && \$donor === ( \$scope['reconciliation_identity'] ?? '' ) ) { \$matches = true; break; }";
             $lines[] = "        if ( 'post_template' === \$scope['kind'] && 'post' === \$post->post_type && ( 'single' === \$scope['template'] ? '' === get_page_template_slug( \$post->ID ) : \$scope['template'] === get_page_template_slug( \$post->ID ) ) ) { \$matches = true; break; }";
             if (in_array('post', array_column($scopes, 'kind'), true)) {
                 $lines[] = "        if ( 'post' === \$scope['kind'] && 'post' === \$post->post_type && \$scope['reconciliation_identity'] === get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ) ) { \$matches = true; break; }";
             }
-            $lines[] = "        if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) { \$matches = true; break; } }";
+            // The front page's path is empty, and so is the URI of a page that
+            // was never saved: only page_on_front names the front page.
+            $lines[] = "        if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || ( '' !== \$scope['route_path'] && \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) ) { \$matches = true; break; } }";
             $lines[] = "    }";
             $lines[] = "    return \$matches;";
             $lines[] = "};";
@@ -705,7 +778,7 @@ PHP;
             // loads them by URL. Authored and editor-only CSS is enqueued only on
             // that pass, so it never styles the outer admin document and is never
             // inlined into the editor settings payload.
-            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches ): void {";
+            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches" . (array() === $leads ? '' : ', $blocks_engine_enqueue_style') . " ): void {";
             $lines[] = "    \$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null; \$site_editor = \$screen instanceof WP_Screen && 'site-editor' === \$screen->base; if ( ! \$site_editor && ( ! \$screen instanceof WP_Screen || ! in_array( \$screen->base, array( 'post', 'post-new' ), true ) ) ) return; \$post = \$GLOBALS['post'] ?? null;";
             $lines[] = "    \$canvas = ! wp_should_load_block_editor_scripts_and_styles();";
             // One document's canvas replays its ordered instances. The site
@@ -713,11 +786,13 @@ PHP;
             // resource/condition once instead of once per source document. Like
             // the front end, global resources outside a route's sequence (a
             // post no source document owns) load from their fallback entry.
-            $lines[] = "    \$route_canvas = ! \$site_editor && \$post instanceof WP_Post && 'wp_template_part' !== \$post->post_type; \$loaded = array(); \$routed = false;";
-            $lines[] = "    if ( \$route_canvas ) foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( empty( \$style['fallback'] ) && 'global' !== \$style['scopes'][0]['kind'] && \$blocks_engine_presentation_matches( \$style, \$post, false ) ) { \$routed = true; break; }";
-            $lines[] = "    foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( ( empty( \$style['fallback'] ) || ( \$route_canvas && ! \$routed ) ) && ( \$canvas || ( empty( \$style['author_css'] ) && empty( \$style['editor_only'] ) ) ) && \$blocks_engine_presentation_matches( \$style, \$post instanceof WP_Post ? \$post : null, \$site_editor ) ) {";
+            $lines[] = "    \$route_canvas = ! \$site_editor && \$post instanceof WP_Post && 'wp_template_part' !== \$post->post_type; \$loaded = array(); \$routed = false; \$donor = '';";
+            // A new entry replays the donor sequence its front end loads.
+            if (array() !== $donors) $lines[] = "    if ( \$route_canvas ) \$donor = blocks_engine_presentation_donor( (int) \$post->ID );";
+            $lines[] = "    if ( \$route_canvas ) foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( empty( \$style['fallback'] ) && 'global' !== \$style['scopes'][0]['kind'] && \$blocks_engine_presentation_matches( \$style, \$post, false, \$donor ) ) { \$routed = true; break; }";
+            $lines[] = "    foreach ( \$blocks_engine_presentation_sequence as \$style ) if ( ( empty( \$style['fallback'] ) || ( \$route_canvas && ! \$routed ) ) && ( \$canvas || ( empty( \$style['author_css'] ) && empty( \$style['editor_only'] ) ) ) && \$blocks_engine_presentation_matches( \$style, \$post instanceof WP_Post ? \$post : null, \$site_editor, \$donor ) ) {";
             $lines[] = "        \$resource = \$style['target_path'] . \"\\0\" . ( \$style['media'] ?? 'all' ); if ( ! \$route_canvas && isset( \$loaded[ \$resource ] ) ) continue; \$loaded[ \$resource ] = true;";
-            $lines[] = "        wp_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], get_theme_file_uri( \$style['target_path'] ), array(), \$style['content_hash'], \$style['media'] ?? 'all' );";
+            $lines[] = '        ' . (array() === $leads ? "wp_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], get_theme_file_uri( \$style['target_path'] ), array()" : "\$blocks_engine_enqueue_style( 'blocks-engine-editor-' . \$style['handle'], \$style['target_path']") . ", \$style['content_hash'], \$style['media'] ?? 'all' );";
             $lines[] = "    }";
             $lines[] = "} );";
         }
@@ -727,62 +802,132 @@ PHP;
         // Authored landmark boxes remain intact.
         self::serve($lines, $served, $units, 'editor_stylesheets');
         if (array() !== $parts) {
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS, true) . " ); } );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
-        // Decorative boxes must remain direct DOM children of their frame:
-        // display:contents alone cannot preserve child or sibling selectors.
+        // Decorative boxes, and chrome the source styles through its frame,
+        // must remain direct DOM children of that frame: display:contents
+        // alone cannot preserve child or sibling selectors.
         $unwrapped = array_column(array_filter($parts, static fn(array $part): bool => !empty($part['placement']['unwrap_frontend'])), 'slug');
+        $framed = array_values(array_diff(FrameChildParts::slugs($assets, $parts, $documents), $unwrapped));
+        array_push($unwrapped, ...$framed);
         if (array() !== $unwrapped) {
             $slugs = var_export($unwrapped, true);
             $lines[] = "add_filter( 'render_block_core/template-part', static function ( string \$content, array \$block ): string {";
             $lines[] = "    \$attrs = \$block['attrs'] ?? array();";
             $lines[] = "    if ( ! is_array( \$attrs ) || ! in_array( \$attrs['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$attrs['className'] ?? '' ) || 'div' !== ( \$attrs['tagName'] ?? '' ) ) return \$content;";
             $lines[] = "    if ( isset( \$attrs['theme'] ) && get_stylesheet() !== \$attrs['theme'] ) return \$content;";
-            $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            if (array() === $framed) {
+                $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            } else {
+                // An added landmark element is a wrapper too. The source's own
+                // box takes over its role.
+                $lines[] = '    if ( ! preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ) return $content;';
+                $lines[] = '    if ( ! preg_match( \'~^\\s*<(header|footer)\\s[^>]*\\bblocks-engine-shell-landmark\\b[^>]*>(.*)</\\1>\\s*$~sD\', $match[1], $landmark ) ) return $match[1];';
+                $lines[] = '    return preg_replace( \'~^\s*<div\b(?![^>]*\srole=)~\', \'$0 role="\' . ( \'header\' === $landmark[1] ? \'banner\' : \'contentinfo\' ) . \'"\', $landmark[2], 1 );';
+            }
             $lines[] = "}, 10, 2 );";
+        }
+        // A capture scopes a part's rules to the device document around it,
+        // which the theme's templates render. A template the theme did not
+        // write (a plugin's, or one made in the Site Editor) has no such
+        // document, so one goes around the whole template: the capture's
+        // device script finds it there and gives it the device's classes.
+        $devices = self::partDevices($templates, array_merge($templates, $parts, $pages));
+        if (array() !== $devices) {
+            $attribute = EngineMarker::DEVICE_SCOPE_ATTRIBUTE;
+            $document = CaptureEvidence::DEVICE_DOCUMENT;
+            $lines[] = "add_filter( 'template_include', static function ( \$template ) {";
+            $lines[] = '    global $_wp_current_template_content;';
+            $lines[] = '    $content = $_wp_current_template_content; $devices = ' . BootstrapData::literal($devices) . '; $found = array();';
+            $lines[] = "    if ( ! is_string( \$content ) || str_contains( \$content, '{$attribute}' ) || str_contains( \$content, '{$document}' ) ) return \$template;";
+            $lines[] = "    preg_match_all( '/<!--\s+wp:template-part\s+(\{.*?\})\s+\/-->/s', \$content, \$references );";
+            $lines[] = '    foreach ( $references[1] as $json ) {';
+            $lines[] = '        $attrs = json_decode( $json, true ); $slug = $attrs[\'slug\'] ?? null;';
+            $lines[] = "        if ( is_string( \$slug ) && isset( \$devices[ \$slug ] ) && get_stylesheet() === ( \$attrs['theme'] ?? get_stylesheet() ) ) \$found[ \$devices[ \$slug ] ] = true;";
+            $lines[] = '    }';
+            $lines[] = "    if ( 1 === count( \$found ) ) \$_wp_current_template_content = sprintf( '<div class=\"blocks-engine-shell-transport\" {$attribute}=\"%1\$s\" {$document}=\"%1\$s\">', key( \$found ) ) . \$content . '</div>';";
+            $lines[] = '    return $template;';
+            $lines[] = '}, 20 );';
         }
         // A page's layout frame sits in its template around post-content. Core's
         // post-content element would be an extra box in that layout, so the
         // marked block renders only its content.
         self::serve($lines, $served, $units, 'template_parts');
-        foreach ($templates as $template) {
-            if (!str_contains((string) ($template['canonical_block_markup'] ?? ''), WordPressSitePlan::FRAME_CONTENT_CLASS)) continue;
-            $lines[] = "add_filter( 'render_block_core/post-content', static function ( string \$content, array \$block ): string {";
-            $lines[] = "    if ( ! str_contains( (string) ( \$block['attrs']['className'] ?? '' ), '" . WordPressSitePlan::FRAME_CONTENT_CLASS . "' ) || ! preg_match( '/^<([a-z][a-z0-9-]*)\\b[^>]*>(.*)<\\/\\1>\\s*\$/s', \$content, \$match ) ) return \$content;";
-            $lines[] = "    return \$match[2];";
-            $lines[] = "}, 10, 2 );";
-            break;
+        if (ThemeTemplates::frameContent($templates)) {
+            $lines[] = strtr(<<<'PHP'
+add_filter( 'render_block_core/post-content', static function ( string $content, array $block ): string {
+    if ( ! in_array( '__FRAME_CONTENT__', preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) ), true ) || ! preg_match( '/^<([a-z][a-z0-9-]*)\b[^>]*>(.*)<\/\1>\s*$/s', $content, $match ) ) return $content;
+    $body = $match[2];
+    $suffix = $block['attrs']['metadata']['__SLOT_ID_SUFFIX__'] ?? '';
+    if ( ! is_string( $suffix ) || ! preg_match( '/^__VARIANT_PREFIX__[a-z][a-z0-9_-]{0,63}$/D', $suffix ) ) return $body;
+    // Keep authored hrefs and responsive-fragment keys shared between copies.
+    $tags = new WP_HTML_Tag_Processor( $body );
+    while ( $tags->next_tag() ) {
+        $id = $tags->get_attribute( 'id' );
+        if ( is_string( $id ) && '' !== $id && ! str_ends_with( $id, $suffix ) ) $tags->set_attribute( 'id', $id . $suffix );
+    }
+    return $tags->get_updated_html();
+}, 10, 2 );
+PHP, array(
+                '__FRAME_CONTENT__' => WordPressSitePlan::FRAME_CONTENT_CLASS,
+                '__SLOT_ID_SUFFIX__' => PostDeviceDocuments::SLOT_ID_SUFFIX,
+                '__VARIANT_PREFIX__' => preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/'),
+            ));
         }
         // Captured pages share page.html with their content-owned layout. A page
         // authored after the import, carrying no captured identity and no
         // assigned template, renders through the new-page template instead;
         // page-<slug> and page-<id> templates still outrank it. A captured page
         // whose identity was not kept is still known by its captured route.
+        // A post authored after the import renders through that template where
+        // single.html sits, unless captured posts gave that one a layout;
+        // single-<type> templates still outrank it.
         if (in_array(ThemeTemplates::AUTHORED_PAGE, array_column($templates, 'slug'), true)) {
-            $capturedPaths = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
-            $lines[] = "add_filter( 'page_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) get_page_uri( \$id ), '/' ) ] ) ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'page.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
+            $captured = array('page' => array(), 'post' => array());
+            foreach ($pages as $page) if (isset($captured[$page['post_type'] ?? 'page'], $page['route']['path'])) $captured[$page['post_type'] ?? 'page'][trim((string) $page['route']['path'], '/')] = true;
+            $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_entry = static fn( int $id, bool $captured ): bool => ! $captured && '' === get_page_template_slug( $id ) && '' === (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+$blocks_engine_new_entry_template = static function ( array $templates, string $generic, callable $is_new ): array {
+    $id = get_queried_object_id();
+    $suffix = $id ? '.php' : '';
+    $position = array_search( $generic . $suffix, $templates, true );
+    if ( false === $position ) return $templates;
+    $ids = array( $id );
+    if ( ! $id ) {
+        // The editor names the template it wants: page[-<slug>] or
+        // single-<type>[-<slug>], without a slug before the first save.
+        $base = 'page' === $generic ? $generic : ( $templates[ $position - 1 ] ?? '' );
+        if ( '' === $base ) return $templates;
+        $name = substr( $templates[0], strlen( $base ) + 1 );
+        $ids = '' === $name ? array() : get_posts( array( 'name' => $name, 'post_type' => 'page' === $generic ? $generic : substr( $base, strlen( 'single-' ) ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids' ) );
+    }
+    foreach ( $ids as $id ) if ( ! $is_new( $id ) ) return $templates;
+    array_splice( $templates, $position, 0, array( '__TEMPLATE__' . $suffix ) );
+    return $templates;
+};
+add_filter( 'page_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'page', static fn( int $id ): bool => $blocks_engine_new_entry( $id, isset( __PAGES__[ trim( (string) get_page_uri( $id ), '/' ) ] ) ) ) );
+PHP, array('__TEMPLATE__' => ThemeTemplates::AUTHORED_PAGE, '__PAGES__' => BootstrapData::literal($captured['page'])));
+            // The editor shows a post without its template, so without the
+            // column's gutters and box. A new one opens inside its template.
+            if (ThemeTemplates::authoredPageServesPosts($templates)) $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_post = static fn( int $id ): bool => $blocks_engine_new_entry( $id, __CAPTURED__ );
+add_filter( 'single_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'single', $blocks_engine_new_post ) );
+add_filter( 'block_editor_settings_all', static function ( array $settings, $context ) use ( $blocks_engine_new_post ): array {
+    if ( 'post' === ( $context->post->post_type ?? '' ) && $blocks_engine_new_post( (int) $context->post->ID ) ) $settings['defaultRenderingMode'] = 'template-locked';
+    return $settings;
+}, 10, 2 );
+PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( ' . BootstrapData::literal($captured['post']) . "[ trim( (string) wp_parse_url( (string) get_permalink( \$id ), PHP_URL_PATH ), '/' ) ] )"));
         }
-        // Without captured posts the theme ships no single.html: a post
-        // without an assigned template renders through the new-page template
-        // where single.html would sit; single-<type> templates still outrank it.
-        if (ThemeTemplates::authoredPageServesPosts($templates)) {
-            $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
-        }
+        if (self::markupContains($templates, AuthoredPostColumn::MARKER)) $lines[] = AuthoredPostColumn::bootstrap($pages);
+        if (array() !== $postDateMonths && self::markupContains($documents, '<!-- wp:post-date ')) $lines[] = PostDateMonths::bootstrap($postDateMonths);
+        $dateHierarchy = DateArchives::templateHierarchy($templates);
+        if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
+        $archivePageSizes = ArchivePageSizes::bootstrap($templates);
+        if ('' !== $archivePageSizes) $lines[] = $archivePageSizes;
         // Route-owned single chrome fills slots in the shared template frame.
         if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
+        if (self::markupContains($documents, SelfExcludingChrome::MARKER)) $lines[] = SelfExcludingChrome::bootstrap();
+        if (self::markupContains(array_merge($templates, $parts), FeaturedBackground::MARKER)) $lines[] = FeaturedBackground::bootstrap();
         self::serve($lines, $served, $units, 'template_frame');
         if (self::markupContains($documentsWithMenus, 'data-blocks-engine-route-state')) {
             $lines[] = NavigationAnchorRuntime::retainedLabelSource();
@@ -801,11 +946,23 @@ PHP;
             $lines[] = NavigationContainerRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_container');
+        if (self::markupContains($documents, NavigationOverlaySubmenuRuntime::MARKER)) {
+            $lines[] = NavigationOverlaySubmenuRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_overlay_submenus');
+        if (self::markupContains($documentsWithMenus, 'blocks-engine-navigation-space-after')) {
+            $lines[] = NavigationItemWhitespaceRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_item_whitespace');
         $navigationBlocks = array();
         if (self::markupContains($documents, 'blocksEngineNavigationOpener')) {
             $lines[] = NavigationOpenerRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_opener');
+        if (self::markupContains($documents, 'blocksEngineNavigationScrollControls')) {
+            $lines[] = NavigationScrollControlsRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_scroll_controls');
         foreach ($documentsWithMenus as $document) {
             $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
             // Require the navigation container alongside a link, not merely the
@@ -836,6 +993,7 @@ PHP;
             // name (a URL-less dropdown parent), the item records those source
             // documents and that evidence decides; URL matching is the fallback.
             $currentSourceRoutes = self::navigationCurrentSourceRoutes($documentsWithMenus, $pages);
+            $servedRoute = self::servedRouteExpression($pages);
             foreach (array_keys(array_intersect_key(array('navigation-link' => true, 'navigation-submenu' => true), $navigationBlocks)) as $navigationBlock) {
             $lines[] = "add_filter( 'render_block_core/{$navigationBlock}', static function ( string \$content, array \$block ): string {";
             $lines[] = "    if ( ! preg_match( '/<(a|button)\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^>]*>/', \$content, \$anchor ) || str_contains( \$anchor[0], 'aria-current' ) ) return \$content;";
@@ -844,7 +1002,7 @@ PHP;
             $lines[] = "    \$url = is_string( \$block['attrs']['url'] ?? null ) ? trim( (string) \$block['attrs']['url'] ) : '';";
             $lines[] = "    if ( ! \$current && ( is_array( \$sources ) || ( '' !== \$url && '/' === \$url[0] && ( 1 === strlen( \$url ) || '/' !== \$url[1] ) && ! str_contains( \$url, '#' ) ) ) ) {";
             $lines[] = "        \$document = " . self::DOCUMENT_ID_EXPRESSION . ";";
-            $lines[] = "        \$served = is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? '/' . trim( (string) get_page_uri( \$document ), '/' ) : null );";
+            $lines[] = "        \$served = {$servedRoute};";
             $lines[] = "        \$served = apply_filters( 'blocks_engine_served_route', \$served, \$document );";
             $lines[] = "        \$routes = array( " . implode(', ', array_map(static fn(string $source, string $route): string => var_export($source, true) . ' => ' . var_export($route, true), array_keys($currentSourceRoutes), $currentSourceRoutes)) . " );";
             // A link to the served document's own permalink is current, as core
@@ -857,16 +1015,17 @@ PHP;
             if ('navigation-submenu' === $navigationBlock) {
                 // A section parent is current while its submenu displays the
                 // served item; an item the submenu keeps hidden is shown elsewhere.
+                $lines[] = '    $section = false;';
                 $lines[] = '    if ( ! $current && ! empty( $block[\'attrs\'][\'metadata\'][\'blocksEngineCurrentSection\'] ) && false !== ( $menu = strpos( $content, \'<ul\' ) ) && preg_match_all( \'/<li\\b([^>]*)>(?:(?!<li\\b).)*?<a\\b[^>]*\\baria-current="page"/s\', substr( $content, $menu ), $items ) ) {';
-                $lines[] = '        foreach ( $items[1] as $item ) $current = $current || ! preg_match( \'/\\bstyle="[^"]*\\bdisplay\\s*:\\s*none\\b/i\', $item );';
+                $lines[] = '        foreach ( $items[1] as $item ) $current = $section = $current || ! preg_match( \'/\\bstyle="[^"]*\\bdisplay\\s*:\\s*none\\b/i\', $item );';
                 $lines[] = '    }';
             }
             $lines[] = "    if ( ! \$current ) return \$content;";
             if ('navigation-submenu' === $navigationBlock) {
                 // Only the outer item is current, never a descendant or ancestor.
                 $lines[] = "    \$content = preg_replace_callback( '/^<li\\b[^>]*\\bclass=\"([^\"]*)\"/', static function ( array \$match ): string { return in_array( 'current-menu-item', preg_split( '/\\s+/', \$match[1] ), true ) ? \$match[0] : substr( \$match[0], 0, -1 ) . ' current-menu-item\"'; }, \$content, 1 ) ?? \$content;";
-                // A URL-less toggle is the current section, not a link to the page.
-                $lines[] = "    if ( 'a' !== \$anchor[1] || '' === \$url || '#' === \$url[0] ) return \$content;";
+                // A section parent is current, but its link does not name the page.
+                $lines[] = "    if ( \$section || 'a' !== \$anchor[1] || '' === \$url || '#' === \$url[0] ) return \$content;";
             }
             $lines[] = "    return preg_replace( '/(<a\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^\"]*\")/', '\$1 aria-current=\"page\"', \$content, 1 ) ?? \$content;";
             $lines[] = "}, 10, 2 );";
@@ -878,7 +1037,7 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/navigation', static function ( string \$content ): string {";
             $lines[] = "    if ( preg_match( '/\\baria-current=[\"\\\x27]page[\"\\\x27]|\\bcurrent-menu-item\\b|\\bblocks-engine-current-navigation-item\\b/', \$content ) ) return \$content;";
             $lines[] = "    \$document = " . self::DOCUMENT_ID_EXPRESSION . ";";
-            $lines[] = "    \$served = is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? '/' . trim( (string) get_page_uri( \$document ), '/' ) : null );";
+            $lines[] = "    \$served = {$servedRoute};";
             $lines[] = "    \$served = apply_filters( 'blocks_engine_served_route', \$served, \$document );";
             $lines[] = "    if ( ! is_string( \$served ) || ! str_starts_with( \$served, '/' ) ) return \$content;";
             $lines[] = "    \$best = null; \$length = 0;";
@@ -904,12 +1063,24 @@ PHP;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { \$queries = array(); if ( method_exists( 'WP_Theme_JSON', 'get_viewport_media_queries' ) ) { foreach ( WP_Theme_JSON::get_viewport_media_queries( wp_get_global_settings( array( 'viewport' ) ), array( 'include_desktop' => true ) ) as \$state => \$query ) { \$queries[ ltrim( \$state, '@' ) ] = preg_replace( '/^@media\\s+/', '', \$query ); } } wp_register_script( 'blocks-engine-viewport-entrances', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-viewport-entrances' ); wp_add_inline_script( 'blocks-engine-viewport-entrances', str_replace( '__BLOCKS_ENGINE_VIEWPORT_QUERIES__', (string) wp_json_encode( (object) \$queries ), " . var_export($entranceScript, true) . " ) ); } );";
         }
         self::serve($lines, $served, $units, 'viewport_entrances');
+        if (self::markupContains($documents, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER)) {
+            $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
+        }
+        if (self::markupContains($documents, CaptureEvidence::FIELD_REVEAL_TRIGGER)) {
+            $lines[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\FieldRevealRuntime::bootstrap();
+        }
+        if (self::markupContains($documents, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector::ATTRIBUTE)) {
+            $lines[] = PanelClassToggleRuntime::bootstrap();
+        }
+        self::serve($lines, $served, $units, 'transform_toggles');
         if (self::markupContains($documents, 'blocksEngineScrollState')) {
             $lines[] = ScrollStateRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'scroll_state');
         if (self::markupContains($documents, 'blocksEngineChoiceGroup')) {
             $lines[] = CapturedChoiceGroupRuntime::bootstrap();
+            if (self::markupContains($documents, CapturedChoiceGroupProjector::RESTS_HIDDEN_CLASS)) $lines[] = CapturedChoiceGroupRuntime::restingHidden();
         }
         self::serve($lines, $served, $units, 'choice_groups');
         if (self::markupContains($documents, 'blocksEngineDialog')) {
@@ -928,8 +1099,9 @@ PHP;
         self::serve($lines, $served, $units, 'navigation_header_offset');
         if (self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
             $lines[] = NativeSelectRuntime::source($documentsWithMenus);
+            // Registered here; the control that carries captured state enqueues it.
             $selectStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-select-wrapper', false ); wp_enqueue_style( 'blocks-engine-select-wrapper' ); wp_add_inline_style( 'blocks-engine-select-wrapper', '.wp-block-group.blocks-engine-authored-select-wrapper{display:contents}' ); } );";
         }
         self::serve($lines, $served, $units, 'native_select');
@@ -937,7 +1109,7 @@ PHP;
             $lines[] = NativeTextareaRuntime::source($documentsWithMenus);
             if (!self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
                 $textareaStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
-                $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
+                $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
             }
         }
         self::serve($lines, $served, $units, 'native_textarea');
@@ -950,16 +1122,23 @@ PHP;
         $commerceBreadcrumbTrails = BreadcrumbLabelRuntime::commerceTrails($pages);
         if ($breadcrumbLabels || $breadcrumbPostTrails || $commerceBreadcrumbTrails) $lines[] = BreadcrumbLabelRuntime::source($breadcrumbLabels, $breadcrumbPostTrails, $commerceBreadcrumbTrails);
         self::serve($lines, $served, $units, 'breadcrumb_labels');
-        if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR)) {
+        $documentsWithForms = array_merge($documentsWithMenus, self::fallbackDocuments($fallbacks));
+        if (self::markupContains($documentsWithForms, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR) || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::TAB_ATTRIBUTES)) {
             $lines[] = RuntimeAttributesRuntime::source();
         }
         // A copy button is core/button metadata the theme publishes as runtime attributes.
         if (self::markupContains($documents, RenderMetadataVocabulary::COPY_TO_CLIPBOARD)) {
             $lines[] = CopyToClipboardRuntime::bootstrap();
+        } elseif (self::markupContains($documentsWithMenus, '"data-blocks-engine-button-action":"play-media"')) {
+            $lines[] = CopyToClipboardRuntime::assets();
         }
         self::serve($lines, $served, $units, 'runtime_attributes');
+        if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_REPLY_TITLE)) {
+            $lines[] = CommentReplyTitleRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'comment_reply_title');
         foreach (EditorRestingStateRuntime::MARKERS as $marker) {
-            if (!self::markupContains($documentsWithMenus, $marker)) continue;
+            if (!self::markupContains($documentsWithForms, $marker)) continue;
             $lines[] = EditorRestingStateRuntime::source();
             break;
         }
@@ -968,8 +1147,12 @@ PHP;
             $lines[] = NavigationReferenceItemsRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_reference_items');
+        if (self::markupContains($documentsWithMenus, AlternateLanguageLinks::LINKS_KEY)) {
+            $lines[] = AlternateLanguageLinks::source($pages, self::servedRouteExpression($pages));
+        }
+        self::serve($lines, $served, $units, 'alternate_language_links');
         if (self::markupContains($documentsWithMenus, 'blocksEngineNavigationAnchor')) {
-            $lines[] = NavigationAnchorRuntime::source();
+            $lines[] = NavigationAnchorRuntime::source(self::markupContains($documentsWithMenus, '"decorations":['));
         }
         // Gutenberg pads every saved block with newlines. Imported presentation can
         // set `white-space: break-spaces` on rich text, so that padding
@@ -992,23 +1175,64 @@ PHP;
         $hasListingQuery = self::markupContains(array_merge($pages, $templates, $parts), WordPressSitePlan::LISTING_QUERY_CLASS);
         $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
+        if (ThemeTemplates::frameContent($templates)) $editorCss .= self::EDITOR_FRAME_CONTENT_CSS;
         foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX)) {
             $editorCss .= SyncedPatternProjection::EDITOR_CONTAINER_CSS;
             break;
         }
         if ($hasListingQuery) {
-            $editorCss .= self::LISTING_QUERY_CSS . self::EDITOR_LISTING_QUERY_CSS;
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export(self::LISTING_QUERY_CSS, true) . " ); } );";
+            $listingCss = self::LISTING_QUERY_CSS;
+            if (self::markupContains($documents, 'blocks-engine-listing-share')) {
+                $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
+            }
+            $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
+            // Core's title sheet resets a title link's font, spacing and
+            // underline at class weight, over the source's own `a` rules.
+            $lines[] = "add_action( 'init', static function (): void { \$style = wp_styles()->query( 'wp-block-post-title' ); if ( \$style ) \$style->src = false; }, 20 );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
+        }
+        if (self::markupContains($documents, WordPressSitePlan::UNCAPTURED_LISTING_CLASS)) {
+            // Core uses a paragraph for the empty preview and a list for results.
+            $editorCss .= self::EDITOR_UNCAPTURED_LISTING_CSS;
+            $lines[] = <<<'PHP'
+// The captured cards are already on the page. Only uncaptured posts belong
+// in this companion loop, including in the editor's REST preview.
+$blocks_engine_uncaptured_posts = static function ( array $args ): array {
+    $uncaptured = array( 'key' => '_blocks_engine_reconciliation_identity', 'compare' => 'NOT EXISTS' );
+    $args['meta_query'] = empty( $args['meta_query'] ) ? array( $uncaptured ) : array( 'relation' => 'AND', $args['meta_query'], $uncaptured );
+    return $args;
+};
+add_filter( 'query_loop_block_query_vars', static function ( array $args, WP_Block $block ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === ( $block->context['query']['blocksEngineUncapturedOnly'] ?? false ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'rest_post_collection_params', static function ( array $params ): array {
+    $params['blocksEngineUncapturedOnly'] = array( 'type' => 'boolean' );
+    return $params;
+} );
+add_filter( 'rest_post_query', static function ( array $args, WP_REST_Request $request ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === $request->get_param( 'blocksEngineUncapturedOnly' ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'render_block_core/query', static function ( string $html, array $block ): string {
+    if ( true !== ( $block['attrs']['query']['blocksEngineUncapturedOnly'] ?? false ) ) return $html;
+    return preg_match( '/^\s*<div\b[^>]*>\s*<\/div>\s*$/D', $html ) ? '' : $html;
+}, 10, 2 );
+PHP;
         }
         if ('' !== $collectionCss) {
             $editorCss .= $collectionCss;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-collection-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-collection-transport' ); wp_add_inline_style( 'blocks-engine-collection-transport', " . var_export($collectionCss, true) . " ); } );";
         }
         self::serve($lines, $served, $units, 'listing_query');
+        if (self::markupContains(array_merge($pages, $templates, $parts), IntrinsicFeaturedImage::CLASS_NAME)) {
+            $editorCss .= IntrinsicFeaturedImage::CSS;
+            $lines[] = IntrinsicFeaturedImage::RENDERER;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-intrinsic-featured-image', false, array(), null ); wp_enqueue_style( 'blocks-engine-intrinsic-featured-image' ); wp_add_inline_style( 'blocks-engine-intrinsic-featured-image', " . var_export(IntrinsicFeaturedImage::CSS, true) . " ); } );";
+        }
+        self::serve($lines, $served, $units, 'intrinsic_featured_image');
         $lines[] = "add_filter( 'block_editor_settings_all', static function ( array \$settings ): array { \$settings['styles'][] = array( 'css' => " . var_export($editorCss, true) . ", '__unstableType' => 'theme' ); return \$settings; }, 20 );";
         self::serve($lines, $served, $units, 'editor_interaction');
         foreach ($scripts as $script) {
-            $handle = DocumentScripts::handle($script);
+            $handle = 'blocks-engine-script-' . substr(hash('sha256', $script['identity']), 0, 12);
             foreach ($script['scopes'] as $scope) {
                 $condition = self::bootstrapScopeCondition($scope);
                 $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { if ( {$condition} ) wp_enqueue_script( " . var_export($handle, true) . " ); }, " . (10 + $scope['order']) . " );";
@@ -1051,6 +1275,12 @@ PHP;
         $units[] = array('source' => $source . "\n", 'report' => $report);
     }
 
+    /** @param array<int,array<string,mixed>> ...$documents Templates, parts and pages. */
+    public static function rendersAccordionIcons(array ...$documents): bool
+    {
+        return self::markupContains(array_merge(...$documents), 'blocksEngineIcon');
+    }
+
     /** @param list<array<string,mixed>> $documents */
     private static function markupContains(array $documents, string $marker): bool
     {
@@ -1067,15 +1297,130 @@ PHP;
     private static function encodedAssetUrlPath(string $path): string { return implode('/', array_map('rawurlencode', explode('/', $path))); }
 
     /**
-     * The editor canvas runs no device-selection script, so it activates the
-     * default (desktop) device's sheets at their source media itself; other
-     * devices' sheets keep their inert captured media.
+     * Start the editor and front end with the default device's styles even
+     * when the capture's device-selection script is missing or does not run.
      */
-    private static function editorStylesheetMedia(array $enqueue): string
+    private static function defaultDeviceStylesheetMedia(array $enqueue): string
     {
         $device = PageStylesheets::deviceAttributes($enqueue);
         if (!isset($device[CaptureEvidence::DEVICE_STYLE], $device[CaptureEvidence::SOURCE_MEDIA]) || !in_array('desktop', preg_split('/\s+/', trim((string) $device[CaptureEvidence::DEVICE_STYLE])) ?: array(), true)) return (string) $enqueue['media'];
         return (string) $device[CaptureEvidence::SOURCE_MEDIA];
+    }
+
+    /**
+     * The media and device markers of a sheet lent to views no captured
+     * document owns, such as a page made after the import. The capture keeps
+     * device sheets inert, so the asset's own media would never apply.
+     *
+     * @param array<string,mixed> $asset
+     * @param array<int,array<string,mixed>> $occurrences
+     * @return array<string,mixed>
+     */
+    private static function fallbackMedia(array $asset, array $occurrences): array
+    {
+        $devices = array();
+        $delivery = $everyDevice = null;
+        foreach ($occurrences as $occurrence) {
+            $device = PageStylesheets::deviceAttributes($occurrence);
+            if (!isset($device[CaptureEvidence::DEVICE_STYLE], $device[CaptureEvidence::SOURCE_MEDIA])) { $everyDevice ??= $occurrence; continue; }
+            $delivery ??= $device + array('media' => (string) $occurrence['media']);
+            $devices += array_flip(preg_split('/\s+/', trim((string) $device[CaptureEvidence::DEVICE_STYLE]), -1, PREG_SPLIT_NO_EMPTY) ?: array());
+        }
+        if (null === $delivery) return array('media' => (string) ($asset['media'] ?? ''));
+        if (null !== $everyDevice) return array('media' => (string) $everyDevice['media']);
+        ksort($devices);
+        $delivery[CaptureEvidence::DEVICE_STYLE] = implode(' ', array_keys($devices));
+        $media = self::defaultDeviceStylesheetMedia($delivery);
+        return array('media' => $media, 'default_device_media' => $media !== $delivery['media']) + $delivery;
+    }
+
+    /**
+     * The capture's device-selection scripts most documents of each placement
+     * load. A view no captured document owns borrows them with the sheets.
+     *
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     * @param string|null $kind Count only documents of this scope kind, when any of them loads one.
+     * @return list<string> Script identities, in loading order.
+     */
+    private static function fallbackDeviceScripts(array $scripts, array $assets, ?string $kind = null): array
+    {
+        $shared = array();
+        foreach (self::deviceSelectionScripts($scripts, $assets) as $script) {
+            $scopes = null === $kind ? $script['scopes'] : array_filter($script['scopes'], static fn(array $scope): bool => $kind === ($scope['kind'] ?? null));
+            if (count($scopes) > ($shared[$script['placement']]['count'] ?? 0)) $shared[$script['placement']] = array('count' => count($scopes), 'order' => min(array_column($script['scopes'], 'order')), 'identity' => $script['identity']);
+        }
+        if (array() === $shared && null !== $kind) return self::fallbackDeviceScripts($scripts, $assets);
+        usort($shared, static fn(array $a, array $b): int => $a['order'] <=> $b['order']);
+        return array_column($shared, 'identity');
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     * @return list<array<string,mixed>> The scripts that select a captured page's device document.
+     */
+    private static function deviceSelectionScripts(array $scripts, array $assets): array
+    {
+        $contents = array_column($assets, 'content', 'target_path');
+        return array_values(array_filter($scripts, static function (array $script) use ($contents): bool {
+            $content = (string) ($contents[$script['local_target'] ?? ''] ?? '');
+            return str_contains($content, CaptureEvidence::SELECTED_DOCUMENT) && !CaptureEvidence::isRecognizedRuntime($content);
+        }));
+    }
+
+    /**
+     * A view that borrows a captured design, such as a post written after the
+     * import, can load the sheet that hides the other device's copy. That
+     * sheet waits for a selection script, which only captured documents name.
+     *
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     */
+    private static function borrowedDeviceSelection(array $scripts, array $assets): ?string
+    {
+        $handle = static fn(string $identity): string => 'blocks-engine-script-' . substr(hash('sha256', $identity), 0, 12);
+        $selectors = array_map($handle, array_column(self::deviceSelectionScripts($scripts, $assets), 'identity'));
+        $sheets = array();
+        foreach ($assets as $asset) if ('css' === ($asset['kind'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? 'both') && str_contains((string) ($asset['content'] ?? ''), CaptureEvidence::SELECTED_DOCUMENT)) $sheets[] = self::encodedAssetUrlPath($asset['target_path']);
+        if (array() === $selectors || array() === $sheets) return null;
+        return strtr(<<<'PHP'
+add_action( 'wp_enqueue_scripts', static function (): void {
+    foreach ( __SELECTORS__ as $handle ) if ( wp_script_is( $handle, 'enqueued' ) ) return;
+    $styles = wp_styles();
+    foreach ( $styles->queue as $style ) foreach ( __SHEETS__ as $sheet ) {
+        if ( ! str_ends_with( (string) ( $styles->registered[ $style ]->src ?? '' ), $sheet ) ) continue;
+        foreach ( is_singular( 'post' ) ? __POST__ : __ANY__ as $handle ) wp_enqueue_script( $handle );
+        return;
+    }
+}, PHP_INT_MAX );
+PHP, array(
+            '__SELECTORS__' => BootstrapData::literal(array_values(array_unique($selectors))),
+            '__SHEETS__' => BootstrapData::literal(array_values(array_unique($sheets))),
+            '__POST__' => BootstrapData::literal(array_map($handle, self::fallbackDeviceScripts($scripts, $assets, 'post'))),
+            '__ANY__' => BootstrapData::literal(array_map($handle, self::fallbackDeviceScripts($scripts, $assets))),
+        ));
+    }
+
+    /** Keep an active capture selector authoritative over the desktop fallback. */
+    private static function deviceStylesheetFallbackGuard(): string
+    {
+        $script = strtr(<<<'JS'
+(() => {
+    const root = document.documentElement;
+    const apply = () => {
+        const selected = root.getAttribute('__SELECTED__');
+        if (!selected) return;
+        for (const link of document.head.querySelectorAll('link[__DEVICE__~="desktop"][__SOURCE_MEDIA__]')) {
+            if (!link.getAttribute('__DEVICE__').split(/\s+/).includes(selected)) link.media = 'not all';
+        }
+    };
+    new MutationObserver(apply).observe(root, { attributes: true, attributeFilter: ['__SELECTED__'] });
+    document.addEventListener('DOMContentLoaded', apply);
+    apply();
+})();
+JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => CaptureEvidence::DEVICE_STYLE, '__SOURCE_MEDIA__' => CaptureEvidence::SOURCE_MEDIA));
+        return "add_action( 'wp_head', static function (): void { wp_print_inline_script_tag( " . var_export($script, true) . " ); }, 1 );";
     }
 
     /**
@@ -1105,6 +1450,26 @@ PHP;
     }
 
     /**
+     * Documents whose request can load the frame fallback while their root
+     * classes are on the page: those without a stylesheet sequence, and posts
+     * whose sequence is chosen by their template, which its owner can change.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $rootDocuments
+     * @return array<string,true> By source path.
+     */
+    public static function documentsWithoutOwnSequence(array $assets, array $pages, array $rootDocuments = array()): array
+    {
+        $documents = array_fill_keys(array_keys(StylesheetScopes::documentsBySource($pages, $rootDocuments)), true);
+        foreach (self::stylesheetEnqueues($assets, $pages, $rootDocuments) as $enqueue) {
+            if (!isset($enqueue['route'])) continue;
+            foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $scope) if ('post_template' !== $scope['kind']) unset($documents[$enqueue['route']]);
+        }
+        return $documents;
+    }
+
+    /**
      * Resource identity owns bytes; a document occurrence owns an enqueue handle.
      * Keep generated support on its existing side of the authored sequence and
      * join projected slices at their source occurrence, including repeated links.
@@ -1112,10 +1477,9 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $rootDocuments Captured documents omitted from pages.
-     * @param array<string,string>|null $postRepresentatives Maps post sources to the document whose shared stylesheet rows are emitted, when requested.
      * @return array<int,array<string,mixed>>
      */
-    private static function stylesheetEnqueues(array $assets, array $pages, array $rootDocuments = array(), ?array &$postRepresentatives = null): array
+    private static function stylesheetEnqueues(array $assets, array $pages, array $rootDocuments = array()): array
     {
         $documentsBySource = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         // Replay owners are delivery metadata, not empty stylesheet resources.
@@ -1136,36 +1500,41 @@ PHP;
         foreach ($assets as $asset) foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[$path] = true;
         // A route's copy of a shared sheet loads only in that sheet's place.
         $partTargets += RouteStylesheetDeliveries::deliveryTargets($assets);
+        // A lead loads only ahead of the sheets it was taken from.
+        $partTargets += array_fill_keys(array_column($assets, RouteSharedRules::FIELD), true);
+        // An editor copy loads only where the editor would load its original.
+        foreach (EditorCanvasStylesheets::copies($assets) as $copy) $partTargets[$copy['target_path']] = true;
         $byTarget = array_column($assets, null, 'target_path');
         foreach ($assets as $index => $asset) {
+            // For the routes the source has no document for, such as search.
+            if (isset($asset['except_scopes'])) {
+                $after[] = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'media' => '');
+                continue;
+            }
             // Empty CSS still owns ordered occurrences and route selection;
             // dropping it can incorrectly activate the global fallback.
             if ('css' !== ($asset['kind'] ?? null) || isset($partTargets[$asset['target_path']])) continue;
             $occurrences = $asset['stylesheet_instances'] ?? array();
             $parent = $asset['stylesheet_parent'] ?? null;
             if (array() === $occurrences && is_string($parent)) $occurrences = $assetsBySource[$parent]['stylesheet_instances'] ?? array();
-            $global = in_array('global', array_column($asset['scopes'], 'kind'), true);
-            $deviceSheet = false;
             foreach ($occurrences as $occurrence) {
                 $source = $occurrence['source_path'];
                 if (!isset($documentsBySource[$source])) continue;
                 if (!array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind'] || ($scope['source_path'] ?? null) === $source)) continue;
-                $deviceOccurrence = isset($occurrence[CaptureEvidence::DEVICE_STYLE]) || !empty($occurrence[CaptureEvidence::DEVICE_VISIBILITY]);
-                $deviceSheet = $deviceSheet || $deviceOccurrence;
-                $deviceReplay = $deviceOccurrence || $global || !empty($asset['frame_fallback']);
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
                 // The handle stays the shared sheet's occurrence; the bytes are
                 // that route's copy without other routes' gated arms.
                 $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
                 $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
-                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index, 'device_replay' => $deviceReplay)
-                    + (null === $delivered ? array() : array('fallback_target_path' => $asset['target_path'])) + PageStylesheets::deviceAttributes($occurrence);
+                $media = self::defaultDeviceStylesheetMedia($occurrence);
+                $borrowed = RouteStylesheetDeliveries::borrowedCopy($asset, $source, $byTarget);
+                $instances[$source][] = (null === $borrowed ? array() : array('borrowed' => $borrowed)) + array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $media, 'default_device_media' => $media !== $occurrence['media'], 'handle' => self::INSTANCE_HANDLE_PREFIX . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.
-            $everywhere = array() === $occurrences && $global;
+            $everywhere = array() === $occurrences && array() !== array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind']);
             if (!empty($asset['frame_fallback']) && !$everywhere) {
-                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true, 'device_sheet' => $deviceSheet);
+                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true) + self::fallbackMedia($asset, $occurrences);
                 if ('before-author' === ($asset['stylesheet_placement'] ?? '')) $before[] = $row; else $after[] = $row;
             }
             foreach ($asset['scopes'] as $scopeIndex => $scope) {
@@ -1175,7 +1544,7 @@ PHP;
                 // WordPress-native routes (archives, search) that no source
                 // document owns; the bootstrap guards it with the route flag.
                 $fallback = array() !== $occurrences;
-                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback, 'device_sheet' => $deviceSheet);
+                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback) + self::fallbackMedia($asset, $occurrences);
                 if (!$fallback) {
                     $row['scopes'] = $asset['scopes'];
                     $row['condition'] = self::compactStylesheetCondition($asset['scopes']);
@@ -1205,23 +1574,32 @@ PHP;
         // of every imported post. Keep source ownership for publication clients.
         $postTemplates = self::sharedPostStylesheetTemplates($expanded, $pages);
         $representatives = array();
-        foreach ($postTemplates as $source => $template) {
-            $representatives[$template] ??= $source;
-            if (null !== $postRepresentatives) $postRepresentatives[$source] = $representatives[$template];
-        }
-        $designScope = static function (array $scope) use ($postTemplates): array {
-            if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return $scope;
-            return array('kind' => 'post_template', 'template' => $postTemplates[$scope['source_path']], 'source_path' => $scope['source_path']);
+        foreach ($postTemplates as $source => $templates) foreach ($templates as $template) $representatives[$template] ??= $source;
+        $ownTemplates = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null)) $ownTemplates[$page['source_path']] = $page['route_template'] ?? 'single';
+        $designScope = static function (array $scope, ?string $route) use ($postTemplates, $representatives, $ownTemplates): array {
+            if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return array($scope);
+            // A post whose own template is not shared (only the authored one
+            // borrows its CSS) still selects its sequence by identity.
+            $scopes = in_array($ownTemplates[$scope['source_path']] ?? 'single', $postTemplates[$scope['source_path']], true) ? array() : array($scope);
+            foreach ($postTemplates[$scope['source_path']] as $template) {
+                if (null !== $route && $representatives[$template] !== $route) continue;
+                $scopes[] = array('kind' => 'post_template', 'template' => $template, 'source_path' => $scope['source_path']);
+            }
+            return $scopes;
         };
         $result = array();
         foreach ($expanded as $row) {
-            if (isset($row['route'], $postTemplates[$row['route']]) && $representatives[$postTemplates[$row['route']]] !== $row['route']) continue;
-            $row['scope'] = $designScope($row['scope']);
-            if (isset($row['scopes'])) $row['scopes'] = array_map($designScope, $row['scopes']);
-            $row['condition'] = self::compactStylesheetCondition($row['scopes'] ?? array($row['scope']));
+            $scopes = array();
+            foreach ($row['scopes'] ?? array($row['scope']) as $scope) array_push($scopes, ...$designScope($scope, $row['route'] ?? null));
+            if (array() === $scopes) continue;
+            $row['scope'] = $scopes[0];
+            if (isset($row['scopes']) || count($scopes) > 1) $row['scopes'] = $scopes;
+            $row['condition'] = self::compactStylesheetCondition($scopes);
+            if (isset($row['asset']['except_scopes'])) $row['condition'] = '! ( ' . self::compactStylesheetCondition(array_merge(...array_map(static fn(array $scope): array => $designScope($scope, null), $row['asset']['except_scopes']))) . ' )';
             $result[] = $row;
         }
-        return $result;
+        return DeviceStylesheetTwins::fold($result);
     }
 
     /**
@@ -1231,7 +1609,7 @@ PHP;
      *
      * @param list<array<string,mixed>> $rows
      * @param list<array<string,mixed>> $pages
-     * @return array<string,string> Post source paths whose template can share CSS.
+     * @return array<string,list<string>> Templates that can share each post's CSS.
      */
     private static function sharedPostStylesheetTemplates(array $rows, array $pages): array
     {
@@ -1239,7 +1617,12 @@ PHP;
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['source_path'];
-            $templates[$page['route_template'] ?? 'single'][] = $source;
+            $template = $page['route_template'] ?? 'single';
+            $templates[$template][] = $source;
+            // Authored chrome can borrow this source's CSS without changing
+            // the template used by the imported post.
+            $authored = $page['authored_stylesheet_template'] ?? $template;
+            if ($authored !== $template) $templates[$authored][] = $source;
             $sequences[$source] = array();
             foreach ($rows as $row) {
                 if (!empty($row['fallback'])) continue;
@@ -1252,7 +1635,7 @@ PHP;
         $shared = array();
         foreach ($templates as $template => $sources) {
             foreach ($sources as $source) if ($sequences[$source] !== $sequences[$sources[0]]) continue 2;
-            foreach ($sources as $source) $shared[$source] = (string) $template;
+            foreach ($sources as $source) $shared[$source][] = (string) $template;
         }
         return $shared;
     }
@@ -1275,17 +1658,73 @@ PHP;
         $pages = ArrayField::array($plan, 'pages');
         $bySource = array_column($pages, null, 'source_path');
         $sequence = array();
+        $leads = RouteSharedRules::leads($assets);
         foreach (self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array()) as $enqueue) {
             $asset = $enqueue['asset'];
             if (!empty($enqueue['fallback']) || isset($importLoaded[$asset['target_path']])) continue;
-            $owned = isset($enqueue['route']) ? $sourcePath === $enqueue['route'] : ('global' === $enqueue['scope']['kind'] || $sourcePath === ($enqueue['scope']['source_path'] ?? null));
-            if (isset($enqueue['scopes'])) $owned = in_array('global', array_column($enqueue['scopes'], 'kind'), true) || in_array($sourcePath, array_column($enqueue['scopes'], 'source_path'), true);
-            foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $scope) {
-                if ('post_template' === $scope['kind'] && 'post' === ($bySource[$sourcePath]['post_type'] ?? null) && $scope['template'] === ($bySource[$sourcePath]['route_template'] ?? 'single')) $owned = true;
-            }
-            if ($owned) $sequence[] = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
+            if (!self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) continue;
+            $sheet = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
+            if (isset($leads[$sheet['target_path']])) $sequence[] = array_replace($sheet, array('target_path' => (string) $leads[$sheet['target_path']]['target_path'], 'handle' => $sheet['handle'] . '-lead'));
+            $sequence[] = $sheet;
         }
         return $sequence;
+    }
+
+    /**
+     * Which of $sources load each of the $targets stylesheets on the front
+     * end, directly, through a sheet that imports it, or as the fallback of a
+     * document without a sequence of its own.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $rootDocuments
+     * @param array<string,string> $written Written stylesheet bytes by target path.
+     * @param list<string> $targets
+     * @param list<string> $sources
+     * @return array<string,array<string,true>> Source paths by target path.
+     */
+    public static function stylesheetDocuments(array $assets, array $pages, array $rootDocuments, array $written, array $targets, array $sources): array
+    {
+        $tokens = array_column($assets, 'token', 'target_path');
+        $importers = array_filter($written, static fn(string $css): bool => false !== stripos($css, '@import'));
+        // Each stylesheet whose request loads a target, by that target.
+        $loads = array();
+        foreach ($targets as $target) {
+            $seen = array();
+            for ($queue = array($target); array() !== $queue;) {
+                $path = array_pop($queue);
+                if (isset($seen[$path])) continue;
+                $seen[$path] = $loads[$path][$target] = true;
+                foreach ($importers as $importer => $css) if (str_contains($css, WordPressSitePlan::TOKEN_PREFIX . $tokens[$path] . '}}')) $queue[] = (string) $importer;
+            }
+        }
+        $importLoaded = self::importLoadedStylesheets($assets);
+        $bySource = array_column($pages, null, 'source_path');
+        $fallback = self::documentsWithoutOwnSequence($assets, $pages, $rootDocuments);
+        $documents = array_fill_keys($targets, array());
+        foreach (self::stylesheetEnqueues($assets, $pages, $rootDocuments) as $enqueue) {
+            $path = $enqueue['asset']['target_path'];
+            if (!isset($loads[$path]) || isset($importLoaded[$path])) continue;
+            foreach ($sources as $source) {
+                if (empty($enqueue['fallback']) ? !self::loadsEnqueue($enqueue, $source, $bySource[$source] ?? array()) : !isset($fallback[$source])) continue;
+                foreach ($loads[$path] as $target => $_) $documents[$target][$source] = true;
+            }
+        }
+        return $documents;
+    }
+
+    /**
+     * Whether a document's own request makes this enqueue.
+     *
+     * @param array<string,mixed> $enqueue
+     * @param array<string,mixed> $page The document, when it is a page or post.
+     */
+    private static function loadsEnqueue(array $enqueue, string $sourcePath, array $page): bool
+    {
+        $scopes = $enqueue['scopes'] ?? array($enqueue['scope']);
+        foreach ($scopes as $scope) if ('post_template' === $scope['kind'] && 'post' === ($page['post_type'] ?? null) && $scope['template'] === ($page['route_template'] ?? 'single')) return true;
+        if (!isset($enqueue['scopes']) && isset($enqueue['route'])) return $sourcePath === $enqueue['route'];
+        return in_array('global', array_column($scopes, 'kind'), true) || in_array($sourcePath, array_column($scopes, 'source_path'), true);
     }
 
     /**
@@ -1404,6 +1843,7 @@ PHP;
         if ('global' === ($scope['kind'] ?? null)) return 'true';
         if ('archive' === ($scope['kind'] ?? null)) return var_export($scope['route_path'], true) . ' === blocks_engine_archive_path()';
         if (!empty($scope['front_page'])) return 'is_front_page()';
+        if ($compact && 'post' === ($scope['kind'] ?? null)) return var_export($scope['reconciliation_identity'], true) . ' === $blocks_engine_page_identity';
         if ('post' === ($scope['kind'] ?? null)) return "is_singular( 'post' ) && " . var_export($scope['reconciliation_identity'], true) . " === get_post_meta( get_queried_object_id(), '_blocks_engine_reconciliation_identity', true )";
         if ('post_template' === ($scope['kind'] ?? null)) return "is_singular( 'post' ) && " . ('single' === $scope['template'] ? "'' === get_page_template_slug( get_queried_object_id() )" : var_export($scope['template'], true) . " === get_page_template_slug( get_queried_object_id() )");
         if ($compact) return "0 !== \$blocks_engine_page_id && ( '' !== \$blocks_engine_page_identity ? " . var_export($scope['reconciliation_identity'], true) . " === \$blocks_engine_page_identity : " . var_export($scope['route_path'], true) . " === \$blocks_engine_page_uri )";

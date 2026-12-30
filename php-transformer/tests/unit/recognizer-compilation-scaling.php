@@ -20,8 +20,8 @@ function recognizerPage(int $count): string
 // Exclude autoload and one-time runtime setup from the small-page sample.
 (new HtmlTransformer())->transform(recognizerPage(1));
 $expected = array(
-    8 => '6e4523088182e7561bedd821c1e7597f37b573d1528f74cd381337c7c23db395',
-    128 => '54afbe5eaa3c9c55319ab99ec732452b12037ba77cdecceffca691a704af000f',
+    8 => 'a4e14b34f31f3fd76e91e3cd60f50d60d6cf820fd8f7ee7cbb3d8f4582f28374',
+    128 => '0a5fbbfe080c1fb14efc90136c8834b1f7bb2b172a38c128fc7b500ed62dec86',
 );
 // Best of two runs per size keeps a shared CI host's pauses out of the ratio.
 $times = array();

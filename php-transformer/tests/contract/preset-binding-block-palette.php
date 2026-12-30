@@ -174,7 +174,30 @@ foreach (array(
     });
 }
 
-// Exact editable presets must cover even rarely painted shades beyond twelve.
+// The wrapper's paint is serialized on the block even though its children
+// render a different text color, so usage alone cannot supply the wrapper token.
+$check('block-only text on a class-styled wrapper', array(
+    'index.html' => '<style>body{background:#fff;color:#345}.card{color:#c04}.card:hover{color:#04c}.card p{color:#345}</style><main><div class="card" style="color:#c04"><p style="color:#345">Copy</p></div></main>',
+), static function (string $markup, array $palette, array $plan, Closure $assert): void {
+    $slug = $palette['#cc0044'] ?? null;
+    $assert(is_string($slug), 'The wrapper color has an exact palette entry.');
+    $assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->(<div[^>]*>)/', $markup, $match), 'The card remains a native group.');
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $assert('var:preset|color|' . $slug === ($attrs['style']['color']['text'] ?? null)
+        && !isset($attrs['textColor']) && str_contains($match[2], 'color:var(--wp--preset--color--' . $slug . ')'),
+        'The wrapper binds the preset in the same inline cascade slot, without a preset class.');
+});
+// A literal its class declares otherwise is not that class's paint: it stays.
+$check('block-only text overriding its class paint', array(
+    'index.html' => '<style>body{background:#fff;color:#345}.card{color:#04c}.card p{color:#345}</style><main><div class="card" style="color:#c04"><p style="color:#345">Copy</p></div></main>',
+), static function (string $markup, array $palette, array $plan, Closure $assert): void {
+    $assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->/', $markup, $match), 'The card remains a native group.');
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $assert('#c04' === ($attrs['style']['color']['text'] ?? null), 'The overriding literal stays as authored.');
+});
+
+// The palette stops at twelve colours, the most painted first. A shade beyond
+// them keeps its exact paint: the class rule that repeats it, untouched.
 $colors = array();
 $html = '<!doctype html><html><head><style>.stateful{color:#bb1234}.stateful:hover{color:#1234bb}</style></head><body><main>';
 $rules = '';
@@ -189,17 +212,19 @@ $lastColor = end($colors);
 $gradient = 'linear-gradient(rgba(' . implode(',', sscanf($lastColor, '#%02x%02x%02x')) . ',.5),transparent)';
 $html = str_replace('</style>', $rules . '.shade-19{background-image:' . $gradient . '}</style>', $html);
 $check('painted palette cap', array('index.html' => $html), static function (string $markup, array $palette, array $plan, Closure $assert, array $colorsBySlug) use ($colors, $lastColor, $gradient): void {
+    $css = implode("\n", array_column($plan['assets'], 'content'));
     preg_match_all('/<!-- wp:paragraph (\{.*?\}) -->/', $markup, $paragraphs);
     $assert(count($paragraphs[1]) === count($colors) + 1, 'Every source paragraph remains native.');
     foreach ($colors as $index => $color) {
         $attrs = json_decode($paragraphs[1][$index], true, 512, JSON_THROW_ON_ERROR);
-        $assert($color === ($colorsBySlug[$attrs['textColor'] ?? ''] ?? null) && !isset($attrs['style']['color']['text']), 'Shade ' . $index . ' (' . $color . ') binds to its own exact preset.');
+        if (in_array($color, $colorsBySlug, true)) $assert($color === ($colorsBySlug[$attrs['textColor'] ?? ''] ?? null) && !isset($attrs['style']['color']['text']), 'Shade ' . $index . ' (' . $color . ') binds to its own exact preset.');
+        else $assert(!isset($attrs['textColor']) && $color === ($attrs['style']['color']['text'] ?? $color) && 1 === preg_match('/\.shade-' . $index . '(?!\d)[^{}]*\{color:' . $color . '\}/', $css), 'Shade ' . $index . ' (' . $color . ') beyond the palette keeps its exact source paint (' . json_encode($attrs) . ').');
     }
+    $assert(12 === count($colorsBySlug) && array_slice($colors, 0, 10) === array_values(array_intersect($colorsBySlug, $colors)), 'The twelve palette colours are the page roles and the ten most painted shades (' . json_encode($colorsBySlug) . ').');
     $stateful = json_decode(end($paragraphs[1]), true, 512, JSON_THROW_ON_ERROR);
     $assert(!isset($stateful['textColor']), 'The stateful paragraph does not gain a preset class that freezes hover paint.');
-    $css = implode("\n", array_column($plan['assets'], 'content'));
     $assert(str_contains($css, ':hover') && str_contains($css, '#1234bb'), 'Authored hover paint remains reachable.');
-    $assert(1 === preg_match('/\.shade-19[^{}]*\{color:' . preg_quote($lastColor, '/') . '\}/', $css), 'The opaque block-only token leaves the long-tail stylesheet rule intact.');
+    $assert(1 === preg_match('/\.shade-19[^{}]*\{color:' . preg_quote($lastColor, '/') . '\}/', $css), 'The bounded palette leaves the long-tail stylesheet rule intact.');
     $assert(str_contains($css, 'background-image:' . $gradient), 'The translucent utility paint does not bind through the opaque token.');
 });
 

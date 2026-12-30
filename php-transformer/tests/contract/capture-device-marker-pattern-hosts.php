@@ -47,6 +47,6 @@ $compileBody = static function (string $body): string {
 $marker = 'data-blocks-engine-capture-device-only="mobile"';
 $tabs = $compileBody('<div class="tabs" ' . $marker . '><div role="tablist"><button role="tab" aria-controls="p1" aria-selected="true">One</button><button role="tab" aria-controls="p2" aria-selected="false">Two</button></div><div id="p1" role="tabpanel"><p>First panel</p></div><div id="p2" role="tabpanel" hidden><p>Second panel</p></div></div>');
 $assert(str_contains($tabs, '<!-- wp:tabs'), 'A marked tabs container still lowers to native tabs. Got: ' . $tabs);
-$social = $compileBody('<div class="social-links" ' . $marker . '><a href="https://github.com/example">GitHub</a><a href="https://instagram.com/example">Instagram</a></div>');
+$social = $compileBody('<div class="social-links" ' . $marker . '><a href="https://github.com/example"><i class="icon-github"></i>GitHub</a><a href="https://instagram.com/example"><i class="icon-instagram"></i>Instagram</a></div>');
 $assert(str_contains($social, '<!-- wp:social-links'), 'A marked social row still lowers to native social links. Got: ' . $social);
 echo "Capture device markers survive on pattern-recognized hosts.\n";

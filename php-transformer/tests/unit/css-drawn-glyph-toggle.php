@@ -5,15 +5,18 @@ declare(strict_types=1);
  * An icon-only toggle whose glyph is drawn purely with CSS — empty child
  * elements styled as bars, no text, no SVG — must not lower to an empty
  * core/button: WordPress renders nothing for an empty core/button, so the
- * control disappears from the site. A span-painted glyph already takes the
- * authored-button route; an empty <div> host or wrapper (a hamburger drawn
- * as stacked empty <div> bars) is the same situation and now takes the same
- * route, keeping the bars at the source geometry and the accessible name.
+ * control disappears from the site. Each empty element, a <span>, or a <div>
+ * host or wrapper (a hamburger drawn as stacked empty <div> bars), is a core
+ * box that publishes as the source element inside the native button, keeping
+ * the bars at the source geometry and the accessible name.
+ * So is an empty list whose items or `::before` boxes are painted (three dots
+ * of a "more" icon); a list no style paints keeps the text-less core/button.
  * A toggle that controls a menu keeps becoming the native navigation open
  * affordance instead, and labelled or content-bearing buttons are untouched.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/fixtures/published-control-boxes.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -36,6 +39,11 @@ $css = '.bar{display:flex;align-items:center;justify-content:space-between;paddi
     . '.l1{top:5px}.l2{top:11px}.l3{top:17px}'
     . '.bars{display:block;width:24px;height:24px;background:#333}'
     . '.wrap{display:block}'
+    . '.dots,.plain{display:flex;list-style:none;margin:0;padding:0}'
+    . '.dots li:before{content:"";display:inline-block;width:6px;height:6px;background:rgb(var(--dot,70,130,180))}'
+    . '.squares li{width:6px;height:6px;background:#333}'
+    . '.plain:before{content:"";display:table;clear:both}.plain li{width:6px;height:6px}'
+    . '.gone{display:none}.gone li:before{content:"";width:6px;height:6px;background:#333}'
     . '@media(max-width:600px){.menu{display:none}.menu.open{display:flex}.toggle{display:block}}'
     . '@media(min-width:601px){.toggle{display:none}}';
 
@@ -46,7 +54,7 @@ $transform = static fn (string $body): array => ( new HtmlTransformer() )->trans
 
 $dom = static function (string $markup): DOMXPath {
     $document = new DOMDocument();
-    @$document->loadHTML('<?xml encoding="utf-8" ?><body>' . $markup . '</body>');
+    @$document->loadHTML('<?xml encoding="utf-8" ?><body>' . published_control_boxes($markup) . '</body>');
 
     return new DOMXPath($document);
 };
@@ -72,6 +80,18 @@ $retainedCases = array(
         'Open menu',
         'bars',
     ),
+    'list whose items are drawn by their ::before boxes' => array(
+        '<header class="bar"><a class="logo" href="/">Acme</a>'
+        . '<button type="button" class="toggle" aria-label="Quick actions"><ul class="dots"><li></li><li></li><li></li></ul></button></header>',
+        'Quick actions',
+        'dots',
+    ),
+    'list whose items are painted boxes' => array(
+        '<header class="bar"><a class="logo" href="/">Acme</a>'
+        . '<button type="button" class="toggle" aria-label="Quick actions"><ul class="squares"><li></li><li></li></ul></button></header>',
+        'Quick actions',
+        'squares',
+    ),
 );
 
 foreach ( $retainedCases as $label => list( $header, $accessibleName, $glyphClass ) ) {
@@ -79,9 +99,9 @@ foreach ( $retainedCases as $label => list( $header, $accessibleName, $glyphClas
     $markup = (string) ( $result['serialized_blocks'] ?? '' );
     $xpath = $dom($markup);
 
-    $assert(str_contains($markup, 'authored-button'), $label . ': the control takes the authored-button route', $markup);
+    $assert(! str_contains($markup, 'authored-button'), $label . ': the control is core boxes, not an authored-button', $markup);
     $assert(! str_contains($markup, '<!-- wp:button '), $label . ': the control does not become an empty core/button', $markup);
-    $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]')->length, $label . ': the saved control keeps the accessible name "' . $accessibleName . '"', $markup);
+    $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]')->length, $label . ': the published control keeps the accessible name "' . $accessibleName . '"', $markup);
     $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]//*[contains(concat(" ", normalize-space(@class), " "), " ' . $glyphClass . ' ")]')->length, $label . ': the CSS-painted glyph stays inside the button', $markup);
     $assert('pass' === ($result['source_reports']['wp_block_validity']['status'] ?? ''), $label . ': the saved blocks remain valid', $markup);
 
@@ -89,7 +109,7 @@ foreach ( $retainedCases as $label => list( $header, $accessibleName, $glyphClas
     $assert(str_contains($cssOut, '.' . $glyphClass), $label . ': the glyph paint selector still addresses its source class', $cssOut);
 }
 
-// The issue fixture keeps every bar at its source geometry: the saved button
+// The issue fixture keeps every bar at its source geometry: the published button
 // carries the three empty bar divs with their paint classes.
 $issueResult = $transform(
     '<header class="bar"><a class="logo" href="/">Acme</a>'
@@ -98,7 +118,7 @@ $issueResult = $transform(
 $issueMarkup = (string) ( $issueResult['serialized_blocks'] ?? '' );
 $issuePath = $dom($issueMarkup);
 foreach ( array('l1', 'l2', 'l3') as $bar ) {
-    $assert(1 === $issuePath->query('//button[@aria-label="Toggle header"]//div[contains(concat(" ", normalize-space(@class), " "), " ' . $bar . ' ")]')->length, 'issue fixture: the "' . $bar . '" bar stays inside the saved toggle', $issueMarkup);
+    $assert(1 === $issuePath->query('//button[@aria-label="Toggle header"]//div[contains(concat(" ", normalize-space(@class), " "), " ' . $bar . ' ")]')->length, 'issue fixture: the "' . $bar . '" bar stays inside the published toggle', $issueMarkup);
 }
 
 // --- Menu control: the toggle becomes the native navigation affordance. ---
@@ -128,6 +148,12 @@ $assert(str_contains($labelledMarkup, '>Menu<'), 'word label keeps its text', $l
 $unlabelled = $transform('<header class="bar"><button type="button" class="toggle"><div class="bars"></div></button></header>');
 $unlabelledMarkup = (string) ( $unlabelled['serialized_blocks'] ?? '' );
 $assert(! str_contains($unlabelledMarkup, 'authored-button'), 'an empty control without an accessible name stays off the icon-only route', $unlabelledMarkup);
+
+foreach ( array('plain' => 'unpainted', 'gone' => 'hidden') as $class => $kind ) {
+    $undrawn = $transform('<header class="bar"><button type="button" class="toggle" aria-label="Quick actions"><ul class="' . $class . '"><li></li><li></li></ul></button></header>');
+    $undrawnMarkup = (string) ( $undrawn['serialized_blocks'] ?? '' );
+    $assert(str_contains($undrawnMarkup, '<!-- wp:button ') && ! str_contains($undrawnMarkup, 'authored-button'), 'a list that is ' . $kind . ' stays a text-less core/button', $undrawnMarkup);
+}
 
 $textContent = $transform('<header class="bar"><button type="button" class="toggle" aria-label="Close"><div>Close</div></button></header>');
 $textContentMarkup = (string) ( $textContent['serialized_blocks'] ?? '' );

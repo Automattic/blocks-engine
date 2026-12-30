@@ -72,6 +72,37 @@ $files = static function (array $pages, array $togglesByUrl, array $documentScop
     return $pageRows;
 };
 
+// --- phone document --------------------------------------------------------
+
+$two = '<html><body><div class="cap-desktop"><header id="h">A</header></div><div class="cap-phone"><header id="h">B</header><div id="up">^</div></div></body></html>';
+$scoped = $project($files(array('https://example.test/' => $two), array('https://example.test/' => array(
+    $toggle(array('selector' => '#h', 'tag' => 'header', 'documentScopeClass' => 'cap-phone'), array('classes' => array('add' => array('phone-stuck'), 'remove' => array()))),
+    $toggle(array('selector' => '#h', 'tag' => 'header')),
+    $toggle(array('selector' => '#up', 'tag' => 'div', 'documentScopeClass' => 'cap-phone'), array('activate' => 'scroll-top')),
+)), array('cap-desktop', 'cap-phone')));
+// Read as a document: libxml versions quote an attribute holding JSON differently.
+$document = new DOMDocument();
+$document->loadHTML((string) $scoped['files'][0]['content'], LIBXML_NOERROR);
+$marked = array();
+$configs = array();
+foreach ((new DOMXPath($document))->query('//*[@data-blocks-engine-scroll-state-config]') as $element) {
+    $marked[] = $element->getAttribute('id');
+    $configs[] = (array) json_decode($element->getAttribute('data-blocks-engine-scroll-state-config'), true);
+}
+$assert(array('h', 'h', 'up') === $marked, 'Each document keeps its own marked chrome. Got: ' . json_encode($marked));
+$assert(array('sticky-animate') === ($configs[0]['addClasses'] ?? null), 'What the phone was seen doing does not reach the desktop document.');
+$assert(array('phone-stuck') === ($configs[1]['addClasses'] ?? null), 'The phone document replays what was seen there, over the shared observation.');
+$assert('scroll-top' === ($configs[2]['activate'] ?? null) && !isset($configs[0]['activate']), 'A control that returns to the top says so; no other one does.');
+
+$phoneClass = 'data-blocks-engine-capture-mobile-document';
+$renamed = $project($files(array('https://example.test/' => '<html><body><div class="data-blocks-engine-capture-desktop-document"><header id="h">A</header></div><div class="' . $phoneClass . '"><header id="h--data-blocks-engine-capture-mobile">B</header></div></body></html>'), array('https://example.test/' => array(
+    $toggle(array('selector' => '#h', 'tag' => 'header', 'documentScopeClass' => $phoneClass)),
+)), array('data-blocks-engine-capture-desktop-document', $phoneClass)));
+$document = new DOMDocument();
+$document->loadHTML((string) $renamed['files'][0]['content'], LIBXML_NOERROR);
+$marked = (new DOMXPath($document))->query('//*[@data-blocks-engine-scroll-state-config]');
+$assert(1 === $marked->length && 'h--data-blocks-engine-capture-mobile' === $marked->item(0)->getAttribute('id'), 'A phone element is found by its source id after the page renamed its copy.');
+
 // --- id match -------------------------------------------------------------
 $idHtml = '<html><body><header id="site-header" class="hdr"><img id="logo" style="max-height:100px" src="logo.png"></header></body></html>';
 $idResult = $project($files(array('https://example.test/' => $idHtml), array('https://example.test/' => array(
@@ -225,6 +256,30 @@ $sharedResult = $project($files(
 ));
 $sharedMarkers = array_map(static fn (array $file): int => substr_count((string) ($file['content'] ?? ''), 'data-blocks-engine-scroll-state="true"'), array_slice($sharedResult['files'], 0, 3));
 $assert(array(1, 1, 0) === $sharedMarkers, 'a toggle captured on one route projects once onto every route with the identical target and not onto a route whose target differs: ' . json_encode($sharedMarkers));
+
+// Capture numbers a page's nodes and samples its scroll in steps, so one
+// shared control carries another node id, and is read at a slightly other
+// offset, on each route. All its routes replay the most common reading.
+// Another behavior of the identical element, and one that starts elsewhere
+// on its route, stay what they were seen to be.
+$control = array('selector' => 'body > header > div:nth-of-type(1)', 'tag' => 'div');
+$readings = array(
+    'a' => array('thresholdPx' => 500, 'activate' => 'scroll-top'), 'b' => array('thresholdPx' => 500), 'c' => array('thresholdPx' => 600), 'd' => array('thresholdPx' => 456),
+    'unseen' => null,
+    'later' => array('thresholdPx' => 900), 'other' => array('thresholdPx' => 500, 'classes' => array('add' => array('other'), 'remove' => array())),
+);
+$pages = $seen = array();
+foreach (array_keys($readings) as $index => $name) {
+    $pages['https://example.test/' . $name] = str_replace(array('class="bg"', 'class="fill"'), array('class="bg" data-blocks-engine-node-id="n' . (10 * $index) . '"', 'class="fill" data-blocks-engine-node-id="n' . (10 * $index + 1) . '"'), $chrome('Home'));
+    if (null !== $readings[$name]) $seen['https://example.test/' . $name] = array($toggle($control, $readings[$name]));
+}
+$replayed = array();
+foreach (array_slice($project($files($pages, $seen))['files'], 0, count($pages)) as $index => $file) {
+    $config = $scrollStateConfig((string) $file['content']);
+    $replayed[array_keys($readings)[$index]] = array($config['thresholdPx'] ?? null, $config['addClasses'][0] ?? null, $config['activate'] ?? null);
+}
+$common = array(500, 'sticky-animate', 'scroll-top');
+$assert(array('a' => $common, 'b' => $common, 'c' => $common, 'd' => $common, 'unseen' => $common, 'later' => array(900, 'sticky-animate', null), 'other' => array(500, 'other', null)) === $replayed, 'routes replay one reading of a shared control: ' . json_encode($replayed));
 
 $largeChrome = $chrome(str_repeat('Label ', 45000));
 $targetToggle = $toggle(array('selector' => 'body > header', 'tag' => 'header'));

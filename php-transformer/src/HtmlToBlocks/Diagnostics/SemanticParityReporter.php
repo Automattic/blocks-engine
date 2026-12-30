@@ -295,9 +295,8 @@ final class SemanticParityReporter
 
     private function landmarkKindForElement(DOMElement $element): string
     {
-        return ShellLandmarkPolicy::landmarkKind(
-            $element->tagName,
-            SourceDom::attr($element, 'role'),
+        return ShellLandmarkPolicy::elementLandmarkKind(
+            $element,
             SourceDom::hasAncestorTag($element, array( 'blockquote', 'figure' ))
         );
     }

@@ -14,7 +14,11 @@ use Closure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ScrollStripPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDisclosureState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 final class PatternContext
@@ -31,6 +35,7 @@ final class PatternContext
      * @param LogoPatternContext|null $logoContext
      * @param ImageLowering|null $images
      * @param Closure(DOMElement): string|null $richTextContent
+     * @param TabTriggerPresentation|null $tabTriggers
      */
     public function __construct(
         private readonly ElementPresentationResolver $presentation,
@@ -48,8 +53,37 @@ final class PatternContext
         private readonly ?DisclosureControlPresentation $disclosure = null,
         private readonly ?StyleResolver $styles = null,
         private readonly ?HtmlTransformerSession $session = null,
-        private readonly ?Closure $richTextContent = null
+        private readonly ?Closure $richTextContent = null,
+        private readonly ?TabTriggerPresentation $tabTriggers = null
     ) {
+    }
+
+    /**
+     * The core/tab-list `$attributes` with the source tab triggers' look, which
+     * its bare buttons lose, and the wrapping of their `$row`. `$activeIndex`
+     * is the trigger selected at rest.
+     *
+     * @param array<string, mixed> $attributes
+     * @param list<DOMElement> $triggers
+     * @return array<string, mixed>
+     */
+    public function withTabTriggerLook(array $attributes, array $triggers, int $activeIndex, DOMElement $row): array
+    {
+        return $this->tabTriggers?->withTabListLook($attributes, $triggers, $activeIndex, $row) ?? $attributes;
+    }
+
+    /** Whether author CSS makes the element a flex or grid container at some width. */
+    public function mayLayOutChildren(DOMElement $element): bool
+    {
+        $display = $this->styles?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array();
+
+        return array() !== preg_grep('/\b(?:flex|grid)\b/i', $display);
+    }
+
+    /** Class giving a tab panel its source hides at rest the display of the panel it shows. */
+    public function tabPanelShownClass(DOMElement $panel, DOMElement $shown): string
+    {
+        return $this->tabTriggers?->shownPanelClass($panel, $shown) ?? '';
     }
 
     /**
@@ -63,11 +97,23 @@ final class PatternContext
      * icon slot, and `left` as iconPosition when the source renders that icon
      * before the label.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, drawsOwnIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
-        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '');
+        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawings' => array(), 'drawsOwnIcon' => false);
+    }
+
+    /** @return list<array{element: DOMElement, markup: string}> {@see DisclosureControlPresentation::replacedIconImages()} */
+    public function replacedIconImages(DOMElement $control): array
+    {
+        return $this->disclosure?->replacedIconImages($control) ?? array();
+    }
+
+    /** An SVG of an accordion's label as the image that label can hold, or null when it cannot. */
+    public function labelDrawingMarkup(DOMElement $svg): ?string
+    {
+        return $this->disclosure?->drawingMarkup($svg);
     }
 
     /**
@@ -91,13 +137,21 @@ final class PatternContext
         if ( null === $this->styles ) {
             return array();
         }
-        $declarations = array();
-        foreach ( array('font-family', 'font-size', 'font-weight', 'line-height', 'font-style', 'letter-spacing', 'text-transform') as $property ) {
-            $value = $this->styles->typography()->authoredInheritedPropertyWinner($control, $property);
-            if ( '' !== $value ) {
-                $declarations[$property] = $value;
+        $styles = $this->styles;
+        $read = static function (DOMElement $control) use ($styles): array {
+            $declarations = array();
+            foreach ( array('font-family', 'font-size', 'font-weight', 'line-height', 'font-style', 'letter-spacing', 'text-transform') as $property ) {
+                $value = $styles->typography()->authoredInheritedPropertyWinner($control, $property);
+                if ( '' !== $value ) {
+                    $declarations[$property] = $value;
+                }
             }
-        }
+
+            return $declarations;
+        };
+        // The heading keeps one type for both states, so it takes the closed
+        // one; the toggle restates what the open state changes.
+        $declarations = ( null !== SourceDisclosureState::details($control) && $styles->readsOpenAttribute() ? SourceDisclosureState::read($control, false, $read) : null ) ?? $read($control);
         $mapped = $this->styles->styleAttributeMapper()->map($declarations);
 
         return $mapped['style'] ?? array();
@@ -110,10 +164,12 @@ final class PatternContext
      * its paint, radius, and typography — has nowhere to live on the block. The
      * owning transformer registers the resolved presentation and returns an
      * opaque marker class for the details block to carry.
+     *
+     * @param DOMElement|null $header The source element the summary replaces, when it wraps the toggle.
      */
-    public function disclosureSummaryMarker(DOMElement $summary): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
     {
-        return $this->disclosure?->disclosureSummaryMarker($summary) ?? '';
+        return $this->disclosure?->disclosureSummaryMarker($summary, $header) ?? '';
     }
 
     /**
@@ -140,6 +196,26 @@ final class PatternContext
     public function codeWindowContext(): ?CodeWindowPatternContext { return $this->codeWindowContext; }
     public function logoContext(): ?LogoPatternContext { return $this->logoContext; }
     public function images(): ?ImageLowering { return $this->images; }
+
+    /**
+     * Presentation of a slideshow whose source is a horizontally scrolling row.
+     *
+     * @param list<DOMElement> $images
+     * @param list<array<string, mixed>> $converted
+     * @return array{gallery: array<string, mixed>, images: list<array<string, mixed>>}|null
+     */
+    public function scrollStrip(DOMElement $root, array $images, array $converted): ?array
+    {
+        return null === $this->styles || null === $this->session ? null
+            : (new ScrollStripPresentation($this->styles, $this->session->layoutGeometryState()))->resolve($root, $images, $converted);
+    }
+
+    /** @return (callable(DOMElement, DOMElement): bool)|null */
+    public function scrollTest(): ?callable
+    {
+        return null === $this->styles ? null : ScrollStripPresentation::scrollTest($this->styles);
+    }
+
     public function sourceElementStartsHidden(DOMElement $element): bool
     {
         if ( null !== $this->visibility ) {
@@ -151,6 +227,31 @@ final class PatternContext
         return $element->hasAttribute('hidden')
             || SourceDom::isAriaHidden($element)
             || CssValueInspector::hidesBox(SourceDeclarations::inline($element));
+    }
+
+    /**
+     * Whether the capture painted the panel at every viewport where it painted
+     * the panel's control. False without box evidence, and false when any box
+     * between the panel and their shared root has no area, because a collapsed
+     * wrapper clips a panel that keeps its own height.
+     */
+    public function renderedWithControl(DOMElement $panel, DOMElement $control, DOMElement $root): bool
+    {
+        $evidence = $this->session?->boxTreeWrapperEvidence();
+        if ( null === $evidence || $this->sourceElementStartsHidden($panel) ) {
+            return false;
+        }
+        $viewports = array_column($evidence->renderedBoxes($control) ?? array(), 'viewport');
+        if ( array() === $viewports ) {
+            return false;
+        }
+        for ( $box = $panel; $box instanceof DOMElement && ! $box->isSameNode($root); $box = $box->parentNode ) {
+            if ( array() !== array_diff($viewports, array_column($evidence->renderedBoxes($box) ?? array(), 'viewport')) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** The source box is clipped to nothing, as a screen-reader-only label is. */
@@ -177,10 +278,25 @@ final class PatternContext
         return array_merge($mapped['attrs'] ?? array(), array('style' => $mapped['style'] ?? array()));
     }
 
+    /** How the source element takes part in its parent's formatting context. */
+    public function layoutParticipation(DOMElement $element): ?LayoutParticipation
+    {
+        return null === $this->styles ? null : LayoutParticipation::resolve($element, $this->styles);
+    }
+
     /** @return array<string, string> Resolved source CSS for social row layout and sizing. */
     public function socialPresentationDeclarations(DOMElement $element): array
     {
         return $this->styles?->resolvedPresentationDeclarations($element) ?? array();
+    }
+
+    /** Whether a media query changes the element's width or height, itself or through a custom property. */
+    public function hasConditionalSize(DOMElement $element): bool
+    {
+        $properties = array('width', 'height', 'max-width', 'max-height');
+        $conditional = $this->styles?->conditionalStyle();
+        return null !== $conditional && (array() !== $conditional->conditionalAuthorDeclaredPropertyValues($element, $properties)
+            || $conditional->readsConditionalCustomProperty($element, $properties));
     }
 
     public function spacerHeightDeclaration(DOMElement $element): string
@@ -222,9 +338,42 @@ final class PatternContext
         return false;
     }
 
+    /**
+     * Whether the author styles paint an icon on the element or inside it: an
+     * image file, or an icon font's private-use glyph in generated content.
+     */
+    public function paintsCssIcon(DOMElement $element): bool
+    {
+        if ( null === $this->styles ) {
+            return false;
+        }
+        foreach ( array( $element, ...$element->getElementsByTagName('*') ) as $box ) {
+            $layers = array( $this->styles->resolvedPresentationDeclarations($box) );
+            foreach ( array( 'before', 'after' ) as $pseudo ) {
+                $layers[] = $this->styles->pseudoElementDeclarations($box, $pseudo);
+            }
+            foreach ( $layers as $declarations ) {
+                foreach ( array( 'background', 'background-image', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image', 'content' ) as $property ) {
+                    $value = $this->styles->customProperties->resolve($declarations[$property] ?? '', $box);
+                    if ( 1 === preg_match('/url\(/i', $value)
+                        || ('content' === $property && 1 === preg_match('/[\x{E000}-\x{F8FF}]|\\\\0{0,2}(?:e[0-9a-f]|f[0-8])[0-9a-f]{2}(?![0-9a-f])/iu', $value)) ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public function authoredIconColor(DOMElement $element): string
     {
         return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';
+    }
+
+    /** An SVG paint or colour the source styles resolve to, inheritance included; empty when unset. */
+    public function svgPaint(DOMElement $element, string $property): string
+    {
+        return $this->styles?->resolvedInheritedSvgPaintValue($element, $property) ?? '';
     }
 
     /** @return array<string, mixed> Materialized metadata for an asset URL (mime_type, path, glyph_color, ...). */

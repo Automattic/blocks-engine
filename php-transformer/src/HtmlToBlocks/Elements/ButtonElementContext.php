@@ -4,12 +4,17 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Closure;
 use DOMElement;
 
 /** Explicit transformer collaborator surface for {@see ButtonElementConverter}. */
 final class ButtonElementContext
 {
+    use ResolvedPatternStyle;
+
     public function __construct(
         private readonly Closure $isReplacedSearchClusterControl,
         private readonly PatternTreeConverter $tree,
@@ -17,7 +22,9 @@ final class ButtonElementContext
         private readonly ?RuntimeDomTargets $runtimeDomTargets = null,
         private readonly ?Closure $runtimeButton = null,
         private readonly ?Closure $convertButtonWrapperGroup = null,
-        private readonly ?Closure $imageMinimumPixelSize = null
+        private readonly ?Closure $imageMinimumPixelSize = null,
+        private readonly ?StyleResolver $styleResolver = null,
+        private readonly ?EmptyElementFootprint $emptyElementFootprint = null
     ) {
     }
 
@@ -44,15 +51,21 @@ final class ButtonElementContext
         return ($this->convertButton)($element);
     }
 
+    /** Whether a textless subtree is drawn by its own boxes or generated boxes. */
+    public function isDrawnByStyles(DOMElement $element): bool
+    {
+        return true === $this->emptyElementFootprint?->subtreeIsDrawnByStyles($element);
+    }
+
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
         return true === $this->runtimeDomTargets?->isRuntimeDomTarget($element);
     }
 
     /** @return array<string, mixed>|null */
-    public function runtimeButton(DOMElement $element): ?array
+    public function runtimeButton(DOMElement $element, bool $iconOnlyArtwork = false): ?array
     {
-        return $this->runtimeButton instanceof Closure ? ($this->runtimeButton)($element) : null;
+        return $this->runtimeButton instanceof Closure ? ($this->runtimeButton)($element, $iconOnlyArtwork) : null;
     }
 
     /**

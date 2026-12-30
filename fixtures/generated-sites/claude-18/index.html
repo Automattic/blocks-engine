@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>みずあげ | 一本から買える花屋</title>
+<meta name="description" content="一本から買える町の花屋です。今週の花を選んで、そのまま花束に組めます。">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<div class="hero">
+  <header class="head"><a class="logo" href="index.html">みずあげ</a><nav aria-label="メイン"><ul><li><a href="index.html#kumu">花束を組む</a></li><li><a href="gift.html">花束とギフト</a></li><li><a href="shop.html">お店</a></li></ul></nav></header>
+  <div class="hero-copy">
+    <h1>一本から、どうぞ。</h1>
+    <p>今週、店の水に挿してある花です。気になる花を押すと、花束に加わります。</p>
+    <div class="hero-sum"><a class="btn" href="#kumu">花束を見る</a><span class="num"><span data-total-n></span> <span data-total-p></span></span></div>
+  </div>
+  <div class="stems" role="group" aria-label="今週の花">
+    <button class="stem" type="button" data-pick="tulip" style="--h:51%;--m:66%" aria-label="チューリップ 280円を花束に加える">
+      <span class="air"><img src="images/tulip.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/tulip.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">チューリップ</span><b>280円</b><span class="tag-count num" data-count="tulip" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="anemone" style="--h:55%;--m:72%" aria-label="アネモネ 350円を花束に加える">
+      <span class="air"><img src="images/anemone.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/anemone.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">アネモネ</span><b>350円</b><span class="tag-count num" data-count="anemone" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="ranunculus" style="--h:58%;--m:68%" aria-label="ラナンキュラス 380円を花束に加える">
+      <span class="air"><img src="images/ranunculus.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/ranunculus.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">ラナンキュラス</span><b>380円</b><span class="tag-count num" data-count="ranunculus" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="sweetpea" style="--h:62%;--m:76%" aria-label="スイートピー 250円を花束に加える">
+      <span class="air"><img src="images/sweetpea.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/sweetpea.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">スイートピー</span><b>250円</b><span class="tag-count num" data-count="sweetpea" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="gypsophila" style="--h:70%;--m:80%" aria-label="かすみ草 450円を花束に加える">
+      <span class="air"><img src="images/gypsophila.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/gypsophila.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">かすみ草</span><b>450円</b><span class="tag-count num" data-count="gypsophila" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="mimosa" style="--h:81%;--m:86%" aria-label="ミモザ 600円を花束に加える">
+      <span class="air"><img src="images/mimosa.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/mimosa.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">ミモザ</span><b>600円</b><span class="tag-count num" data-count="mimosa" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="eucalyptus" style="--h:79%;--m:82%" aria-label="ユーカリ 400円を花束に加える">
+      <span class="air"><img src="images/eucalyptus.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/eucalyptus.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">ユーカリ</span><b>400円</b><span class="tag-count num" data-count="eucalyptus" hidden></span></span>
+    </button>
+    <button class="stem" type="button" data-pick="delphinium" style="--h:87%;--m:88%" aria-label="デルフィニウム 480円を花束に加える">
+      <span class="air"><img src="images/delphinium.webp" width="600" height="1800" alt=""></span>
+      <span class="sub"><img src="images/delphinium.webp" width="600" height="1800" alt=""></span>
+      <span class="tag"><span class="tag-name">デルフィニウム</span><b>480円</b><span class="tag-count num" data-count="delphinium" hidden></span></span>
+    </button>
+  </div>
+</div>
+<main id="main">
+<section class="build" id="kumu">
+  <div class="stage">
+    <svg id="bouquet" viewBox="0 0 800 900" role="img" aria-label="花束"></svg>
+    <p id="empty" hidden>花を選ぶと、ここで花束になります。</p>
+  </div>
+  <div class="pick">
+    <h2>花束を組む</h2>
+    <p>本数を変えると、花束の形も変わります。決まったらメモをコピーして、電話か店頭でお伝えください。</p>
+    <ul class="rows">
+      <li class="row" data-row="tulip"><span>チューリップ</span><span class="price">280円</span>
+        <span class="step"><button type="button" data-minus="tulip" aria-label="チューリップを1本減らす">−</button><span class="num" data-count="tulip">0</span><button type="button" data-plus="tulip" aria-label="チューリップを1本増やす">+</button></span></li>
+      <li class="row" data-row="anemone"><span>アネモネ</span><span class="price">350円</span>
+        <span class="step"><button type="button" data-minus="anemone" aria-label="アネモネを1本減らす">−</button><span class="num" data-count="anemone">0</span><button type="button" data-plus="anemone" aria-label="アネモネを1本増やす">+</button></span></li>
+      <li class="row" data-row="ranunculus"><span>ラナンキュラス</span><span class="price">380円</span>
+        <span class="step"><button type="button" data-minus="ranunculus" aria-label="ラナンキュラスを1本減らす">−</button><span class="num" data-count="ranunculus">0</span><button type="button" data-plus="ranunculus" aria-label="ラナンキュラスを1本増やす">+</button></span></li>
+      <li class="row" data-row="sweetpea"><span>スイートピー</span><span class="price">250円</span>
+        <span class="step"><button type="button" data-minus="sweetpea" aria-label="スイートピーを1本減らす">−</button><span class="num" data-count="sweetpea">0</span><button type="button" data-plus="sweetpea" aria-label="スイートピーを1本増やす">+</button></span></li>
+      <li class="row" data-row="gypsophila"><span>かすみ草</span><span class="price">450円</span>
+        <span class="step"><button type="button" data-minus="gypsophila" aria-label="かすみ草を1本減らす">−</button><span class="num" data-count="gypsophila">0</span><button type="button" data-plus="gypsophila" aria-label="かすみ草を1本増やす">+</button></span></li>
+      <li class="row" data-row="mimosa"><span>ミモザ</span><span class="price">600円</span>
+        <span class="step"><button type="button" data-minus="mimosa" aria-label="ミモザを1本減らす">−</button><span class="num" data-count="mimosa">0</span><button type="button" data-plus="mimosa" aria-label="ミモザを1本増やす">+</button></span></li>
+      <li class="row" data-row="eucalyptus"><span>ユーカリ</span><span class="price">400円</span>
+        <span class="step"><button type="button" data-minus="eucalyptus" aria-label="ユーカリを1本減らす">−</button><span class="num" data-count="eucalyptus">0</span><button type="button" data-plus="eucalyptus" aria-label="ユーカリを1本増やす">+</button></span></li>
+      <li class="row" data-row="delphinium"><span>デルフィニウム</span><span class="price">480円</span>
+        <span class="step"><button type="button" data-minus="delphinium" aria-label="デルフィニウムを1本減らす">−</button><span class="num" data-count="delphinium">0</span><button type="button" data-plus="delphinium" aria-label="デルフィニウムを1本増やす">+</button></span></li>
+    </ul>
+    <p class="sum"><span class="num" data-total-n></span><span class="num" data-total-p></span></p>
+    <div class="acts"><button class="btn" id="copy" type="button">注文メモをコピー</button><button class="btn is-plain" id="clear" type="button">花をすべて外す</button></div>
+    <p class="note" id="full" hidden>ここで組めるのは24本までです。もっと大きな花束は、電話でご相談ください。</p>
+    <p class="note">価格は税込です。花は一本ずつ形が違うため、仕上がりは絵と少し変わります。</p>
+    <p class="sr" id="say" role="status"></p>
+  </div>
+</section>
+<section class="sec care">
+  <div class="lay"><img src="images/tulip-yoko.webp" width="1701" height="315" alt="" loading="lazy"></div>
+  <h2>持ち帰ったら、まず水の中で切る</h2>
+  <ol>
+    <li><h3>茎を斜めに切る</h3><p>水を張ったボウルの中で、茎の先を2センチほど切ります。切り口に空気が入らず、水をよく吸います。</p></li>
+    <li><h3>水に浸かる葉を取る</h3><p>葉が水の中で傷むと、水が早く濁ります。水面より下の葉は、すべて取ってください。</p></li>
+    <li><h3>毎日、水を替える</h3><p>花瓶もさっと洗います。茎の先がぬるついてきたら、もう一度少しだけ切ります。</p></li>
+  </ol>
+</section>
+<section class="shop">
+  <img src="images/store.webp" width="2000" height="1125" alt="黄色と白の日よけがかかった、みずあげの店先。花の入ったバケツが並んでいる" loading="lazy">
+  <div class="shop-txt">
+    <h2>店先のバケツから選べます</h2>
+    <dl class="facts"><div><dt>営業時間</dt><dd>10:00から18:30まで</dd></div><div><dt>定休日</dt><dd>水曜日</dd></div><div><dt>場所</dt><dd>〇〇駅から歩いて5分</dd></div></dl>
+    <a class="btn" href="shop.html">行き方を見る</a>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div><a class="logo" href="index.html">みずあげ</a><p>〇〇県〇〇市〇〇町1-2-3<br>電話 <a href="tel:0000000000">000-000-0000</a></p></div>
+  <p>10:00から18:30まで<br>水曜定休</p>
+  <ul><li><a href="index.html#kumu">花束を組む</a></li><li><a href="gift.html">花束とギフト</a></li><li><a href="shop.html">お店</a></li></ul>
+</footer><script src="js/bouquet.js"></script>
+</body>
+</html>

@@ -10,6 +10,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredInputBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredLabelBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
@@ -87,16 +90,29 @@ final class AuthorSelectorSemanticPreparer
         }
         $this->discoverAuthorControlPaths($authorSelectors, $authorStyles, $projections);
         $applicableAuthorStyleRules = array();
+        $stateStyleRules = array();
+        $hasStateRule = false;
         foreach ( $authorStyleRules as $rule ) {
+            $selectors = $rule['selectors'];
             $rule['selectors'] = array_values(array_filter(
-                $rule['selectors'],
+                $selectors,
                 static fn (array $selector): bool => $authorStyles->selectorCanMatch($selector['parsed'])
             ));
             if ( array() !== $rule['selectors'] ) {
                 $applicableAuthorStyleRules[] = $rule;
             }
+            if ( count($selectors) > count($rule['selectors']) ) {
+                $rule['selectors'] = array_values(array_filter(
+                    $selectors,
+                    static fn (array $selector): bool => $authorStyles->selectorCanMatch($selector['parsed']) || $authorStyles->selectorAwaitsClass($selector['parsed'])
+                ));
+                $hasStateRule = $hasStateRule || array() !== $rule['selectors'];
+            }
+            if ( array() !== $rule['selectors'] ) {
+                $stateStyleRules[] = $rule;
+            }
         }
-        $authorStyles->installStyleRules($applicableAuthorStyleRules);
+        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules), $authorStyles->rulesColoringOtherStates($authorStyleRules));
         $sourceStyles->retainMatchableRules(static function (array $rule) use ($sourceStyles, $authorStyles): bool {
             $parsed = $sourceStyles->parsedSelector((string) ($rule['selector'] ?? ''));
             return null === $parsed || ! ($parsed['supported'] ?? false) || $authorStyles->selectorCanMatch($parsed)
@@ -203,6 +219,10 @@ final class AuthorSelectorSemanticPreparer
                 // becoming a RichText mark; no new carrier is needed for them.
                 if (null !== $host && !$element->hasChildNodes()) continue;
                 $inlineTag = strtolower($element->tagName);
+                if ( $this->context->lowersCanvasToGroup($element) ) {
+                    $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                    continue;
+                }
                 // Only inline content gets a semantic path; skip the rest first.
                 if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) ) {
                     continue;
@@ -216,7 +236,11 @@ final class AuthorSelectorSemanticPreparer
                 $contextualFormat = count($compounds) > 1
                     && array() !== array_intersect(SourceDom::tokens(SourceDom::attr($element, 'class')), $compounds[array_key_last($compounds)]['classes'] ?? array())
                     && in_array($inlineTag, array( 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup' ), true);
-                if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) || (! in_array($inlineTag, array( 'span', 'font' ), true) && ! $contextualFormat && ! $directAuthorLayoutItem) ) {
+                // A link or button of phrasing content keeps the element itself.
+                $control = SourceDom::ancestorElement($element, 'a') ?? SourceDom::ancestorElement($element, 'button');
+                $emptyBlock = $this->context->lowersToEmptyBlock($element)
+                    && ! ( $control instanceof DOMElement && $this->sourceElementClassifier->hasOnlyPhrasingChildren($control) );
+                if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) || (! in_array($inlineTag, array( 'span', 'font' ), true) && ! $contextualFormat && ! $directAuthorLayoutItem && ! $emptyBlock) ) {
                     continue;
                 }
                 if ( '' === $path ) {
@@ -244,7 +268,9 @@ final class AuthorSelectorSemanticPreparer
                     $marker = $projections->ensureRichTextMarker($path);
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( $directAuthorLayoutItem
-                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed))
+                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
+                        && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
+                    || $emptyBlock
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
                     $projections->ensureSemanticMarker($path);
@@ -350,6 +376,56 @@ final class AuthorSelectorSemanticPreparer
         return false;
     }
 
+    /**
+     * Whether a subject in site chrome needs an ancestor outside that chrome
+     * to match a dropped attribute. Another page can hold the same header
+     * without that ancestor, and a marker on this page's copy alone would make
+     * them two headers.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function chromeContextVaries(DOMElement $element, array $parsed): bool
+    {
+        $outside = array();
+        $chrome = false;
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav' ), true) ) {
+                $chrome = true;
+                $outside = array();
+                continue;
+            }
+            $outside[] = $node;
+        }
+        if ( ! $chrome ) {
+            return false;
+        }
+        $compounds = $parsed['compounds'] ?? array();
+        $combinators = $parsed['combinators'] ?? array();
+        $node = $element;
+        for ( $index = count($compounds) - 2; $index >= 0; --$index ) {
+            $combinator = $combinators[$index] ?? '';
+            if ( '+' === $combinator || '~' === $combinator ) {
+                continue;
+            }
+            // The nearest match, so an outer one counts only when needed.
+            $predicate = array_replace($parsed, array( 'compounds' => array( $compounds[$index] ), 'combinators' => array() ));
+            do {
+                $node = $node->parentNode;
+            } while ( '>' !== $combinator && $node instanceof DOMElement && ! CssSelectorMatcher::matches($node, $predicate)['matches'] );
+            if ( ! $node instanceof DOMElement ) {
+                return true;
+            }
+            $dropped = array_diff(
+                CssSelectorCompoundInspector::dataAttributeNames($compounds[$index]),
+                array( CaptureEvidence::DEVICE_DOCUMENT, EngineMarker::DEVICE_SCOPE_ATTRIBUTE )
+            );
+            if ( array() !== $dropped && in_array($node, $outside, true) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorAttributePaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
@@ -376,7 +452,11 @@ final class AuthorSelectorSemanticPreparer
             }
             // Attribute-carrying native hosts and document roots remain live
             // source subjects; a captured-state marker would freeze their CSS.
-            if (SourceAttributeSubjects::retainsDataPredicates($parsed, $authorStyles)) continue;
+            // Another attribute the same selector tests can still be dropped.
+            if (SourceAttributeSubjects::retainsDataPredicates($parsed, $authorStyles)) {
+                $this->discoverDroppedAttributeState($authorSelector['selector'], $authorStyles, $projections, true);
+                continue;
+            }
             if ($this->retainsRuntimeOwnedDataState($authorSelector['selector'], $parsed, $authorStyles, $projections)) {
                 $projections->retainRuntimeOwnedSelector($authorSelector['selector']);
                 continue;
@@ -391,12 +471,25 @@ final class AuthorSelectorSemanticPreparer
             $rightmostSpan = $parsed['rightmost_compound_span'] ?? null;
             $ancestry = is_array($rightmostSpan) ? substr($selector, 0, (int) $rightmostSpan['start']) : '';
             $dataAncestry = '/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i';
-            if ( preg_match($dataAncestry, $ancestry) ) {
+            if ( preg_match($dataAncestry, $ancestry) && ! SourceAttributeSubjects::survivesDeviceGate($parsed) ) {
                 // A device-document gate is no ancestor state when the
                 // published document scope carries it into the output: the
                 // live gate keeps selecting exactly these subjects.
                 $gateOnly = ! preg_match($dataAncestry, EngineMarker::withoutDeviceDocumentGate($ancestry));
-                foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
+                $ancestryMatches = $this->matchingSourceElements($authorStyles, $selector, $parsed);
+                $sharesMarker = 1 < count(array_filter($ancestryMatches, static fn (DOMElement $match): bool => self::hasSafeAnchor($match->getAttribute('id'))));
+                foreach ( $ancestryMatches as $element ) {
+                    // Id-carrying subjects share one marker, gated or not. A
+                    // lone one, or one whose lowering splits its id from its
+                    // classes, keeps its id unless other elements repeat it;
+                    // the editor needs its anchor class.
+                    if ( self::hasSafeAnchor($element->getAttribute('id')) ) {
+                        $path = $element->getNodePath() ?? '';
+                        $projections->bindByOwnId($path);
+                        if ( ($sharesMarker || $authorStyles->idNamesOthers($element, $ancestryMatches)) && '' !== $path && ! self::chromeContextVaries($element, $parsed) ) {
+                            $projections->ensureIdSubjectMarker($path, $selector);
+                        }
+                    }
                     if ( $gateOnly && self::insidePublishedDeviceDocument($element) ) {
                         continue;
                     }
@@ -424,19 +517,17 @@ final class AuthorSelectorSemanticPreparer
             if ( ! CssSelectorCompoundInspector::containsDataAttribute($rightmost) ) {
                 continue;
             }
-            foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
-                $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
-                $hasBoxGeometry = array() !== array_intersect_key($declarations, array_flip(array(
-                    'display', 'position', 'inset', 'top', 'right', 'bottom', 'left',
-                    'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height',
-                    'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
-                )));
-                if ( null === $pseudoHost && ! $hasBoxGeometry
-                    && ! isset($markerSelectors[$authorSelector['selector']])
-                    && 'img' !== strtolower($element->tagName)
-                ) {
-                    continue;
-                }
+            // The rule compiles to the marker only when every match carries it.
+            // A marker on some of them would drop their attribute from the
+            // output while the rule still asks for it.
+            $matches = $this->matchingSourceElements($authorStyles, $selector, $parsed);
+            if ( null === $pseudoHost && ! isset($markerSelectors[$authorSelector['selector']])
+                && array() === array_filter($matches, fn (DOMElement $element): bool => 'img' === strtolower($element->tagName) || $this->hasBoxGeometry($element)
+                    || $this->inputHostDropsDataState($element, $rightmost, $authorStyles, $projections))
+            ) {
+                continue;
+            }
+            foreach ( $matches as $element ) {
                 $path = $element->getNodePath() ?? '';
                 if ( '' !== $path ) {
                     $marker = $projections->ensureAttributeMarker($path, $selector);
@@ -444,6 +535,36 @@ final class AuthorSelectorSemanticPreparer
                 }
             }
         }
+    }
+
+    /**
+     * Whether a generated input host loses a data attribute the compound tests.
+     * One a source script writes stays a live test: the script's target keeps it.
+     *
+     * @param array<string, mixed> $compound
+     */
+    private function inputHostDropsDataState(DOMElement $element, array $compound, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): bool
+    {
+        if ( ! AuthoredInputBlockGenerator::hosts($element) ) {
+            return false;
+        }
+        $dropped = false;
+        foreach ( CssSelectorCompoundInspector::dataAttributeNames($compound) as $name ) {
+            if ( $this->sourceScriptsWriteAttribute($authorStyles, $projections, strtolower($name)) ) {
+                return false;
+            }
+            $dropped = $dropped || ! AuthoredInputBlockGenerator::carries($element, strtolower($name));
+        }
+        return $dropped;
+    }
+
+    private function hasBoxGeometry(DOMElement $element): bool
+    {
+        return array() !== array_intersect_key($this->styleResolver->structuralPresentationDeclarations($element), array_flip(array(
+            'display', 'position', 'inset', 'top', 'right', 'bottom', 'left',
+            'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height',
+            'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
+        )));
     }
 
     /**
@@ -603,11 +724,15 @@ final class AuthorSelectorSemanticPreparer
      * has the same specificity as the attribute it replaces.
      *
      * Dynamic pseudo-classes are ignored for the static source match. Skip
-     * pseudo-element rules, `data-*` conditions (handled by their own
+     * pseudo-element rules with a condition on an ancestor, `data-*` conditions (handled by their own
      * projection), conditions inside functional pseudo-classes, runtime-toggled
-     * states, and attributes written by executable source scripts.
+     * states, and attributes written by executable source scripts, unless
+     * every subject's host keeps the attribute: then that condition stays live
+     * beside the class of a dropped one.
+     *
+     * @param bool $retainsData Every `data-*` condition still has its source subject.
      */
-    private function discoverDroppedAttributeState(string $selector, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
+    private function discoverDroppedAttributeState(string $selector, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections, bool $retainsData = false): void
     {
         $selector = trim($selector);
         if ( ! str_contains($selector, '[') || $projections->hasAttributeStateProjectionDecision($selector) ) {
@@ -615,9 +740,10 @@ final class AuthorSelectorSemanticPreparer
         }
         $projections->installAttributeStateProjectionConditions($selector, array());
         $tokens = CssSelectorTokenizer::tokenize($selector);
-        if ( ! $tokens['supported'] || 1 === preg_match(self::PSEUDO_ELEMENT, $selector) ) {
+        if ( ! $tokens['supported'] ) {
             return;
         }
+        $paintsPseudoElement = 1 === preg_match(self::PSEUDO_ELEMENT, $selector);
         $compoundSpans = $tokens['compound_spans'];
         $rightmostStart = $compoundSpans[ count($compoundSpans) - 1 ]['start'];
         if ( ! preg_match_all(self::ATTRIBUTE_CONDITION, $selector, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) ) {
@@ -633,6 +759,12 @@ final class AuthorSelectorSemanticPreparer
                 $nested[$match[0][0]] = true;
             }
         }
+        $static = self::staticSelector($selector);
+        $parsedStatic = CssSelectorMatcher::parse($static);
+        if ( ! $parsedStatic['supported'] ) {
+            return;
+        }
+        $subjects = $this->matchingSourceElements($authorStyles, $static, $parsedStatic);
         $conditions = array();
         foreach ( $matches as $match ) {
             $condition = $match[0][0];
@@ -645,11 +777,18 @@ final class AuthorSelectorSemanticPreparer
                 continue; // Inside :not()/:is(); left to the original selector.
             }
             $isSubjectCondition = $match[0][1] >= $rightmostStart;
+            if ( $paintsPseudoElement && ! $isSubjectCondition ) {
+                return;
+            }
+            if ( isset($nested[$condition]) || (! $isSubjectCondition && str_contains(substr($selector, $rightmostStart), $condition)) ) {
+                return; // One text names two holders; the class form would swap both.
+            }
             if ( str_starts_with($name, 'data-') || in_array($name, self::RUNTIME_STATE_ATTRIBUTES, true)
-                || isset($nested[$condition])
-                || (! $isSubjectCondition && str_contains(substr($selector, $rightmostStart), $condition))
                 || $this->sourceScriptsWriteAttribute($authorStyles, $projections, $name)
             ) {
+                if ( ($retainsData && str_starts_with($name, 'data-')) || ($isSubjectCondition && self::everyHostCarries($subjects, $name)) ) {
+                    continue;
+                }
                 return; // A condition the class form cannot carry: emitting it would be dead or frozen.
             }
             $parsedCondition = CssSelectorMatcher::parse($condition);
@@ -667,68 +806,142 @@ final class AuthorSelectorSemanticPreparer
                 'compound_text' => $compound,
                 'marker'   => $authorStyles->allocateStableMarker('attribute-state', 'ancestor-attribute:' . self::conditionIdentity($match)),
                 'subject'  => $isSubjectCondition,
+                'name'     => $name,
             );
         }
         if ( array() === $conditions ) {
             return;
         }
-        $static = self::staticSelector($selector);
-        $parsedStatic = CssSelectorMatcher::parse($static);
-        if ( ! $parsedStatic['supported'] ) {
-            return;
-        }
-        $subjects = $this->matchingSourceElements($authorStyles, $static, $parsedStatic);
+        $readsSiblings = 1 === preg_match('/[+~](?!=)/', $static);
         $installed = array();
+        $holderKeys = array();
         foreach ( $conditions as $condition ) {
             $marker = $condition['marker'];
             $holderKey = $marker . "\n" . $condition['compound_text'];
             foreach ( $subjects as $subject ) {
                 if ( $condition['subject'] ) {
                     $path = $subject->getNodePath() ?? '';
-                    if ( '' !== $path && in_array(strtolower($subject->tagName), self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true)
-                        && $projections->visitAttributeStateProjectionPath($holderKey, $path)
-                    ) {
-                        $projections->addAttributeStateProjectionMarker($path, $marker, $holderKey);
+                    if ( '' !== $path && $projections->visitAttributeStateProjectionPath($holderKey, $path) ) {
+                        self::recordAttributeHost($subject, $path, $condition, $holderKey, $projections);
                     }
                     continue;
                 }
-                for ( $element = $subject->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
+                foreach ( self::relatedHolders($subject, $readsSiblings, static function (DOMElement $element) use ($projections, $holderKey): bool {
                     $path = $element->getNodePath() ?? '';
-                    // Ancestors above an already visited holder were walked
-                    // for this marker by an earlier subject.
-                    if ( '' === $path || ! $projections->visitAttributeStateProjectionPath($holderKey, $path) ) {
-                        break;
+                    return '' !== $path && $projections->visitAttributeStateProjectionPath($holderKey, $path);
+                }) as $element ) {
+                    if ( CssSelectorMatcher::matches($element, $condition['compound'], true, $authorStyles->selectorMatchCache())['matches'] ) {
+                        self::recordAttributeHost($element, $element->getNodePath() ?? '', $condition, $holderKey, $projections);
                     }
-                    if ( ! in_array(strtolower($element->tagName), self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true)
-                        || ! CssSelectorMatcher::matches($element, $condition['compound'], true, $authorStyles->selectorMatchCache())['matches']
-                    ) {
-                        continue;
-                    }
-                    $projections->addAttributeStateProjectionMarker($path, $marker, $holderKey);
                 }
             }
             if ( ! $projections->hasAttributeStateProjectionHolder($holderKey) ) {
-                if ( $condition['subject'] ) {
-                    continue; // The subject keeps this attribute; leave its authored predicate live.
+                if ( $condition['subject'] || array() !== $projections->attributeStateProjectionCarriers($holderKey) ) {
+                    continue; // The host keeps this attribute; leave its authored predicate live.
                 }
                 return; // No canonical ancestor holder is emitted in this document.
             }
             $installed[$condition['text']] = $marker;
+            $holderKeys[$holderKey] = $marker;
+        }
+        // The class form swaps every installed condition at once. When one of
+        // them is dropped, a host that keeps another's attribute needs its class.
+        if ( 1 < count($holderKeys) && array() !== array_filter(array_keys($holderKeys), $projections->dropsAttributeStateProjection(...)) ) {
+            foreach ( $holderKeys as $holderKey => $marker ) {
+                $projections->pairAttributeStateProjectionMarker($marker);
+                foreach ( $projections->attributeStateProjectionCarriers($holderKey) as $path ) {
+                    $projections->addAttributeStateProjectionMarker($path, $marker, $holderKey);
+                }
+            }
         }
         $projections->installAttributeStateProjectionConditions($selector, $installed);
     }
 
     /**
+     * The elements a compound left of the subject can address: its ancestors
+     * and, when the selector has a sibling combinator, the earlier siblings of
+     * the subject and of each ancestor. Everything beyond an already visited
+     * element was walked for the same marker by an earlier subject.
+     *
+     * @param \Closure(DOMElement): bool $visit False when the element was already visited.
+     * @return \Generator<int, DOMElement>
+     */
+    private static function relatedHolders(DOMElement $subject, bool $readsSiblings, \Closure $visit): \Generator
+    {
+        for ( $element = $subject; $element instanceof DOMElement; $element = $element->parentNode ) {
+            if ( $element !== $subject ) {
+                if ( ! $visit($element) ) {
+                    return;
+                }
+                yield $element;
+            }
+            for ( $sibling = $readsSiblings ? $element->previousElementSibling : null; $sibling instanceof DOMElement; $sibling = $sibling->previousElementSibling ) {
+                if ( ! $visit($sibling) ) {
+                    break;
+                }
+                yield $sibling;
+            }
+        }
+    }
+
+    /**
      * Source elements whose canonical blocks serialize supported attributes
      * rather than arbitrary source attributes. This includes native rich-text
-     * blocks, not just lowered containers. Other holders (custom elements and
-     * `details` kept as layout shells, inline anchors) retain their attributes
-     * and the original selector keeps matching them.
+     * blocks, not just lowered containers. Retained markup remains reachable
+     * through the original attribute arm.
      */
     private const BLOCK_ATTRIBUTE_HOLDER_TAGS = array(
         'div', 'section', 'article', 'aside', 'main', 'header', 'footer', 'nav', 'figure', 'form', 'ul', 'ol', 'li',
         'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre', 'blockquote', 'hr', 'img', 'table', 'label',
     );
+
+    /** @param array{marker: string, name: string, ...} $condition */
+    private static function recordAttributeHost(DOMElement $element, string $path, array $condition, string $holderKey, AuthorSelectorProjectionState $projections): void
+    {
+        if ( self::isAttributeProjectionHolder($element, $condition['name']) ) {
+            $projections->addAttributeStateProjectionMarker($path, $condition['marker'], $holderKey, $condition['name']);
+            if ( ! self::everyHostCarries(array( $element ), $condition['name']) ) {
+                $projections->recordAttributeStateProjectionDrop($holderKey);
+            }
+        } elseif ( AuthoredInputBlockGenerator::hosts($element) ) {
+            $projections->addAttributeStateProjectionCarrier($path, $holderKey);
+        }
+    }
+
+    /** @param list<DOMElement> $elements */
+    private static function everyHostCarries(array $elements, string $name): bool
+    {
+        foreach ( $elements as $element ) {
+            $carries = AuthoredInputBlockGenerator::hosts($element)
+                ? AuthoredInputBlockGenerator::carries($element, $name)
+                : FormControlClassifier::isExternalAssociatedLabel($element) && ! FormControlClassifier::isDanglingCaptionLabel($element)
+                    && AuthoredLabelBlockGenerator::carries($name);
+            if ( ! $carries ) {
+                return false;
+            }
+        }
+        return array() !== $elements;
+    }
+
+    private static function isAttributeProjectionHolder(DOMElement $element, string $name): bool
+    {
+        $tag = strtolower($element->tagName);
+        if ( in_array($tag, self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true) ) {
+            return true;
+        }
+        if ( AuthoredInputBlockGenerator::hosts($element) ) {
+            return ! AuthoredInputBlockGenerator::carries($element, $name);
+        }
+        // No host saves an attribute the source policy rejects.
+        if ( $element->hasAttribute($name) && null === SourceDom::safeSourceAttribute($element, $name, $element->getAttribute($name)) ) {
+            return true;
+        }
+        // A link around an image can become core/image's inner anchor. Its
+        // save schema keeps these link attributes and the projected classes,
+        // but not arbitrary attributes. Inline links keep the original arm.
+        return 'a' === $tag && ! in_array($name, array('href', 'target', 'rel'), true)
+            && 0 < $element->getElementsByTagName('img')->length;
+    }
 
     /**
      * Attributes a runtime or the page toggles (`details[open]`,
@@ -743,7 +956,7 @@ final class AuthorSelectorSemanticPreparer
     /** Dynamic pseudo-classes do not change which source elements a rule addresses. */
     private const DYNAMIC_PSEUDO = '/(?<!:):(?:hover|active|focus|focus-visible|focus-within|visited|link|any-link|target)\b(?!\()/i';
 
-    /** Pseudo-element rules are emitted outside the selector projection the class form is derived from. */
+    /** A pseudo-element matches when its originating element does. */
     private const PSEUDO_ELEMENT = '/::?(?:before|after|first-letter|first-line|marker|placeholder|selection|backdrop|file-selector-button)\b/i';
 
     /** @param array<int|string, array{0:string,1:int}> $match */
@@ -767,7 +980,7 @@ final class AuthorSelectorSemanticPreparer
 
     private static function staticSelector(string $selector): string
     {
-        return trim((string) preg_replace(self::DYNAMIC_PSEUDO, '', $selector));
+        return trim((string) preg_replace(array( self::PSEUDO_ELEMENT, self::DYNAMIC_PSEUDO ), '', $selector));
     }
 
     /**
@@ -893,13 +1106,16 @@ final class AuthorSelectorSemanticPreparer
      * paragraph becomes a figure), the live pseudo-class or combinator would
      * match different elements in the block tree. Give the subject and its
      * siblings of the converted type semantic markers, so every rule reaching
-     * them is resolved against the source at compile time instead of live.
+     * them is resolved against the source at compile time instead of live. The
+     * same goes for a subject whose rule names an empty sibling that conversion
+     * leaves out of the block tree.
      *
      * @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors
      */
     private function discoverConvertedSiblingPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
         $parents = new \SplObjectStorage();
+        $droppedBefore = new \SplObjectStorage();
         $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
             if ( isset($seen[$authorSelector['selector']]) ) continue;
@@ -911,6 +1127,9 @@ final class AuthorSelectorSemanticPreparer
             foreach ( $this->matchingSourceElements($authorStyles, $authorSelector['selector'], $parsed) as $element ) {
                 $parent = $element->parentNode;
                 if ( null === $parent ) continue;
+                if ( $this->reachedThroughDroppedSibling($element, $parsed, $droppedBefore) ) {
+                    $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                }
                 if ( isset($parents[$parent]) ) {
                     if ( $parents[$parent] ) $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
                     continue;
@@ -946,12 +1165,56 @@ final class AuthorSelectorSemanticPreparer
                 return true;
             }
         }
+        return self::hasSiblingCombinator($parsed);
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private static function hasSiblingCombinator(array $parsed): bool
+    {
         foreach ( $parsed['combinators'] as $combinator ) {
             if ( in_array(trim((string) $combinator), array( '+', '~' ), true) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a compound before `+` or `~` matches an empty element that
+     * conversion leaves out.
+     *
+     * @param array<string, mixed> $parsed
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
+     */
+    private function reachedThroughDroppedSibling(DOMElement $element, array $parsed, \SplObjectStorage $known): bool
+    {
+        foreach ( $parsed['combinators'] as $index => $combinator ) {
+            if ( ! in_array(trim((string) $combinator), array( '+', '~' ), true) ) continue;
+            $sibling = array_replace($parsed, array( 'compounds' => array( $parsed['compounds'][$index] ), 'combinators' => array() ));
+            foreach ( $this->droppedBefore($element, $known) as $dropped ) {
+                if ( CssSelectorMatcher::matches($dropped, $sibling)['matches'] ) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Empty elements left out by conversion that come before the element or
+     * one of its ancestors as a sibling.
+     *
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
+     * @return list<DOMElement>
+     */
+    private function droppedBefore(DOMElement $element, \SplObjectStorage $known): array
+    {
+        if ( isset($known[$element]) ) return $known[$element];
+        $parent = $element->parentNode;
+        $dropped = $parent instanceof DOMElement ? $this->droppedBefore($parent, $known) : array();
+        for ( $sibling = $element->previousElementSibling; $sibling instanceof DOMElement; $sibling = $sibling->previousElementSibling ) {
+            if ( $this->context->dropsEmptySibling($sibling) ) $dropped[] = $sibling;
+        }
+
+        return $known[$element] = $dropped;
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
@@ -973,7 +1236,7 @@ final class AuthorSelectorSemanticPreparer
                 $layoutTable = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
                 if (in_array($tag, array('table', 'tr', 'td'), true)
                     && $layoutTable instanceof DOMElement
-                    && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($layoutTable)
+                    && $this->context->lowersTablePart($element, $layoutTable)
                 ) {
                     $projections->ensureSemanticMarker($element->getNodePath() ?? '');
                     continue;

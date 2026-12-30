@@ -49,6 +49,15 @@ foreach ( $cases as $label => $case ) {
         $failures[] = $label . ': ' . $markup;
     }
 }
+// Block wrappers keep their own line and height once carried inline. The rule
+// has no specificity, so an author `display` on the wrapper still wins.
+$lines = (new HtmlTransformer())->transform('<style>.clip{height:48px}.old{display:none}</style><main><h3><a href="/x"><div class="clip">Check</div><div>out</div><div class="old">Old</div></a></h3><p>Body.</p></main>')->toArray();
+$css = implode("\n", array_column($lines['assets'], 'content'));
+if ( 3 !== preg_match_all('/<mark class="[^"]*\bblocks-engine-heading-block-wrapper\b/', (string) $lines['serialized_blocks'])
+    || ! str_contains($css, ':where(mark.blocks-engine-heading-block-wrapper){display:block}')
+    || 'pass' !== ($lines['source_reports']['wp_block_validity']['status'] ?? '') ) {
+    $failures[] = 'block wrappers keep their lines: ' . $lines['serialized_blocks'];
+}
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

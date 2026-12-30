@@ -7,11 +7,23 @@ use DOMElement;
 
 interface RichTextMaterialization
 {
-    /** @param array<int, string> $excludedTags */
-    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string;
+    /**
+     * @param array<int, string> $excludedTags
+     * @param DOMElement|null $liftedTarget The {@see blockFragmentTarget()} whose id the block takes, left out of the content.
+     */
+    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string;
+
+    /**
+     * The empty fragment target at the start of a heading or paragraph whose
+     * id can become the block's own; null when the block already has one.
+     */
+    public function blockFragmentTarget(DOMElement $block): ?DOMElement;
 
     /** Inner markup for an element lowered to its own RichText value. */
     public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string;
+
+    /** An inline element's own markup, a kept tag's rule colour restated as the text-colour format. */
+    public function keptTagMarkup(DOMElement $element): string;
 
     public function requiresHtmlFallback(string $content): bool;
 
@@ -55,4 +67,16 @@ interface RichTextMaterialization
     public function containsNativeSvgImageObject(string $content): bool;
 
     public function stripDecorativeSvg(string $content): string;
+
+    /**
+     * The element's markup (its own tag included when `$includeElement`) with
+     * each text run an author rule paints owning that colour inline.
+     */
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string;
+
+    /**
+     * Restate each coloured span of a link label, in `$copy`, as the
+     * text-colour format the editor saves, so its colour has a control.
+     */
+    public function carryLabelColors(DOMElement $label, DOMElement $copy): void;
 }

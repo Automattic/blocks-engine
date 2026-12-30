@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -15,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProj
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
@@ -178,6 +180,7 @@ final class RouteStateProjector
         $groups = array();
         $menus = array();
         $root = PageRoute::entryRoot(array(array('entrypoint' => true, 'source_path' => $entryPath)));
+        $sharedIds = self::sharedMenuIds($files);
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
@@ -193,12 +196,9 @@ final class RouteStateProjector
             $ordinals = array();
             foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $landmark) {
                 if (!$landmark instanceof DOMElement) continue;
-                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $landmark)?->item(0);
-                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-                $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $landmark)?->item(0);
-                $region = $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+                $region = self::navigationRegion($xpath, $landmark);
                 $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
-                $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
+                $menuKeys[$landmark] = $region . ':' . (self::sharedMenuId($landmark, $sharedIds) ?? $ordinals[$region] . ':' . strtolower($landmark->tagName));
             }
             // A header's run of links is a menu too, even outside a navigation landmark.
             $linkCounts = self::linkCounts($document);
@@ -247,7 +247,10 @@ final class RouteStateProjector
                 $menus[$menu][$index]['self'] = ($menus[$menu][$index]['self'] ?? 0) + (int) $self;
                 $menus[$menu][$index]['explicit'] = ($menus[$menu][$index]['explicit'] ?? false) || $current;
                 $key = $menu . ':' . $target . ':' . implode('/', $shape) . ':' . trim($label->textContent);
-                $groups[$key][] = array('index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
+                // A menu in the page's own content is saved per page, so it
+                // keeps the state its own route painted; chrome is shared.
+                $content = $xpath->query('ancestor::main[1]', $navigation)?->item(0) instanceof DOMElement && 'body' === substr(self::navigationRegion($xpath, $navigation), -4);
+                $groups[$key][] = array('content' => $content, 'index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
             }
         }
         $changed = array();
@@ -356,7 +359,7 @@ final class RouteStateProjector
                     }
                     ksort($binding['routes'], SORT_STRING);
                 }
-                if (array() !== $restingItem['rest']) {
+                if (array() !== $restingItem['rest'] && array() !== array_filter($rows, static fn(array $row): bool => !$row['content'])) {
                     // Native navigation re-derives the served item itself, so
                     // the evidence only rests a menu kept as markup.
                     foreach ($rows as $row) {
@@ -382,13 +385,64 @@ final class RouteStateProjector
         return $files;
     }
 
+    /**
+     * The capture document and chrome region (header, footer or body) a
+     * navigation sits in. Menus are counted within it, so a header menu is
+     * the same menu on every route wherever the page's own navigations fall
+     * in source order. An app that renders the whole route inside one
+     * `<main>` root still places its header and footer there, so only an
+     * article's own header or footer is content.
+     */
+    private static function navigationRegion(DOMXPath $xpath, DOMElement $navigation): string
+    {
+        $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
+        $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+        $chrome = null;
+        for ($node = $navigation->parentNode; null === $chrome && $node instanceof DOMElement; $node = $node->parentNode) {
+            if (self::isChromeLandmark($node) && !SourceDom::hasAncestorTag($node, array('article'))) $chrome = $node;
+        }
+        // The capture moves the menu panel it opened, and only on the routes
+        // where it did, so a modal's navigation is counted apart from the
+        // navigation around it. A panel without the modal role stayed where
+        // the source has it, and counts there on every route.
+        $panel = 0 < ($xpath->query('ancestor::*[(@role="dialog" and @aria-modal="true") or (@data-blocks-engine-captured-dialog and not(@data-blocks-engine-placement="in-place"))]', $navigation)?->length ?? 0) ? 'panel:' : '';
+        return $scope . ':' . $panel . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+    }
+
+    /**
+     * The `nav` ids more than one capture carries. A header can hold a phone
+     * menu and a desktop menu with the same links, and a route can lack one of
+     * them, so counting menus alone would pair two different ones. An id
+     * ending in a number may itself be a count, so it names nothing.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private static function sharedMenuIds(array $files): array
+    {
+        $counts = array();
+        foreach ($files as $file) {
+            if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null)) continue;
+            preg_match_all('/<nav\b[^>]*?\sid\s*=\s*["\']([^"\']+)["\']/i', $file['content'], $ids);
+            foreach (array_unique($ids[1]) as $id) $counts[$id] = ($counts[$id] ?? 0) + 1;
+        }
+        return array_fill_keys(array_map('strval', array_keys(array_filter($counts, static fn(int $count, int|string $id): bool => $count > 1 && 1 !== preg_match('/(?:^|[-_:])\d+$/', (string) $id), ARRAY_FILTER_USE_BOTH))), true);
+    }
+
+    /** @param array<string, true> $sharedIds */
+    private static function sharedMenuId(DOMElement $navigation, array $sharedIds): ?string
+    {
+        $id = $navigation->getAttribute('id');
+        return 'nav' === strtolower($navigation->tagName) && isset($sharedIds[$id]) ? '#' . $id : null;
+    }
+
     private static function isNavigationLandmark(DOMElement $element): bool
     {
         return 'nav' === strtolower($element->tagName) || 'navigation' === SourceDom::role($element);
     }
 
     /** Use the same route identity for self-target evidence and replay bindings. */
-    private static function labelRoute(string $path): string
+    public static function labelRoute(string $path): string
     {
         return '/' . trim((string) preg_replace('~(?:^|/)index(?:\\.html?)?$|\\.html?$~i', '', ArtifactPath::stripQueryAndFragment($path)), '/');
     }
@@ -536,6 +590,7 @@ final class RouteStateProjector
     {
         $documents = array();
         $items = array();
+        $sharedIds = self::sharedMenuIds($files);
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || 1 !== preg_match('/<nav\b|\brole=["\']?(?:navigation|menu|menubar)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
@@ -545,11 +600,12 @@ final class RouteStateProjector
             $positions = array();
             foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $navigation) {
                 if (!$navigation instanceof DOMElement) continue;
-                // Navigations count within their captured document: a page's own
-                // navigations in one document do not shift the next one's chrome.
-                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
-                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-                $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
+                // Navigations count within their captured document and chrome
+                // region: a page's own navigations (a list's pager before the
+                // banner it fixes over the page) do not shift its header's.
+                $region = self::navigationRegion($xpath, $navigation);
+                $positions[$region] = ($positions[$region] ?? -1) + 1;
+                $position = $region . ':' . (self::sharedMenuId($navigation, $sharedIds) ?? $positions[$region]);
                 $itemPaths = self::relativeItemPaths($navigation);
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
@@ -562,7 +618,7 @@ final class RouteStateProjector
                     }
                     $boxed = false;
                     if (null === $link && 'li' === strtolower($item->tagName)) {
-                        // A boxed submenu toggle is evidence only of its section.
+                        // A link may sit in a box inside its item.
                         foreach ($xpath->query('.//a | .//button', $item) ?: array() as $candidate) {
                             for ($cursor = $candidate->parentNode; $cursor instanceof DOMElement && !$cursor->isSameNode($item); $cursor = $cursor->parentNode) {
                                 if (in_array(strtolower($cursor->tagName), array('ul', 'ol'), true) || 'menu' === $cursor->getAttribute('role')) continue 2;
@@ -574,8 +630,20 @@ final class RouteStateProjector
                     }
                     if (null === $link) continue;
                     $key = $position . $itemPaths[$item] . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
-                    $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
-                    if ($boxed) $items[$key][$index]['current'] = false;
+                    // A panel the capture opened is in its document twice: as
+                    // recorded, and as the dialog adopted from it.
+                    $copies = array_merge($items[$key][$index]['copies'] ?? array(), array($item));
+                    $items[$key][$index] = array('copies' => $copies, 'navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
+                    // A boxed submenu toggle is evidence only of its section. A
+                    // plain boxed link's item is current by its own mark, its
+                    // link's, or that of a box between them.
+                    if ($boxed && $items[$key][$index]['section']) {
+                        $items[$key][$index]['current'] = false;
+                        $items[$key][$index]['section_only'] = true;
+                    } elseif ($boxed) {
+                        for ($cursor = $link; !$current && $cursor instanceof DOMElement && !$cursor->isSameNode($item); $cursor = $cursor->parentNode) $current = self::marksCurrent($cursor);
+                        $items[$key][$index]['current'] = $current;
+                    }
                 }
             }
         }
@@ -585,18 +653,24 @@ final class RouteStateProjector
         // route its own link names (a store's Home on the front page).
         $marking = array();
         foreach ($items as $rows) foreach ($rows as $row) if ($row['current']) $marking[$row['navigation']] = true;
+        $markedClasses = array();
+        foreach ($items as $rows) foreach ($rows as $row) if ($row['current'] || self::marksCurrent($row['node'])) $markedClasses[$row['navigation']] = ($markedClasses[$row['navigation']] ?? array()) + array_fill_keys(self::classes($row['node']), true);
         $changed = array();
         foreach ($items as $rows) {
             // A URL-less submenu parent whose own link reads differently by
-            // route is painted as the section holding the served item.
+            // route is painted as the section holding the served item. So is
+            // a parent that dresses like a marked item only where it holds one.
             $first = reset($rows);
-            if (count($rows) > 1 && $first['section'] && ('' === $first['href'] || '#' === $first['href'][0])
-                && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1) {
+            if (count($rows) > 1 && $first['section'] && ((('' === $first['href'] || '#' === $first['href'][0])
+                && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1)
+                || self::dressesAsCurrentSection($rows, $markedClasses[$first['navigation']] ?? array()))) {
+                $sectionClasses = implode(' ', self::sectionClasses($rows));
                 foreach ($rows as $index => $row) {
-                    $row['node']->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, 'true');
+                    foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, $sectionClasses);
                     $changed[$index] = true;
                 }
             }
+            if ($first['section_only'] ?? false) continue;
             $current = array_keys(array_filter($rows, static fn(array $row): bool => $row['current']));
             if (count($current) === count($rows) || (array() === $current && !isset($marking[$first['navigation']]))) continue;
             $named = array(); $targeted = false;
@@ -611,7 +685,7 @@ final class RouteStateProjector
             if (array() === $current ? !$targeted : $named === $current) continue;
             $sources = (string) json_encode(array_values(array_map(static fn(int $index): string => (string) ($files[$index]['path'] ?? ''), $current)), JSON_UNESCAPED_SLASHES);
             foreach ($rows as $index => $row) {
-                $row['node']->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);
+                foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);
                 $changed[$index] = true;
             }
         }
@@ -620,6 +694,53 @@ final class RouteStateProjector
             if (is_string($html)) $files[$index]['content'] = $html;
         }
         return $files;
+    }
+
+    /**
+     * Whether a submenu parent wears a class of its navigation's marked items
+     * on every capture where its submenu holds the marked item, and on no
+     * capture where neither is marked. Builders name such a class with a hash,
+     * so what wears it is the only evidence of what it means.
+     *
+     * @param array<int, array<string, mixed>> $rows The parent's copies by capture.
+     * @param array<string, true> $markedClasses
+     */
+    private static function dressesAsCurrentSection(array $rows, array $markedClasses): bool
+    {
+        $dress = null; $resting = array();
+        foreach ($rows as $row) {
+            if ($row['current'] || self::marksCurrent($row['node'])) continue;
+            $holds = self::holdsCurrent($row['node']);
+            $classes = array_fill_keys(self::classes($row['node']), true);
+            if ($holds) $dress = null === $dress ? $classes : array_intersect_key($dress, $classes); else $resting += $classes;
+        }
+        return null !== $dress && array() !== $resting && array() !== array_diff_key(array_intersect_key($dress, $markedClasses), $resting);
+    }
+
+    private static function holdsCurrent(DOMElement $item): bool
+    {
+        foreach ($item->getElementsByTagName('*') as $descendant) {
+            if (in_array(strtolower($descendant->tagName), array('li', 'a'), true) && self::marksCurrent($descendant)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The classes a submenu parent wears on every capture of its section, its
+     * own page and the pages its submenu names, and on no other capture.
+     *
+     * @param array<int, array<string, mixed>> $rows The parent's copies by capture.
+     * @return list<string>
+     */
+    private static function sectionClasses(array $rows): array
+    {
+        $worn = null; $resting = array();
+        foreach ($rows as $row) {
+            $classes = self::classes($row['node']);
+            if ($row['current'] || self::marksCurrent($row['node']) || self::holdsCurrent($row['node'])) $worn = null === $worn ? $classes : array_intersect($worn, $classes);
+            else $resting = array_merge($resting, $classes);
+        }
+        return array_values(array_unique(array_diff($worn ?? array(), $resting)));
     }
 
     /**
@@ -648,7 +769,7 @@ final class RouteStateProjector
             $document = HtmlSerialization::parseFragment($files[$index]['content']);
             $xpath = new DOMXPath($document);
             $changed = false;
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 if (!$landmark instanceof DOMElement) continue;
                 foreach ($xpath->query('descendant-or-self::*[contains(@class, "' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '")]', $landmark) ?: array() as $hooked) {
                     if (!$hooked instanceof DOMElement) continue;
@@ -693,7 +814,7 @@ final class RouteStateProjector
             ++$chrome;
             if (!str_contains($file['content'], CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX)) continue;
             $xpath = new DOMXPath(HtmlSerialization::parseFragment($file['content']));
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 foreach ($xpath->query('descendant-or-self::*[contains(@class, "' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '")]', $landmark) ?: array() as $hooked) {
                     if (!$hooked instanceof DOMElement) continue;
                     foreach (self::classes($hooked) as $class) if (preg_match($hook, $class)) $worn[$class] = true;
@@ -747,7 +868,29 @@ final class RouteStateProjector
             || ($element->hasAttribute('aria-current') && !in_array(strtolower(trim($element->getAttribute('aria-current'))), array('', 'false'), true));
     }
 
-    private const CHROME_LANDMARKS = '//header | //footer | //*[@role="banner"] | //*[@role="contentinfo"]';
+    /** @return list<DOMElement> */
+    private static function chromeLandmarks(DOMXPath $xpath): array
+    {
+        $landmarks = iterator_to_array($xpath->query('//header | //footer | //*[@role="banner"] | //*[@role="contentinfo"]') ?: array(), false);
+        return array_values(array_filter($landmarks, static fn(mixed $landmark): bool => $landmark instanceof DOMElement && self::isChromeLandmark($landmark)));
+    }
+
+    /**
+     * The device copies of one landmark stand next to each other and are shared
+     * as one part. A target placed between them would part them, and only one
+     * would be shared. Every device hides one of the two, so ahead of both the
+     * target has the position it has between them.
+     */
+    private static function firstDeviceCopy(DOMElement $landmark): DOMElement
+    {
+        $previous = $landmark->previousElementSibling;
+        if (!$previous instanceof DOMElement || $previous->tagName !== $landmark->tagName) return $landmark;
+        foreach (array(array($previous, $landmark), array($landmark, $previous)) as [$only, $other]) {
+            $device = $only->getAttribute(CaptureEvidence::DEVICE_ONLY);
+            if ('' !== $device && $device === $other->getAttribute(CaptureEvidence::DEVICE_HIDE)) return $previous;
+        }
+        return $landmark;
+    }
 
     /**
      * Only a site with several routes has chrome to share; a single document
@@ -773,17 +916,17 @@ final class RouteStateProjector
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             $landmarks = array();
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
-                if (!$landmark instanceof DOMElement) continue;
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 $outer = $landmark;
                 for ($cursor = $landmark->parentNode; $cursor instanceof DOMElement; $cursor = $cursor->parentNode) if (self::isChromeLandmark($cursor)) $outer = $cursor;
                 if ($outer === $landmark) $landmarks[] = $landmark;
             }
             foreach ($landmarks as $landmark) {
                 // Each target keeps its document order ahead of the landmark.
+                $first = self::firstDeviceCopy($landmark);
                 foreach (iterator_to_array($xpath->query('.//*[@' . CaptureEvidence::ANCHOR_TARGET . ']', $landmark) ?: array()) as $target) {
                     if (!$target instanceof DOMElement || null !== $target->firstElementChild || '' !== trim($target->textContent) || !$landmark->parentNode instanceof \DOMNode) continue;
-                    $landmark->parentNode->insertBefore($target, $landmark);
+                    $landmark->parentNode->insertBefore($target, $first);
                     $changed[$index] = true;
                 }
                 $nodes = array_merge(array($landmark), iterator_to_array($xpath->query('.//*[@id]', $landmark) ?: array()));
@@ -948,8 +1091,10 @@ final class RouteStateProjector
         $documents = array_filter($documents, static fn($unused, int $index): bool => isset($sheets[(string) ($files[$index]['path'] ?? '')]), ARRAY_FILTER_USE_BOTH);
         if (count($documents) < 2) return $files;
         $transformer = new CssStylesheetTransformer();
-        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*)/';
-        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_-])/';
+        // An escape continues a class name (`.gap-3\.5` names `gap-3.5`), so
+        // a name followed by one is not that shorter class.
+        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*+)(?!\\\\)/';
+        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_\\\\-])/';
         $scoped = array(); $meanings = array(); $worn = array();
         foreach (array_keys($documents) as $index) {
             $document = HtmlSerialization::parseFragment($files[$index]['content']);
@@ -1022,15 +1167,15 @@ final class RouteStateProjector
         // routes is read again from the rules its document can apply.
         $classReadings = array();
         foreach ($meanings as $classes) foreach ($classes as $class => $meaning) $classReadings[$class][$meaning] = true;
-        $elements = array();
+        $candidateIndexes = array();
         foreach ($classRules as $index => $classes) {
             foreach ($classes as $class => $rules) {
                 if (count($classReadings[$class]) < 2) continue;
-                $elements[$index] ??= iterator_to_array($documents[$index]->getElementsByTagName('*'));
-                $live = array_values(array_filter($rules, static function (array $rule) use ($elements, $index): bool {
+                $candidates = $candidateIndexes[$index] ??= new CssElementCandidateIndex($documents[$index]->getElementsByTagName('*'));
+                $live = array_values(array_filter($rules, static function (array $rule) use ($candidates): bool {
                     $selector = CssSelectorMatcher::parse($rule[3]);
                     // A selector the matcher cannot read may still apply.
-                    return !($selector['supported'] ?? false) || array() !== CssSelectorMatcher::filterMatching($elements[$index], $selector, true);
+                    return !($selector['supported'] ?? false) || array() !== $candidates->matching($selector, true);
                 }));
                 if (array() !== $live) $meanings[$index][$class] = self::classMeaning(self::ruleReadings($live));
             }
@@ -1100,11 +1245,7 @@ final class RouteStateProjector
         foreach ($sheetAliases as $sheet => $aliases) {
             $content = $withCopies((string) $files[$sheet]['content'], $aliases);
             if ($content === $files[$sheet]['content']) continue;
-            $files[$sheet]['content'] = $content;
-            // An inline sheet is addressed by its bytes, as normalization addresses it.
-            if (str_starts_with((string) ($files[$sheet]['path'] ?? ''), 'inline/')) {
-                $files[$sheet]['path'] = 'inline/' . hash('sha256', ($files[$sheet]['intent'] ?? '') . "\0" . ($files[$sheet]['type'] ?? '') . "\0" . $content) . '.' . ($files[$sheet]['kind'] ?? 'css');
-            }
+            $files[$sheet] = AuthorStylesheetFiles::withContent($files[$sheet], $content);
             // A linked file keeps its copies; a style element is re-read below.
             if ('inline-style' !== ($files[$sheet]['source'] ?? null)) continue;
             foreach ($files[$sheet]['inline_references'] ?? array($files[$sheet]) as $reference) {
@@ -1116,26 +1257,17 @@ final class RouteStateProjector
         // same copies: an aliased class never outlives its rules.
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !isset($restyled[(string) ($file['path'] ?? '')])) continue;
-            $html = $file['content'];
-            $position = 0;
-            $splices = array();
-            foreach (StyleTagScanner::scan($html) as $style) {
-                if ('' === trim($style['content']) || !StyleTagScanner::isCssType(StyleTagScanner::attribute($style['attributes'], 'type'))) continue;
-                $aliases = $restyled[(string) $file['path']][++$position] ?? null;
-                if (null === $aliases) continue;
-                // The raw text ends where the closing tag opens.
-                $start = $style['offset'] + (int) strrpos(substr($html, $style['offset'], $style['end_offset'] - $style['offset']), '</') - strlen($style['content']);
-                $splices[] = array($start, strlen($style['content']), $withCopies($style['content'], $aliases));
-            }
-            foreach (array_reverse($splices) as [$start, $length, $css]) $html = substr_replace($html, $css, $start, $length);
-            $files[$index]['content'] = $html;
+            $files[$index]['content'] = AuthorStylesheetFiles::withStyleElements($file['content'], static function (string $css, int $position) use ($restyled, $file, $withCopies): string {
+                $aliases = $restyled[(string) $file['path']][$position] ?? null;
+                return null === $aliases ? $css : $withCopies($css, $aliases);
+            });
         }
         return $files;
     }
 
     private static function isChromeLandmark(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), array('header', 'footer'), true) || in_array(SourceDom::role($element), array('banner', 'contentinfo'), true);
+        return in_array(strtolower($element->tagName), array('header', 'footer'), true) || (in_array(SourceDom::role($element), array('banner', 'contentinfo'), true) && '' !== ShellLandmarkPolicy::elementLandmarkKind($element));
     }
 
     /**

@@ -1,0 +1,6 @@
+.site-bar{display:flex;justify-content:space-between;align-items:center;padding:16px;background:#fff;position:fixed;top:0;left:0;right:0;z-index:10}
+.menu{display:flex;gap:16px}
+.menu-link{color:#334155}
+.menu-link.is-current{color:#111;font-weight:700}
+main,.page{padding-top:80px}
+.pager{display:flex;gap:8px}

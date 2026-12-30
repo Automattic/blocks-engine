@@ -61,4 +61,9 @@ foreach ($cases as [$left, $right, $expected]) {
     $assert(str_contains($html, '<style media="' . ($expected ?? $left) . '">'), "variant stylesheet media: $label");
     if (null === $expected) $assert(str_contains($html, '@media ' . $right . '{'), "nested variant: $label");
 }
+$alwaysMet = '/* base */@media (min-width:1px){a{color:red}@media all and (min-width:100px){b{color:red}}@media (min-width:600px){c{color:red}}}';
+$assert('/* base */a{color:red}b{color:red}@media (min-width:600px){c{color:red}}' === MediaCondition::withoutAlwaysMetConditions($alwaysMet), 'always met widths unwrap in place');
+foreach (array('screen and (min-width:1px)', '(min-width:1px) and (max-width:600px)', '(min-width:320px)', 'not all and (min-width:1px)') as $condition) {
+    $assert("@media $condition{a{color:red}}" === MediaCondition::withoutAlwaysMetConditions("@media $condition{a{color:red}}"), "kept: $condition");
+}
 exit($failures ? 1 : 0);

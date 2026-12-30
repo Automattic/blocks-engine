@@ -6,7 +6,7 @@
         supports: { html: false, customClassName: false, anchor: true },
         edit: function( props ) {
             var attrs = props.attributes;
-            return createElement( attrs.tagName || 'div', { id: attrs.anchor || undefined, className: attrs.className || undefined, 'aria-label': attrs.ariaLabel || undefined }, createElement( InnerBlocks ) );
+            return createElement( attrs.tagName || 'div', blockEditor.useBlockProps( { id: attrs.anchor || undefined, className: attrs.className || undefined, 'aria-label': attrs.ariaLabel || undefined } ), createElement( InnerBlocks ) );
         },
         save: function( props ) {
             var attrs = props.attributes;

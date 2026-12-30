@@ -48,7 +48,6 @@ $assert(array() === $second['pages'][1]['components'], 'a changed subtree does n
 $assert($second === CapturedInteractionReport::read($changed), 'rewritten input is cached too');
 $assert(2 === $count->getValue(), 'each distinct HTML input resolves once');
 $changed[] = array('path' => 'unrelated.css', 'content' => 'body { color: black; }');
-$changed[] = array('path' => 'unrouted.html', 'content' => '<p>Not a report page</p>');
 CapturedInteractionReport::read($changed);
 $assert(2 === $count->getValue(), 'unrelated inputs do not invalidate evidence');
 
@@ -74,4 +73,14 @@ foreach (range(1, 5) as $variant) {
 $assert(9 === $count->getValue(), 'distinct inputs resolve even after eviction');
 $assert($first === CapturedInteractionReport::read($files), 'evicted input recomputes identically');
 $assert(10 === $count->getValue(), 'oldest input was evicted');
+
+// A document the receipt leaves out is a page state links can name, so adding one is a new input.
+$unlisted = $files;
+$unlisted[] = array('path' => 'unrouted.html', 'content' => '<p>Not a report page</p>');
+$before = $count->getValue();
+CapturedInteractionReport::read($unlisted);
+$assert($before + 1 === $count->getValue(), 'an unlisted document is a link target');
+$unlisted[5]['content'] = '<p>Changed</p>';
+CapturedInteractionReport::read($unlisted);
+$assert($before + 1 === $count->getValue(), 'the content of an unlisted document does not invalidate evidence');
 echo "Captured interaction shared-evidence cache passed\n";

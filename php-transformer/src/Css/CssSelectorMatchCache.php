@@ -4,10 +4,17 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
-use DOMDocument;
 use DOMElement;
-use DOMNode;
 use WeakMap;
+
+// Compiled to opcodes only when named: matching calls these millions of times a page.
+use function array_key_exists;
+use function chr;
+use function count;
+use function is_array;
+use function is_string;
+use function ord;
+use function strlen;
 
 /** Caches immutable-DOM selector inputs for one author-selector discovery pass. */
 final class CssSelectorMatchCache
@@ -62,12 +69,20 @@ final class CssSelectorMatchCache
      *
      * Retained lists hold the index's own rule arrays, which PHP shares by
      * reference count, so a retained entry costs one array slot. The entry
-     * bound caps that at a few megabytes while fitting thousands of lists of
-     * the 50 or so candidates a typical element collects.
+     * bound caps that at 16 megabytes. Site-builder pages whose rules mostly
+     * have a universal subject average 466 candidates per list, and a bound of
+     * 262,144 evicted 25,160 lists on one such page.
      */
-    public const MAX_CANDIDATE_RULES = 262144;
+    public const MAX_CANDIDATE_RULES = 1048576;
 
     public const MAX_CANDIDATE_LISTS = 16384;
+
+    /**
+     * Bound for remembered ancestor-walk answers. Reaching it drops them all.
+     * They are cheap to find again, so the bound is small enough to keep the
+     * memory they take a fraction of what the retained results take.
+     */
+    public const MAX_ANCESTOR_WALKS = 16384;
 
     /** @var array<string, list<string>> */
     private array $classTokens = array();
@@ -120,6 +135,23 @@ final class CssSelectorMatchCache
     /** @var array<int, bool> Selector id to whether its result depends only on the subject and its ancestors. */
     private array $ancestorOnlySelectors = array();
 
+    /** @var array<int, int> Selector id to the id of everything left of its subject, or -1 without an ancestor walk. */
+    private array $selectorContexts = array();
+
+    /** @var array<string, int> Serialized selector context to its interned id. */
+    private array $contextIds = array();
+
+    /**
+     * Ancestor-walk answers by selector context. Most rules of a stylesheet
+     * share a few contexts (`.scope a`, `.scope p`), and siblings share every
+     * ancestor, so one walk answers for all of them.
+     *
+     * @var array<int, array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>}>
+     */
+    private array $ancestorWalks = array();
+
+    private int $ancestorWalksRetained = 0;
+
     /** @var array<string, int> Element key or subject signature to its interned match element id. */
     private array $matchElementIds = array();
 
@@ -141,18 +173,19 @@ final class CssSelectorMatchCache
     /** @var WeakMap<DOMElement, string> */
     private WeakMap $connectedElementKeys;
 
-    /** @var WeakMap<DOMDocument, int> */
-    private WeakMap $connectedDocumentKeys;
+    /** @var list<DOMElement> Elements keyed by their position; see bindElementKeys(). */
+    private array $boundElements = array();
 
-    /** @var list<DOMDocument> */
-    private array $connectedDocuments = array();
-    /** @var array<string,array{node:DOMElement,key:string}> */
-    private array $connectedPaths = array();
+    /** @var array<int, int> spl_object_id() of a bound element to its position. */
+    private array $boundIds = array();
+
+    private string $boundPrefix = '';
+
+    /** @var list<DOMElement> */
+    private array $connectedElements = array();
     private int $nextConnectedElementKey = 0;
 
     private int $nextDetachedElementKey = 0;
-
-    private int $nextConnectedDocumentKey = 0;
 
     public int $classTokenBuilds = 0;
 
@@ -161,6 +194,20 @@ final class CssSelectorMatchCache
     public int $attributeReads = 0;
 
     public int $matchExecutions = 0;
+
+    /** Relative candidates actually evaluated, excluding memoized :has() walks. */
+    public int $relativeChecks = 0;
+
+    /** @var WeakMap<DOMElement, int> */
+    private WeakMap $subtreeKeys;
+
+    /** @var WeakMap<DOMElement, int> */
+    private WeakMap $childrenKeys;
+
+    /** @var array<string, array<int, int>> Relative group to packed step cost and result by subtree. */
+    private array $hasResults = array();
+    private int $hasResultCount = 0;
+    private const MAX_HAS_RESULTS = 65536;
 
     public int $matchHits = 0;
 
@@ -219,16 +266,106 @@ final class CssSelectorMatchCache
 
     private int $maxMatchBytes;
 
-    /** @param int|null $maxMatchBytes Byte bound for retained results; the most recently written row is always kept. */
-    public function __construct(?int $maxMatchBytes = null)
+    /**
+     * @param int|null $maxMatchBytes Byte bound for retained results; the most recently written row is always kept.
+     * @param int $maxCandidateRules Bound for retained candidate rule references.
+     * @param int $maxAncestorWalks Bound for remembered ancestor-walk answers.
+     */
+    public function __construct(?int $maxMatchBytes = null, private int $maxCandidateRules = self::MAX_CANDIDATE_RULES, private int $maxAncestorWalks = self::MAX_ANCESTOR_WALKS)
     {
         if ( null !== $maxMatchBytes && $maxMatchBytes < 1 ) {
             throw new \InvalidArgumentException('A selector match cache must retain at least one result.');
         }
         $this->maxMatchBytes = $maxMatchBytes ?? self::MAX_MATCH_BYTES;
+        $this->subtreeKeys = new WeakMap();
+        $this->childrenKeys = new WeakMap();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
+    }
+
+    /**
+     * Selector id to the exact attribute value its subject must carry. A
+     * generated stylesheet addresses every element by its own id, so most
+     * checks fail on this value: they are answered from it alone, without
+     * keying the element's position or storing a result.
+     *
+     * @var array<int, array{0: string, 1: string}>
+     */
+    private array $subjectAttributes = array();
+
+    /** The connected element matches() read last, with the attribute values it asked for. */
+    private ?DOMElement $readElement = null;
+
+    /** @var array<string, string|null> */
+    private array $readAttributes = array();
+
+    public int $subjectAttributeRejections = 0;
+
+    /**
+     * Selector id to the ids, classes and attribute values it needs on
+     * ancestors. One missing from all of them answers the check without a walk.
+     *
+     * @var array<int, list<string>>
+     */
+    private array $requiredAncestorTokens = array();
+
+    /** @var array<int, true> Selectors the matcher cannot read, whatever the element. */
+    private array $unsupportedSelectors = array();
+
+    private const MAX_ANCESTOR_TOKEN_ELEMENTS = 128;
+
+    /** @var WeakMap<DOMElement, array<string, true>>|null Tokens of an element and its ancestors. */
+    private ?WeakMap $ancestorTokens = null;
+
+    /** An assumed class or attribute is not in the document the tokens are read from. */
+    private bool $assumesState = false;
+
+    public int $ancestorRejections = 0;
+
+    /** @return array<string, true> */
+    private function lineageTokens(DOMElement $element): array
+    {
+        $this->ancestorTokens ??= new WeakMap();
+        if ( isset($this->ancestorTokens[$element]) ) {
+            return $this->ancestorTokens[$element];
+        }
+        $tokens = CssSelectorMatcher::ancestorTokens($element);
+        if ( $element->parentNode instanceof DOMElement ) {
+            $tokens += $this->lineageTokens($element->parentNode);
+        }
+        // Each entry copies its whole lineage, and one cache per route can be
+        // alive at once: keep the neighbourhood being read, not the document.
+        if ( count($this->ancestorTokens) >= self::MAX_ANCESTOR_TOKEN_ELEMENTS ) {
+            $this->ancestorTokens = new WeakMap();
+        }
+        return $this->ancestorTokens[$element] = $tokens;
+    }
+
+    /**
+     * Whether some required token is on no ancestor of a connected element.
+     *
+     * @param list<string> $required
+     */
+    private function lacksAncestorFor(DOMElement $element, array $required): bool
+    {
+        if ( $this->assumesState ) {
+            return false;
+        }
+        $parent = $element->parentNode;
+        $tokens = $parent instanceof DOMElement ? ($this->ancestorTokens[$parent] ?? null) : array();
+        if ( null === $tokens ) {
+            // A detached subtree can still be attached elsewhere.
+            if ( ! $parent->isConnected ) {
+                return false;
+            }
+            $tokens = $this->lineageTokens($parent);
+        }
+        foreach ( $required as $token ) {
+            if ( ! isset($tokens[$token]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -239,7 +376,17 @@ final class CssSelectorMatchCache
      */
     public function assumeClasses(DOMElement $element, array $classes): void
     {
+        $this->assumesState = true;
         $this->classTokens[$this->elementKey($element)] = array_values(array_unique(array_merge($this->classTokens($element), $classes)));
+    }
+
+    /** Match the element as if it had this attribute value. Use a dedicated cache, before its first match. */
+    public function assumeAttribute(DOMElement $element, string $name, string $value): void
+    {
+        $this->assumesState = true;
+        $this->attributes[$this->elementKey($element)][$name] = $value;
+        $this->readElement = null;
+        $this->readAttributes = array();
     }
 
     /** @return list<string> */
@@ -252,8 +399,20 @@ final class CssSelectorMatchCache
         }
 
         ++$this->classTokenBuilds;
-        $class = trim($this->attribute($element, 'class') ?? '');
-        return $this->classTokens[$key] = $this->classTokenLists[$class] ??= preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $class) ?: array();
+        return $this->classTokens[$key] = $this->classTokenList($this->attribute($element, 'class'));
+    }
+
+    /**
+     * The token list of a class attribute value, interned. Unlike
+     * classTokens(), it keeps nothing per element, so indexing every element
+     * of many documents costs one list per distinct value.
+     *
+     * @return list<string>
+     */
+    public function classTokenList(?string $class): array
+    {
+        $class = trim($class ?? '');
+        return $this->classTokenLists[$class] ??= preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $class) ?: array();
     }
 
     public function attribute(DOMElement $element, string $name): ?string
@@ -356,14 +515,15 @@ final class CssSelectorMatchCache
     /**
      * A fixed element set filed under the subject keys each element carries
      * (id, editor-anchored id, classes, tag, selector-readable attribute
-     * names), for {@see anySubjectMatches()}.
+     * names, and optionally exact values), for {@see anySubjectMatches()}.
      *
      * @param list<DOMElement> $elements
-     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>}
+     * @return array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>}
      */
-    public function subjectElementIndex(array $elements): array
+    public function subjectElementIndex(array $elements, bool $attributeValues = false): array
     {
         $index = array( 'all' => array_values($elements), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array() );
+        if ( $attributeValues ) $index['attribute_values'] = array();
         foreach ( $index['all'] as $position => $element ) {
             $keys = array( 'tags' => array( strtolower($element->tagName) => true ), 'ids' => array(), 'classes' => array(), 'attributes' => array() );
             $id = $this->attribute($element, 'id');
@@ -379,6 +539,9 @@ final class CssSelectorMatchCache
             }
             foreach ( $this->attributeNames($element) as $name ) {
                 $keys['attributes'][$name] = true;
+                if ( $attributeValues ) {
+                    $index['attribute_values'][CssSubjectIndex::attributeValueKey($name, (string) $this->attribute($element, $name))][] = $position;
+                }
             }
             foreach ( $keys as $bucket => $values ) {
                 foreach ( $values as $value => $_ ) {
@@ -398,12 +561,12 @@ final class CssSelectorMatchCache
      * so an unsupported one still reports as such.
      *
      * @param array<string, mixed> $selector
-     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>} $index
+     * @param array{all: list<DOMElement>, ids: array<string, list<int>>, classes: array<string, list<int>>, tags: array<string, list<int>>, attributes: array<string, list<int>>, attribute_values?: array<string, list<int>>} $index
      */
     public function anySubjectMatches(array $index, string $selectorText, array $selector, bool $acceptUnsupported): bool
     {
         $positions = null;
-        foreach ( CssSubjectIndex::buckets($selector) as [$bucket, $key] ) {
+        foreach ( CssSubjectIndex::buckets($selector, attributeValues: isset($index['attribute_values'])) as [$bucket, $key] ) {
             if ( 'universal' === $bucket ) {
                 $positions = null;
                 break;
@@ -440,16 +603,56 @@ final class CssSelectorMatchCache
      * those (see CssSelectorMatcher::dependsOnlyOnAncestors()) is then
      * matched once per key, across documents.
      *
+     * When `$inputs` is a separate document-local cache, only results with
+     * a caller-proven ancestor or subject signature are shared. The shared
+     * cache never reads attributes or binds wrappers of those documents.
+     *
      * @param array<string, mixed> $selector @return array{supported: bool, matches: bool}
      */
-    public function matches(DOMElement $element, string $selectorText, array $selector, bool $accountForPseudoStateSuffix = false, ?int $ancestry = null): array
+    public function matches(DOMElement $element, string $selectorText, array $selector, bool $accountForPseudoStateSuffix = false, ?int $ancestry = null, ?self $inputs = null, ?int $subject = null): array
     {
         $selectorId = $accountForPseudoStateSuffix
             ? ($this->suffixSelectorIds[$selectorText] ?? $this->internSelector($selectorText, $selector, true))
             : ($this->selectorIds[$selectorText] ?? $this->internSelector($selectorText, $selector, false));
-        $elementId = null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]
-            ? $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds)
-            : $this->matchElementId($element, $selectorId, $selector);
+        if ( isset($this->unsupportedSelectors[$selectorId]) ) {
+            return self::RESULTS[3];
+        }
+        $required = $this->subjectAttributes[$selectorId] ?? null;
+        if ( null !== $required ) {
+            // Callers ask about one element for a whole list of rules.
+            if ( null !== $inputs ) {
+                $value = $inputs->attribute($element, $required[0]);
+            } elseif ( $element === $this->readElement && array_key_exists($required[0], $this->readAttributes) ) {
+                $value = $this->readAttributes[$required[0]];
+            } else {
+                $value = $this->attribute($element, $required[0]);
+                if ( $element === $this->readElement ) {
+                    $this->readAttributes[$required[0]] = $value;
+                } elseif ( $element->isConnected ) {
+                    // A detached element's key can change, and its values with it.
+                    $this->readElement = $element;
+                    $this->readAttributes = array($required[0] => $value);
+                }
+            }
+            if ( $value !== $required[1] ) {
+                ++$this->subjectAttributeRejections;
+                return self::RESULTS[1];
+            }
+        }
+        if ( isset($this->requiredAncestorTokens[$selectorId]) && ($inputs ?? $this)->lacksAncestorFor($element, $this->requiredAncestorTokens[$selectorId]) ) {
+            ++$this->ancestorRejections;
+            return self::RESULTS[1];
+        }
+        if (null !== $subject && $this->subjectOnlySelectors[$selectorId]) {
+            $elementId = $this->matchElementIds['local:' . $subject] ??= count($this->matchElementIds);
+        } elseif (null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]) {
+            $elementId = $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds);
+        } elseif (null !== $inputs) {
+            // Positional results must never enter the cross-document cache.
+            return $inputs->matches($element, $selectorText, $selector, $accountForPseudoStateSuffix);
+        } else {
+            $elementId = $this->matchElementId($element, $selectorId, $selector);
+        }
         if ( isset($this->matchRows[$selectorId]) ) {
             $offset = ($elementId >> 2) - $this->matchRowBases[$selectorId];
             if ( $offset >= 0 && isset($this->matchRows[$selectorId][$offset]) ) {
@@ -464,7 +667,20 @@ final class CssSelectorMatchCache
 
         ++$this->matchMisses;
         ++$this->matchExecutions;
-        $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $this);
+        $context = $this->selectorContexts[$selectorId] ??= $this->selectorContext($selector);
+        if ( null !== $inputs || $context < 0 ) {
+            // The shared cache must not hold nodes of the documents it serves.
+            $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $inputs ?? $this);
+        } else {
+            $this->ancestorWalks[$context] ??= array();
+            $before = count($this->ancestorWalks[$context]['nodes'] ?? array());
+            $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $this, $this->ancestorWalks[$context]);
+            $this->ancestorWalksRetained += (count($this->ancestorWalks[$context]['nodes'] ?? array()) - $before) * count($selector['combinators']);
+            if ( $this->ancestorWalksRetained > $this->maxAncestorWalks ) {
+                $this->ancestorWalks = array();
+                $this->ancestorWalksRetained = 0;
+            }
+        }
         $state = $match['supported'] ? ($match['matches'] ? 2 : 1) : 3;
         $this->storeMatch($selectorId, $elementId, $state);
         return self::RESULTS[$state];
@@ -476,7 +692,7 @@ final class CssSelectorMatchCache
      */
     public function styleRuleCandidates(DOMElement $element, string $collection, array $index): array
     {
-        $key = $collection . "\0" . $this->candidateSignature($element);
+        $key = $collection . "\0" . $this->candidateSignature($element) . CssSubjectIndex::attributeValueSignature($element, $index, $this);
         if ( ! isset($this->ruleCandidates[$key]) && isset($this->ruleCandidates[$elementListKey = $collection . "\0" . $this->elementKey($element)]) ) {
             $key = $elementListKey;
         }
@@ -503,11 +719,11 @@ final class CssSelectorMatchCache
         $this->candidateRulesSkipped += $index['total'] - count($rules);
 
         $ruleCount = count($rules);
-        if ( $ruleCount > self::MAX_CANDIDATE_RULES ) {
+        if ( $ruleCount > $this->maxCandidateRules ) {
             return $rules;
         }
         while (
-            $this->candidateRulesRetained + $ruleCount > self::MAX_CANDIDATE_RULES
+            $this->candidateRulesRetained + $ruleCount > $this->maxCandidateRules
             || count($this->ruleCandidates) >= self::MAX_CANDIDATE_LISTS
         ) {
             $oldestKey = array_key_first($this->ruleCandidates);
@@ -533,9 +749,112 @@ final class CssSelectorMatchCache
 
     private static int $candidateCollections = 0;
 
+    /** @var array<string, list<array<string, mixed>>> */
+    private array $matchedCandidates = array();
+
+    private int $matchedCandidatesRetained = 0;
+
+    /**
+     * The rules of a {@see styleRuleCandidates()} list whose selector matches
+     * the element, its pseudo-state suffix aside, in the same order. Many
+     * readers ask about one element for different properties, so the list is
+     * matched once per element and collection until the lists are released. A
+     * reader of the resting element skips the rules that carry a suffix.
+     *
+     * @param list<array<string, mixed>> $candidates The element's candidates in `$collection`.
+     * @return list<array<string, mixed>>
+     */
+    public function matchingCandidates(DOMElement $element, string $collection, array $candidates): array
+    {
+        $key = $collection . "\0" . $this->elementKey($element);
+        if ( isset($this->matchedCandidates[$key]) ) {
+            return $this->matchedCandidates[$key];
+        }
+        $matched = array();
+        foreach ( $candidates as $rule ) {
+            if ( $this->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
+                $matched[] = $rule;
+            }
+        }
+        $size = count($matched) + 1;
+        if ( $size > $this->maxCandidateRules ) {
+            return $matched;
+        }
+        if ( $this->matchedCandidatesRetained + $size > $this->maxCandidateRules ) {
+            $this->releaseMatchedCandidateLists();
+        }
+        $this->matchedCandidatesRetained += $size;
+        return $this->matchedCandidates[$key] = $matched;
+    }
+
+    /** Release collected and matched candidate lists without invalidating individual selector results. */
+    public function releaseCandidateLists(): void
+    {
+        $this->ruleCandidates = array();
+        $this->candidateRulesRetained = 0;
+        $this->releaseMatchedCandidateLists();
+    }
+
+    private function releaseMatchedCandidateLists(): void
+    {
+        $this->matchedCandidates = array();
+        $this->matchedCandidatesRetained = 0;
+    }
+
+    /** Bind a caller-proven equivalent immutable subtree. */
+    public function bindSubtreeKey(DOMElement $element, int $key): void
+    {
+        $this->subtreeKeys[$element] = $key;
+    }
+
+    /** Bind the ordered tag and attribute signatures of an element's children. */
+    public function bindChildrenKey(DOMElement $element, int $key): void
+    {
+        $this->childrenKeys[$element] = $key;
+    }
+
+    public function subtreeKey(DOMElement $element, bool $directChildren): ?int
+    {
+        return $directChildren ? ($this->childrenKeys[$element] ?? null) : ($this->subtreeKeys[$element] ?? null);
+    }
+
+    private ?self $sharedRelativeResults = null;
+
+    /** Share results only where the caller also shares the subtree id space. */
+    public function shareRelativeResults(self $cache): void
+    {
+        $this->sharedRelativeResults = $cache;
+    }
+
+    public function hasResult(string $group, int $subtree): ?int
+    {
+        return ($this->sharedRelativeResults ?? $this)->hasResults[$group][$subtree] ?? null;
+    }
+
+    public function storeHasResult(string $group, int $subtree, int $result): void
+    {
+        $cache = $this->sharedRelativeResults ?? $this;
+        if ($cache->hasResultCount >= self::MAX_HAS_RESULTS) return;
+        $cache->hasResults[$group][$subtree] = $result;
+        ++$cache->hasResultCount;
+    }
+
+    private int $revision = 0;
+
+    /** Counts clear() calls: a reader that derived something from the cached document drops it when this changes. */
+    public function revision(): int
+    {
+        return $this->revision;
+    }
+
     /** Clear results and selector inputs after a source-DOM mutation. */
     public function clear(): void
     {
+        ++$this->revision;
+        $this->subtreeKeys = new WeakMap();
+        $this->childrenKeys = new WeakMap();
+        $this->hasResults = array();
+        $this->hasResultCount = 0;
         $this->classTokens = array();
         $this->attributes = array();
         $this->attributeValues = array();
@@ -549,21 +868,30 @@ final class CssSelectorMatchCache
         $this->suffixSelectorIds = array();
         $this->subjectOnlySelectors = array();
         $this->ancestorOnlySelectors = array();
+        $this->subjectAttributes = array();
+        $this->readElement = null;
+        $this->readAttributes = array();
+        $this->requiredAncestorTokens = array();
+        $this->unsupportedSelectors = array();
+        $this->ancestorTokens = null;
+        $this->releaseMatchedCandidateLists();
+        $this->selectorContexts = array();
+        $this->contextIds = array();
+        $this->ancestorWalks = array();
+        $this->ancestorWalksRetained = 0;
         $this->matchElementIds = array();
         $this->matchBytes = 0;
         $this->matchEntries = 0;
-        $this->ruleCandidates = array();
-        $this->candidateRulesRetained = 0;
+        $this->releaseCandidateLists();
         $this->candidateSignatures = array();
         $this->subjectSignatures = array();
         $this->signatureIds = array();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
-        $this->connectedDocumentKeys = new WeakMap();
-        $this->connectedDocuments = array();
-        $this->connectedPaths = array();
+        $this->connectedElements = array();
+        $this->boundElements = array();
+        $this->boundIds = array();
         $this->nextConnectedElementKey = 0;
-        $this->nextConnectedDocumentKey = 0;
         $this->nextDetachedElementKey = 0;
     }
 
@@ -616,13 +944,52 @@ final class CssSelectorMatchCache
     /** @param array<string, mixed> $selector */
     private function internSelector(string $selectorText, array $selector, bool $accountForPseudoStateSuffix): int
     {
+        // Without a state suffix there is nothing to account for, so both
+        // readings give one result and share it.
+        if ( null === ($selector['pseudo_state_suffix_span'] ?? null) ) {
+            $shared = $accountForPseudoStateSuffix ? ($this->selectorIds[$selectorText] ?? null) : ($this->suffixSelectorIds[$selectorText] ?? null);
+            if ( null !== $shared ) {
+                if ( $accountForPseudoStateSuffix ) {
+                    return $this->suffixSelectorIds[$selectorText] = $shared;
+                }
+                return $this->selectorIds[$selectorText] = $shared;
+            }
+        }
         $selectorId = count($this->selectorIds) + count($this->suffixSelectorIds);
         $this->subjectOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnSubject($selector);
         $this->ancestorOnlySelectors[$selectorId] = CssSelectorMatcher::dependsOnlyOnAncestors($selector);
+        if ( ($selector['supported'] ?? false) && ($accountForPseudoStateSuffix || null === ($selector['pseudo_state_suffix_span'] ?? null)) ) {
+            $required = CssSelectorMatcher::requiredSubjectAttribute($selector);
+            if ( null !== $required ) {
+                $this->subjectAttributes[$selectorId] = $required;
+            }
+            $ancestors = CssSelectorMatcher::requiredAncestorTokens($selector);
+            if ( array() !== $ancestors ) {
+                $this->requiredAncestorTokens[$selectorId] = $ancestors;
+            }
+        } else {
+            $this->unsupportedSelectors[$selectorId] = true;
+        }
         if ( $accountForPseudoStateSuffix ) {
             return $this->suffixSelectorIds[$selectorText] = $selectorId;
         }
         return $this->selectorIds[$selectorText] = $selectorId;
+    }
+
+    /**
+     * The interned id of a selector without its subject compound, for
+     * selectors whose match walks up the ancestors.
+     *
+     * @param array<string, mixed> $selector
+     */
+    private function selectorContext(array $selector): int
+    {
+        $combinators = $selector['combinators'] ?? array();
+        if ( ! in_array(' ', $combinators, true) ) {
+            return -1;
+        }
+        $context = serialize(array( array_slice($selector['compounds'], 0, -1), array_slice($combinators, 0, -1) ));
+        return $this->contextIds[$context] ??= count($this->contextIds);
     }
 
     /**
@@ -761,7 +1128,7 @@ final class CssSelectorMatchCache
     }
 
     /**
-     * Give an element a caller-owned key instead of its node-path key. The
+     * Give an element a caller-owned key instead of its cache-assigned key. The
      * caller must keep the wrapper alive for this cache revision and never
      * mutate its document, so the key always names the same native node. A
      * deep page's node path costs about a kilobyte per element; a short id
@@ -772,35 +1139,43 @@ final class CssSelectorMatchCache
         $this->connectedElementKeys[$element] = $key;
     }
 
+    /**
+     * Key each element by its position in a list the caller owns,
+     * `<prefix><position>`, instead of its cache-assigned key. The caller must
+     * never mutate these documents during this cache revision, so a key
+     * always names the same native node. This uses one object-id slot per
+     * element instead of a weak map entry. Retaining the wrappers keeps PHP from
+     * reusing their object ids.
+     *
+     * @param list<DOMElement> $elements
+     */
+    public function bindElementKeys(array $elements, string $prefix): void
+    {
+        $this->boundElements = $elements;
+        $this->boundPrefix = $prefix;
+        $this->boundIds = array();
+        foreach ($elements as $id => $element) $this->boundIds[spl_object_id($element)] = $id;
+    }
+
     /** Element identity within this cache revision, shared by per-element style memos. */
     public function elementKey(DOMElement $element): string
     {
+        $bound = $this->boundIds[spl_object_id($element)] ?? null;
+        if ( null !== $bound && $this->boundElements[$bound] === $element ) {
+            ++$this->connectedElementKeyHits;
+            return $this->boundPrefix . $bound;
+        }
         if ( isset($this->connectedElementKeys[$element]) ) {
             ++$this->connectedElementKeyHits;
             return $this->connectedElementKeys[$element];
         }
 
-        // PHP may return a new wrapper each time the same native DOM node is
-        // fetched, and it reuses spl_object_id() as soon as an old wrapper is
-        // released. Paths find wrappers for the same native node, but lowering
-        // can replace a node at that path. Confirm native identity before reuse.
-        for ( $ancestor = $element; $ancestor instanceof DOMNode; $ancestor = $ancestor->parentNode ) {
-            if ( $ancestor instanceof DOMDocument ) {
-                ++$this->connectedElementKeyBuilds;
-                if ( ! isset($this->connectedDocumentKeys[$ancestor]) ) {
-                    $this->connectedDocumentKeys[$ancestor] = ++$this->nextConnectedDocumentKey;
-                    // Retain the wrapper so PHP cannot recycle its object ID for
-                    // another native document during this cache revision.
-                    $this->connectedDocuments[] = $ancestor;
-                }
-                $path = 'document:' . $this->connectedDocumentKeys[$ancestor] . ':path:' . $element->getNodePath();
-                $retained = $this->connectedPaths[$path] ?? null;
-                if (null === $retained || !$retained['node']->isSameNode($element)) {
-                    $retained = array('node' => $element, 'key' => $path . ':node:' . ++$this->nextConnectedElementKey);
-                    $this->connectedPaths[$path] = $retained;
-                }
-                return $this->connectedElementKeys[$element] = $retained['key'];
-            }
+        if ( $element->isConnected ) {
+            // Retaining the DOM wrapper keeps its identity stable for this
+            // revision. No node-path walk is needed to distinguish it.
+            ++$this->connectedElementKeyBuilds;
+            $this->connectedElements[] = $element;
+            return $this->connectedElementKeys[$element] = 'connected:' . ++$this->nextConnectedElementKey;
         }
 
         // Detached nodes can share a path such as `/p`; keep their live wrapper

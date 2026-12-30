@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -19,7 +20,7 @@ final class SocialAnchorSelectorProjector
         $compound = $tokens['compounds'][$last];
         // Match the whole authored selector against the source, not only its
         // subject: `.strip > *` must not claim anchors nested deeper in .strip.
-        $parsed = CssSelectorMatcher::parse(self::declaredSelector($selector));
+        $parsed = CssSelectorMatcher::parse(CssRuleTreeCache::memo('social-declared-selector', $selector, static fn (): array => array(self::declaredSelector($selector)))[0]);
         if (!$parsed['supported']) return null;
         // Only a selector reaching a marked anchor is projected. Ask the few
         // anchors first, so a stylesheet's other selectors skip the source scan.
@@ -71,9 +72,16 @@ final class SocialAnchorSelectorProjector
     /** Match the declared selector, while leaving every live state in emitted CSS. */
     private static function declaredSelector(string $selector): string
     {
+        if (!str_contains($selector, ':')) return $selector;
         $state = CssSyntaxScanner::state();
         $result = '';
         for ($offset = 0, $length = strlen($selector); $offset < $length;) {
+            $end = CssSyntaxScanner::inertEnd($selector, $offset, $state, ':');
+            if ($end > $offset) {
+                $result .= substr($selector, $offset, $end - $offset);
+                $offset = $end;
+                continue;
+            }
             if (CssSyntaxScanner::isTopLevel($state) && ':' === $selector[$offset]
                 && preg_match('/^:(?:hover|focus-visible|focus-within|focus|active|visited)\b/', substr($selector, $offset), $match)) {
                 $offset += strlen($match[0]);

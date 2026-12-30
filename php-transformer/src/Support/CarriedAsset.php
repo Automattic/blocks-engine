@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
-use DOMDocument;
 use DOMElement;
 
 /**
@@ -97,17 +96,18 @@ final class CarriedAsset
             && (bool) preg_match('~^data:image/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$~iD', trim($value));
     }
 
+    /** An animation that can only move the element it sits in, as SvgSanitizer allows. */
+    private static function animatesOwnTransform(DOMElement $node): bool
+    {
+        return 'animateTransform' === $node->localName && 'transform' === $node->getAttribute('attributeName')
+            && !$node->hasAttribute('href') && !$node->hasAttributeNS('http://www.w3.org/1999/xlink', 'href');
+    }
+
     /** Check standalone SVG in its own XML context, not as an HTML fragment. */
     public static function passiveSvg(string $content): bool
     {
-        if ('' === trim($content) || str_contains($content, "\0") || preg_match('/<!\s*(?:doctype|entity)\b/i', $content)) {
-            return false;
-        }
-        $document = new DOMDocument();
-        if (!$document->loadXML($content, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || null !== $document->doctype) {
-            return false;
-        }
-        $root = $document->documentElement;
+        $document = str_contains($content, "\0") ? null : SvgDocument::parse($content);
+        $root = $document?->documentElement;
         if (!$root instanceof DOMElement || 'svg' !== $root->localName) {
             return false;
         }
@@ -119,7 +119,7 @@ final class CarriedAsset
             }
             if ($node instanceof DOMElement) {
                 if (!in_array($node->namespaceURI, array(null, 'http://www.w3.org/2000/svg'), true)
-                    || preg_match('/^(?:script|foreignObject|animate.*|set|discard|handler|listener)$/i', $node->localName)) {
+                    || (preg_match('/^(?:script|foreignObject|animate.*|set|discard|handler|listener)$/i', $node->localName) && !self::animatesOwnTransform($node))) {
                     return false;
                 }
                 foreach ($node->attributes as $attribute) {

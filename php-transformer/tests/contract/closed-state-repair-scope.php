@@ -17,13 +17,16 @@ $assert = static function (bool $condition, string $message): void {
 // `fadeIn` to what it revealed. A JS-gated element it never revealed is
 // settled visible; a carousel loop clone the source keeps hidden beside its
 // revealed twin, and an element whose entrance the copy replays, must not be
-// caught by that repair just because they share its class.
+// caught by that repair just because they share its class. Neither must the
+// inactive frame of a cross-faded slideshow: it shares its active frame's
+// stage, so revealing it would only paint it over that frame.
 $entrance = htmlspecialchars('{"attributes":{"class":{"before":"preFade","after":"preFade fadeIn"}},"rootMargin":"0px","threshold":[0],"repeat":false}', ENT_QUOTES);
 $html = <<<HTML
 <!doctype html><html><head><style>
 .preFade{opacity:0;transition:opacity .3s}
 .preFade.fadeIn{opacity:1!important}
 .slides{display:grid;grid-template-columns:repeat(2,1fr)}
+.stage{position:relative;width:300px;overflow:hidden}.track{display:flex}.frame{flex:0 0 100%;position:relative}.frame img{display:block;width:300px;height:300px}
 </style></head><body><main>
 <section><p class="preFade">Gated story text</p></section>
 <section><p class="preFade fadeIn" data-blocks-engine-capture-viewport-entrance="{$entrance}">Witnessed entrance</p></section>
@@ -31,6 +34,10 @@ $html = <<<HTML
 <li class="slide preFade"><h3>Buy.</h3><p>Purchase advice.</p></li>
 <li class="slide preFade fadeIn"><h3>Buy.</h3><p>Purchase advice.</p></li>
 </ul></section>
+<section class="stage"><div class="track">
+<div class="frame is-active" role="group" aria-label="1 / 2" style="opacity:1"><img src="https://example.com/front.jpg" alt="Front"></div>
+<div class="frame is-next" role="group" aria-label="2 / 2" style="opacity:0;transform:translate3d(-300px,0,0)"><img src="https://example.com/back.jpg" alt="Back"></div>
+</div></section>
 </main></body></html>
 HTML;
 
@@ -58,6 +65,7 @@ foreach (array(
     array('//p[normalize-space(.)="Witnessed entrance"]', false, 'The witnessed entrance keeps its hidden start pose for replay.'),
     array('(//li[contains(concat(" ", normalize-space(@class), " "), " slide ")])[1]', false, 'The loop clone stays hidden beside its revealed twin.'),
     array('(//li[contains(concat(" ", normalize-space(@class), " "), " slide ")])[2]', false, 'The revealed twin needs no repair.'),
+    array('//div[contains(concat(" ", normalize-space(@class), " "), " is-next ")]', false, 'The inactive cross-faded frame stays hidden behind the active one.'),
 ) as [$query, $expected, $message]) {
     $assert($expected === $repaired($query), $message);
 }

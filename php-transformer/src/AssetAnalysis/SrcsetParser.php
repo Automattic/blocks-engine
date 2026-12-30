@@ -58,12 +58,44 @@ final class SrcsetParser
         return array_column(self::parse($srcset), 'url');
     }
 
-    /** @param callable(string):string $replace */
+    /**
+     * Rewrite candidate URLs. Mapping a query-distinguished local width family
+     * back to its own bare path leaves the family intact: the queries separate
+     * browser candidates even though they all use the same file.
+     *
+     * @param callable(string):string $replace
+     */
     public static function rewrite(string $srcset, callable $replace): string
     {
-        return implode(', ', array_map(
-            static fn(array $candidate): string => $replace($candidate['url']) . ('' !== $candidate['descriptor'] ? ' ' . $candidate['descriptor'] : ''),
-            self::parse($srcset)
-        ));
+        $candidates = self::parse($srcset);
+        $urls = array_column($candidates, 'url');
+        $rewritten = array_map($replace, $urls);
+        if (str_contains($srcset, '?') && count($candidates) > 1
+            && self::wouldCollapseLocalWidthFamily($candidates, $rewritten)) {
+            $rewritten = $urls;
+        }
+        foreach ($candidates as $index => $candidate) {
+            if ('' !== $candidate['descriptor']) $rewritten[$index] .= ' ' . $candidate['descriptor'];
+        }
+        return implode(', ', $rewritten);
+    }
+
+    /**
+     * @param array<int,array{url:string,descriptor:string}> $candidates
+     * @param array<int,string> $rewritten
+     */
+    private static function wouldCollapseLocalWidthFamily(array $candidates, array $rewritten): bool
+    {
+        $path = $rewritten[0];
+        if ('' === $path || preg_match('~^(?:[a-z][a-z0-9+.-]*:|[/\\\\]{2})~i', $path)) return false;
+
+        $queries = array();
+        foreach ($candidates as $index => $candidate) {
+            $url = $candidate['url'];
+            if ($rewritten[$index] !== $path || substr($url, 0, strcspn($url, '?#')) !== $path
+                || 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor'])) return false;
+            $queries[(string) parse_url($url, PHP_URL_QUERY)] = true;
+        }
+        return count($queries) === count($candidates);
     }
 }

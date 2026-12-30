@@ -7,6 +7,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDialogProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
 
 $failures = 0;
@@ -32,6 +33,44 @@ $captureFiles = static function (string $html, array $state): array {
         array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => captured_components(array($state))))), JSON_UNESCAPED_SLASHES)),
     );
 };
+
+$case = 'wired trigger device copies';
+$mobileId = 'card-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'mobile';
+$tabletId = 'card-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'tablet';
+$button = static fn(string $id, string $device, string $panel = ''): string => '<button type="button" class="' . $device . '" id="' . $id . '"'
+    . ('' === $panel ? '' : ' aria-controls="' . $panel . '" ' . CaptureEvidence::DIALOG_TRIGGER . '="' . $panel . '"') . '>Card actions</button>';
+$dropdownPanel = static fn(string $id, string $label): string => '<div hidden id="' . $id . '" class="data-blocks-engine-capture-dropdown action-menu" '
+    . CaptureEvidence::DIALOG_PANEL . '="' . $id . '" ' . CaptureEvidence::OBSERVED_PLACEMENT . '="true" '
+    . CaptureEvidence::DIALOG_ANCHOR . "='{\"x\":0,\"y\":30}'" . '><a href="#item">' . $label . '</a></div>';
+$desktopPanel = $dropdownPanel('card-panel', 'Shared action');
+foreach (array(false, true) as $separateTabletPanel) {
+    $deviceHtml = '<main><article>' . $button('card-menu', 'desktop', 'card-panel') . $button($mobileId, 'mobile')
+        . $button($tabletId, 'tablet', $separateTabletPanel ? 'tablet-panel' : '') . '</article>' . $desktopPanel
+        . ($separateTabletPanel ? $dropdownPanel('tablet-panel', 'Tablet action') : '')
+        . $button('other-menu' . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'mobile', 'unrelated') . '</main>';
+    $deviceFiles = $captureFiles($deviceHtml, array(
+        'status' => 'captured',
+        'trigger' => array('selector' => '#card-menu', 'tag' => 'button', 'label' => 'Card actions'),
+        'dialog' => array('presentation' => 'dropdown', 'html' => $desktopPanel, 'htmlBytes' => strlen($desktopPanel), 'htmlTruncated' => false),
+    ));
+    $deviceProjection = $projector->project($deviceFiles);
+    $projectedDeviceHtml = $deviceProjection['files'][0]['content'];
+    $assert(($separateTabletPanel ? 2 : 1) === $deviceProjection['projected_count'], 'device copies do not duplicate dialogs', $projectedDeviceHtml);
+    $sharedIds = 'card-menu ' . $mobileId . ($separateTabletPanel ? '' : ' ' . $tabletId);
+    $assert(str_contains($projectedDeviceHtml, 'data-blocks-engine-triggers="' . $sharedIds . '"'), 'the shared panel names exactly its responsive openers', $projectedDeviceHtml);
+    if ($separateTabletPanel) {
+        $assert(str_contains($projectedDeviceHtml, 'data-blocks-engine-triggers="' . $tabletId . '"'), 'a device with its own wired panel keeps it', $projectedDeviceHtml);
+        $document = new DOMDocument();
+        $document->loadHTML($projectedDeviceHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $mobile = $document->getElementById($mobileId);
+        $target = $document->getElementById('card-menu')?->getAttribute('aria-controls');
+        $assert($mobile?->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && $mobile->getAttribute('aria-controls') === $target, 'the mobile control still names the shared panel if its id is lost', $projectedDeviceHtml);
+        $compiledDeviceHtml = render_core_dialogs($compiler->compile(array('entrypoint' => 'website/index.html', 'files' => $deviceFiles))->toArray()['serialized_blocks']);
+        $document->loadHTML($compiledDeviceHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $assert('' !== (string) $target && $target === $document->getElementById($mobileId)?->getAttribute('aria-controls'), 'the published Core Button wrapper retains the mobile target independently of its id', $compiledDeviceHtml);
+        $browserDropdown['deviceCopies'] = $compiledDeviceHtml;
+    }
+}
 
 $nativePanel = static function () use ($captureFiles): array {
     $dialog = '<dialog class="box" aria-labelledby="t" open="" style="display: block !important; visibility: visible !important;">'
@@ -110,13 +149,13 @@ $sourceBoxFiles = static function (string $wiredCopy) use ($panel, $captureFiles
 };
 $sourceBoxWired = '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="wired" data-blocks-engine-capture-dialog-panel="wired">' . $panel . '</div>';
 
-$openPanelFiles = static function (string $css, string $triggerAttributes = '') use ($captureFiles): array {
-    $panel = '<div id="panel" class="panel" role="dialog"><nav class="menu"><a href="/a">Alpha</a><a href="/b">Beta</a></nav></div>';
+$openPanelFiles = static function (string $css, string $triggerAttributes = '', string $panelTag = '<div id="panel" class="panel" role="dialog">', string $closedCopy = '') use ($captureFiles): array {
+    $panel = $panelTag . '<nav class="menu"><a href="/a">Alpha</a><a href="/b">Beta</a></nav></div>';
     $wired = '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="wired" data-blocks-engine-capture-dialog-panel="wired">' . $panel . '</div>';
     $html = '<html><head><style>' . $css . '</style></head><body><header><a href="/">Home</a>'
         . '<button id="menu" type="button" aria-label="Open menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="wired"'
         . ' data-blocks-engine-capture-dialog-trigger="wired" data-blocks-engine-capture-disclosure-label="Open menu"' . $triggerAttributes . '><span></span></button>'
-        . $wired . '</header><main><p>Body</p></main></body></html>';
+        . $wired . $closedCopy . '</header><main><p>Body</p></main></body></html>';
     $state = array(
         'status' => 'captured',
         'trigger' => array('selector' => '#menu', 'tag' => 'button', 'label' => 'Open menu', 'ariaHaspopup' => 'dialog', 'dataBindings' => array()),
@@ -124,6 +163,9 @@ $openPanelFiles = static function (string $css, string $triggerAttributes = '') 
     );
     return $captureFiles($html, $state);
 };
+
+// The source script moves the drawer with an inline transform, so no rule states where it opens.
+$parkedDrawerCss = '.panel{position:fixed;top:0;left:100%;right:0;width:300px;height:100%;display:flex;background:#eee}@media (min-width:768px){#menu{display:none}}';
 
 /** The rendered `<dialog>` opening tag of the compiled dialog block, or ''. */
 $openingTag = static function (array $result): string {
@@ -157,6 +199,33 @@ $reportedDropdownFiles = static function (?string $presentation, string $rootCla
 
 $reportOptions = array('site' => array('name' => 'Dropdown Site', 'slug' => 'dropdown-site')) + array('entrypoint' => 'website/index.html');
 
+// A mega menu captured open: the source keeps the panel root displayed and
+// hides its column (`.mega>.mega-col:not(.e-active)`), so the root's resting
+// class alone does not close it. The column was serialized with its opened
+// class, as the Elementor nested menu on royk160 was (#8255).
+$restingDescendantFiles = static function () use ($captureFiles): array {
+    $key = 'data-blocks-engine-capture-dialog-1';
+    $opened = '<div class="mega-col e-active"><div class="col"><h3>Airco</h3><p>Cooling installed and serviced across the region.</p></div>'
+        . '<div class="card"><h3>Not sure yet?</h3><p>Ask our advisers which system suits your home.</p></div></div>';
+    $openedStyle = 'display: flex ; visibility: visible !important;';
+    $existing = htmlspecialchars((string) json_encode(array(
+        'resting' => array('style' => null, 'class' => 'mega data-blocks-engine-capture-dropdown', 'hidden' => false),
+        'opened' => array('style' => $openedStyle, 'class' => 'mega e-active data-blocks-engine-capture-dropdown'),
+    )), ENT_QUOTES);
+    $panelState = htmlspecialchars((string) json_encode(array('html' => $opened, 'style' => $openedStyle, 'class' => 'mega e-active data-blocks-engine-capture-dropdown')), ENT_QUOTES);
+    $html = '<html><head><style>.menu{position:relative;display:flex;gap:16px}.mega{position:absolute;top:100%;left:0;right:0;display:flex}.mega>.mega-col:not(.e-active){display:none}</style></head><body>'
+        . '<header><div class="menu"><p class="brand">Brand</p><p class="label">Services</p>'
+        . '<button id="services-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="' . $key . '" data-blocks-engine-capture-dialog-ancestor-unverified="ancestor-limit" data-blocks-engine-capture-dialog-panel-state="' . $panelState . '" data-blocks-engine-capture-disclosure-label="Services menu" data-blocks-engine-capture-dialog-trigger="' . $key . '">Open Services</button>'
+        . '<div class="mega e-active data-blocks-engine-capture-dropdown" style="' . $openedStyle . '" data-blocks-engine-capture-existing-panel="' . $existing . '" id="' . $key . '" data-blocks-engine-capture-dialog-panel="' . $key . '">' . $opened . '</div>'
+        . '</div></header><main><h1>Hero</h1></main></body></html>';
+    $dialog = '<div class="mega e-active">' . $opened . '</div>';
+    return $captureFiles($html, array(
+        'status' => 'captured',
+        'trigger' => array('selector' => '#services-toggle', 'tag' => 'button', 'id' => 'services-toggle', 'ariaHaspopup' => 'true', 'label' => 'Services menu', 'dataBindings' => array()),
+        'dialog' => array('tag' => 'div', 'role' => 'menu', 'presentation' => 'dropdown', 'html' => $dialog, 'htmlBytes' => strlen($dialog), 'htmlTruncated' => false),
+    ));
+};
+
 $ancestorState = array(array('selector' => 'body > header', 'tag' => 'header', 'depth' => 2, 'closed' => array('class' => 'top bg-transparent'), 'opened' => array('class' => 'top bg-dark')));
 $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson, bool $observedPlacement = false) use ($captureFiles): array {
     $trigger = '<button type="button" aria-label="Toggle menu" data-blocks-engine-capture-dialog-ancestor-state="' . htmlspecialchars($ancestorJson, ENT_QUOTES) . '" data-blocks-engine-capture-disclosure-label="Toggle menu" data-blocks-engine-capture-dialog-trigger="data-blocks-engine-capture-dialog-0" aria-controls="data-blocks-engine-capture-dialog-0" aria-expanded="false" aria-haspopup="menu">Menu</button>';
@@ -170,6 +239,23 @@ $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson,
 };
 
 $wiredOptions = array('site' => array('name' => 'Wired Site', 'slug' => 'wired-site')) + array('entrypoint' => 'website/index.html');
+
+// A phone menu in the page flow whose links lead to sections of the same page.
+// Its closed state is a class on the panel; on wide screens it rests visible.
+$sectionLinksState = array('style' => null, 'class' => 'nav data-blocks-engine-capture-dropdown', 'hidden' => false);
+$sectionLinksHtml = '<!doctype html><html lang="en"><head><style>body{margin:0}.menu-toggle{display:none}section{height:1500px}'
+    . '@media(max-width:650px){.menu-toggle{display:block}.nav{display:none}.nav.open{display:grid}.nav a{padding:12px}}</style></head><body><header><a class="brand" href="/">Brand</a>'
+    . '<button class="menu-toggle" type="button" aria-controls="primary-navigation" aria-expanded="false" aria-haspopup="menu" data-blocks-engine-capture-disclosure-label="Menu" data-blocks-engine-capture-dialog-trigger="primary-navigation">Menu</button>'
+    . '<nav class="nav open data-blocks-engine-capture-dropdown" id="primary-navigation" aria-label="Main navigation" hidden data-blocks-engine-capture-observed-placement="true" data-blocks-engine-capture-dialog-panel="primary-navigation" data-blocks-engine-capture-existing-panel="'
+    . htmlspecialchars(json_encode(array('resting' => $sectionLinksState, 'opened' => array('style' => null, 'class' => 'nav open data-blocks-engine-capture-dropdown')), JSON_THROW_ON_ERROR), ENT_QUOTES) . '">'
+    . '<a href="#about">About</a><a href="/#services">Services</a><a href="#more">More</a><a href="#">Bare</a><a href="#missing">Missing</a><a href="/news">News</a><a id="ask" href="#ask-dialog">Ask</a><a id="more" href="#top">Top</a></nav></header>'
+    . '<main><section id="about"><h1>About</h1></section><section id="services"><h2>Services</h2></section></main></body></html>';
+$sectionLinksPanel = '<nav class="nav open" id="primary-navigation" aria-label="Main navigation"><a href="#about">About</a></nav>';
+$sectionLinksFiles = $captureFiles($sectionLinksHtml, array(
+    'status' => 'captured',
+    'trigger' => array('selector' => 'body > header > button', 'tag' => 'button', 'label' => 'Menu', 'ariaHaspopup' => '', 'dataBindings' => array()),
+    'dialog' => array('selector' => '#primary-navigation', 'tag' => 'nav', 'presentation' => 'dropdown', 'html' => $sectionLinksPanel, 'htmlBytes' => strlen($sectionLinksPanel), 'htmlTruncated' => false),
+));
 
 $unsafeAncestor = static function (string $name) use ($ancestorState): array {
     $unsafe = $ancestorState;
@@ -202,6 +288,24 @@ $overflowHtml = <<<'HTML'
 <ul class="NXpZQk wixui-dropdown-menu__submenu"><li><a href="/contact">تواصل معنا</a></li><li><a href="/team">Team</a></li></ul></div>
 </nav></wix-dropdown-menu></header><main><p>Body</p></main></body></html>
 HTML;
+
+// Core renders a navigation as a list and a link's anchor on its item.
+$renderNavigation = static fn (array $result): string => render_core_dialogs((string) preg_replace_callback('/<!-- (\/)?wp:navigation(-link)?(?: (\{.*?\}))? \/?-->/', static function (array $match): string {
+    if ('' !== $match[1]) return '</ul></nav>';
+    $attrs = json_decode($match[3] ?? '{}', true, 512, JSON_THROW_ON_ERROR);
+    if ('' === $match[2]) return '<nav class="' . ($attrs['className'] ?? '') . '"><ul>';
+    return '<li' . (isset($attrs['anchor']) ? ' id="' . $attrs['anchor'] . '"' : '') . '><a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a></li>';
+}, (string) ($result['serialized_blocks'] ?? '')));
+
+// The same overflow menu on a page whose footer navigation links to a captured
+// modal by its fragment. The capture wired that link to the modal's panel. The
+// modal is a native `<dialog>`, or an ordinary element the source styles as one.
+$requestDialog = '<dialog id="request-dialog" aria-label="Request"><p>Tell us more.</p></dialog>';
+$requestState = array('html' => $requestDialog, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog');
+$requestResting = $requestState + array('hidden' => true);
+$clickOpenerHtml = str_replace('</main>', '</main><footer><nav aria-label="Footer"><a href="/about">About</a>'
+    . '<a href="#request-dialog" data-blocks-engine-capture-dialog-trigger="request-panel" aria-controls="request-panel" aria-expanded="false" aria-haspopup="dialog" data-blocks-engine-capture-dialog-panel-state="' . htmlspecialchars(json_encode($requestState, JSON_THROW_ON_ERROR), ENT_QUOTES) . '">Request a call</a></nav>'
+    . '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden="" id="request-panel" data-blocks-engine-capture-dialog-panel="request-panel" data-blocks-engine-capture-existing-panel="' . htmlspecialchars(json_encode(array('resting' => $requestResting, 'opened' => $requestResting), JSON_THROW_ON_ERROR), ENT_QUOTES) . '">' . $requestDialog . '</div></footer>', $overflowHtml);
 
 // Real capture shape: the candidate opener was rejected at the ancestor limit,
 // so there is no verified trigger binding to drive restoration or interaction.
@@ -313,8 +417,8 @@ $panelCases = array(
         // The resting class sits only on the panel the dialog toggles: closed it is
         // `hidden lg:hidden`, open the dialog swaps it for the opened class.
         $assert(! str_contains(str_replace($match[0] ?? '', '', $markup), 'hidden lg:hidden'), 'the resting class appears on no element outside the dialog', $markup);
-        $assert(1 === preg_match('/^<!-- wp:group \{"anchor":"menuPanel","className":"hidden lg:hidden[^"]*"/', $match[3] ?? ''), 'the resting class is on the adopted panel block', $match[3] ?? $markup);
-        $assert(1 === count($panel['innerBlocks'] ?? array()) && ! isset($panel['attrs']['anchor']) && ! empty($panel['attrs']['metadata']['blocksEngineDialog']['adopt']), 'the dialog shell adopts the panel and renders no element of its own', $match[0] ?? $markup);
+        $assert(1 === preg_match('/^<!-- wp:group \{"anchor":"menuPanel","className":"hidden lg:hidden[^"]*"/', $match[0] ?? ''), 'the resting class is on the adopted panel block', $match[0] ?? $markup);
+        $assert(true === ($panel['attrs']['metadata']['blocksEngineDialog']['adopt'] ?? null) && true === ($panel['attrs']['metadata']['blocksEngineDialog']['self'] ?? null) && 1 === substr_count($markup, '"anchor":"menuPanel"'), 'the panel Group is itself the dialog, with no shell Group around it', $match[0] ?? $markup);
         $resting = is_array($attrs) ? ($attrs['restingState'] ?? null) : null;
         $assert('hidden lg:hidden' === ($resting['closed']['class'] ?? null) && 'lg:hidden' === ($resting['opened']['class'] ?? null) && 'authored' === ($attrs['resting'] ?? null), 'the dialog opens the panel by replacing its resting class', json_encode($attrs));
 
@@ -339,6 +443,22 @@ $panelCases = array(
         $free = (string) ($projector->project($files)['files'][0]['content'] ?? '');
         $assert(! str_contains($free, 'blocks-engine-editor-anchor-panel'), 'a dialog whose source id no element holds gets no anchor class', $free);
     }),
+    array('closed state under a data ancestor', $openPanelFiles(
+        '[data-mode="a"] .panel[data-closed="true"]{display:none}[data-mode="a"] .panel:not(.open){clip:auto}[data-mode="a"] .panel[data-kind="menu"]{width:320px}.panel{position:fixed}',
+        '',
+        '<div id="panel" class="panel open" role="dialog" data-kind="menu" data-closed="false">',
+        '<div data-mode="a"><div id="panel" class="panel" role="dialog" data-kind="menu" data-closed="true"></div></div>'
+    ), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $css = stripslashes(json_encode($result, JSON_UNESCAPED_SLASHES) ?: '');
+        $both = ':where(:is(#panel,.blocks-engine-editor-anchor-panel)';
+        $specificity = '(?::not\(\.be-c-0\)){3}';
+        $assert(1 === preg_match('/dialog\[data-blocks-engine-placement="source"\] > \[data-blocks-engine-dialog-close="added"\]\{position:absolute;[^}]*z-index:/', $css), 'the added close button is placed above the panel layers', '');
+        $assert(1 === preg_match('/<dialog [^>]*data-blocks-engine-triggers=/', $openingTag($result)), 'the open copy carries the hook the guard names', $openingTag($result));
+        foreach (array('display:none', 'clip:auto') as $closed) {
+            $assert(1 === preg_match('/' . preg_quote($both . ':not([data-blocks-engine-triggers])', '/') . '\)' . $specificity . '\{' . $closed . '/', $css), 'a rule for the closed panel skips its open copy: ' . $closed);
+        }
+        $assert(1 === preg_match('/' . preg_quote($both, '/') . '\)' . $specificity . '\{width:320px/', $css), 'a rule the open copy still meets reaches it');
+    }),
     array('rest state by ID', $openPanelFiles('#panel{position:fixed;top:0;left:10px;width:200px;display:none;transform:translateX(-100%)}body.nav-open #panel{display:block;transform:none}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $byId = $openingTag($result);
         $assert('' !== $byId, 'a panel hidden at rest by an id rule still becomes a dialog block', $byId);
@@ -352,6 +472,42 @@ $panelCases = array(
     array('positioned without rest rule', $openPanelFiles('#panel{position:fixed;top:0;left:10px;width:200px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $positioned = $openingTag($result);
         $assert(str_contains($positioned, 'data-blocks-engine-placement="source"') && ! str_contains($positioned, 'style='), 'an id-positioned panel with no rest state places itself and gets no open values', $positioned);
+    }),
+    // A phone-only control opens the panel, and only the phone's sheet styles it.
+    array('panel of a phone-only trigger', array_map(static fn(array $file): array => array('content' => str_replace('<style>', '<style data-blocks-engine-capture-device-style="mobile" data-blocks-engine-capture-source-media="all">', $file['content'])) + $file, $openPanelFiles(
+        '.panel{position:fixed;top:0;left:0;width:320px}',
+        ' data-blocks-engine-capture-device-only="mobile"'
+    )), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $phone = $openingTag($result);
+        $assert(str_contains($phone, 'data-blocks-engine-placement="source"'), 'a panel positioned by the sheet of the device that opens it places itself', $phone);
+    }),
+    array('script-moved drawer parked by its insets', $openPanelFiles($parkedDrawerCss), $stagedOptions, static function (array $result) use ($assert, $openingTag, $parkedDrawerCss, &$browserDropdown): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:auto;right:0"'), 'a drawer parked past the right edge opens flush with that edge', $drawer);
+        $browserDropdown['parkedDrawer'] = '<style>' . $parkedDrawerCss . '</style>' . render_core_dialogs((string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $match): string {
+            $attrs = json_decode($match[1], true);
+            return '<a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a>';
+        }, (string) ($result['serialized_blocks'] ?? '')));
+    }),
+    array('drawer parked by its own width', $openPanelFiles('#panel{position:fixed;top:0;left:-280px;width:280px;height:100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:0;right:auto"'), 'a drawer parked before the left edge opens flush with that edge', $drawer);
+    }),
+    array('sheet parked below the page', $openPanelFiles('#panel{position:fixed;inset:100% 0 -100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $sheet = $openingTag($result);
+        $assert(str_contains($sheet, 'style="top:0;bottom:0"'), 'a full sheet moved below the page fills it when open', $sheet);
+    }),
+    array('parked drawer with an opening rule', $openPanelFiles('#panel{position:fixed;top:0;left:-100%;width:80%}body.nav-open #panel{left:10%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $ruled = $openingTag($result);
+        $assert(str_contains($ruled, 'style="left:10%"'), 'the authored open inset wins over the parked edge', $ruled);
+    }),
+    array('panel its transform brings back', $openPanelFiles('#panel{position:fixed;top:0;left:100%;width:300px;transform:translateX(-300px)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $visible = $openingTag($result);
+        $assert('' !== $visible && ! str_contains($visible, 'style='), 'a transformed panel is not treated as parked', $visible);
+    }),
+    array('flyout beside its item', $openPanelFiles('#panel{position:absolute;top:0;left:100%;width:300px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $flyout = $openingTag($result);
+        $assert('' !== $flyout && ! str_contains($flyout, 'style='), 'an absolute left:100% is a flyout, not a parked drawer', $flyout);
     }),
     array('preserved centring transform', $openPanelFiles('.panel{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)}body.nav-open .panel{transform:translate(-50%,-50%) scale(1)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $centred = $openingTag($result);
@@ -395,12 +551,19 @@ $panelCases = array(
     array('default modal', $reportedDropdownFiles(null), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $modalBlocks = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(! str_contains($modalBlocks, 'data-blocks-engine-presentation') && ! str_contains($modalBlocks, 'data-blocks-engine-placement'), 'a dialog without a dropdown presentation is left alone', $modalBlocks);
-        $assert(str_contains($modalBlocks, 'data-blocks-engine-dialog-close="true"') && str_contains((string) $result['serialized_blocks'], '"addCloseButton":true'), 'a modal without a source close control still gets the generated Close control', $modalBlocks);
+        $assert(str_contains($modalBlocks, 'data-blocks-engine-dialog-close="added"') && str_contains((string) $result['serialized_blocks'], '"addCloseButton":true'), 'a modal without a source close control still gets the generated Close control', $modalBlocks);
         $browserDropdown['modal'] = $modalBlocks;
     }),
     array('explicit modal', $reportedDropdownFiles('modal'), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $explicitModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert($explicitModal === $browserDropdown['modal'], 'an observed modal presentation keeps exactly the existing modal output', $explicitModal);
+    }),
+    array('authored rest with an opened descendant', $restingDescendantFiles(), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
+        $parts = render_core_dialogs(implode('', array_column($result['source_reports']['wordpress_site_plan']['template_parts'] ?? array(), 'canonical_block_markup')));
+        $assert(1 === preg_match('/<header\b.*?<\/header>/s', $parts, $header), 'the mega menu lowers into the header part', $parts);
+        $assert(1 === preg_match('/<div[^>]*class="[^"]*\bmega\b[^"]*"[^>]*data-blocks-engine-presentation="dropdown"[^>]*data-blocks-engine-triggers="services-toggle"[^>]*data-blocks-engine-resting="authored"/', $parts), 'the panel is adopted in place at its authored rest and bound to its toggle', $parts);
+        $assert(str_contains($parts, 'mega-col e-active'), 'the column keeps the opened class it was captured with', $parts);
+        $browserDropdown['restingDescendant'] = $header[0] ?? '';
     }),
     array('wired under-header dropdown', $wiredDropdownFiles('px-5 data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($ancestorState)), $wiredOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $wired = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
@@ -414,6 +577,11 @@ $panelCases = array(
         $inPlace = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(1 === preg_match('/<header[^>]*>.*<dialog[^>]*data-blocks-engine-placement="in-place".*<\/dialog>.*<\/header>/s', $inPlace), 'a dropdown at its observed source place stays inside its source parent', $inPlace);
         $browserDropdown['inPlace'] = $inPlace;
+    }),
+    array('section links in a dropdown', $sectionLinksFiles, array('entrypoint' => 'website/index.html'), static function (array $result, array $files) use ($assert, $projector, &$browserDropdown): void {
+        $projected = (string) $projector->project($files)['files'][0]['content'];
+        $assert(1 === preg_match('/<nav class="nav" [^>]*data-blocks-engine-presentation="dropdown"[^>]*data-blocks-engine-resting="authored"/', $projected), 'the phone menu is adopted in place at its authored rest', $projected);
+        $browserDropdown['sectionLinks'] = $projected;
     }),
     array('wired modal', $wiredDropdownFiles('data-blocks-engine-capture-dialog', '[]'), $wiredOptions, static function (array $result, array $files) use ($assert): void {
         $wiredModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
@@ -455,6 +623,18 @@ $panelCases = array(
         $assert(str_contains($overflowDialog[4] ?? '', '"url":"/contact"') && str_contains($overflowDialog[4] ?? '', '"url":"/team"'), 'both overflow destinations belong to the adopted panel', $overflowMarkup);
         $browserDropdown['overflowPanel'] = $projector->project($files)['files'][0]['content'];
     }),
+    array('modal opened from a navigation link', $indexFiles($clickOpenerHtml), $indexOptions, static function (array $result, array $files) use ($assert, $renderNavigation, &$browserDropdown): void {
+        $rendered = $renderNavigation($result);
+        $assert(1 === preg_match('/<li id="([^"]+)"><a href="#request-dialog">/', $rendered, $item) && str_contains($rendered, 'data-blocks-engine-triggers="' . $item[1] . '"'), 'the modal is bound to the navigation item that holds its link', $rendered);
+        $browserDropdown['clickOpener'] = $rendered;
+        $browserDropdown['clickOpenerTrigger'] = $item[1] ?? '';
+    }),
+    array('ordinary modal opened from a navigation link', $indexFiles(str_replace(array('<dialog id="request-dialog"', '&lt;dialog id=\&quot;request-dialog\&quot;', '</dialog>', '&lt;\/dialog&gt;'), array('<div role="dialog" id="request-dialog"', '&lt;div role=\&quot;dialog\&quot; id=\&quot;request-dialog\&quot;', '</div>', '&lt;\/div&gt;'), $clickOpenerHtml)), $indexOptions, static function (array $result, array $files) use ($assert, $renderNavigation, &$browserDropdown): void {
+        $rendered = $renderNavigation($result);
+        $assert(1 === preg_match('/<li id="([^"]+)"><a href="#request-dialog">/', $rendered, $item) && ! str_contains($rendered, '<dialog') && str_contains($rendered, 'data-blocks-engine-triggers="' . $item[1] . '"'), 'the ordinary modal is bound to the navigation item that holds its link', $rendered);
+        $browserDropdown['ordinaryClickOpener'] = $rendered;
+        $browserDropdown['ordinaryClickOpenerTrigger'] = $item[1] ?? '';
+    }),
     array('unverified dropdown snapshot', $indexFiles($unverifiedHtml), $indexOptions, static function (array $result, array $files) use ($assert, $projector): void {
         $unverifiedProjection = $projector->project($files);
         $unverifiedDom = new DOMDocument();
@@ -464,7 +644,8 @@ $panelCases = array(
         $assert($unverifiedPanel instanceof DOMElement && $unverifiedPanel->hasAttribute('hidden'), 'a panel without a verified interaction owner stays closed even when resting.hidden is false');
         $unverifiedMarkup = (string) ($result['serialized_blocks'] ?? '');
         $assert(!preg_match('/<[^>]+(?:class="[^"]*mmODQd|data-dropdown-shown="true"|style="[^"]*visibility:\\s*visible)/', $unverifiedMarkup), 'the unowned panel never emits the opened envelope as static markup', $unverifiedMarkup);
-        $assert(1 === preg_match('/<div[^>]*\\shidden(?:="[^"]*")?[^>]*id="data-blocks-engine-capture-dialog-0"/', $unverifiedMarkup), 'the compiled unowned panel remains hidden at rest', $unverifiedMarkup);
+        // The panel is a core group whose control box publishes the source attributes.
+        $assert(str_contains($unverifiedMarkup, '"hidden":"","id":"data-blocks-engine-capture-dialog-0"'), 'the compiled unowned panel remains hidden at rest', $unverifiedMarkup);
         $assert(!str_contains($unverifiedMarkup, 'data-blocks-engine-triggers=') && !str_contains($unverifiedMarkup, 'navigation-submenu'), 'unverified evidence does not invent an interaction owner', $unverifiedMarkup);
     }),
     array('unowned open snapshot without shown marker', $indexFiles($withoutShown), array('compile' => false), static function (array $result, array $files) use ($assert, $projector): void {

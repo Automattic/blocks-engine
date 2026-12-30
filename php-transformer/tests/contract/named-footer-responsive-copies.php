@@ -12,7 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $failures = array();
 $css = '.hide-sm{display:none}@media (min-width:640px){.hide-sm{display:block}.only-sm{display:none}}.page-footer{padding:16px;background:#eee}';
-$footer = '<div class="page-footer"><p>&copy; 2026 Example Co.</p><ul class="social"><li><a href="https://example.com/a">A</a></li><li><a href="https://example.com/b">B</a></li></ul></div>';
+$footer = '<div class="page-footer"><p>&copy; 2026 Example Co.</p><ul class="social"><li><a href="https://example.com/a"><i class="icon-a"></i>A</a></li><li><a href="https://example.com/b"><i class="icon-b"></i>B</a></li></ul></div>';
 $plan = static function (string $tail) use ($css): array {
     $files = array();
     foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {

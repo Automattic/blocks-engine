@@ -182,7 +182,7 @@ const createElement = (type, props, ...children) => type === RawHTML ? children[
 const component = name => { const fn = function () {}; fn.displayName = name; return fn; };
 vm.runInNewContext(Buffer.from(script, 'base64').toString(), { window: { wp: {
   blocks: { registerBlockType: (name, settings) => { definition = settings; } },
-  blockEditor: { RichText: component('RichText'), InspectorControls: component('InspectorControls') },
+  blockEditor: { useBlockProps: (props) => props, RichText: component('RichText'), InspectorControls: component('InspectorControls') },
   components: { PanelBody: component('PanelBody'), TextControl: component('TextControl'), SelectControl: component('SelectControl'), ToggleControl: component('ToggleControl') },
   element: { createElement, RawHTML, Fragment: 'Fragment' },
   data: { select: () => store, dispatch: () => dispatch },

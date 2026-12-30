@@ -4,8 +4,9 @@ declare(strict_types=1);
 /**
  * A captured choice group whose only evidence is inline in the imported HTML
  * (Automattic/blocks-engine#2826): the producer marks the group and its
- * choices and ships one choice runtime holding each choice's transition. No
- * interaction report travels with the page.
+ * choices and ships one choice runtime holding each choice's transition.
+ * A scrolled row is also covered as importers send it: with the capture's
+ * interaction report, and with scripts dropped by their script policy.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -82,8 +83,74 @@ $assert(0 === ($invalid['source_reports']['captured_interactions']['projected_ch
 $assert(! str_contains($invalidMarkup, 'inline-choice-site/captured-choice-group'), 'incomplete inline evidence keeps the current output');
 $assert(str_contains((string) json_encode($invalid['source_reports'] ?? array()), 'captured_choice_group_incomplete'), 'incomplete inline evidence emits the projector diagnostic');
 
-// A valid producer runtime can still describe a group the engine cannot replay.
+// Choices that scroll a row to one of its children move the native row; the
+// companion browser check is captured-choice-group-scroller-browser.mjs.
+$gallery = static function (?int $selected, string $device, string $children = '<figure class="slide"><img src="a.png" alt="First"></figure><figure class="slide"><img src="b.png" alt="Second"></figure>'): string {
+    $dots = '';
+    foreach (array(0, 1) as $index) $dots .= '<button type="button" aria-label="Photo ' . ($index + 1) . '" aria-current="' . ($index === ($selected ?? 0) ? 'true' : 'false') . '" data-blocks-engine-capture-choice-index="' . $index . '"></button>';
+    $dots = '<div class="dots"' . (null === $selected ? ' data-blocks-engine-capture-choice-group="0"' : '') . '>' . $dots . '</div>';
+    return null === $selected ? '<div class="photo ' . $device . '"><div class="row" tabindex="0" data-blocks-engine-capture-choice-scroller="0">' . $children . '</div>' . $dots . '</div>' : $dots;
+};
+$scrollPage = static fn (array $scrollChildren, string $copies): string => str_replace($group(null), '', preg_replace('#<main>.*</main>#s', '<main>' . $copies . '</main>', $page(array(array('transitions' => array('0' => $gallery(0, ''), '1' => $gallery(1, '')), 'scrollChildren' => $scrollChildren)))));
+$bothCopies = $gallery(null, 'data-blocks-engine-capture-desktop-only') . $gallery(null, 'data-blocks-engine-capture-mobile-only');
+// The report describes the same group. The page keeps only its markers when an
+// importer's script policy removes the runtime before compilation.
 require_once __DIR__ . '/../fixtures/captured-components.php';
+$reported = static function (string $html, array $scrollChildren) use ($gallery): array {
+    $address = 'body > main > div > div:nth-of-type(2)';
+    $states = array_map(static fn (int $selected): array => array('status' => 'captured', 'kind' => 'choice-group', 'choiceGroup' => array(
+        'group' => array('selector' => $address, 'tag' => 'div'),
+        'choices' => array_map(static fn (int $index): array => array('index' => $index, 'selector' => $address . ' > button:nth-of-type(' . ($index + 1) . ')', 'tag' => 'button', 'value' => null), array(0, 1)),
+        'transition' => array('selectedIndex' => $selected, 'selected' => array(null, null), 'html' => $gallery($selected, ''), 'htmlBytes' => strlen($gallery($selected, ''))),
+        'replay' => 'activation-determined', 'restoration' => 'verified', 'coverage' => 'complete',
+        'scroller' => array('selector' => 'body > main > div > div:nth-of-type(1)', 'tag' => 'div', 'children' => $scrollChildren),
+    )), array(0, 1));
+    return (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => array(
+        array('path' => 'website/index.html', 'content' => $html),
+        array('path' => 'capture-receipt.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => array(array('url' => 'https://example.test/', 'path' => 'website/index.html'))))),
+        array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => captured_components($states)))))),
+    )))->toArray();
+};
+foreach (array(
+    'runtime' => static fn (string $html, array $children): array => $compile($html),
+    'runtime and report' => $reported,
+    'report, scripts dropped' => static fn (string $html, array $children): array => $reported((string) preg_replace('#<script\b.*?</script>#s', '', $html), $children),
+) as $evidence => $compileScrolled) foreach (array(
+    'one gallery' => array(array(0, 1), $gallery(null, ''), 1),
+    'one copy per viewport' => array(array(0, 1), $bothCopies, 2),
+    'a child the row does not have' => array(array(0, 2), $bothCopies, 0),
+) as $name => [$scrollChildren, $copies, $expected]) {
+    $name .= " ({$evidence})";
+    $scrolled = $compileScrolled($scrollPage($scrollChildren, $copies), $scrollChildren);
+    $scrolledMarkup = (string) ($scrolled['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:[a-z]+ (\{.*?\}) -->/', $scrolledMarkup, $matches);
+    $metadata = array_column(array_map(static fn (string $json): array => json_decode($json, true), $matches[1]), 'metadata');
+    $rows = array_column(array_column($metadata, 'blocksEngineRuntimeAttributes'), 'data-blocks-engine-choice-scroller');
+    $scrollers = array_column(array_map(static fn (array $shell): array => json_decode($shell['attributes']['data-blocks-engine-choice-config'], true), array_column($metadata, 'blocksEngineChoiceGroup')), 'scroller');
+    $assert(array_fill(0, $expected, '0') === $rows, "{$name}: each native row carries the key of the group that scrolls it");
+    $focus = array_column(array_filter(array_column($metadata, 'blocksEngineRuntimeAttributes'), static fn (array $attributes): bool => isset($attributes['data-blocks-engine-choice-scroller'])), 'tabindex');
+    $assert(array_fill(0, $expected, '0') === $focus, "{$name}: each scrolled row keeps its authored tabindex");
+    $assert(array_fill(0, $expected, array('key' => '0', 'children' => array(0, 1))) === $scrollers, "{$name}: each group names the child every choice scrolls to");
+    $assert(substr_count($copies, '<img') === substr_count($scrolledMarkup, '<!-- wp:image') && ! str_contains($scrolledMarkup, 'wp:html') && ! str_contains($scrolledMarkup, 'data-blocks-engine-capture-choice'), "{$name}: the photos stay core images and no capture marker ships");
+}
+
+// Elements outside the group that its choices change; the rendered behavior is
+// checked in captured-choice-group-effects-browser.mjs.
+$noted = static fn (string $device, array $texts): string => str_replace('<div class="row" tabindex="0" data-blocks-engine-capture-choice-scroller="0">', '<div class="row">', $gallery(null, $device)) . "<p class=\"note\" data-blocks-engine-capture-choice-effect='" . json_encode(array('group' => 0, 'text' => $texts)) . "'>Front</p>";
+$front = array(array('class' => 'captured-choice-effect-0-0', 'text' => array('Front', 'Back'), 'rest' => 'Front'));
+foreach (array(
+    'one copy' => array($noted('', array('Front', 'Back')), array($front)),
+    'one copy per viewport' => array($noted('data-blocks-engine-capture-desktop-only', array('Front', 'Back')) . $noted('data-blocks-engine-capture-mobile-only', array('Front', 'Back')), array($front, $front)),
+    'a text for only one of two choices' => array($noted('', array('Front')), array()),
+) as $name => [$copies, $expected]) {
+    $markup = (string) ($compile($scrollPage(array(), $copies))['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:[a-z]+ (\{.*?\}) -->/', $markup, $matches);
+    $shells = array_column(array_column(array_map(static fn (string $json): array => json_decode($json, true), $matches[1]), 'metadata'), 'blocksEngineChoiceGroup');
+    $assert($expected === array_column(array_map(static fn (array $shell): array => json_decode($shell['attributes']['data-blocks-engine-choice-config'], true), $shells), 'effects'), "{$name}: each group lists the elements its choices change");
+    $assert(count($expected) === substr_count($markup, 'class="note captured-choice-effect-0-0"') && ! str_contains($markup, 'data-blocks-engine-capture-choice'), "{$name}: each changed element is named, and no capture marker ships");
+}
+
+// A valid producer runtime can still describe a group the engine cannot replay.
 $ineligibleState = array(
     'status' => 'captured',
     'kind' => 'choice-group',

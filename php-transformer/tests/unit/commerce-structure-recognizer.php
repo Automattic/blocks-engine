@@ -129,6 +129,25 @@ $recurringImageCardVariant = $element(
 );
 $assert(null === $recognizer->productCardData($recurringImageCardVariant), 'a "billed monthly" plan card is not a product even with a photo');
 
+// A "Buy" label does not turn a plan into a shop product: when the card's own
+// price is stated per period, the button starts a licence or signup flow.
+$planCard = static fn (string $price, string $control = '<button type="button">Buy 1 Month License</button>'): string =>
+    '<div class="tier card"><h3>1 Month</h3><div>' . $price . '</div>' . $control . '</div>';
+foreach (array(
+    '<span>&#8377;149</span><span>/ per 30 days</span>',
+    '<span>&#8377;699</span> <span>per 365 days</span>',
+    '<span>$29/mo</span>',
+    '<span>$29</span>/month',
+    '<span>$29</span><span>every 2 weeks</span>',
+    '<span>$290</span><span>yearly</span>',
+) as $periodPrice) {
+    $assert(null === $recognizer->productCardData($element($planCard($periodPrice))), 'a period-priced plan with a buy label is not a product: ' . $periodPrice);
+}
+// Cart evidence is explicit, and a period elsewhere in the card is not its price.
+$assert(null !== $recognizer->productCardData($element($planCard('<span>$29</span><span>/ month</span>', '<button type="button">Add to cart</button>'))), 'a period-priced card with an add-to-cart control stays a product');
+$assert(null !== $recognizer->productCardData($element($planCard('<span>$29</span>'))), 'a one-time price with a buy label stays a product');
+$assert(null !== $recognizer->productCardData($element($planCard('<span>$29</span><p>Restocked monthly, ships in 2 days per week</p>'))), 'a period in the description leaves a one-time price a product');
+
 // A blog post card (photo + heading + excerpt, no price at all) is never a
 // product regardless of the image-corroborated path, since a price is
 // required before any qualification path is considered.

@@ -45,9 +45,11 @@ $assertNoFreeform($runtime->parseBlocks($part['canonical_block_markup']), 'heade
 foreach ($plan['pages'] as $page) {
     $markup = $page['canonical_block_markup'];
     $assertNoFreeform($runtime->parseBlocks($markup), $page['source_path']);
-    $assert(1 === substr_count($markup, '"slug":"' . $part['slug'] . '"'), 'Each page must reference the single header exactly once');
+    $assert(!str_contains($markup, 'wp:template-part'), 'The header leading the repeated site root renders from the template, not page content');
     $assert(!str_contains($markup, 'Site brand') && !str_contains($markup, 'site-social-links'), 'All header content must move into the part');
     $title = 'index.html' === $page['source_path'] ? 'Home' : 'About';
     $assert(str_contains($markup, '<p>' . $title . '</p>'), 'Page content after the header must remain intact');
 }
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$assert(1 === substr_count($templates['page'] ?? '', '"slug":"' . $part['slug'] . '"') && str_contains($templates['page'], 'site-root'), 'The page template must keep the site root and reference the single header exactly once');
 fwrite(STDOUT, "Nested header landmark shell tests passed\n");

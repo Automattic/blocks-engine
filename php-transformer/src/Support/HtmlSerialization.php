@@ -10,7 +10,7 @@ use DOMProcessingInstruction;
 use DOMXPath;
 
 /**
- * Owns the UTF-8 HTML round trip through DOMDocument.
+ * Owns every parse of markup into a DOMDocument, and the UTF-8 HTML round trip.
  *
  * DOMDocument::loadHTML() reads UTF-8 only behind an `<?xml encoding="UTF-8">`
  * hint. The hint is parser input, never page content: libxml2 2.9 keeps it as
@@ -52,6 +52,7 @@ final class HtmlSerialization
      */
     private static function parse(string $html, int $options): DOMDocument
     {
+        $html = self::declareUtf8($html);
         $protected = self::protectHeadingParagraphs($html);
         $document = new DOMDocument('1.0', 'UTF-8');
         $previous = libxml_use_internal_errors(true);
@@ -64,6 +65,41 @@ final class HtmlSerialization
         }
 
         return $document;
+    }
+
+    /**
+     * Markup reaches the parser as UTF-8, but older libxml2 (seen with 2.9.13)
+     * obeys a legacy `<meta charset>` behind the hint and decodes the text a second
+     * time (`caf\u{e9}` becomes `caf\u{c3}\u{a9}`), so the label states what the text is.
+     */
+    private static function declareUtf8(string $html): string
+    {
+        if ( false === stripos($html, 'charset') ) {
+            return $html;
+        }
+
+        return preg_replace('/(<meta\b[^>]*?\bcharset\s*=\s*["\']?\s*)(?!utf-?8\b)[a-z0-9._:-]+/i', '${1}utf-8', $html) ?? $html;
+    }
+
+    /**
+     * A document parsed from XML such as an SVG, or null when it is empty or
+     * malformed. `$strict` also refuses markup libxml can recover from, such
+     * as an undeclared namespace prefix.
+     */
+    public static function parseXml(string $xml, bool $strict = false): ?DOMDocument
+    {
+        if ( '' === trim($xml) ) {
+            return null;
+        }
+        $document = new DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $loaded = $document->loadXML($xml, LIBXML_NONET | LIBXML_COMPACT);
+        $errors = array_filter(libxml_get_errors(), static fn(\LibXMLError $error): bool => LIBXML_ERR_ERROR <= $error->level);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+
+        return $loaded && ( ! $strict || array() === $errors ) ? $document : null;
     }
 
     /**
@@ -170,7 +206,6 @@ final class HtmlSerialization
 
     public static function documentHtml(DOMDocument $document): ?string
     {
-        self::removeEncodingHints($document);
         $html = $document->saveHTML();
 
         return is_string($html) ? $html : null;

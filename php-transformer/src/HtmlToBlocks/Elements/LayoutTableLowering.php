@@ -38,12 +38,17 @@ final class LayoutTableLowering
      */
     public const LAYOUT_TABLE_ROOT_CLASS = 'blocks-engine-layout-table-root';
 
+    /** A last row whose one cell spans every column of its table. */
+    public const LAYOUT_TABLE_SPANNING_ROW_CLASS = 'blocks-engine-layout-table-spanning-row';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly HtmlTransformerSession $session,
         private readonly StyleResolver $styleResolver,
         private readonly BlockFactory $blockFactory,
-        private readonly PatternTreeConverter $tree
+        private readonly PatternTreeConverter $tree,
+        private readonly TableAttributesBuilder $tableAttributes,
+        private readonly TableClassificationPolicy $classificationPolicy
     ) {
     }
 
@@ -105,6 +110,8 @@ final class LayoutTableLowering
         $table = SourceDom::ancestorElement($cell, 'table');
         if ($table instanceof DOMElement && $this->layoutTableUsesAutoTracks($table)) {
             $attrs = $this->layoutTablePresentationCarrier($cell, $attrs, 'cell');
+        } elseif ($table instanceof DOMElement) {
+            $attrs = $this->layoutTableCellPaddingHint($table, $attrs);
         }
 
         return $this->layoutTablePaintHints($cell, $attrs);
@@ -195,6 +202,27 @@ final class LayoutTableLowering
             $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . $rule);
             $attrs['className'] .= ' ' . $carrier;
         }
+        return $attrs;
+    }
+
+    /**
+     * A flex column gets the UA 1px cell padding from support CSS. A table
+     * `cellpadding` replaces that default, the same as on the auto-track
+     * carrier; author CSS on the cell still outranks this single class.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function layoutTableCellPaddingHint(DOMElement $table, array $attrs): array
+    {
+        $padding = trim(SourceDom::attr($table, 'cellpadding'));
+        if ('' === $padding || ! is_numeric($padding) || 1.0 === (float) $padding) {
+            return $attrs;
+        }
+        $rule = '{padding:' . max(0, (float) $padding) . 'px}';
+        $carrier = $this->session->layoutGeometryState()->allocateCarrier('layout-table-cell-padding' . "\n" . $rule);
+        $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . $rule);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
         return $attrs;
     }
 
@@ -646,6 +674,7 @@ final class LayoutTableLowering
     public function mediaLayoutTableColumnsBlock(DOMElement $table, array &$fallbacks): array
     {
         $rows = array();
+        $spanningRows = $this->layoutTableUsesAutoTracks($table) ? $this->classificationPolicy->trailingFullSpanRows($table) : array();
         foreach ($table->getElementsByTagName('tr') as $row) {
             if (! $row instanceof DOMElement || ! SourceDom::belongsToTable($row, $table)) {
                 continue;
@@ -664,7 +693,27 @@ final class LayoutTableLowering
                 );
             }
             if (array() !== $columns) {
-                $rows[] = $this->blocks->createBlock('core/columns', $this->layoutTableColumnsAttributes($row), $columns, $row);
+                $attrs = $this->layoutTableColumnsAttributes($row);
+                if (in_array($row, $spanningRows, true)) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::LAYOUT_TABLE_SPANNING_ROW_CLASS);
+                }
+                $rows[] = $this->blocks->createBlock('core/columns', $attrs, $columns, $row);
+            }
+        }
+
+        // A layout table's caption has no column to live in. It stays as a
+        // group that keeps the caption's own class and presentation (a
+        // visually hidden caption stays hidden), on the side it renders.
+        $captionBlocks = array();
+        $captionAfterRows = false;
+        foreach ($table->childNodes as $child) {
+            if ($child instanceof DOMElement && 'caption' === strtolower($child->tagName)) {
+                $children = $this->tree->children($child, $fallbacks, true);
+                if (array() !== $children) {
+                    $captionBlocks[] = $this->blocks->createBlock('core/group', $this->styleResolver->presentationAttributes($child), $children, $child);
+                    $captionAfterRows = $this->styleResolver->captionRendersBelow($child);
+                }
+                break;
             }
         }
 
@@ -672,10 +721,51 @@ final class LayoutTableLowering
         if ($this->layoutTableUsesAutoTracks($table)) {
             $tableAttributes = $this->layoutTablePresentationCarrier($table, $tableAttributes, 'table');
         }
-        if (1 === count($rows) && array() === $tableAttributes) {
+        if (1 === count($rows) && array() === $tableAttributes && array() === $captionBlocks) {
             return $rows[0];
         }
 
-        return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $rows, $table);
+        return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $captionAfterRows ? array_merge($rows, $captionBlocks) : array_merge($captionBlocks, $rows), $table);
+    }
+
+    /**
+     * A table of plain text whose last rows each hold a smaller table across
+     * every column: the plain rows stay one core/table, and each last cell a
+     * group around the core/table it holds. The source table's own group keeps
+     * its box around them.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>
+     */
+    public function tableEndingInTablesBlock(DOMElement $table, array &$fallbacks): array
+    {
+        $cells = array();
+        $places = array();
+        foreach ($this->classificationPolicy->trailingFullSpanRows($table) as $row) {
+            foreach ($row->childNodes as $cell) {
+                if ($cell instanceof DOMElement) {
+                    $cells[] = $this->blocks->createBlock('core/group', $this->layoutTablePresentationCarrier($cell, $this->styleResolver->presentationAttributes($cell), 'cell'), $this->layoutTableCellBlocks($cell, $fallbacks), $cell);
+                }
+            }
+            $places[] = array($row, $row->parentNode, $row->nextSibling);
+        }
+        // The rows leave only while the others are read, last row first.
+        foreach ($places as list($row, $section)) {
+            $section->removeChild($row);
+        }
+        try {
+            $attributes = $this->tableAttributes->tableAttributes($table);
+        } finally {
+            foreach (array_reverse($places) as list($row, $section, $next)) {
+                $section->insertBefore($row, $next);
+            }
+        }
+        // The group has the source table's box; the rows only fill it.
+        $marker = $this->session->authorSelectorProjectionState()->tableMarker($table->getNodePath() ?? '');
+        $fill = $this->session->layoutGeometryState()->allocateCarrier('text-table-rows');
+        $this->session->layoutGeometryState()->registerRule($fill, '.' . $fill . '.' . $fill . ',.' . $fill . '.' . $fill . '>table{width:100%}');
+        $rows = $this->blockFactory->create('core/table', $attributes + array('className' => trim($marker . ' ' . $fill)));
+
+        return $this->blocks->createBlock('core/group', $this->layoutTablePaintHints($table, $this->styleResolver->presentationAttributes($table)), array($rows, ...$cells), $table);
     }
 }

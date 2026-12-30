@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Closure;
 
 /** Classifies author stylesheet rules into source cascade streams. */
@@ -33,6 +34,7 @@ final class StylesheetRuleAnalyzer
             'image_shape' => array(),
             'pseudo' => array(),
             'cascaded_values' => array(),
+            'state_custom_property_readers' => array(),
         );
         $imageOrder = 0;
         $cascadeOrder = 0;
@@ -197,6 +199,9 @@ final class StylesheetRuleAnalyzer
             $selectorIsStaticLayerRule = array() !== $selectorConditions
                 && array_reduce($selectorConditions, fn (bool $static, string $condition): bool => $static && ConditionalStyleResolver::conditionResolvesStatically($condition), true);
             $supportedRestingSelector = ! StyleResolver::selectorCarriesPseudoState($selector) && $this->isSupportedCssSelector($selector);
+            // A print or speech rule never draws a screen box, so its values are
+            // no viewport variant. Only the custom properties it reads count.
+            $paintsScreen = MediaCondition::allTargetScreen($selectorConditions);
             if ($supportedRestingSelector && (array() === $selectorConditions || $selectorIsStaticLayerRule) && (array() !== $declarations || array() !== $mediaTextDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
                 $staticRule = $readingCustomProperties(array(
                     'selector' => $selector,
@@ -212,8 +217,8 @@ final class StylesheetRuleAnalyzer
             if (! StyleResolver::selectorCarriesPseudoState($selector) && array() !== $selectorConditions && ! $selectorIsStaticLayerRule && (array() !== $declarations || array() !== $cascadedValueDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
                 $conditionalRule = $readingCustomProperties(array(
                     'selector' => $selector,
-                    'declarations' => $declarations,
-                    'cascadedDeclarations' => $cascadedValueDeclarations,
+                    'declarations' => $paintsScreen ? $declarations : array(),
+                    'cascadedDeclarations' => $paintsScreen ? $cascadedValueDeclarations : array(),
                     'conditions' => $selectorConditions,
                     'layer' => $layer,
                     'layerRank' => null === $layer ? null : ($layers[$layer] ?? null),
@@ -221,7 +226,7 @@ final class StylesheetRuleAnalyzer
                 $conditionalRule['cascadeOrder'] = $cascadeOrder++;
                 $analysis['conditional'][] = $conditionalRule;
             }
-            if ($supportedRestingSelector) {
+            if ($supportedRestingSelector && $paintsScreen) {
                 foreach ($imageEntries as $entry) {
                     $analysis['image_shape'][] = array(
                         'selector' => $selector,
@@ -243,10 +248,24 @@ final class StylesheetRuleAnalyzer
                 $baseSelector = trim((string) preg_replace('/::?(?:before|after)\b/i', '', $selector));
                 if ('' !== $baseSelector && ! StyleResolver::selectorCarriesPseudoState($baseSelector) && (array() !== $declarations || isset($rawDeclarations['content']))) {
                     $pseudoDeclarations = $declarations;
-                    if (isset($rawDeclarations['content'])) {
-                        $pseudoDeclarations['content'] = $rawDeclarations['content'];
+                    foreach (array('content', 'margin', 'margin-left', 'margin-right', 'opacity', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image') as $property) {
+                        if (isset($rawDeclarations[$property])) {
+                            $pseudoDeclarations[$property] = $rawDeclarations[$property];
+                        }
                     }
                     $analysis['pseudo'][] = $readingCustomProperties(array('selector' => $baseSelector, 'pseudo' => strtolower($pseudoMatch[1]), 'declarations' => $pseudoDeclarations, 'conditions' => $selectorConditions));
+                }
+            }
+            // An interaction-state rule reads custom properties too: a
+            // `:hover` / `:focus-within` / `:has(:hover)` selector that
+            // paints `rgb(var(--x-rgb) / .8)` needs the inline `--x-rgb` an
+            // ancestor declares, even though no resting reader matches. The
+            // state is evaluated live by the browser, so the carrier must
+            // keep the definition whichever branch is active at rest.
+            if (array() !== $customPropertyReferences && StyleResolver::selectorCarriesPseudoState($selector) && ! preg_match('/::?(?:before|after)\b/i', $selector)) {
+                $restingSelector = trim((string) preg_replace('/:(?:hover|focus-within|focus-visible|focus|active|visited)\b/i', '', $selector));
+                if ('' !== $restingSelector && ! StyleResolver::selectorCarriesPseudoState($restingSelector) && $this->isSupportedCssSelector($restingSelector)) {
+                    $analysis['state_custom_property_readers'][] = array('selector' => $restingSelector, 'customPropertyReferences' => $customPropertyReferences);
                 }
             }
             $positiveOpacity = CssValueInspector::declared($rawDeclarations, 'opacity');

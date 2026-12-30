@@ -150,4 +150,9 @@ $assert('' === $search['innerHTML'], 'core/search factory output is dynamic-save
 $assert(array('') === $search['innerContent'], 'core/search innerContent is empty static content for dynamic-save validity');
 $assert('<!-- wp:search {"label":"Find","placeholder":"Docs"} --><!-- /wp:search -->' === serialize_blocks(array($search)), 'core/search serialization carries only block comments and attrs');
 
+$placedCover = $factory->create('core/cover', array('url' => '/hero.jpg', 'contentPosition' => 'bottom left'));
+$assert(array() === ( new CanonicalSaveShapeValidator() )->findings(array($placedCover)), 'core/cover save() emits the position class of its contentPosition');
+$placedCover['attrs']['contentPosition'] = 'top right';
+$assert(array() !== ( new CanonicalSaveShapeValidator() )->findings(array($placedCover)), 'a core/cover position class its contentPosition does not name is a divergence');
+
 fwrite(STDOUT, "save-shape contract passed.\n");

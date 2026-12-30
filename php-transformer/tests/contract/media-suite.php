@@ -186,7 +186,7 @@ $assert(
 );
 $styledGenericFigure = (new HtmlTransformer())->transform('<style>.cap{font-weight:600;color:#715f53}</style><main><figure><div>Intro</div><figcaption class="cap">Pat Q.</figcaption></figure></main>')->toArray();
 $assert(
-    'cap' === ($styledGenericFigure['blocks'][0]['innerBlocks'][1]['attrs']['className'] ?? null),
+    in_array('cap', explode(' ', (string) ($styledGenericFigure['blocks'][0]['innerBlocks'][1]['attrs']['className'] ?? '')), true),
     'generic figure caption paragraph retains its presentation class'
 );
 $responsiveGallery = ( new HtmlTransformer() )->transform('<div class="gallery"><figure><img src="one.jpg" srcset="one-2x.jpg 2x"></figure><figure><img src="two.jpg"></figure></div>')->toArray();
@@ -269,12 +269,28 @@ foreach ( array( '512 512', '800 800', '448 512' ) as $shareViewBox ) {
     $assert(str_contains($shareCss, 'width:auto;height:100%'), 'flex SVG transfers the stretched cross size through its intrinsic ratio: ' . $shareViewBox);
 }
 
-$externallyAnimatedSvg = ( new HtmlTransformer() )->transform(
-    '<style>.steam{animation:steamRise 3s infinite}@keyframes steamRise{to{transform:translateY(-10px);opacity:0}}</style><svg viewBox="0 0 20 20" aria-hidden="true"><path class="steam" d="M10 18V2"/></svg>'
+foreach ( array(
+    '.steam{animation:steamRise 3s infinite}',
+    '@media (prefers-reduced-motion:no-preference){.drawing path{animation:steamRise 3s ease-out both}}',
+) as $animationRule ) {
+    $externallyAnimatedSvg = ( new HtmlTransformer() )->transform(
+        '<style>' . $animationRule . '@keyframes steamRise{to{transform:translateY(-10px);opacity:0}}</style>'
+        . '<svg class="drawing" viewBox="0 0 20 20" aria-hidden="true"><path class="steam" d="M10 18V2"/></svg>'
+    )->toArray();
+    $externallyAnimatedSvgMarkup = (string) ($externallyAnimatedSvg['serialized_blocks'] ?? '');
+    $externallyAnimatedSvgCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $externallyAnimatedSvg['assets'] ?? array()));
+    $externallyAnimatedSvgInline = $externallyAnimatedSvg['blocks'][0]['attrs']['metadata']['blocksEngineInlineSvg'] ?? array();
+    $assert('core/image' === ($externallyAnimatedSvg['blocks'][0]['blockName'] ?? '') && str_contains((string) ($externallyAnimatedSvgInline['svg'] ?? ''), '<path class="steam"') && ($externallyAnimatedSvgInline['src'] ?? null) === ($externallyAnimatedSvg['blocks'][0]['attrs']['url'] ?? '') && ! str_contains($externallyAnimatedSvgMarkup, '/svg-artwork') && ! str_contains($externallyAnimatedSvgMarkup, '<!-- wp:html'), 'page-CSS animated SVG descendants render inline from a native image: ' . $animationRule);
+    $assert(str_contains($externallyAnimatedSvgCss, $animationRule) && str_contains($externallyAnimatedSvgCss, '@keyframes steamRise'), 'projected CSS retains the binding, its conditions and keyframes: ' . $animationRule);
+}
+
+// The inline image runtime renders only plain shapes; animated artwork using
+// other SVG elements keeps the typed artwork companion in the page document.
+$animatedTextSvg = ( new HtmlTransformer() )->transform(
+    '<style>.drawing path{animation:steamRise 3s infinite}@keyframes steamRise{to{opacity:0}}</style>'
+    . '<svg class="drawing" viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient></defs><path fill="url(#g)" d="M10 18V2"/></svg>'
 )->toArray();
-$externallyAnimatedSvgMarkup = (string) ($externallyAnimatedSvg['serialized_blocks'] ?? '');
-$externallyAnimatedSvgCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $externallyAnimatedSvg['assets'] ?? array()));
-$assert('custom/svg-artwork' === ($externallyAnimatedSvg['blocks'][0]['blockName'] ?? '') && str_contains((string) ($externallyAnimatedSvg['blocks'][0]['attrs']['svg'] ?? ''), '<path class="steam"') && ! str_contains($externallyAnimatedSvgMarkup, '<!-- wp:html') && str_contains($externallyAnimatedSvgCss, '.steam{animation:steamRise 3s infinite}'), 'page-CSS animated SVG descendants use a typed SVG artwork block in the parent document');
+$assert('custom/svg-artwork' === ($animatedTextSvg['blocks'][0]['blockName'] ?? ''), 'animated SVG outside the inline image runtime keeps the typed artwork');
 
 $exportedSvgArtwork = ( new HtmlTransformer() )->transform(
     '<main><svg version="1.1" class="quote-icon" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 25.666 20.188" enable-background="new 0 0 25.666 20.188" xml:space="preserve"><g><path d="M9.33,9.33H4.814V0h9.33V9.33z"></path></g></svg></main>'
@@ -313,8 +329,8 @@ $cssOwnedSvgFill = ( new HtmlTransformer() )->transform(
     '<style>.grid-scene,.flex-scene{width:640px;height:1496px}.grid-scene{display:grid}.flex-scene{display:flex}.grid-scene svg,.flex-scene svg{width:100%;height:100%}</style><main><div class="grid-scene"><svg class="grid-art" viewBox="0 0 700 780" preserveAspectRatio="xMidYMid slice"><rect width="700" height="780" fill="#111"/></svg></div><div class="flex-scene"><svg class="flex-art" viewBox="0 0 700 780" preserveAspectRatio="xMidYMid slice"><rect width="700" height="780" fill="#111"/></svg></div></main>'
 )->toArray();
 $cssOwnedSvgFillCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $cssOwnedSvgFill['assets'] ?? array()));
-$assert(str_contains($cssOwnedSvgFillCss, ':is(.grid-scene,.flex-scene) :where(figure)') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > img,') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > a > img{display:block;width:100%;height:100%;object-fit:inherit'), 'CSS-owned slice SVG selectors project their media box onto native images in sized grid and flex parents');
-$assert(str_contains($cssOwnedSvgFillCss, '.wp-block-image > img,') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > a > img{display:block;width:100%;height:100%;object-fit:inherit'), 'CSS-owned slice SVG projection does not add object-fit over the source preserveAspectRatio behavior');
+$assert(str_contains($cssOwnedSvgFillCss, ':is(.grid-scene,.flex-scene) :where(figure)') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > img:where([src*="/inline-svg-"]),') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > a > img:where([src*="/inline-svg-"]){width:100%;height:100%;object-fit:inherit'), 'CSS-owned slice SVG selectors project their media box onto native images in sized grid and flex parents');
+$assert(str_contains($cssOwnedSvgFillCss, '.wp-block-image > img:where([src*="/inline-svg-"]),') && str_contains($cssOwnedSvgFillCss, '.wp-block-image > a > img:where([src*="/inline-svg-"]){width:100%;height:100%;object-fit:inherit'), 'CSS-owned slice SVG projection does not add object-fit over the source preserveAspectRatio behavior');
 
 $viewportBoundSvg = ( new HtmlTransformer() )->transform(
     '<style>.desktop-target-2{position:absolute;width:30px;height:35px}.desktop-target-2 svg{width:var(--svg-calculated-width,100%);height:var(--svg-calculated-height,100%);margin:auto;position:absolute;inset:0}</style><main><div class="desktop-target-2"><svg preserveAspectRatio="none" viewBox="29.524 20 140.952 159.999" width="200" height="200" role="presentation"><path d="M30 20h140v160z"/></svg></div></main>'
@@ -493,8 +509,10 @@ $safeInlineSvg = ( new HtmlTransformer() )->transform(
 $safeInlineSvgSerialized = (string) ($safeInlineSvg['serialized_blocks'] ?? '');
 $assert('success' === ($safeInlineSvg['status'] ?? ''), 'safe inline SVG does not trip strict fallback gates', (string) ($safeInlineSvg['status'] ?? ''));
 $assert(array() === ($safeInlineSvg['fallbacks'] ?? array()), 'safe decorative inline SVG is consumed instead of recorded as fallback metadata');
-$assert(str_ends_with((string) ($safeInlineSvg['blocks'][0]['blockName'] ?? ''), '/layout-shell') && array('section', 'div') === array_column($safeInlineSvg['blocks'][0]['attrs']['wrappers'] ?? array(), 'tagName'), 'decorative inline SVG preserves its CSS-addressable semantic wrapper chain in one editor shell');
-$assert('core/image' === ($safeInlineSvg['blocks'][0]['innerBlocks'][0]['blockName'] ?? ''), 'icon-context decorative SVG is represented as native core/image, not dynamic core/icon');
+$safeInlineSvgRow = $safeInlineSvg['blocks'][0] ?? array();
+$safeInlineSvgIcon = $safeInlineSvgRow['innerBlocks'][0] ?? array();
+$assert('core/group' === ($safeInlineSvgRow['blockName'] ?? '') && 'section' === ($safeInlineSvgRow['attrs']['tagName'] ?? '') && 'icon-row' === ($safeInlineSvgRow['attrs']['className'] ?? '') && 'core/group' === ($safeInlineSvgIcon['blockName'] ?? '') && in_array('icon', explode(' ', (string) ($safeInlineSvgIcon['attrs']['className'] ?? '')), true), 'decorative inline SVG preserves its CSS-addressable semantic wrapper chain as native Groups');
+$assert('core/image' === ($safeInlineSvgIcon['innerBlocks'][0]['blockName'] ?? ''), 'icon-context decorative SVG is represented as native core/image, not dynamic core/icon');
 $assert(str_contains($safeInlineSvgSerialized, '<!-- wp:image'), 'icon-context inline SVG is serialized through core/image');
 $assert(str_contains($safeInlineSvgSerialized, 'assets/materialized-svg/'), 'decorative inline SVG uses a materialized SVG asset source');
 $assert(! str_contains($safeInlineSvgSerialized, 'style="width:16px;height:16px"'), 'unsized decorative SVG does not turn its viewBox into used pixel dimensions');

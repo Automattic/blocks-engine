@@ -21,11 +21,15 @@ use DOMElement;
  * |
  * +-- exactly one pure image side? ------ no --> null
  * |
- * +-- text side out of flow (overlay)? -- yes -> null
+ * +-- one side laid over the other? ----- yes -> null
+ * |
+ * +-- text padding tied to the row? ----- yes -> null
  * |
  * +-- strict media/layout gates pass? ---- no --> null
  * |
  * +-- flex text pane alone grows? ------- yes -> null
+ * |
+ * +-- icon beside one text element? ----- yes -> null
  * |
  * +-- convert text child once
  * |
@@ -35,6 +39,15 @@ use DOMElement;
  */
 final class MediaTextPattern implements PatternRecognizerInterface
 {
+    /** Marks a block whose text column's padding is the source's, not core's default. */
+    public const SOURCE_PADDING_CLASS = 'blocks-engine-media-text-source-padding';
+
+    /**
+     * The narrowest media column of a full-width, evenly split core/media-text:
+     * half of the 600px below which the block stacks its panes.
+     */
+    private const NARROWEST_MEDIA_COLUMN = 300.0;
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
@@ -53,6 +66,25 @@ final class MediaTextPattern implements PatternRecognizerInterface
 
         if ( $media->hasSourceOwnedGridGeometry($element) ) {
             return null;
+        }
+
+        // Text laid over the image (positioned at some breakpoint, or sharing
+        // its grid cell) is one layered box, not two panes. The source layout
+        // keeps both layers in place at every width.
+        $panes = $this->strictElementChildren($element);
+        if ( null !== $panes && 2 === count($panes) && null !== $element->getElementsByTagName('img')->item(0) && $media->overlaysSiblings($element, $panes[0], $panes[1]) ) {
+            return null;
+        }
+
+        // The content element comes between the row and its text column, so a
+        // padding rule such as `.row > .text` would no longer reach the column.
+        // Core's own markup already has that element.
+        if ( null !== $panes && 2 === count($panes) && ! SourceDom::hasClass($element, 'wp-block-media-text') ) {
+            foreach ( $panes as $pane ) {
+                if ( null === $this->pureMediaResolution($pane) && $media->paddingDependsOnParent($pane) ) {
+                    return null;
+                }
+            }
         }
 
         $fallbacks = array();
@@ -256,16 +288,6 @@ final class MediaTextPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // core/media-text sizes its panes as grid tracks: a percentage media
-        // track and the remainder for text. A flex row whose text pane alone
-        // grows into the free space beside a fixed-size media pane has no
-        // such split, and nesting the text item inside the content pane
-        // drops its flex sizing (a `flex: 1 0 0; width: 1px` column collapses
-        // to 1px). Keep the authored row through native group lowering.
-        if ( 'flex' === $displayType && $this->textPaneAloneGrows($childStyles[ $textIndex ], $childStyles[ $mediaIndex ]) ) {
-            return null;
-        }
-
         // A flex row whose items are all content-sized (none grows, and the
         // media declares no percentage width) leaves free space that the
         // author distributes with `justify-content` -- a brand/logo link and
@@ -278,20 +300,20 @@ final class MediaTextPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // Media & Text replaces flex items with percentage grid tracks and
-        // adds its own content padding. A gap, bounded column, or unequal
-        // growing columns therefore cannot keep its authored geometry. Nor
-        // can its generated figure retain a decorated visual wrapper.
+        // Items that divide the row themselves (`width:43%`, `flex:1`) lose
+        // that in core/media-text: the photo's own box is replaced, and a share
+        // left on the photo or text becomes a share of its pane. The row's
+        // authored `display:flex` also outranks core's grid, so the panes size
+        // to their content instead.
+        if ( 'flex' === $displayType
+            && ( $this->takesShareOfRow($childStyles[ $textIndex ]) || $this->takesShareOfRow($childStyles[ $mediaIndex ]) )
+        ) {
+            return null;
+        }
+
+        // Core's panes have no bounds of their own, so a bounded column cannot
+        // keep its authored geometry.
         if ( 'flex' === $displayType ) {
-            $textGrow = $this->flexGrow($childStyles[$textIndex]);
-            $mediaGrow = $this->flexGrow($childStyles[$mediaIndex]);
-            $containerDeclarations = $this->styleDeclarations($containerStyle);
-            foreach ( 0.0 < $textGrow || 0.0 < $mediaGrow ? array( 'gap', 'column-gap' ) : array() as $property ) {
-                $value = $this->normalizedCssValue((string) ($containerDeclarations[$property] ?? ''));
-                if ( '' !== $value && ! in_array($value, array( '0', '0px', 'normal' ), true) ) {
-                    return null;
-                }
-            }
             foreach ( $childStyles as $childStyle ) {
                 $declarations = $this->styleDeclarations($childStyle);
                 foreach ( array( 'min-width', 'max-width' ) as $property ) {
@@ -300,9 +322,6 @@ final class MediaTextPattern implements PatternRecognizerInterface
                         return null;
                     }
                 }
-            }
-            if ( 0.0 < $textGrow && 0.0 < $mediaGrow && $textGrow !== $mediaGrow ) {
-                return null;
             }
         }
 
@@ -325,6 +344,18 @@ final class MediaTextPattern implements PatternRecognizerInterface
         // not a two-pane media/text section. Let normal group lowering retain
         // the authored row so both the image and text stay editable.
         if ( 'img' === $mediaType && $this->isCompactIconTextPair($resolution['media'], $elementChildren[ $textIndex ], $mediaStyle, $rootFontSize, $fixedSize) ) {
+            return null;
+        }
+
+        // The same lockup with a larger icon: nothing in the row splits its
+        // width, so core/media-text would only enlarge the image to a column.
+        if ( 'img' === $mediaType
+            && 'flex' === $displayType
+            && 0.0 >= $this->flexGrow($childStyles[ $textIndex ])
+            && 0.0 >= $this->flexGrow($childStyles[ $mediaIndex ])
+            && null === $this->mediaWidthFromMediaStyle($childStyles[ $mediaIndex ])
+            && $this->isNarrowImageBesideSingleText($resolution['media'], $elementChildren[ $textIndex ], $fixedSize)
+        ) {
             return null;
         }
 
@@ -430,6 +461,11 @@ final class MediaTextPattern implements PatternRecognizerInterface
             (string) ($attrs['className'] ?? ''),
             $mediaTextImageMarker
         );
+        // A row the author laid out never had core's stylesheet padding its
+        // text column. Core's own markup without author layout did.
+        if ( null !== $displayType || $hasGridTemplateColumns ) {
+            $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], self::SOURCE_PADDING_CLASS);
+        }
         if ( '' === $attrs['className'] ) {
             unset($attrs['className']);
         }
@@ -689,6 +725,23 @@ final class MediaTextPattern implements PatternRecognizerInterface
             && 64 >= $width
             && ( 'auto' === $heightValue || ( null !== $height && 64 >= $height ) );
         return $compact && ( $simpleText || ( null !== $height && 64 >= $height ) );
+    }
+
+    /**
+     * Whether an image of fixed width, narrower than any media column, sits
+     * beside a heading or paragraph that is itself the row's other item. Text in
+     * its own box stays a candidate text pane.
+     *
+     * @param array{width: ?float, height: ?float}|null $fixedSize See {@see isCompactIconTextPair()}.
+     */
+    private function isNarrowImageBesideSingleText(DOMElement $media, DOMElement $text, ?array $fixedSize): bool
+    {
+        $width = null === $fixedSize ? $this->compactHtmlDimension(SourceDom::attr($media, 'width')) : $fixedSize['width'];
+        if ( null === $width || 0.0 >= $width || self::NARROWEST_MEDIA_COLUMN <= $width ) {
+            return false;
+        }
+
+        return 1 === preg_match('/^(?:h[1-6]|p|span)$/', strtolower($text->tagName));
     }
 
     private function hasCompactPortraitPresentation(string $mediaStyle): bool
@@ -962,11 +1015,9 @@ final class MediaTextPattern implements PatternRecognizerInterface
         return null;
     }
 
-    private function textPaneAloneGrows(string $textStyle, string $mediaStyle): bool
+    private function takesShareOfRow(string $style): bool
     {
-        return 0.0 < $this->flexGrow($textStyle)
-            && 0.0 >= $this->flexGrow($mediaStyle)
-            && null === $this->mediaWidthFromMediaStyle($mediaStyle);
+        return 0.0 < $this->flexGrow($style) || 100 > ( $this->mediaWidthFromMediaStyle($style) ?? 100 );
     }
 
     private function distributesFreeSpaceBetweenContentSizedPanes(string $containerStyle, string $textStyle, string $mediaStyle): bool

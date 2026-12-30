@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lamps</title>
+<style>
+.breadcrumb{display:flex;list-style:none;margin:0 0 10px;padding:14px 30px;background:#f3f1ec}
+.breadcrumb-item+.breadcrumb-item::before{content:"/";padding-right:8px}
+.breadcrumb-item{font-size:12px;line-height:17px}
+.breadcrumb-item a{color:#333}
+.breadcrumb-item.active{color:#8a8a8a}
+.breadcrumb-item+.breadcrumb-item::before{content:"";width:20px;height:16px;background:#ccc}
+@media (min-width:1200px){.breadcrumb{padding:15px 70px}}
+.narrow{display:none}
+@media (max-width:600px){.wide{display:none}.narrow{display:block}}
+.products{display:grid;grid-template-columns:repeat(3,1fr);list-style:none}
+</style>
+</head>
+<body>
+<div class="wide"><nav aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/">Home</a></li><li class="breadcrumb-item"><a href="/goods/">Goods</a></li><li class="breadcrumb-item active">Lamps</li></ol></nav></div>
+<div class="narrow"><nav aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/">Home</a></li><li class="breadcrumb-item"><a href="/goods/">Goods</a></li><li class="breadcrumb-item active">Lamps</li></ol></nav></div>
+<main><h1>Lamps</h1>
+<ul class="products">
+<li class="product-card"><a href="/goods/one/"><img src="/one.jpg" alt="One"></a><h3><a href="/goods/one/">One</a></h3><span class="price">$10.00</span><button type="button">Add to cart</button></li>
+<li class="product-card"><a href="/goods/two/"><img src="/two.jpg" alt="Two"></a><h3><a href="/goods/two/">Two</a></h3><span class="price">$20.00</span><button type="button">Add to cart</button></li>
+<li class="product-card"><a href="/goods/three/"><img src="/three.jpg" alt="Three"></a><h3><a href="/goods/three/">Three</a></h3><span class="price">$30.00</span><button type="button">Add to cart</button></li>
+</ul></main>
+</body>
+</html>

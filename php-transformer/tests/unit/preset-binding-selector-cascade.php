@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DesignSystem;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetBinding;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetCascade;
 
 $systemFor = static function (string $color): DesignSystem {
     $system = DesignSystem::fromUsage(array('index.html' => array(
@@ -30,11 +31,14 @@ $group = static fn(string $classes): string => '<!-- wp:group {"className":"' . 
 // wherever they match. Lower or equal specificity still needs the guard.
 $outranks = array('contains' => array('"textColor":"' . $slug . '"', 'has-' . $slug . '-color'), 'omits' => array('rgb(17, 17, 17)'), 'totalRefusals' => 0);
 $guarded = array('unchanged' => true, 'importantRefusals' => 1);
+$restated = array('contains' => array('"text":"var:preset|color|' . $slug . '"', 'style="color:var(--wp--preset--color--' . $slug . ')"'), 'omits' => array('rgb(17, 17, 17)', '"textColor"'), 'totalRefusals' => 0);
 
 // Style readers and bare important type rules must match the actual link,
 // not just a class shared by a different element.
 $linkSystem = $systemFor('#116dff');
 $button = '<!-- wp:button {"className":"blocks-engine-subject","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
+$projectedSpanReader = '.note :is(span:not(:where(.wp-block-navigation-item__label,.blocks-engine-subject:not(.blocks-engine-subject-tag-span))),:where(.blocks-engine-subject-tag-span))[style*=color]{color:var(--note-color,currentColor)!important}';
+$spanSubjectButton = '<!-- wp:button {"className":"blocks-engine-subject blocks-engine-subject-tag-span","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject blocks-engine-subject-tag-span"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
 $bindings = array();
 foreach (array(
     'contextual heading rule outranks' => array($heading, $importantSystem, '.booking h3{color:#fff!important}', $outranks),
@@ -43,10 +47,25 @@ foreach (array(
     'bare heading rule needs guard' => array($heading, $importantSystem, 'h3{color:#fff!important}', $guarded),
     'zero-specificity context needs guard' => array($heading, $importantSystem, ':where(.booking) h3{color:#fff!important}', $guarded),
     'equal-specificity class needs guard' => array($paragraph, $importantSystem, '.lead{color:#fff!important}', $guarded),
+    // A rule that restates the block's own colour hides nothing: the block
+    // names the preset inline, in the literal's cascade slot. Every such
+    // rule has to paint that token.
+    'restated colour binds inline' => array($paragraph, $importantSystem, '@media (max-width:600px){.lead{color:#111!important}}', $restated),
+    'restated through a root property binds inline' => array($paragraph, $importantSystem, ':root{--ink:#111111}.lead{color:var(--ink)!important}', $restated),
+    'one of two rules paints another colour' => array($paragraph, $importantSystem, '.lead{color:#111!important}@media (max-width:600px){.lead{color:#fff!important}}', $guarded),
+    'a keyword is not the token' => array($paragraph, $importantSystem, '.lead{color:inherit!important}', $guarded),
+    'a restated colour keeps its style reader guard' => array($paragraph, $importantSystem, '.lead{color:#111!important}.lead[style*="color:rgb(17"]{font-weight:700}', array('unchanged' => true)),
     'partial compound subject binds' => array($group('blocks-engine-role-semantic blocks-engine-subject'), $compoundSystem, $compound, array('contains' => array('"textColor":"' . $compoundSlug . '"'), 'omits' => array('#2A493B'))),
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    // A reader of another `*-color` property does not read the text colour.
+    'border colour style reader does not guard link' => array($button, $linkSystem, 'a.blocks-engine-subject:not([style*="border-color"]):not([style*="border-top-color"]){border-color:revert!important}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    // A projected span style reader names its subject through :is() and
+    // :not(:where(...)) alternatives; classes it excludes or offers as an
+    // alternative are not ones every subject carries.
+    'projected span style reader does not guard link' => array($button, $linkSystem, $projectedSpanReader, array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    'projected span style reader guards its subject' => array($spanSubjectButton, $linkSystem, $projectedSpanReader, array('contains' => array('color:#116dff'))),
     'span important rule does not guard link' => array($button, $linkSystem, 'span{color:red!important}', array('omits' => array('color:#116dff'))),
     'anchor important rule guards link' => array($button, $linkSystem, 'a{color:red!important}', array('contains' => array('color:#116dff'))),
 ) as $name => [$markup, $system, $css, $expected]) {
@@ -71,6 +90,61 @@ foreach (array(
         $assert($expected['totalRefusals'] === array_sum($binding->refusals(array($markup))), 'Unexpected total refusal count.');
     }
 }
+
+// #8402: candidate selection must cover both the original and bound tag,
+// while an undecidable reader still uses the original conservative checks.
+$reader = '[style*="color:red"]';
+foreach (array(
+    'new preset class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), true, 'style_selector'),
+    'unknown start tag cannot match new class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), false, null),
+    'id represented by anchor class' => array('#anchor' . $reader, '<p>', 'blocks-engine-editor-anchor-anchor', array(), true, 'style_selector'),
+    'alternative with no required token' => array(':is(.other,[data-copy])' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'second required-token alternative' => array(':is(.other,.lead)' . $reader, '<p>', 'lead', array(), true, 'style_selector'),
+    'structural fallback keeps original type guard' => array('span.lead:first-child' . $reader, '<p>', 'lead', array(), true, null),
+    'structural fallback keeps original exclusions' => array('.lead:first-child:not(.excluded)' . $reader, '<p>', 'lead', array('excluded'), true, null),
+    'unsupported exact attribute falls back' => array('p.lead[data-mode="wide"]' . $reader, '<p>', 'not-lead', array(), true, 'style_selector'),
+    'ancestor style reader remains universal' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
+) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {
+    $cascade = new PresetCascade(array());
+    $cascade->indexRule($selector, 'color:red');
+    $cascade->safe('color', $cascade->tagTokens('<p>', $classes, $known), $added);
+    // Run twice so the same case also checks a warm memo.
+    for ($i = 0; $i < 2; $i++) {
+        $reason = 'initial';
+        $safe = $cascade->safe('color', $cascade->tagTokens($tag, $classes, $known), $added, reason: $reason);
+        if ($expectedReason !== $reason || (null === $expectedReason) !== $safe) {
+            throw new RuntimeException($name . ': Unexpected style-text decision: ' . var_export(array($safe, $reason), true));
+        }
+    }
+}
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead[style*="color"]', 'color:red');
+$tokens = $cascade->tagTokens('<p>', 'lead', true);
+if (!$cascade->safe('color', $tokens, array(), staysInline: true) || $cascade->safe('color', $tokens, array(), staysInline: true, addsDeclaration: true)) {
+    throw new RuntimeException('An inline preset may keep a presence test true, but may not add the tested declaration.');
+}
+$cascade->indexRule('.lead[style*="color"]' . $reader, 'color:red');
+if ($cascade->safe('color', $tokens, array(), staysInline: true) || !$cascade->safe('color', $tokens, array(), preservesStyleText: true)) {
+    throw new RuntimeException('A value test still blocks inline binding unless the style text is preserved.');
+}
+
+// Unrelated readers must not reach the matcher, and a stream of distinct
+// start tags must not make the run-local match memo grow with the site.
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead' . $reader, 'color:red');
+for ($i = 0; $i < 64; $i++) $cascade->indexRule('.unrelated-' . $i . $reader, 'color:red');
+$memo = new ReflectionProperty(PresetCascade::class, 'styleReaderMemo');
+$cascade->safe('color', $cascade->tagTokens('<p>', 'absent', true), array());
+if (array() !== $memo->getValue($cascade)) throw new RuntimeException('Unrelated style readers reached the matcher.');
+for ($i = 0; $i < 4096; $i++) {
+    if ($cascade->safe('color', $cascade->tagTokens('<p data-copy="' . $i . '">', 'lead', true), array())) {
+        throw new RuntimeException('Memo eviction must not change the binding decision.');
+    }
+}
+$memoSize = count($memo->getValue($cascade));
+if (0 === $memoSize || $memoSize > 2048) throw new RuntimeException('Expected a populated but bounded style reader memo.');
 
 // #7227: a projected hover rule names its own control's wrapper; it must
 // not count as a hover colour for other button links.

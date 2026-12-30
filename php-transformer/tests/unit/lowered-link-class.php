@@ -82,7 +82,7 @@ $cases = array(
         'matches'   => array( '.masthead .brand-link' ),
         'unmatched' => array( '.masthead .brand-link a' ),
         'text'      => '/Paws Whiskers/',
-        'own_rule'  => '.brand-link{color:#c00;font-weight:700;font-size:1.5rem;text-decoration:none}',
+        'own_rule'  => '.brand-link{font-weight:700;font-size:1.5rem;text-decoration:none}',
         'host_color' => '#c00',
     ),
 );
@@ -139,11 +139,13 @@ foreach ( $cases as $label => $case ) {
     $assert(1 === preg_match($case['text'], $serialized), "{$label}: the link text is kept", $serialized);
 
     if ( isset($case['own_rule']) ) {
-        // The link's own rule reaches it through its kept class...
-        $assert(str_contains($authorCss, $case['own_rule']), "{$label}: the link's own rule still ships unchanged", $authorCss);
-        // ...and the mapped colour stays on the host, which hands it to the link.
+        // The link's own rule reaches it through its kept class, less the
+        // colour the paragraph's link colour control now owns...
+        $assert(str_contains($authorCss, $case['own_rule']), "{$label}: the link's own rule still ships, less its colour", $authorCss);
+        $assert(in_array('has-link-color', $hostClasses, true) && str_contains($serialized, '"link":{"color":{"text":"' . $case['host_color'] . '"}}'), "{$label}: the paragraph owns the link's colour as its link colour", $serialized);
+        // ...and the mapped colour also stays on the host as its text colour.
         $hostStyle = $host instanceof DOMElement ? $host->getAttribute('style') : '';
-        $assert(in_array('has-text-color', $hostClasses, true) && str_contains($hostStyle, 'color:' . $case['host_color']), "{$label}: the mapped colour stays on the host for the link to inherit", $serialized);
+        $assert(in_array('has-text-color', $hostClasses, true) && str_contains($hostStyle, 'color:' . $case['host_color']), "{$label}: the mapped colour stays on the host as its text colour", $serialized);
         // Inherited type is not restated on the host box a second time.
         $assert(! str_contains($hostStyle, 'font-size') && ! str_contains($hostStyle, 'font-weight'), "{$label}: inherited type is not restated on the host", $serialized);
     }

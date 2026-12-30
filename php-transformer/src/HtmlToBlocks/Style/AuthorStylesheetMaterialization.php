@@ -113,6 +113,12 @@ final class AuthorStylesheetMaterialization
         return $this->projections = $projections;
     }
 
+    /** The projected sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return AuthorStyleAnalysis::canvasCssOf($this->session->authorStyleAnalysis()->stylesheetAssets(), array_column($this->projections(), 'content'));
+    }
+
     /**
      * @param array<int, array<string, mixed>> $sourceProvenance
      * @param list<array{path: string, content: string, bytes: int, hash: string, source_hash: string}> $authorStylesheetProjections
@@ -177,7 +183,9 @@ final class AuthorStylesheetMaterialization
         $afterAuthorCss->absorb($engineSupportCss->generatedMarkupRepairCss($serializedBlocks, $this->providerFormBoxMarginIsLayered()));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkTextColorRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkBoxRules($serializedBlocks));
+        $afterAuthorCss->absorb($this->navigationStyleProjector->navigationParentLinkPaddingRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationAnchorLineHeightRules($serializedBlocks));
+        $afterAuthorCss->absorb($this->navigationStyleProjector->navigationRowBackgroundRules($serializedBlocks));
         $afterAuthorCss->addAll(CascadeLayer::SOURCE_STYLE_PROJECTION, $this->session->sourceTargetProjectionState()->rules());
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkIconRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkLeadingIconRules($serializedBlocks));
@@ -225,10 +233,11 @@ final class AuthorStylesheetMaterialization
         // the host document, not to the imported content. A shared shell's
         // support CSS joins every member route, but its synthetic document
         // keeps only their common stylesheets: its body is none of theirs.
+        $sourceBody = $this->session->authorStyleAnalysis()->sourceBody();
         $bodyDeclarations = preg_match('/<(?:html|body)\b/i', $html)
-            ? $this->styleResolver->authorStructuralDeclarations($this->session->authorStyleAnalysis()->sourceBody())
+            ? $this->styleResolver->authorStructuralDeclarations($sourceBody)
             : null;
-        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($this->session->authorStyleAnalysis()->sourceBody()), ! $this->projectsOnlyMatchedAuthorRules));
+        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody), EditorCanvasBodyBackground::marginHints($html)));
         // Engine support CSS may join an author cascade layer, and naming a
         // layer registers it. The editor injects author CSS after the enqueued
         // editor styles, so that registration would otherwise arrive first and
@@ -255,10 +264,9 @@ final class AuthorStylesheetMaterialization
             }
             foreach ( $coreDefaultResetParts as $offset => $part ) {
                 // Beat Core's unlayered default, but roll back to the author
-                // layers when they declare this margin (or position, or image
-                // max-width). The engine layer is the fallback only when no
-                // author layer owns the property.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|static|none)(?=[;}])/', 'revert-layer', $part);
+                // layers when they declare the property. The engine layer is
+                // the fallback only when no author layer owns it.
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|40px|static|none|inherit|thin)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));
@@ -307,6 +315,21 @@ final class AuthorStylesheetMaterialization
         'letter-spacing' => 'normal', 'word-spacing' => '0px', 'text-transform' => 'none', 'text-indent' => '0px',
         'text-shadow' => 'none',
     );
+
+    /**
+     * Whether the author lays the body out, at any viewport, as a flex column
+     * at least a viewport high. The rules this admits inherit the body's own
+     * layout, so a viewport where the body is no such column is unaffected.
+     */
+    private function isViewportShell(\DOMElement $body): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($body, array( 'display', 'flex-direction', 'flex-flow', 'min-height' ));
+        $states = static fn ( string $property, string $pattern ): bool => array() !== preg_grep($pattern, $declared[ $property ] ?? array());
+
+        return $states('display', '/^\s*flex\b/i')
+            && ( $states('flex-direction', '/\bcolumn\b/i') || $states('flex-flow', '/\bcolumn\b/i') )
+            && $states('min-height', '/\d[sdl]?vh\b/i');
+    }
 
     /** Whether the source paints its canvas on `html` and never on `body`, under any condition. */
     private function htmlOwnsCanvas(\DOMElement $body): bool
@@ -378,7 +401,7 @@ final class AuthorStylesheetMaterialization
                 $this->projectsOnlyMatchedAuthorRules,
                 $this->nativeDocumentContext
             ),
-            '' === $media ? array() : array( '@media ' . $media )
+            '' === $media || 'all' === strtolower($media) ? array() : array( '@media ' . $media )
         );
         $nativeSelectors = $bindings->nativeSelectors();
         if ( $recordBindings ) {

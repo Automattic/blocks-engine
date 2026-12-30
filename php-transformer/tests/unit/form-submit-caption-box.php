@@ -36,11 +36,11 @@ $assert('.625em 1.9375em' === ($block['styles']['padding'] ?? null), 'a block ca
 $assert('uppercase' === ($block['styles']['text_transform'] ?? null) && '700' === ($block['styles']['font_weight'] ?? null), 'the carrier sets the caption case and weight', json_encode($block['styles']));
 
 $inline = $submit('.btn { padding: 0; } .btn .inner { padding: 4px 8px; text-transform: uppercase; }');
-$assert('0' === ($inline['styles']['padding'] ?? null), 'an inline carrier leaves the button box alone', json_encode($inline['styles']));
+$assert('0 8px' === ($inline['styles']['padding'] ?? null), 'an inline carrier adds only its horizontal padding', json_encode($inline['styles']));
 $assert('uppercase' === ($inline['styles']['text_transform'] ?? null), 'an inline carrier still sets the caption case', json_encode($inline['styles']));
 
 $padded = $submit('.btn { padding: 10px 20px; } .btn .inner { display: block; padding: 4px; }');
-$assert('10px 20px' === ($padded['styles']['padding'] ?? null), 'a padded button keeps its own box', json_encode($padded['styles']));
+$assert('14px 24px' === ($padded['styles']['padding'] ?? null), 'a padded button adds the block carrier padding to its own', json_encode($padded['styles']));
 
 $responsive = $submit('.btn { padding: 0; } .btn .inner { display: block; padding: 4px; } @media (min-width: 600px) { .btn .inner { padding: 12px; } }');
 $patches = array_map(static fn (array $variant): array => $variant['style_patch'] ?? array(), array_filter($responsive['variants'], static fn (array $variant): bool => 1 === ($variant['index'] ?? null) && 'control' === ($variant['role'] ?? null)));

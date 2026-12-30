@@ -47,4 +47,39 @@ $builds = $state->selectorMatchCache->connectedElementKeyBuilds;
 $state->invalidateSelectorMatches();
 $read($replacement);
 $assert($builds + 1 === $state->selectorMatchCache->connectedElementKeyBuilds, 'invalidation clears shared element identities with style memos');
+
+// Which devices read an element is one answer for all its rules: more rules
+// limited to a device must not walk its ancestors again.
+$counting = new class('x') extends DOMElement {
+    public static int $reads = 0;
+
+    public function getAttribute(string $name): string
+    {
+        self::$reads += str_starts_with($name, 'data-blocks-engine-') ? 1 : 0;
+        return parent::getAttribute($name);
+    }
+};
+$readsFor = static function (int $rules) use ($counting, $assert): int {
+    $document = new DOMDocument();
+    $document->registerNodeClass(DOMElement::class, $counting::class);
+    $document->loadHTML('<!doctype html>' . str_repeat('<div>', 20) . '<p class="price">Price</p>' . str_repeat('</div>', 20));
+    $static = array();
+    for ( $rule = 0; $rule < $rules; ++$rule ) {
+        $device = 0 === $rule % 2 ? 'desktop' : 'mobile';
+        $static[] = array('selector' => '.price', 'declarations' => array('order' => (string) $rule), 'capture_devices' => array($device));
+    }
+    $state = new SourceStyleResolutionState();
+    $state->installStylesheetAnalysis(array(), array(
+        'static' => $static,
+        'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(),
+        'image_shape' => array(), 'pseudo' => array(), 'custom_properties' => array(),
+    ));
+    $element = $document->getElementsByTagName('p')->item(0);
+    $before = $counting::$reads;
+    $assert((int) ceil($rules / 2) === count($state->matchingRules($element, 'static')), 'only rules for the device that reads the element match');
+    return $counting::$reads - $before;
+};
+$few = $readsFor(2);
+$many = $readsFor(40);
+$assert($few > 0 && $few === $many, 'device lookups do not grow with the rules (2 rules: ' . $few . ', 40 rules: ' . $many . ')');
 echo "Source style element identity passed.\n";

@@ -6,10 +6,16 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
+use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 /**
  * Staged prepare/compilePage/compose transport for ArtifactCompiler.
@@ -23,6 +29,12 @@ trait StagedTransport
 {
     /** Deterministic work counters for staged regression tests. */
     private int $stagePartitionCount = 0;
+
+    /** @var array<string,mixed>|null The last validated, reference-free plan. */
+    private ?array $verifiedWorkerPlan = null;
+    /** @var list<list<int|string>> */
+    private array $workerPlanZeroPaths = array();
+    private ?PreparedPageAnalysis $workerAnalysis = null;
 
     /**
      * Prepare the immutable, serializable shared portion of an artifact.
@@ -41,9 +53,10 @@ trait StagedTransport
 
     private function prepareSharedWithCssRuleTrees(array $artifact, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
-            return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader, null);
+            return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader);
         }
         $partition = $this->stagePartition($artifact, 'shared');
         $entryPath = (string) ($partition['entrypoints'][0] ?? '');
@@ -85,9 +98,9 @@ trait StagedTransport
         $this->assertSharedPlan($sharedPlan);
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
-            return $this->prepareReferencedStage($artifact, 'page', $pageId, $payloadReader, (string) $sharedPlan['digest']);
+            return $this->prepareReferencedStage($artifact, 'page', $pageId, $payloadReader, $sharedPlan);
         }
-        $partition = $this->stagePartition($artifact, 'page', $pageId);
+        $partition = $this->stagePartition($artifact, 'page', $pageId, $sharedPlan);
         if (!isset($partition['pages'][$pageId])) {
             throw new \InvalidArgumentException('The requested page ownership id is not present in the artifact.');
         }
@@ -110,11 +123,12 @@ trait StagedTransport
 
     private function preparePagesWithCssRuleTrees(array $artifact, array $sharedPlan, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $this->assertSharedPlan($sharedPlan);
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
-            [$hydratedArtifact, $references] = $this->hydrateReferencedStage($artifact, 'pages', '', $payloadReader);
-            $partition = $this->stagePartition($hydratedArtifact, 'pages');
+            [$hydratedArtifact, $references] = $this->hydrateReferencedStage($artifact, 'pages', '', $payloadReader, $sharedPlan);
+            $partition = $this->stagePartition($hydratedArtifact, 'pages', '', null, $payloadReader);
             unset($hydratedArtifact);
             $plans = array();
             foreach ($sharedPlan['analysis']['page_ids'] ?? array() as $pageId) {
@@ -194,7 +208,7 @@ trait StagedTransport
 
     /**
      * Compile multiple independently serializable page plans while retaining
-     * bounded immutable analysis within this worker batch.
+     * bounded shared analysis across calls for the same validated shared plan.
      *
      * @param array<string,mixed> $sharedPlan
      * @param array<int|string,array<string,mixed>> $pagePlans
@@ -207,14 +221,20 @@ trait StagedTransport
 
     private function compilePreparedPagesWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader, ?ChromeJournalStore $chromeJournals): array
     {
-        $this->assertSharedPlan($sharedPlan);
+        $this->verifyWorkerPlan($sharedPlan);
         $stageCompiler = $this->preparedPageCompiler($chromeJournals);
         $receipts = array();
         foreach ($pagePlans as $pagePlan) {
             if (!is_array($pagePlan) || !is_string($pagePlan['page_id'] ?? null) || isset($receipts[$pagePlan['page_id']])) {
                 throw new \InvalidArgumentException('Prepared page batches require unique page plans with string page ids.');
             }
-            $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            try {
+                $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            } finally {
+                // Page-owned files, sidecars and the page's pruner clone end with its receipt.
+                $stageCompiler->pages->resetSourceEvidence();
+                $stageCompiler->stylesheets->resetSiteSelectorPruner();
+            }
         }
         $this->pages->htmlTransformerAnalysisCache = $stageCompiler->pages->htmlTransformerAnalysisCache;
         $this->stylesheets->stylesheetAssetDiscoveryCount = $stageCompiler->stylesheets->stylesheetAssetDiscoveryCount;
@@ -250,23 +270,30 @@ trait StagedTransport
     {
         $startedAt = hrtime(true);
         $initialTransformCount = $stageCompiler->pages->htmlDocumentTransformCount;
-        if (!$sharedPlanVerified) $this->assertSharedPlan($sharedPlan);
+        if (!$sharedPlanVerified) $this->verifyWorkerPlan($sharedPlan);
         $this->assertPagePlan($pagePlan, $sharedPlan);
         $stageCompiler->assets->seedGlyphMemo($sharedPlan['shared_reduction']['glyph_colors'] ?? array());
-        $sharedArtifact = array_merge($sharedPlan['artifact'], array('files' => $this->sharedReductionFiles($sharedPlan, $payloadReader)));
-        $this->retainSharedCssRuleTrees($sharedArtifact['files']);
+        $analysis = $this->preparedPageAnalysis($sharedPlan, $payloadReader);
+        $this->retainSharedCssRuleTrees($analysis->files);
         $pageArtifact = $this->materializePlanArtifact($pagePlan['artifact'], $payloadReader);
         $pageLayoutGeometryProof = ArrayField::array($pagePlan, 'layout_geometry_proof');
         foreach ($pageArtifact['files'] as &$pageFile) {
             if ('html' === ($pageFile['kind'] ?? null)) $pageFile['layout_geometry_proof'] = $pageLayoutGeometryProof;
         }
         unset($pageFile);
-        $files = ArtifactInput::sortedByPath(array_merge($sharedArtifact['files'], $pageArtifact['files']));
+        $files = ArtifactInput::sortedByPath(array_merge($analysis->files, $pageArtifact['files']));
 
         $entryPath = (string) ($sharedPlan['analysis']['entry_path'] ?? '');
         $stageCompiler->assets->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
-        $stageCompiler->stylesheets->siteSelectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
+        $stageCompiler->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($sharedPlan['artifact']);
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
+        $stageCompiler->pages->sharedPageFrame = ArrayField::array($sharedPlan['analysis'], 'shared_page_frame');
+
+        $selectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
+        if (is_array($selectorEvidence) && '' !== ($sharedPlan['analysis']['sidecar_selector_evidence'] ?? '')) $selectorEvidence[] = $sharedPlan['analysis']['sidecar_selector_evidence'];
+        $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files']));
+        $localTrees = new BoxTreeIndex($pageArtifact['files']);
+        $stageCompiler->pages->usePreparedSourceEvidence($analysis->boxTrees(), $localTrees, static fn (): bool => $sharedPlan['analysis']['purchase_affordance'] ?? $analysis->purchaseAffordance($pageArtifact['files'], $files, $localTrees));
 
         $compiledDocuments = array();
         $stepTimings = array();
@@ -284,24 +311,19 @@ trait StagedTransport
             $documentFiles = $files;
             $stageCompiler->assets->glyphPayloadReader = $payloadReader;
             $stageCompiler->assets->indexFiles($documentFiles);
-            try {
-                $compiledDocuments[$path] = $stageCompiler->pages->compileHtmlDocumentBlocks(
-                    (string) ($file['content'] ?? ''),
-                    $path,
-                    $documentFiles,
-                    $path === $entryPath ? 'artifact-entry' : 'artifact-document',
-                    (string) ($sharedPlan['analysis']['block_namespace'] ?? ''),
-                    true,
-                    is_array($pagePlan['artifact']['runtime_declarations'] ?? null) ? $pagePlan['artifact']['runtime_declarations'] : array()
-                );
-                // Keep ordered observations out of digest-bound document payloads.
-                array_push($stepTimings, ...($compiledDocuments[$path]['step_timings'] ?? array()));
-                unset($compiledDocuments[$path]['step_timings']);
-            } catch (\InvalidArgumentException $error) {
-                // The entrypoint is the page the whole site hangs off; losing it fails the compile.
-                if ($path === $entryPath) throw $error;
-                $omittedPages[$path] = ArtifactPageCompiler::omittedPageOrRethrow($path, $error);
-            }
+            $document = $stageCompiler->pages->compilePageDocument(
+                $file,
+                $entryPath,
+                $documentFiles,
+                (string) ($sharedPlan['analysis']['block_namespace'] ?? ''),
+                ArrayField::array($pagePlan['artifact'], 'runtime_declarations'),
+                $omittedPages
+            );
+            if (null === $document) continue;
+            // Keep ordered observations out of digest-bound document payloads.
+            array_push($stepTimings, ...($document['step_timings'] ?? array()));
+            unset($document['step_timings']);
+            $compiledDocuments[$path] = $document;
         }
         ksort($compiledDocuments, SORT_STRING);
         if (array() !== $omittedPages) {
@@ -310,7 +332,15 @@ trait StagedTransport
             $pageArtifact['files'] = FileOwnership::withoutOmittedPages($pageArtifact['files'], array_keys($omittedPages));
             $files = FileOwnership::withoutOmittedPages($files, array_keys($omittedPages));
         }
-        $pageDocuments = SourceDocuments::compile($pageArtifact);
+        // The page's own sidecar ends here: composition keeps the site-wide
+        // evidence the shared plan holds, so a receipt carries only its row.
+        foreach ($pageArtifact['files'] as &$pageFile) {
+            if (!isset($pageFile[BoxTree::SIDECAR_SOURCE_FIELD])) continue;
+            $pageFile['content'] = '';
+            unset($pageFile['content_base64']);
+        }
+        unset($pageFile);
+        $pageDocuments = SourceDocuments::compile($pageArtifact, $stageCompiler->pages->destinationBlockSupports);
         $entryBlocks = null;
         foreach ($pageArtifact['files'] as $file) {
             if (($file['path'] ?? null) === $entryPath && 'html' === ($file['kind'] ?? null)) {
@@ -357,7 +387,7 @@ trait StagedTransport
             'html_document_transform_count' => $stageCompiler->pages->htmlDocumentTransformCount - $initialTransformCount,
             'normalization_count' => 0,
             'analysis_count' => 3,
-            'compile_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
+            'compile_duration_ms' => (hrtime(true) - $startedAt) / 1e6,
             'step_timings' => $stepTimings,
         );
         $pagePlan['digest'] = $this->planDigest($this->pagePlanDigestInput($pagePlan));
@@ -410,6 +440,11 @@ trait StagedTransport
      * reports completed items against a fixed total for that loop or operation.
      * `finalize_artifact` at `1/1` is the completion signal for the whole span.
      *
+     * For reference-backed receipts, a fresh composer needs a reader that
+     * serves shared payloads. Without an explicit reader, the compiler that
+     * compiled this exact plan can reuse its verified shared files. Receipt
+     * composition never reads page payloads.
+     *
      * @param array<string,mixed> $sharedPlan
      * @param array<int,array<string,mixed>> $pagePlans
      * @param null|callable(string,int,int):void $onProgress
@@ -421,17 +456,23 @@ trait StagedTransport
 
     private function composeWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
     {
+        $hasReceipts = false;
+        foreach ($pagePlans as $candidate) if ($this->isTerminalReceiptSchema($candidate['receipt_schema'] ?? null)) { $hasReceipts = true; break; }
+        $cachedSharedFiles = null;
+        if ($hasReceipts && null === $payloadReader && $this->verifiedWorkerPlan === $sharedPlan && $this->sameWorkerPlanZeros($sharedPlan)) {
+            // Keep only the verified files for same-instance receipt composition,
+            // not the worker's selector analysis or sidecar index.
+            $cachedSharedFiles = $this->workerAnalysis?->files;
+        }
+        $this->releaseWorkerAnalysis();
         $timer = new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.receipt_validation');
         // A compiler instance may have performed page work previously; terminal
         // receipt metrics describe this invocation only.
         $this->pages->htmlDocumentTransformCount = 0;
         $this->assertSharedPlan($sharedPlan);
-        $hasReceipts = false;
-        foreach ($pagePlans as $candidate) if ($this->isTerminalReceiptSchema($candidate['receipt_schema'] ?? null)) { $hasReceipts = true; break; }
-        $sharedArtifact = $hasReceipts
-            ? array_merge($sharedPlan['artifact'], array('files' => $this->sharedReductionFiles($sharedPlan, $payloadReader)))
-            : $this->materializePlanArtifact($sharedPlan['artifact'], $payloadReader);
-        $files = $sharedArtifact['files'];
+        // Receipts are validated before shared text is read through the reader.
+        $sharedArtifact = $hasReceipts ? $sharedPlan['artifact'] : $this->materializePlanArtifact($sharedPlan['artifact'], $payloadReader);
+        $files = $hasReceipts ? array() : $sharedArtifact['files'];
         $seen = array();
         usort($pagePlans, static fn(array $left, array $right): int => strcmp((string) ($left['page_id'] ?? ''), (string) ($right['page_id'] ?? '')));
         $compiledDocuments = array();
@@ -479,6 +520,14 @@ trait StagedTransport
             $reductions[] = $reduction;
             $this->reportProgress($onProgress, 'compose_pages', count($reductions), $pageTotal);
         }
+        if ($hasReceipts) {
+            $expectedPageIds = is_array($sharedPlan['analysis']['page_ids'] ?? null) ? $sharedPlan['analysis']['page_ids'] : array();
+            if (array() !== $expectedPageIds && array_values($expectedPageIds) !== array_keys($seen)) {
+                throw new \InvalidArgumentException('Composition requires exactly one compiled page plan for every page declared by the shared plan.');
+            }
+            $sharedArtifact['files'] = $cachedSharedFiles ?? $this->sharedReductionFiles($sharedPlan, $payloadReader);
+            $files = array_merge($sharedArtifact['files'], $files);
+        }
         $files = (new ArtifactNormalizer())->contentAddressInlineFiles($files);
         $this->assertUniqueComposedPaths($files);
         if (array() !== $omittedPaths) {
@@ -491,10 +540,6 @@ trait StagedTransport
                     throw new \InvalidArgumentException('A compiled page receipt omits a page that is undeclared or still compiled.');
                 }
             }
-        }
-        $expectedPageIds = is_array($sharedPlan['analysis']['page_ids'] ?? null) ? $sharedPlan['analysis']['page_ids'] : array();
-        if ($hasReceipts && array() !== $expectedPageIds && array_values($expectedPageIds) !== array_keys($seen)) {
-            throw new \InvalidArgumentException('Composition requires exactly one compiled page plan for every page declared by the shared plan.');
         }
         if (!$hasReceipts) {
             // Legacy prepared envelopes intentionally retain their existing
@@ -523,7 +568,13 @@ trait StagedTransport
                 $report($step, $entered, $entered + 1);
             }, $report);
         }
-        $result = $this->finalizeArtifact($terminalReduction['artifact'], $terminalReduction, $timer);
+        $this->pages->resetSourceEvidence();
+        $this->stylesheets->pageSidecarEvidence = ArrayField::string($sharedPlan['analysis'], 'sidecar_selector_evidence');
+        try {
+            $result = $this->finalizeArtifact($terminalReduction['artifact'], $terminalReduction, $timer);
+        } finally {
+            $this->stylesheets->pageSidecarEvidence = '';
+        }
         $this->reportProgress($onProgress, 'finalize_artifact', 1, 1);
         return $result;
     }
@@ -654,9 +705,9 @@ trait StagedTransport
      * Partition an envelope before normalization so preparing one stage never
      * parses, expands, or transforms payloads owned by another stage.
      *
-     * @return array{shared:array<int,array<string,mixed>>,pages:array<string,array<int,array<string,mixed>>>,entrypoints:array<int,string>,limits:array<string,int>,runtime_declarations:array<int,array<string,mixed>>,layout_geometry_proof:array<string,mixed>,schema:string,reports:array<int,string>,input_keys:array<int,string>,identity:array<string,string>,source_paths:array<int,string>}
+     * @return array{shared:array<int,array<string,mixed>>,pages:array<string,array<int,array<string,mixed>>>,entrypoints:array<int,string>,limits:array<string,int>,runtime_declarations:array<int,array<string,mixed>>,layout_geometry_proof:array<string,mixed>,schema:string,reports:array<int,string>,input_keys:array<int,string>,identity:array<string,mixed>,source_paths:array<int,string>}
      */
-    private function stagePartition(array $artifact, string $scope, string $pageId = ''): array
+    private function stagePartition(array $artifact, string $scope, string $pageId = '', ?array $sharedPlan = null, ?PayloadReader $payloadReader = null, array $sidecarEvidence = array()): array
     {
         ++$this->stagePartitionCount;
         // Normalize the complete input once so file-level entrypoint flags,
@@ -664,8 +715,25 @@ trait StagedTransport
         // meaning as inline compilation before ownership partitions are made.
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
         $sourceCssBytes = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
-        $selectorEvidence = 'shared' === $scope ? $this->stylesheets->selectorEvidence($normalized['files']) : array();
-        $projection = (new CaptureProjection())->project($normalized['files']);
+        $selectorEvidence = $sidecarSources = array();
+        if ('shared' === $scope) {
+            // Condense each page sidecar on its own: the site keeps the names
+            // it spells, never a second copy of its node table.
+            $siteFiles = array();
+            foreach ($normalized['files'] as $file) {
+                if (!isset($file[BoxTree::SIDECAR_SOURCE_FIELD])) { $siteFiles[] = $file; continue; }
+                $sidecarSources[$file['path']] = $file[BoxTree::SIDECAR_SOURCE_FIELD];
+                if (!isset($file['payload_reference'])) $sidecarEvidence[] = ArtifactStylesheets::sidecarSelectorEvidence((string) $file['content']);
+            }
+            $selectorEvidence = $this->stylesheets->selectorEvidence($siteFiles);
+            unset($siteFiles);
+        }
+        $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)), null === $sharedPlan ? null : ArrayField::array($sharedPlan['analysis'] ?? array(), 'href_conditions'), $payloadReader);
+        // The evidence is read before `[href]` conditions become classes, and a
+        // rule whose class nothing names would be dropped as unused.
+        if ('shared' === $scope && array() !== $projection['href_conditions']) {
+            $selectorEvidence[] = '<a class="' . implode(' ', array_keys($projection['href_conditions'])) . '"></a>';
+        }
         $capturedDialogs = $projection['captured_dialogs'];
         $rawFiles = $projection['files'];
         // A later partition-envelope normalization must not lose the implicit
@@ -675,6 +743,14 @@ trait StagedTransport
             if (null !== $inlineOwnership && !isset($file['metadata']['compilation'])) {
                 $file['metadata']['compilation'] = $inlineOwnership;
             }
+        }
+        unset($file);
+        // A page's sidecar travels with the page, so no other worker reads it.
+        $owners = array();
+        foreach ($rawFiles as $file) if ('html' === ($file['kind'] ?? null) && !HtmlFragmentIncludes::isComponentPath((string) $file['path'])) $owners[$file['path']] = FileOwnership::of($file);
+        foreach ($rawFiles as &$file) {
+            $owner = $owners[$file[BoxTree::SIDECAR_SOURCE_FIELD] ?? ''] ?? null;
+            if (null !== $owner && 'page' === $owner['scope'] && !isset($file['metadata']['compilation'])) $file['metadata']['compilation'] = $owner;
         }
         unset($file);
         $shared = array();
@@ -688,9 +764,9 @@ trait StagedTransport
             if ('' !== $safePath && is_string($file['provenance']['hash'] ?? null)) $canonicalProvenanceHashes[$safePath] = $file['provenance']['hash'];
             $ownership = $file['metadata']['compilation'] ?? null;
             $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-            $fileScope = is_array($ownership) && is_string($ownership['scope'] ?? null)
+            $fileScope = EmbeddedDocument::isSourcePath($path) ? 'shared' : (is_array($ownership) && is_string($ownership['scope'] ?? null)
                 ? $ownership['scope']
-                : (HtmlFragmentIncludes::isComponentPath($path) ? 'shared' : (in_array($extension, array('html', 'htm', 'md', 'markdown', 'mdx'), true) ? 'page' : 'shared'));
+                : (HtmlFragmentIncludes::isComponentPath($path) ? 'shared' : (in_array($extension, array('html', 'htm', 'md', 'markdown', 'mdx'), true) ? 'page' : 'shared')));
             $filePageId = is_array($ownership) && is_string($ownership['id'] ?? null) ? $ownership['id'] : $path;
             if ('page' === $fileScope) $pages[$filePageId][] = $file;
             else $shared[] = $file;
@@ -698,6 +774,8 @@ trait StagedTransport
         ksort($pages, SORT_STRING);
         $identity = array();
         foreach (array('site_slug', 'site_name', 'block_namespace', 'class_namespace') as $key) if (is_string($artifact[$key] ?? null)) $identity[$key] = $artifact[$key];
+        $destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        if (array() !== $destinationBlockSupports) $identity['destination_block_supports'] = $destinationBlockSupports;
         // The source origin resolves captured same-site absolute links; every
         // stage has to know it, just as the whole compilation does.
         if (is_string($artifact['provenance']['source_url'] ?? null)) $identity['provenance'] = array('source_url' => $artifact['provenance']['source_url']);
@@ -718,12 +796,15 @@ trait StagedTransport
             'source_paths' => $sourcePaths,
             'source_css_bytes' => $sourceCssBytes,
             'site_selector_evidence' => $selectorEvidence,
+            'sidecar_selector_evidence' => UnreachableSelectorPruner::mergedCondensedEvidence($sidecarEvidence),
+            'sidecar_sources' => $sidecarSources,
             'canonical_source_hash' => $normalized['source_hash'],
             'canonical_bytes' => $normalized['bytes'],
             'canonical_provenance_hashes' => $canonicalProvenanceHashes,
             'canonical_diagnostics' => array_merge($normalized['diagnostics'], $capturedDialogs['diagnostics']),
             'canonical_rejected_count' => $normalized['rejected_count'],
             'captured_dialogs' => $capturedDialogs,
+            'href_conditions' => $projection['href_conditions'],
         );
     }
 
@@ -789,11 +870,15 @@ trait StagedTransport
      * Hydrate text for the requested scope, retaining binary references. The
      * pages scope holds at most the same text payloads as inline preparation.
      *
-     * @return array{0:array<string,mixed>,1:array<string,array<string,mixed>>}
+     * A sidecar that belongs to one page stays behind its reference; the third
+     * element is the selector evidence read from those sidecars.
+     *
+     * @param array<string,mixed>|null $sharedPlan
+     * @return array{0:array<string,mixed>,1:array<string,array<string,mixed>>,2:list<string>}
      */
-    private function hydrateReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader): array
+    private function hydrateReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader, ?array $sharedPlan = null): array
     {
-        $droppedSidecars = $this->assertReferenceLimits($artifact);
+        [$droppedSidecars, $pageSidecars, $sidecarEvidence] = $this->assertReferenceLimits($artifact, $payloadReader, 'shared' === $scope, ArrayField::array($sharedPlan['analysis'] ?? array(), 'sidecar_sources'));
         $references = array();
         $hydratedArtifact = $artifact;
         $hydratedArtifact['files'] = array();
@@ -807,11 +892,14 @@ trait StagedTransport
             // catalog. Page workers subsequently hydrate only their page plus
             // the shared inputs they need.
             $required = 'pages' === $scope || 'shared' === $scope || 'shared' === $fileScope || ('page' === $scope && $pageId === $filePageId);
+            // Only this stage says which sidecars belong to a page; a caller cannot.
+            unset($file[BoxTree::SIDECAR_SOURCE_FIELD]);
             if (isset($file['payload_reference'])) {
                 $reference = $this->payloadReference($file['payload_reference']);
                 $references[$path] = $reference;
-                if ($required && !isset($droppedSidecars[$key]) && !ArtifactNormalizer::isReferenceBackedBinary($file)) {
-                    $content = $this->readPayload($reference, $payloadReader);
+                if (isset($pageSidecars[$key])) $file[BoxTree::SIDECAR_SOURCE_FIELD] = $pageSidecars[$key];
+                elseif ($required && !isset($droppedSidecars[$key]) && !ArtifactNormalizer::isReferenceBackedBinary($file)) {
+                    $content = self::readPayload($reference, $payloadReader);
                     unset($file['payload_reference']);
                     $file['content'] = $content;
                 }
@@ -832,28 +920,29 @@ trait StagedTransport
         for ($index = 0; $index < count($queue); ++$index) {
             $path = $queue[$index];
             $file = $hydratedArtifact['files'][$byPath[$path]];
-            if (isset($scanned[$path]) || !preg_match('/\.html?$/i', $path) || !is_string($file['content'] ?? null)) continue;
+            if (isset($scanned[$path]) || EmbeddedDocument::isSourcePath($path) || !preg_match('/\.html?$/i', $path) || !is_string($file['content'] ?? null)) continue;
             $scanned[$path] = true;
             foreach (HtmlFragmentIncludes::directives($file['content'], $path, false) as $directive) {
                 $target = $includeRoot . substr($directive['virtual'], 1);
-                if (!isset($byPath[$target])) continue;
+                if (!isset($byPath[$target]) || EmbeddedDocument::isSourcePath($target)) continue;
                 $targetIndex = $byPath[$target];
                 if (!isset($hydratedArtifact['files'][$targetIndex]['payload_reference'])) continue;
-                $hydratedArtifact['files'][$targetIndex]['content'] = $this->readPayload($this->payloadReference($hydratedArtifact['files'][$targetIndex]['payload_reference']), $payloadReader);
+                $hydratedArtifact['files'][$targetIndex]['content'] = self::readPayload($this->payloadReference($hydratedArtifact['files'][$targetIndex]['payload_reference']), $payloadReader);
                 unset($hydratedArtifact['files'][$targetIndex]['payload_reference']);
                 $queue[] = $target;
             }
         }
-        return array($hydratedArtifact, $references);
+        return array($hydratedArtifact, $references, $sidecarEvidence);
     }
 
     /** Prepare one ownership partition and restore unchanged portable payloads. */
-    private function prepareReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader, ?string $sharedDigest): array
+    private function prepareReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader, ?array $sharedPlan = null): array
     {
-        [$hydratedArtifact, $references] = $this->hydrateReferencedStage($artifact, $scope, $pageId, $payloadReader);
+        [$hydratedArtifact, $references, $sidecarEvidence] = $this->hydrateReferencedStage($artifact, $scope, $pageId, $payloadReader, $sharedPlan);
         // Reference-backed callers receive the same whole-artifact
         // normalization and captured-dialog projection as inline callers.
-        $partition = $this->stagePartition($hydratedArtifact, $scope, $pageId);
+        $partition = $this->stagePartition($hydratedArtifact, $scope, $pageId, $sharedPlan, $payloadReader, $sidecarEvidence);
+        unset($sidecarEvidence);
         $stageFiles = 'shared' === $scope ? $partition['shared'] : ($partition['pages'][$pageId] ?? array());
         $planArtifact = $this->artifactEnvelope($partition, $stageFiles);
         $normalized = (new ArtifactNormalizer())->normalizeExpanded($planArtifact);
@@ -872,7 +961,7 @@ trait StagedTransport
             $entryPath = (string) ($partition['entrypoints'][0] ?? '');
             $plan['analysis'] = $this->sharedPlanAnalysis($normalized, $partition, $entryPath, $hydratedArtifact);
             $plan['shared_reduction'] = array(
-                'files' => $planArtifact['files'],
+                'files_source' => 'artifact',
                 'component_facts' => ComponentDetection::collectFacts($planArtifact['files']),
                 'glyph_colors' => $this->sharedGlyphColors($planArtifact['files'], $partition['pages'], $payloadReader),
                 'inline_shell_compilation' => $this->compileSharedInlineShellReduction($partition, $hydratedArtifact, $payloadReader),
@@ -880,22 +969,13 @@ trait StagedTransport
             $plan['shared_reduction_digest'] = $this->planDigest($plan['shared_reduction']);
         }
         if ('page' === $scope) {
-            $plan['shared_digest'] = $sharedDigest;
+            $plan['shared_digest'] = (string) ($sharedPlan['digest'] ?? '');
             $plan['page_id'] = $pageId;
             $plan['output_schema'] = TransformerResult::SCHEMA;
             $plan['layout_geometry_proof'] = $this->pageLayoutGeometryProof($partition['layout_geometry_proof'], $planArtifact['files']);
         }
+        // Workers hydrate the shared reduction from these digest-bound references.
         $this->restorePayloadReferences($plan, $references);
-        if ('shared' === $scope) {
-            foreach ($plan['shared_reduction']['files'] as &$file) {
-                if (!isset($references[$file['path']]) || !isset($file['payload_reference'])) continue;
-                // Binary reductions retain their portable publication reference;
-                // text reductions retain the hydrated bytes needed by workers.
-                $file['payload_reference'] = $references[$file['path']];
-            }
-            unset($file);
-            $plan['shared_reduction_digest'] = $this->planDigest($plan['shared_reduction']);
-        }
         $plan['digest'] = $this->planDigest('shared' === $scope ? $this->sharedPlanDigestInput($plan) : $this->pagePlanDigestInput($plan));
         return $plan;
     }
@@ -933,6 +1013,7 @@ trait StagedTransport
     {
         foreach ($plan['artifact']['files'] as &$file) {
             if (!isset($references[$file['path']])) continue;
+            if (isset($file['payload_reference'], $file[BoxTree::SIDECAR_SOURCE_FIELD])) unset($file['content']);
             if (!hash_equals($references[$file['path']]['sha256'], hash('sha256', (string) ($file['content'] ?? '')))) continue;
             unset($file['content'], $file['content_base64']);
             $file['payload_reference'] = $references[$file['path']];
@@ -941,9 +1022,17 @@ trait StagedTransport
     }
 
     /** Reject unbounded reference declarations before a reader can allocate.
-     * @return array<array-key,true> Optional sidecars to leave unhydrated.
+     *
+     * A sidecar that belongs to one document of the artifact is read here once,
+     * one at a time, to confirm its document and collect its selector evidence.
+     * It then stays behind its reference until its page needs it, so only its
+     * own size is bounded. Every other sidecar is charged to the report total.
+     *
+     * @param array<string,mixed> $artifact
+     * @param array<string,mixed> $knownSources Sidecar path => document, from the shared plan.
+     * @return array{0:array<array-key,true>,1:array<array-key,string>,2:list<string>} Sidecars to drop, page sidecars by document, and their evidence.
      */
-    private function assertReferenceLimits(array $artifact): array
+    private function assertReferenceLimits(array $artifact, PayloadReader $payloadReader, bool $collectEvidence, array $knownSources): array
     {
         $requested = ArrayField::array($artifact, 'compiler_limits');
         $maxFile = min(ArtifactNormalizer::MAX_FILE_BYTES, max(1, (int) ($requested['max_file_bytes'] ?? ArtifactNormalizer::DEFAULT_MAX_FILE_BYTES)));
@@ -956,15 +1045,17 @@ trait StagedTransport
         $total = 0;
         $mediaTotal = 0;
         $reportTotal = 0;
-        $droppedSidecars = array();
+        $droppedSidecars = $pageSidecars = $evidence = array();
         $normalizer = new ArtifactNormalizer();
         $files = array_filter(ArrayField::array($artifact, 'files'), 'is_array');
+        $documents = ArtifactNormalizer::documentPaths($files);
         foreach (ArtifactNormalizer::reportsBeforeSidecars($files) as $key => $file) {
             $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
             $sidecar = \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath($path);
             if (!isset($file['payload_reference'])) {
-                if (isset($reports[$path]) || $sidecar) {
+                if (!EmbeddedDocument::isSourcePath($path) && (isset($reports[$path]) || $sidecar)) {
                     $payload = $normalizer->payload($file, $path);
+                    if ($sidecar && null !== BoxTreeIndex::boundDocument($path, $payload['content'], $documents)) continue;
                     if ($payload['accepted'] && $payload['bytes'] <= $maxReportFile && $reportTotal + $payload['bytes'] <= $maxReportTotal) $reportTotal += $payload['bytes'];
                 }
                 continue;
@@ -982,6 +1073,21 @@ trait StagedTransport
             // A declared capture report is hydrated, so it stays bounded, but on
             // the report budget: it is evidence about the capture, not page
             // source the compiler converts.
+            if ($sidecar && $reference['bytes'] <= $maxReportFile && null !== ($document = BoxTree::pairedDocument($path, $documents))) {
+                if ($document === ($knownSources[$path] ?? null)) {
+                    $pageSidecars[$key] = $document;
+                    continue;
+                }
+                $content = self::readPayload($reference, $payloadReader);
+                // Text intake must leave the bytes alone, or the digest would not name what the page reads.
+                if ($document === BoxTreeIndex::boundDocument($path, $content, $documents) && $content === $normalizer->payload(array('path' => $path, 'content' => $content), $path)['content']) {
+                    $pageSidecars[$key] = $document;
+                    if ($collectEvidence) $evidence[] = ArtifactStylesheets::sidecarSelectorEvidence($content);
+                    unset($content);
+                    continue;
+                }
+                unset($content);
+            }
             if ($sidecar) {
                 if ($reference['bytes'] > $maxReportFile || $reportTotal + $reference['bytes'] > $maxReportTotal) $droppedSidecars[$key] = true;
                 else $reportTotal += $reference['bytes'];
@@ -997,7 +1103,7 @@ trait StagedTransport
             $total += $reference['bytes'];
             if ($total > $maxTotal) throw new \InvalidArgumentException('Payload references exceed the compiler aggregate byte limit.');
         }
-        return $droppedSidecars;
+        return array($droppedSidecars, $pageSidecars, $evidence);
     }
 
     /** @param mixed $reference @return array{schema:string,id:string,bytes:int,sha256:string} */
@@ -1009,8 +1115,8 @@ trait StagedTransport
         return array('schema' => $reference['schema'], 'id' => $reference['id'], 'bytes' => $reference['bytes'], 'sha256' => $reference['sha256']);
     }
 
-    /** @param array{schema:string,id:string,bytes:int,sha256:string} $reference */
-    private function readPayload(array $reference, PayloadReader $payloadReader): string
+    /** @internal Read one reference and verify its bytes. @param array{schema:string,id:string,bytes:int,sha256:string} $reference */
+    public static function readPayload(array $reference, PayloadReader $payloadReader): string
     {
         $content = $payloadReader->read($reference);
         if (strlen($content) !== $reference['bytes'] || !hash_equals($reference['sha256'], hash('sha256', $content))) {
@@ -1027,7 +1133,7 @@ trait StagedTransport
             if (null === $payloadReader) throw new \InvalidArgumentException('Composition requires a payload reader for referenced staged payloads.');
             $reference = $this->payloadReference($file['payload_reference']);
             if (ArtifactNormalizer::isReferenceBackedBinary($file)) continue;
-            $content = $this->readPayload($reference, $payloadReader);
+            $content = self::readPayload($reference, $payloadReader);
             unset($file['payload_reference']);
             if (!empty($file['binary'])) {
                 $file['content'] = '';
@@ -1049,10 +1155,78 @@ trait StagedTransport
         return $this->materializePlanArtifact($sharedPlan['artifact'], $payloadReader)['files'];
     }
 
+    /** @param array<string,mixed> $sharedPlan */
+    private function preparedPageAnalysis(array $sharedPlan, ?PayloadReader $payloadReader): PreparedPageAnalysis
+    {
+        $verified = $this->verifiedWorkerPlan;
+        if ($verified !== $sharedPlan || !$this->sameWorkerPlanZeros($sharedPlan)) {
+            return new PreparedPageAnalysis($this->sharedReductionFiles($sharedPlan, $payloadReader));
+        }
+        // Reader-supplied text was checked against the verified plan's digests
+        // when it was read, so later batches of that plan can reuse it.
+        return $this->workerAnalysis ??= new PreparedPageAnalysis($this->sharedReductionFiles($verified, $payloadReader));
+    }
+
     /** @param array<string,mixed> $hashInput */
     private function planDigest(array $hashInput): string
     {
         return RuntimeDeclarations::hash($hashInput, self::MAX_PLAN_DIGEST_DEPTH);
+    }
+
+    /**
+     * Drop worker-scoped page analysis. Composition and preparation never read
+     * it, and a host that compiles in process composes on the same instance:
+     * the memoized shared files, sidecar index and selector pruner would
+     * otherwise stay alive on top of composition's own peak.
+     */
+    private function releaseWorkerAnalysis(): void
+    {
+        $this->verifiedWorkerPlan = null;
+        $this->workerAnalysis = null;
+        $this->workerPlanZeroPaths = array();
+    }
+
+    /** @param array<string,mixed> $sharedPlan */
+    private function verifyWorkerPlan(array $sharedPlan): void
+    {
+        // A digest string alone is not proof: callers can change a plan without
+        // updating it. Compare against the validated value, using PHP's COW
+        // fast path when a worker hands back the same array.
+        if ($this->verifiedWorkerPlan === $sharedPlan && $this->sameWorkerPlanZeros($sharedPlan)) return;
+        $this->releaseWorkerAnalysis();
+        $this->assertSharedPlan($sharedPlan);
+        $zeroPaths = array();
+        if (self::canMemoizeWorkerPlan($sharedPlan, array(), $zeroPaths)) {
+            $this->verifiedWorkerPlan = $sharedPlan;
+            $this->workerPlanZeroPaths = $zeroPaths;
+        }
+    }
+
+    /** @param array<mixed> $value @param list<int|string> $path @param list<list<int|string>> $zeroPaths */
+    private static function canMemoizeWorkerPlan(array $value, array $path, array &$zeroPaths): bool
+    {
+        foreach ($value as $key => $item) {
+            if (null !== \ReflectionReference::fromArrayElement($value, $key)) return false;
+            if (0.0 === $item) $zeroPaths[] = array_merge($path, array($key));
+            if (is_array($item) && !self::canMemoizeWorkerPlan($item, array_merge($path, array($key)), $zeroPaths)) return false;
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $plan */
+    private function sameWorkerPlanZeros(array $plan): bool
+    {
+        // PHP's strict comparison equates 0.0 and -0.0, but JSON does not.
+        foreach ($this->workerPlanZeroPaths as $path) {
+            $previous = $this->verifiedWorkerPlan;
+            $current = $plan;
+            foreach ($path as $key) {
+                $previous = $previous[$key];
+                $current = $current[$key];
+            }
+            if (fdiv(1.0, $previous) !== fdiv(1.0, $current)) return false;
+        }
+        return true;
     }
 
     /** @param array<string,mixed> $sharedPlan */
@@ -1158,6 +1332,9 @@ trait StagedTransport
         return array(
             'compiled_page_schema' => self::COMPACT_RECEIPT_SCHEMA,
             'output_schema' => TransformerResult::SCHEMA,
+            // Shared plans name shared text by reference and selector evidence by
+            // shared file path; workers from before that change must reject them.
+            'shared_text' => 'references',
         );
     }
 
@@ -1175,13 +1352,21 @@ trait StagedTransport
     /** Shared-plan analysis: the normalized shared analysis plus the partition's entry and canonical facts. */
     private function sharedPlanAnalysis(array $normalized, array $partition, string $entryPath, array $artifact): array
     {
+        $files = array_merge($normalized['files'], ...array_values($partition['pages']));
+        $boxTrees = new BoxTreeIndex($files);
         return array_merge($this->sharedAnalysis($normalized, array_keys($partition['pages'])), array(
-            'site_selector_evidence' => $partition['site_selector_evidence'],
+            'site_selector_evidence' => self::selectorEvidenceFileReferences($partition['site_selector_evidence'], $normalized['files']),
+            'sidecar_selector_evidence' => $partition['sidecar_selector_evidence'],
+            'sidecar_sources' => $partition['sidecar_sources'],
             'entry_path' => $entryPath,
             'generated_asset_root' => '.' === dirname($entryPath) ? '' : trim(dirname($entryPath), '/'),
             'block_namespace' => (new CompanionPluginPayload())->blockNamespace($artifact),
             'source_paths' => $partition['source_paths'],
             'repeated_subtrees' => RepeatedSubtrees::selectors(array_merge(...array_values($partition['pages']))),
+            'shared_page_frame' => ArtifactPageCompiler::sharedPageFrame(array_merge(...array_values($partition['pages']))),
+            // A listing page often sells nothing itself: its cards link to the
+            // product pages that do, which a page worker does not receive.
+            'purchase_affordance' => CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, static fn (string $path): array => $boxTrees->forSource($files, $path)),
             // Preserve whole-artifact semantics before synthetic stylesheet
             // occurrence records are introduced by page workers.
             'canonical_source_hash' => $partition['canonical_source_hash'],
@@ -1190,7 +1375,34 @@ trait StagedTransport
             'canonical_rejected_count' => $partition['canonical_rejected_count'],
             'captured_dialogs' => $partition['captured_dialogs'],
             'source_css_bytes' => $partition['source_css_bytes'],
-        ));
+        ), array() === $partition['href_conditions'] ? array() : array('href_conditions' => $partition['href_conditions']));
+    }
+
+    /**
+     * Name a shared file instead of repeating its text: selector evidence is
+     * mostly whole capture reports the shared files already carry, and a
+     * serialized copy doubled the plan every worker reads. The reports of
+     * page-owned documents have no shared file to name; their JSON travels
+     * condensed to what the pruner can ask of it.
+     *
+     * @param list<string> $evidence @param array<int,array<string,mixed>> $files
+     * @return list<string|array{file:string}>
+     */
+    private static function selectorEvidenceFileReferences(array $evidence, array $files): array
+    {
+        $paths = array();
+        foreach ($files as $file) {
+            if (is_string($file['content'] ?? null) && '' !== $file['content'] && is_string($file['path'] ?? null)) $paths[hash('sha256', $file['content'])] ??= $file['path'];
+        }
+        foreach ($evidence as &$text) {
+            $path = $paths[hash('sha256', $text)] ?? null;
+            if (null !== $path) $text = array('file' => $path);
+        }
+        unset($text);
+        // The small texts lead: a search for a common name then ends before the
+        // whole reports. Order never changes what the evidence contains.
+        $texts = array_values(array_filter($evidence, 'is_string'));
+        return array_merge(UnreachableSelectorPruner::condensedEvidence($texts), array_values(array_filter($evidence, 'is_array')));
     }
 
     /** @param array<string,mixed> $normalized @return array<string,mixed> */
@@ -1307,9 +1519,15 @@ trait StagedTransport
         $previousReader = $this->assets->glyphPayloadReader;
         $this->assets->glyphPayloadReader = $payloadReader;
         $this->assets->indexFiles($files);
+        $this->pages->sidecarReader = $payloadReader;
+        $this->pages->resetSourceEvidence();
+        $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         try {
             return $this->pages->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
         } finally {
+            $this->pages->resetSourceEvidence();
+            $this->pages->sidecarReader = null;
             $this->assets->glyphPayloadReader = $previousReader;
         }
     }

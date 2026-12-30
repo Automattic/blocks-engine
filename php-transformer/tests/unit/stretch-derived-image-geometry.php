@@ -70,11 +70,11 @@ $assert(
 );
 $assert(
     str_contains($resolvedCss, '.track{grid-area:1/1/2/2;display:grid;grid-template-rows:1fr;grid-template-columns:1fr}'),
-    'a stretch-sized intermediate grid container (no absolute-length height of its own) keeps its fractional row track instead of collapsing to min-content',
+    'a stretch-sized intermediate grid container (no absolute-length height of its own) keeps its fractional row track instead of collapsing to a content-sized track',
     $resolvedCss
 );
 $assert(
-    ! str_contains($resolvedCss, 'grid-template-rows:min-content'),
+    ! str_contains($resolvedCss, 'grid-template-rows:minmax(auto,max-content)'),
     'no fractional row track in the resolvable stretch chain is collapsed',
     $resolvedCss
 );
@@ -110,8 +110,8 @@ $unresolved = ( new HtmlTransformer() )->transform(
 )->toArray();
 $unresolvedCss = $css($unresolved);
 $assert(
-    str_contains($unresolvedCss, '.viewport{display:grid;grid-template-columns:1fr;grid-template-rows:min-content}')
-        && str_contains($unresolvedCss, '.track{grid-area:1/1/2/2;display:grid;grid-template-columns:1fr;grid-template-rows:min-content}'),
+    str_contains($unresolvedCss, '.viewport{display:grid;grid-template-columns:1fr;grid-template-rows:minmax(auto,max-content)}')
+        && str_contains($unresolvedCss, '.track{grid-area:1/1/2/2;display:grid;grid-template-columns:1fr;grid-template-rows:minmax(auto,max-content)}'),
     'a stretch chain with no definite size anywhere still collapses its fractional row tracks, unchanged from prior behavior',
     $unresolvedCss
 );
@@ -134,7 +134,7 @@ $sentinel = ( new HtmlTransformer() )->transform(
 )->toArray();
 $sentinelCss = $css($sentinel);
 $assert(
-    ! str_contains($sentinelCss, 'grid-template-rows:min-content'),
+    ! str_contains($sentinelCss, 'grid-template-rows:minmax(auto,max-content)'),
     'a var()-gated display carrying a `--token:unset` "no override" sentinel still resolves to its declared fallback (grid), and the stretch chain is recognized',
     $sentinelCss
 );
@@ -149,7 +149,7 @@ $optedOut = ( new HtmlTransformer() )->transform(
 )->toArray();
 $optedOutCss = $css($optedOut);
 $assert(
-    str_contains($optedOutCss, '.track{grid-area:1/1/2/2;align-self:start;display:grid;grid-template-columns:1fr;grid-template-rows:min-content}'),
+    str_contains($optedOutCss, '.track{grid-area:1/1/2/2;align-self:start;display:grid;grid-template-columns:1fr;grid-template-rows:minmax(auto,max-content)}'),
     'a grid item with a non-stretch align-self is not treated as stretch-sized',
     $optedOutCss
 );

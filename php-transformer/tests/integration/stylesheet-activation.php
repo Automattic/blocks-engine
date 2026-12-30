@@ -35,6 +35,7 @@ foreach ($resolved['pages'] as $page) {
     $markup = serialize_blocks(parse_blocks($page['resolved_block_markup']));
     $id = wp_insert_post(array('post_type' => 'page', 'post_status' => 'publish', 'post_title' => $page['title'], 'post_name' => trim($page['route']['path'], '/') ?: 'home', 'post_content' => wp_slash($markup)), true);
     if (is_wp_error($id)) throw new RuntimeException($id->get_error_message());
+    update_post_meta($id, '_blocks_engine_reconciliation_identity', $page['reconciliation_identity']);
     $saved = get_post_field('post_content', $id);
     if (serialize_blocks(parse_blocks($saved)) !== $markup) throw new RuntimeException('WordPress save/reload changed the block document.');
     $ids[$page['source_path']] = $id;

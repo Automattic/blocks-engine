@@ -12,7 +12,7 @@ const compile = (html: string) => JSON.parse(execFileSync('php', ['-r',
   'require $argv[1] . "/vendor/autoload.php"; echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(base64_decode($argv[2]))->toArray());',
   phpRoot, Buffer.from(html).toString('base64')], { encoding: 'utf8' }));
 const compileDocument = (html: string) => JSON.parse(execFileSync('php', ['-r',
-  'require $argv[1] . "/vendor/autoload.php"; $r=(new Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler())->compile(array("entrypoint"=>"index.html","block_namespace"=>"custom","files"=>array("index.html"=>base64_decode($argv[2]))))->toArray(); $plan=$r["source_reports"]["wordpress_site_plan"]; $page=$plan["pages"][0]; echo json_encode(array("serialized_blocks"=>$page["canonical_block_markup"],"assets"=>$plan["assets"],"source_reports"=>array("generated_blocks"=>$r["source_reports"]["companion_plugin_payload"]["blocks"]),"document"=>$page,"bootstrap"=>Automattic\\BlocksEngine\\PhpTransformer\\WordPressSitePlan\\DocumentRootContext::bootstrap(array($page)),"canvas"=>Automattic\\BlocksEngine\\PhpTransformer\\WordPressSitePlan\\DocumentRootContext::canvas()));',
+  'require $argv[1] . "/vendor/autoload.php"; $r=(new Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler())->compile(array("entrypoint"=>"index.html","block_namespace"=>"custom","files"=>array("index.html"=>base64_decode($argv[2]))))->toArray(); $plan=$r["source_reports"]["wordpress_site_plan"]; $page=$plan["pages"][0]; echo json_encode(array("serialized_blocks"=>$page["canonical_block_markup"],"assets"=>$plan["assets"],"source_reports"=>array("generated_blocks"=>$r["source_reports"]["companion_plugin_payload"]["blocks"]),"document"=>$page,"bootstrap"=>Automattic\\BlocksEngine\\PhpTransformer\\WordPressSitePlan\\DocumentRootContext::bootstrap(array($page)),"theme_json"=>array_values(array_filter(array_map(static function($write){return json_decode($write["payload"]["data"]??"",true);},$plan["writes"]),static function($data){return isset($data["styles"]["typography"]);}))[0],"canvas"=>Automattic\\BlocksEngine\\PhpTransformer\\WordPressSitePlan\\DocumentRootContext::canvas()));',
   phpRoot, Buffer.from(html).toString('base64')], { encoding: 'utf8' }));
 
 const renderWordPress = (result: any, markup: string): string | undefined => {
@@ -172,6 +172,10 @@ describe('associated label save contract', () => {
     const { chromium } = require('playwright');
     const documentSource = readFileSync(`${phpRoot}tests/fixtures/associated-label-static-attributes.html`, 'utf8');
     const result = compileDocument(documentSource);
+    // The page's own font is the theme's: theme.json carries it, and the page's CSS does not.
+    const { settings, styles } = result.theme_json;
+    const family = settings.typography.fontFamilies.find(({ slug }: any) => styles.typography.fontFamily === `var:preset|font-family|${slug}`);
+    result.assets.unshift({ kind: 'css', content: `body{font-family:${family.fontFamily}}` });
     registerCompanions(result);
     const parsed = wp.parse(result.serialized_blocks);
     const flatten = (items: any[]): any[] => items.flatMap(block => [block, ...flatten(block.innerBlocks)]);

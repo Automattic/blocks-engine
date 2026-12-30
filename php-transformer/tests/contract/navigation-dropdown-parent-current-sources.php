@@ -43,17 +43,17 @@ foreach ($plan['assets'] as $asset) if ('css' === ($asset['kind'] ?? '')) $css .
 $assert(1 === preg_match('/\.wp-block-navigation__container>\.wp-block-navigation-item\.current-menu-item>\.wp-block-navigation-item__content[^{}]*\{[^}]*color:[^};]*rgba\(0,0,0,\.9\)/', $css), 'The source active colour is projected on the runtime current item.');
 
 // The generated runtime marks items from the served route.
-$bootstrap = '';
-foreach ($plan['writes'] as $write) if ('functions.php' === ($write['path'] ?? $write['target_path'] ?? '')) $bootstrap = (string) $write['payload']['data'];
-$filter = static function (string $block) use ($bootstrap, $assert): Closure {
+$filter = static function (array $plan, string $block) use ($assert): Closure {
+    $bootstrap = '';
+    foreach ($plan['writes'] as $write) if ('functions.php' === ($write['path'] ?? $write['target_path'] ?? '')) $bootstrap = (string) $write['payload']['data'];
     $hook = strpos($bootstrap, "add_filter( 'render_block_core/{$block}', static function");
     $assert(false !== $hook, 'Generated theme registers the ' . $block . ' current-state filter.');
     $start = strpos($bootstrap, 'static function', $hook);
     $end = strpos($bootstrap, "\n}, 10, 2 );", $start);
     return eval('return ' . substr($bootstrap, $start, $end + 2 - $start) . ';');
 };
-$submenu = $filter('navigation-submenu');
-$link = $filter('navigation-link');
+$submenu = $filter($plan, 'navigation-submenu');
+$link = $filter($plan, 'navigation-link');
 $served = '/';
 function is_front_page(): bool { global $served; return '/' === $served; }
 function is_singular(): bool { return true; }
@@ -84,4 +84,25 @@ foreach (array(
     $home = $link($anchor('/', 'Home'), array('attrs' => $links['Home']));
     $assert(str_contains($home, 'aria-current="page"') === $homeCurrent, 'Home link current state on ' . $route);
 }
+
+// The inner pages select their own tab, but the front page never selects Home.
+$files = array();
+foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
+    $tabs = '';
+    foreach (array('Home' => '/', 'About' => '/about/', 'Contact' => '/contact/') as $label => $url) {
+        $tabs .= '<li' . ('Home' !== $title && $label === $title ? ' class="selected"' : '') . '><a href="' . $url . '">' . $label . '</a></li>';
+    }
+    $files[$path] = '<header><nav><ul>' . $tabs . '</ul></nav></header><main><h1>' . $title . '</h1></main>';
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$menu = (string) ($plan['menus'][0]['block_markup'] ?? '');
+preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/', $menu, $linkMatches);
+$links = array_column(array_map(static fn(string $json): array => json_decode($json, true, 512, JSON_THROW_ON_ERROR), $linkMatches[1]), null, 'label');
+$assert(array() === ($links['Home']['metadata']['blocksEngineCurrentSources'] ?? null), 'The compiled Home link preserves the explicit empty list of current sources.');
+$assert(isset($links['About']) && !array_key_exists('blocksEngineCurrentSources', $links['About']['metadata'] ?? array()), 'The compiled About link needs no current-sources override.');
+$served = '/';
+$link = $filter($plan, 'navigation-link');
+$home = $link($anchor('/', 'Home'), array('attrs' => $links['Home']));
+$assert(!str_contains($home, 'aria-current'), 'Home renders without aria-current on the front page.');
+
 echo "navigation-dropdown-parent-current-sources: ok\n";

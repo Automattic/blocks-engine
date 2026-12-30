@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -166,11 +167,12 @@ final class FormRuntimeRequirementAnalyzer
     /**
      * A script-driven form (no `action`) holding a quantity control (a
      * `quantity`/`qty` field, a number input or an ARIA spinbutton) and an
-     * action named "add to cart" by its text or accessible name, whatever its
-     * button type. Only meaningful where the page declares the product it
-     * sells: such a purchase form has no submit target to classify (#8035). A
-     * form that posts somewhere keeps the intent of its declared target. An
-     * out-of-stock product's purchase action is the same action, disabled and
+     * action named "add to cart" by its text or accessible name, in any
+     * language of the commerce vocabulary and whatever its button type. Only
+     * meaningful where the page declares the product it sells: such a purchase
+     * form has no submit target to classify (#8035). A form that posts
+     * somewhere keeps the intent of its declared target. An out-of-stock
+     * product's purchase action is the same action, disabled and
      * named "out of stock" or "sold out" (#8056).
      */
     public static function holdsQuantityAndAddToCartAction(DOMElement $form): bool
@@ -196,12 +198,45 @@ final class FormRuntimeRequirementAnalyzer
                     SourceDom::attr($element, 'aria-label'),
                     SourceDom::attr($element, 'title'),
                 )));
-                $action = $disabled ? 'out[ _-]*of[ _-]*stock|sold[ _-]*out' : 'add[ _-]*(?:to[ _-]*)?cart';
-                $addToCart = $addToCart || 1 === preg_match('/(?:^|[^a-z0-9])(?:' . $action . ')(?:[^a-z0-9]|$)/', $name);
+                $addToCart = $addToCart || ($disabled
+                    ? 1 === preg_match('/(?:^|[^a-z0-9])(?:out[ _-]*of[ _-]*stock|sold[ _-]*out)(?:[^a-z0-9]|$)/', $name)
+                    : CommerceStructureRecognizer::namesAddToCart($name));
             }
         }
 
         return $quantity && $addToCart;
+    }
+
+    /**
+     * A region holding an enabled quantity control (as above) and a stated
+     * sold-out state: an element whose whole text is "out of stock" or "sold
+     * out". This is the purchase panel of an out-of-stock product that shows
+     * its stock state in place of the add-to-cart action rather than as that
+     * action disabled. Only meaningful where the page's single Product
+     * declaration itself states the product is out of stock.
+     */
+    public static function holdsQuantityAndSoldOutState(DOMElement $region): bool
+    {
+        $quantity = false;
+        $soldOut = false;
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $tag = strtolower($element->tagName);
+            if ( in_array($tag, array( 'script', 'style', 'template' ), true) ) continue;
+            if ( ! $quantity && ! $element->hasAttribute('disabled') && 'true' !== strtolower(trim(SourceDom::attr($element, 'aria-disabled')))
+                && ('spinbutton' === SourceDom::role($element)
+                    || ('input' === $tag && ('number' === (FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '')
+                        || in_array(strtolower(SourceDom::attr($element, 'name')), array( 'quantity', 'qty' ), true)))) ) {
+                $quantity = true;
+            }
+            if ( ! $soldOut ) {
+                $text = strtolower(trim((string) preg_replace('/\s+/u', ' ', $element->textContent)));
+                $soldOut = 1 === preg_match('/^(?:out[ _-]*of[ _-]*stock|sold[ _-]*out)[.!]?$/', $text);
+            }
+            if ( $quantity && $soldOut ) return true;
+        }
+
+        return false;
     }
 
     /**
@@ -593,6 +628,15 @@ final class FormRuntimeRequirementAnalyzer
     private static function hasCommerceSubmissionSignal(DOMElement $form, bool $addToCartOnly = false, ?Closure $soleActionControl = null): bool
     {
         $soleActionControl ??= FormControlClassifier::soleActionControlMemo();
+        // A form that asks for a password registers an account, not a paid
+        // seat or ticket, so its "Register" submit is not a purchase.
+        $registration = '|register|registration';
+        foreach ( FormControlClassifier::controlElements($form) as $control ) {
+            if ( 'password' === FormControlClassifier::controlType($control) ) {
+                $registration = '';
+                break;
+            }
+        }
         foreach ( $form->getElementsByTagName('*') as $control ) {
             if ( $control->hasAttribute('disabled') || ! FormControlClassifier::isSubmitLikeControl($control, $soleActionControl) ) {
                 continue;
@@ -615,7 +659,7 @@ final class FormRuntimeRequirementAnalyzer
                 SourceDom::attr($control, 'title'),
             )));
 
-            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|register|registration|ticket';
+            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|ticket' . $registration;
             if ( preg_match('/(?:^|[^a-z0-9])(?:' . $semantics . ')(?:[^a-z0-9]|$)/', $haystack) ) {
                 return true;
             }

@@ -45,11 +45,13 @@ $css = 'nav :is(.item){color:red}'
     . ':is(.\31 st){color:teal}'
     . ':where(nav) #other{color:gray}'
     . '.item{color:black}'
-    . '@media (max-width:600px){:is(#home){color:orange}}';
+    . '@media (min-width:600px){:is(#home){color:orange}}'
+    . '@media (max-width:600px){:is(#home,#other){color:pink}}';
 $session->sourceStyleResolutionState()->installStylesheetAnalysis(array(), ( new StylesheetAnalysisComposer($resolver, $analysisCache) )->composedStyleAnalysis(array( $css )));
 
 $expected = array(
     // Static rules in source order, then the conditional rule naming the id.
+    // The phone rule after it does not hold at the reference viewport.
     'Home' => 'orange',
     // A plain rule (no functional pseudo) never answers.
     'Other' => 'blue',

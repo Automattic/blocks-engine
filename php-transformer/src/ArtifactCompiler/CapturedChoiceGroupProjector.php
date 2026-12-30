@@ -16,6 +16,19 @@ final class CapturedChoiceGroupProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /** On the native block of a scroll container: the key of the group whose choices scroll it. */
+    public const SCROLLER_ATTRIBUTE = 'data-blocks-engine-choice-scroller';
+
+    /**
+     * Prefix of the class naming an element outside a group that its choices
+     * hide, show or relabel. A source class, not a `blocks-engine-` marker, is
+     * kept by every block and native control that can publish the element.
+     */
+    public const EFFECT_CLASS_PREFIX = 'captured-choice-effect-';
+
+    /** On such an element while its source rests hidden; the theme publishes it as the native `hidden` attribute. */
+    public const RESTS_HIDDEN_CLASS = 'captured-choice-rests-hidden';
+
     private const KIND = 'choice-group';
     private const MAX_GROUPS_PER_PAGE = 8;
     private const MAX_CHOICES = 32;
@@ -23,6 +36,8 @@ final class CapturedChoiceGroupProjector
     private const MAX_STATE_BYTES = 65536;
     private const MAX_GROUP_BYTES = 262144;
     private const MAX_RUNTIME_BYTES = 2097152;
+    private const MAX_EFFECTS = 32;
+    private const MAX_EFFECT_TEXT_BYTES = 1024;
     private const RUNTIME_CONFIG_START = '(function(){var configs=';
     private const RUNTIME_CONFIG_END = ';function configFor(';
     private const RUNTIME_EMPTY_CONFIG = '[]';
@@ -109,7 +124,7 @@ final class CapturedChoiceGroupProjector
         foreach ($roots as $key => $regions) {
             $config = ctype_digit((string) $key) ? ($configs[(int) $key] ?? null) : null;
             $transitions = is_array($config) && is_array($config['transitions'] ?? null) ? $config['transitions'] : array();
-            $groups = $this->groupedGroups($this->inlineStates($regions[0], $transitions), $sourcePath, $diagnostics);
+            $groups = $this->groupedGroups($this->inlineStates($regions[0], $transitions, $config['scrollChildren'] ?? null), $sourcePath, $diagnostics);
             $count = 1 === count($groups) ? $this->projectGroup(reset($groups), $regions, $sourcePath, $diagnostics) : 0;
             if (0 === $count) {
                 return 0;
@@ -120,6 +135,82 @@ final class CapturedChoiceGroupProjector
         return $projected;
     }
 
+    /**
+     * Marks the scroll containers a region's choices move and names them for
+     * the runtime: their key and, per choice, the element child it scrolls to.
+     * The containers stay native.
+     *
+     * @return array{key:string, children:list<int>}|null
+     */
+    private function markScrollers(DOMElement $region, mixed $children, int $choiceCount): ?array
+    {
+        $key = $region->getAttribute(CaptureEvidence::CHOICE_GROUP);
+        if ('' === $key || ! is_array($children) || ! array_is_list($children) || count($children) !== $choiceCount) return null;
+        foreach ($children as $child) if (! is_int($child) || $child < 0) return null;
+        $scrollers = array_filter(
+            iterator_to_array((new \DOMXPath($region->ownerDocument))->query('//*[@' . CaptureEvidence::CHOICE_SCROLLER . ']') ?: array()),
+            static fn(mixed $node): bool => $node instanceof DOMElement && $key === $node->getAttribute(CaptureEvidence::CHOICE_SCROLLER)
+        );
+        foreach ($scrollers as $scroller) if ($scroller->childElementCount <= max($children)) return null;
+        foreach ($scrollers as $scroller) $scroller->setAttribute(self::SCROLLER_ATTRIBUTE, $key);
+
+        return array() === $scrollers ? null : array('key' => $key, 'children' => $children);
+    }
+
+    /**
+     * Marks the elements outside a group that its choices hide, show or
+     * relabel, and lists them for the runtime. Each viewport's copy of the
+     * group has its own copy of every element: both share the element's class.
+     *
+     * @param array<int, DOMElement> $regions
+     * @return list<array{class:string, hidden?:list<bool>, text?:list<string>, rest?:string}>
+     */
+    private function markEffects(array $regions, int $choiceCount): array
+    {
+        $key = $regions[0]->getAttribute(CaptureEvidence::CHOICE_GROUP);
+        if (! ctype_digit($key)) return array();
+        $elements = array();
+        $effects = array();
+        foreach ((new \DOMXPath($regions[0]->ownerDocument))->query('//*[@' . CaptureEvidence::CHOICE_EFFECT . ']') ?: array() as $element) {
+            $effect = $element instanceof DOMElement ? json_decode($element->getAttribute(CaptureEvidence::CHOICE_EFFECT), true) : null;
+            if (! is_array($effect) || $key !== (string) (is_scalar($effect['group'] ?? null) ? $effect['group'] : '')) continue;
+            $element->removeAttribute(CaptureEvidence::CHOICE_EFFECT);
+            $elements[] = $element;
+            $effects[] = array_filter(array(
+                'hidden' => $this->effectValues($effect['hidden'] ?? null, $choiceCount, 'is_bool'),
+                'text' => $this->effectValues($effect['text'] ?? null, $choiceCount, static fn(mixed $text): bool => is_string($text) && strlen($text) <= self::MAX_EFFECT_TEXT_BYTES),
+            ));
+        }
+        $perCopy = intdiv(count($elements), count($regions));
+        if (0 === $perCopy || $perCopy > self::MAX_EFFECTS || $effects !== array_merge(...array_fill(0, count($regions), array_slice($effects, 0, $perCopy)))) return array();
+
+        $result = array();
+        foreach ($elements as $index => $element) {
+            $effect = $effects[$index];
+            if (array() === $effect) continue;
+            $class = self::EFFECT_CLASS_PREFIX . $key . '-' . ($index % $perCopy);
+            $element->setAttribute('class', trim($element->getAttribute('class') . ' ' . $class . ($element->hasAttribute('hidden') ? ' ' . self::RESTS_HIDDEN_CLASS : '')));
+            if (isset($effect['text'])) $effect['rest'] = trim((string) preg_replace('/\s+/u', ' ', $element->textContent));
+            $result[$index % $perCopy] ??= array('class' => $class) + $effect;
+        }
+
+        return array_values($result);
+    }
+
+    /** @return array<int, mixed>|null One valid value per choice, or null. */
+    private function effectValues(mixed $values, int $choiceCount, callable $valid): ?array
+    {
+        return is_array($values) && array_is_list($values) && $choiceCount === count($values) && $values === array_filter($values, $valid) ? $values : null;
+    }
+
+    /**
+     * Whether an element's choices, once projected, write `hidden` after load.
+     */
+    public static function writesHidden(DOMElement $element): bool
+    {
+        return $element->hasAttribute('hidden') && str_contains($element->getAttribute('class'), self::EFFECT_CLASS_PREFIX);
+    }
+
     /** Capture evidence is never retained as fallback site behavior. */
     private function removeInlineEvidence(DOMDocument $document): void
     {
@@ -127,10 +218,12 @@ final class CapturedChoiceGroupProjector
         foreach (iterator_to_array($xpath->query('//script[@' . CaptureEvidence::CHOICE_RUNTIME . ']') ?: array()) as $script) {
             $script->parentNode?->removeChild($script);
         }
-        foreach (iterator_to_array($xpath->query('//*[@' . CaptureEvidence::CHOICE_GROUP . ' or @' . CaptureEvidence::CHOICE_INDEX . ']') ?: array()) as $element) {
+        foreach (iterator_to_array($xpath->query('//*[@' . CaptureEvidence::CHOICE_GROUP . ' or @' . CaptureEvidence::CHOICE_INDEX . ' or @' . CaptureEvidence::CHOICE_SCROLLER . ' or @' . CaptureEvidence::CHOICE_EFFECT . ']') ?: array()) as $element) {
             if ($element instanceof DOMElement) {
                 $element->removeAttribute(CaptureEvidence::CHOICE_GROUP);
                 $element->removeAttribute(CaptureEvidence::CHOICE_INDEX);
+                $element->removeAttribute(CaptureEvidence::CHOICE_SCROLLER);
+                $element->removeAttribute(CaptureEvidence::CHOICE_EFFECT);
             }
         }
     }
@@ -161,7 +254,7 @@ final class CapturedChoiceGroupProjector
      * @param array<mixed> $transitions
      * @return array<int, array<string, mixed>>
      */
-    private function inlineStates(DOMElement $root, array $transitions): array
+    private function inlineStates(DOMElement $root, array $transitions, mixed $scrollChildren): array
     {
         $marked = array();
         foreach ((new \DOMXPath($root->ownerDocument))->query('.//*[@' . CaptureEvidence::CHOICE_INDEX . ']', $root) ?: array() as $node) {
@@ -206,6 +299,7 @@ final class CapturedChoiceGroupProjector
                     'replay' => 'activation-determined',
                     'restoration' => 'verified',
                     'coverage' => 'complete',
+                    'scroller' => array('children' => $scrollChildren),
                 ),
             );
         }
@@ -316,6 +410,7 @@ final class CapturedChoiceGroupProjector
                 $groups[$key] = array(
                     'group' => $this->boundedGroup($evidence['group']),
                     'choices' => $choices,
+                    'scroll_children' => $evidence['scroller']['children'] ?? null,
                     'states' => array(),
                     'bytes' => 0,
                 );
@@ -406,6 +501,16 @@ final class CapturedChoiceGroupProjector
         foreach ($groups as $group) {
             $regions = $this->findRegions($document, (string) ($group['group']['selector'] ?? ''));
             if ('ambiguous' === $regions['status']) {
+                // Each viewport's copy of an unpaired group sits at the same
+                // address. Inline evidence already projected them all, or, when
+                // the importer dropped its script, their shared key pairs them.
+                $copies = $this->matchingRegions($document, (string) ($group['group']['selector'] ?? ''));
+                if (array('true') === $this->attributeValues($copies, 'data-blocks-engine-choice-group')) continue;
+                $keys = $this->attributeValues($copies, CaptureEvidence::CHOICE_GROUP);
+                if (1 === count($keys) && '' !== $keys[0]) {
+                    $projected += $this->projectGroup($group, $copies, $sourcePath, $diagnostics);
+                    continue;
+                }
                 $diagnostics[] = $this->diagnostic('captured_choice_group_ambiguous', 'warning', 'A captured choice-group selector matched multiple source elements.', array('source_path' => $sourcePath, 'selector' => $group['group']['selector'] ?? ''));
                 continue;
             }
@@ -467,9 +572,16 @@ final class CapturedChoiceGroupProjector
             'choices' => $group['choices'],
             'states' => $configStates,
         );
-        $encoded = json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $effects = $this->markEffects($regions, count($group['choices']));
         foreach ($regions as $region) {
-            $this->markRegion($region, $encoded);
+            // The report repeats a group the inline evidence projected, after
+            // that evidence and its markers were removed.
+            $projected = json_decode($region->getAttribute('data-blocks-engine-choice-config'), true);
+            $outside = array_filter(array(
+                'scroller' => $this->markScrollers($region, $group['scroll_children'], count($group['choices'])) ?? $projected['scroller'] ?? null,
+                'effects' => $effects ?: $projected['effects'] ?? null,
+            ));
+            $this->markRegion($region, json_encode($config + $outside, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT));
         }
 
         return count($regions);
@@ -593,6 +705,18 @@ final class CapturedChoiceGroupProjector
             return array('status' => 'unmatched', 'elements' => array());
         }
         return $this->uniqueScopeMatches($document, static fn(DOMElement $scope): array => CapturedSelectorPath::matches($scope, $selector, skipsScopeTag: true));
+    }
+
+    /** @return list<DOMElement> */
+    private function matchingRegions(DOMDocument $document, string $selector): array
+    {
+        return array_merge(...array_map(static fn(DOMElement $scope): array => CapturedSelectorPath::matches($scope, $selector, skipsScopeTag: true), $this->documentScopes($document)));
+    }
+
+    /** @param list<DOMElement> $elements @return list<string> */
+    private function attributeValues(array $elements, string $name): array
+    {
+        return array_values(array_unique(array_map(static fn(DOMElement $element): string => $element->getAttribute($name), $elements)));
     }
 
     private function safeHtml(string $html): ?string

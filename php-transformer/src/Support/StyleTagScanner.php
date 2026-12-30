@@ -67,6 +67,16 @@ final class StyleTagScanner
     }
 
     /**
+     * Captured devices a sheet is limited to, empty when it applies to all.
+     *
+     * @return list<string>
+     */
+    public static function captureDevices(string $tag): array
+    {
+        return preg_split('/\s+/', HtmlTagScanner::attributes($tag)[CaptureEvidence::DEVICE_STYLE] ?? '', -1, PREG_SPLIT_NO_EMPTY) ?: array();
+    }
+
+    /**
      * @return list<array{attributes:string,content:string,offset:int,end_offset:int}>
      */
     public static function scan(string $html): array

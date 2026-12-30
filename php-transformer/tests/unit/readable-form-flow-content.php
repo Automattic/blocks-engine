@@ -36,6 +36,18 @@ $wrapped = (string) ((new HtmlTransformer())->transform(
 )->toArray()['serialized_blocks'] ?? '');
 $assert(1 >= substr_count($wrapped, 'Message'), 'Text inside a wrapping label belongs to its control and is not converted again as flow content.', $wrapped);
 
+// A `<br>` between block boxes is an empty line inside a form as it is outside
+// one, including beside a wrapper chain that folds into one shell. A `<br>`
+// that ends a caption's line is not.
+$breaks = (new HtmlTransformer())->transform(
+    '<style>body{line-height:24px}.terms{line-height:18px}</style><form method="post"><div class="outer"><div class="field"><label>Name</label><br><input name="n" type="text"></div><br></div><div class="terms"><label><input type="checkbox" name="a" value="a"> I agree</label><div class="clear"></div><br><p>Terms text</p></div><button type="submit">Send</button></form>'
+)->toArray();
+$heights = array();
+array_walk_recursive($breaks['fallbacks'][0]['readable_blocks'], static function (mixed $value, string|int $key) use (&$heights): void {
+    if ( 'height' === $key ) $heights[] = $value;
+});
+$assert(array('24px', '18px') === $heights, 'Each blank line between boxes of a form keeps its height, and a caption line break adds none.', (string) json_encode($heights));
+
 // A form or fieldset the author lays out as a flex column stays CSS-owned like
 // any author layout container. A core flex layout would add
 // align-items:flex-start and shrink every field to its content width.
@@ -87,7 +99,7 @@ foreach (array(false, true) as $shared) {
 // tree: every control of a long form keeps its form_control_index.
 $rows = '';
 for ($i = 0; $i < 86; $i++) {
-    $rows .= '<div class="field"><label for="f' . $i . '">F' . $i . '</label><input id="f' . $i . '" name="f' . $i . '" type="text"></div>';
+    $rows .= '<div class="row"><div class="cell"><div class="box"><div class="field"><label for="f' . $i . '">F' . $i . '</label><input id="f' . $i . '" name="f' . $i . '" type="text"></div></div></div></div>';
 }
 $long = (new HtmlTransformer())->transform('<form><div class="list">' . $rows . '</div><button type="submit">Send</button></form>')->toArray()['fallbacks'][0] ?? array();
 $indexes = array();
@@ -98,6 +110,6 @@ $walk = static function (array $block) use (&$walk, &$indexes): void {
 foreach ($long['readable_blocks'] ?? array() as $block) $walk($block);
 sort($indexes);
 $assert(87 === count($long['controls'] ?? array()) && range(0, 86) === $indexes, 'Every control of a long form is indexed exactly once in the readable tree.', json_encode($indexes));
-$assert(true === ($long['layout_graph']['truncated'] ?? null) && count($long['layout_graph']['nodes']) <= $long['layout_graph']['limits']['nodes'], 'The serialized layout graph keeps its node bound.');
+$assert(true === ($long['layout_graph']['truncated'] ?? null) && 512 === $long['layout_graph']['limits']['nodes'] && count($long['layout_graph']['nodes']) <= $long['layout_graph']['limits']['nodes'], 'The serialized layout graph keeps its node bound.');
 
 echo 'Readable form flow content tests: ' . $assertions . ' passed' . PHP_EOL;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer;
@@ -206,10 +207,11 @@ final class NativeGetFormBlockBuilder
      */
     public static function declaredDocumentHosts(string $html): array
     {
-        if ( 1 !== preg_match('#<head\b[^>]*>(.*?)</head\s*>#is', $html, $matches) ) {
+        $head = HtmlTagScanner::head($html);
+        if ( '' === $head ) {
             return array();
         }
-        $document = HtmlSerialization::parseDocument('<head>' . $matches[1] . '</head>');
+        $document = HtmlSerialization::parseDocument('<head>' . $head . '</head>');
         $urls = array();
         foreach ( $document->getElementsByTagName('base') as $base ) {
             $urls[] = SourceDom::attr($base, 'href');

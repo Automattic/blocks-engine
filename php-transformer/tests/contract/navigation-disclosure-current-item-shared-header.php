@@ -31,9 +31,13 @@ $assert(1 === count($headers), 'The route-specific expanded class does not split
 $assert(1 === count($plan['menus']), 'The routes share one wp_navigation entity.');
 $menu = $plan['menus'][0]['block_markup'];
 $assert(!str_contains($menu, 'expanded') && !str_contains($menu, 'blocks-engine-current-navigation-item'), 'The shared navigation does not freeze disclosure or current-item state.');
+// The header leads the wrapper every route repeats, so the wrapper and the
+// header reference move to the templates.
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$assert(str_contains($templates['page'] ?? '', 'wp:template-part {"slug":"' . $headers[0]['slug'] . '"'), 'The page template binds the shared header part.');
 foreach ($plan['pages'] as $page) {
     $markup = $page['canonical_block_markup'];
-    $assert(str_contains($markup, 'wp:template-part {"slug":"' . $headers[0]['slug'] . '"'), $page['source_path'] . ' binds the shared header part.');
+    $assert(!str_contains($markup, 'wp:template-part'), $page['source_path'] . ' leaves the shared header to its template.');
     $assert(!str_contains($markup, '<!-- wp:navigation '), $page['source_path'] . ' does not keep an inline navigation copy.');
 }
 
@@ -54,6 +58,22 @@ $listMenu = static function (array $disclosed): string {
     return '<!-- wp:group {"tagName":"ul"} --><ul class="wp-block-group">' . $item('Home', $disclosed) . $item('About', $disclosed) . $item('Models', $disclosed, $submenu) . '</ul><!-- /wp:group -->';
 };
 $resting = static fn(string $markup): string => RestingNavigation::markup($markup, true);
+
+// Every link but a row's last is followed by a space. That is the link's
+// place, so the last link does not gain one on the page where it is current.
+$row = static function (int $current): string {
+    $links = '';
+    foreach (array('Home', 'About', 'Contact') as $index => $label) {
+        $class = trim(($index === $current ? 'blocks-engine-current-navigation-item ' : '') . ($index < 2 ? 'blocks-engine-navigation-space-after' : ''));
+        $attrs = array('label' => $label, 'url' => '/' . $index . '/');
+        // The converter names the current link's class first.
+        $attrs = '' === $class ? $attrs : ($index === $current ? array('className' => $class) + $attrs : $attrs + array('className' => $class));
+        $links .= '<!-- wp:navigation-link ' . json_encode($attrs, JSON_UNESCAPED_SLASHES) . ' /-->';
+    }
+    return '<!-- wp:navigation {"overlayMenu":"never"} -->' . $links . '<!-- /wp:navigation -->';
+};
+$rows = array_unique(array_map(static fn(int $current): string => $resting($row($current)), array(0, 1, 2)));
+$assert(1 === count($rows) && 2 === substr_count(reset($rows), 'navigation-space-after'), 'A spaced menu rests the same whichever link is current: ' . implode("\n", $rows));
 foreach (array(array('About'), array('Models', 'Fiat'), array('Models', 'Ford')) as $served) {
     $assert($resting($listMenu(array('Home'))) === $resting($listMenu($served)), 'The served item\'s disclosure classes do not split li-group menu chrome: ' . implode(', ', $served));
 }

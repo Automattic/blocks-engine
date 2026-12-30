@@ -41,9 +41,8 @@ final class WordPressSitePlanResolver
         unset($menu);
         if (isset($plan['synced_patterns'])) foreach ($plan['synced_patterns'] as &$pattern) $pattern['resolved_block_markup'] = self::resolveMarkup($pattern['canonical_block_markup'], $references, $attachments);
         unset($pattern);
-        // Provider bindings replace page or shared template part markup, so their
-        // anchors must use the same destination projection as the document
-        // materialized by consumers.
+        // Resolve provider anchors against the actual materialized documents,
+        // not the captured source aliases used for archive reporting.
         $bindingDocuments = array_merge($plan['pages'], $plan['template_parts'], $plan['synced_patterns'] ?? array(), $plan['templates']);
         $plan['runtime_declarations'] = self::resolveEntityBindings($plan['runtime_declarations'], $bindingDocuments, $references, true, $attachments);
         $plan['runtime_entity_resolution'] = self::resolveManifestEntities($plan['runtime_declarations'], $plan['runtime_entity_records'], $bindingDocuments, $references, $attachments);
@@ -336,10 +335,28 @@ final class WordPressSitePlanResolver
 
     private static function relativePath(string $origin, string $target): string
     {
-        $from = '.' === dirname($origin) ? array() : explode('/', dirname($origin)); $to = explode('/', $target);
+        $directory = self::directory($origin);
+        $from = '.' === $directory ? array() : explode('/', $directory); $to = explode('/', $target);
         while (array() !== $from && array() !== $to && $from[0] === $to[0]) { array_shift($from); array_shift($to); }
         return str_repeat('../', count($from)) . implode('/', $to);
     }
+
+    // Static Site Importer loads this file standalone; avoid new class dependencies.
+    private static function directory(string $path): string
+    {
+        if ( '' === $path ) {
+            return '';
+        }
+        $trimmed = rtrim($path, '/');
+        $separator = strrpos($trimmed, '/');
+        if ( false === $separator ) {
+            return str_starts_with($path, '/') ? '/' : '.';
+        }
+
+        $directory = rtrim(substr($trimmed, 0, $separator), '/');
+        return '' === $directory ? '/' : $directory;
+    }
+
     /** @return array<int,string> */
     public static function normalizeRuntimeCapabilities(mixed $capabilities): array
     {

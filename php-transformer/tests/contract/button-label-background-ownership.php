@@ -53,15 +53,17 @@ foreach (array('background', 'background-color') as $property) {
     $assert(str_contains(json_encode($result), '#123456'), $property . ': conditional paint remains in the output.');
 }
 
-// Without control paint, even an explicit transparent label fill is meaningful:
-// it suppresses the theme default. Opaque whole-label paint must survive too.
+// Without control paint, the label the link still renders keeps its own fill;
+// the link stays unpainted and generated support suppresses the theme default.
 foreach (array('transparent', 'rgba(255,255,255,0)', '#abcdef') as $highlight) {
     $html = str_replace(array('background-color: var(--fill);', '--hl: transparent'), array('', '--hl: ' . $highlight), $fixture);
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
     $buttons = $findButtons($result['blocks'] ?? array());
     $assert(1 === count($buttons), $highlight . ': unpainted control becomes one native button.');
     $background = $buttons[0]['attrs']['style']['color']['background'] ?? null;
-    $assert($highlight === $background, $highlight . ': label supplies the missing control background; got ' . json_encode($background));
+    $assert(null === $background, $highlight . ': the label fill is not repeated on the link; got ' . json_encode($background));
+    $assert(1 === preg_match('/<mark class="label [^>]*background-color:/', $buttons[0]['attrs']['text'] ?? ''), $highlight . ': the label keeps its own fill.');
+    $assert(str_contains((string) json_encode($result['assets'] ?? array()), ':not(.has-background){background-color:transparent!important}'), $highlight . ': the theme fill stays suppressed on the link.');
 }
 
 echo "Button label background ownership contract passed.\n";

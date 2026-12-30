@@ -50,15 +50,15 @@ $cases = array(
         (new AuthorLayoutBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-button' => array(
-        '0696d1c8e599e87594332d4d1007afa2cb2374e30366d5896014de304141768f',
+        'ec6104d2935d67e1836a74db0900e9185048dfe73788751052066f3ee7274004',
         (new AuthoredButtonBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-carousel' => array(
-        'a38541aa2fad8bf82d337c46ddcba95eafe226c353b922d150563b3cf03a001c',
+        'c7821f9bef49e42fd4ddcee3f9c523b69f1a05ae4d8a45409077e6aa8bb0f2e2',
         (new AuthoredCarouselBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-input' => array(
-        '18a832f9c626e30203ce3f68fb45e2de1ee865d90429da158edf11eb83e044fb',
+        '1029abfd01cb38f0011fe2911cba465fc872ce521d100b127c9d8824d14f328a',
         (new AuthoredInputBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-label' => array(
@@ -70,15 +70,15 @@ $cases = array(
         (new AuthoredMarqueeBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-native-form' => array(
-        'c72c4d739cb6f7ef332c71768f224006c261546d781b0b8994ca9dbe6b5de3df',
+        '4858962938f43ae0961b788f3f4cf1e9b7c3a02f1d07ac08174cf4a63ac6bc18',
         (new AuthoredNativeFormBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-select' => array(
-        'ae6f3dc2f30746e80ba2214eba9641f72a668ebf0569467b251cd2f8aa2ed3b7',
+        'cb6861256fa3b95af6de9bba7a545f70d794f44059959a5d829e3116a9ff92b0',
         (new AuthoredSelectBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-textarea' => array(
-        '0eaf4d5922e8109f172518acbe30e7b6fc4724a7b2894fab1e0888d547e5d544',
+        '6834232020a7fac36c345093910db4a9fe5a94486a9e33f665ef45aae5e8e41f',
         (new AuthoredTextareaBlockGenerator())->definition($namespace)['assets'],
     ),
     'canvas' => array(
@@ -86,7 +86,7 @@ $cases = array(
         (new CanvasBlockGenerator($session, new ProbeBlockCreator()))->definition($namespace)['assets'],
     ),
     'captured-choice-group' => array(
-        '692786875eaa4f6499fe764ef986d0e9866ce4c2f311f5ca60f0bca07f710f32',
+        '0e2be740d58bf18249e9c0eca52a03df2ee1592730e9dc60708b14b3bd7bbca0',
         (new CapturedChoiceGroupBlockGenerator())->definition("{$namespace}/captured-choice-group")['assets'],
     ),
     'captured-dialog' => array(
@@ -94,31 +94,31 @@ $cases = array(
         (new CapturedDialogBlockContract())->definition("{$namespace}/captured-dialog")['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICE => array(
-        '70be19df710a728e3160be94e1221c25f0301ebbf6736720f03d20efee08d8ba',
+        '1c0bdf42902ca5426aa70ee2791230a909fefac4c8cc2d8084433b5162fb8075',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICE)['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICES => array(
-        '44684e8693876e41ef4e16bf48b43cf9817f6a7e21eb8bb9a5a8330d3666345a',
+        '68aaef5f5c250cf9a25a30f51464aa8f7500b6dfa67c61916f954e2899e1a22a',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICES)['assets'],
     ),
     CollectionFilterBlockGenerator::EMPTY => array(
-        'd6897aed1759a3c12b95bb9fd731abafcb4b31a29226eba114c94021b6ac3ab9',
+        'c78d9b2096ed4984fbcfecd11aa45ccc8e9b8fbb66fb6a7f3d39ee8646703f1e',
         $collection->definition($namespace, CollectionFilterBlockGenerator::EMPTY)['assets'],
     ),
     CollectionFilterBlockGenerator::FIELD => array(
-        '0d1c1fa28860612f360a744753cb8061a50e91a82f26794e478d251cacd7d9a8',
+        '5196f3d723cdbc3e3527b1de62f05a969a6e95e5257332614082d07db79739bc',
         $collection->definition($namespace, CollectionFilterBlockGenerator::FIELD)['assets'],
     ),
     CollectionFilterBlockGenerator::ROOT => array(
-        'e26ad1638d1d4ce966cbf31eb6d3384025836045a84475aab1609b11dd85ffb3',
+        '7b7fade9d13c199142be1be71a0c36d4767d39009aaabc38e0a55baddbc0c2a0',
         $collection->definition($namespace, CollectionFilterBlockGenerator::ROOT)['assets'],
     ),
     CollectionFilterBlockGenerator::STATUS => array(
-        'c7915abb04d60a33f6252a60a24fa4d50d70d7783bd186d33957f55d0375f6ae',
+        'd4ddfbe04f45974587291af616c3c2641c62f72784e2e63787a1251121cfe6ad',
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
     'copy-to-clipboard' => array(
-        '211618aff3afd90f97990e686f193b2e04ed99b9eff9d70e08d61792b245a075',
+        '05c0603a1d9c268d95ab0fb2cb7cbcaa7372173c41349e6720dd3b5bd48e0269',
         (new CopyToClipboardBlockGenerator())->definition('blocks-engine')['assets'],
     ),
     'custom' => array(
@@ -126,7 +126,7 @@ $cases = array(
         (new CustomBlockGenerator())->assets("{$namespace}/custom"),
     ),
     'description-list' => array(
-        'c95160137e8914bd04884df066824526aa221149b91882eb68c2a0b5bb5dc224',
+        '63cb9f9db3fa040e25577942ed5bf7b42ca87af716a0182082f2fe1f1bfa9d66',
         (new DescriptionListBlockGenerator())->definition($namespace)['assets'],
     ),
     'layout-shell' => array(
@@ -158,7 +158,7 @@ $cases = array(
         (new SvgArtworkBlockGenerator())->assets("{$namespace}/svg-artwork"),
     ),
     'theme-toggle' => array(
-        'a572ddb8b02ea7eabb2f9b90dac39b961457f2bbbfda24690f33d24646d66a61',
+        '6e02d7bdb537d1229e8e18a717b2736eccc0bf28876f4c2769b0f942aa8a19e0',
         (new ThemeToggleBlockGenerator())->definition($namespace)['assets'],
     ),
 );

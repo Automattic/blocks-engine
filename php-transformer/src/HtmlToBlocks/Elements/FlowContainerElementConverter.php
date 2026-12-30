@@ -178,6 +178,9 @@ final class FlowContainerElementConverter implements ElementConverter
         if ( $this->emptyFeatureShells->disposition($element)->isDrop() ) {
             return ConversionOutcome::handled(null);
         }
+        if ( $this->emptyVisualRetention->isUnseenDecorationTree($element) || $this->emptyVisualRetention->isBlankAfterPageFooter($element) ) {
+            return ConversionOutcome::handled(null);
+        }
         // A ratio frame its lone image fills is that image's figure, not a
         // Group around it.
         $framedImage = $this->imageFrames?->block($element);
@@ -267,6 +270,13 @@ final class FlowContainerElementConverter implements ElementConverter
             if ( null !== $inlineRun ) return ConversionOutcome::handled($inlineRun);
         }
 
+        // A photo box holding only a stretched empty link is a linked image,
+        // not a hero: a cover would hold the link in an empty paragraph.
+        $linkedImage = $this->imageLowering->linkedBackgroundImageBlock($element);
+        if ( null !== $linkedImage ) {
+            return ConversionOutcome::handled($linkedImage);
+        }
+
         // Editable background heroes must be considered before CSS layout ownership.
         $cover = $this->context->recognizePatterns($element, $fallbacks, array( CoverPattern::class ));
         if ( null !== $cover ) {
@@ -301,6 +311,10 @@ final class FlowContainerElementConverter implements ElementConverter
                 if ( null !== $buttons ) {
                     return ConversionOutcome::handled($buttons);
                 }
+            }
+            $iconLabel = $this->context->iconLabelRowParagraph($element);
+            if ( null !== $iconLabel ) {
+                return ConversionOutcome::handled($iconLabel);
             }
             $block = $this->context->proofBackedWrapperCoalescing($element, $fallbacks);
             return ConversionOutcome::handled($block ?? $this->authorLayout->authorLayoutBlockFromElement($element, $fallbacks));
@@ -444,8 +458,10 @@ final class FlowContainerElementConverter implements ElementConverter
         if ( array() === $children && ! $this->sourceElementClassifier->hasDirectMediaChild($element) ) {
             $backgroundImage = $this->imageLowering->backgroundImageBlock($element);
             if ( null !== $backgroundImage ) {
-                // A background group already owns the source element's box.
-                if ( 'core/group' === ($backgroundImage['blockName'] ?? '') ) {
+                // A background group, or an image figure folded from the
+                // host, already owns the source element's box.
+                if ( 'core/group' === ($backgroundImage['blockName'] ?? '')
+                    || str_contains((string) ($backgroundImage['attrs']['className'] ?? ''), ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
                     return ConversionOutcome::handled($backgroundImage);
                 }
                 $children[] = $backgroundImage;
@@ -456,11 +472,13 @@ final class FlowContainerElementConverter implements ElementConverter
             if ( null !== $block ) {
                 return ConversionOutcome::handled($block);
             }
-            $retention = WrapperDecision::singleChildRetention(
-                $this->context->wrapperDisposition($element, $tagName),
-                fn (): bool => $this->context->authorLayoutOwnership->isDirectChildOfAuthorOwnedLayout($element)
-            );
-            return ConversionOutcome::handled($retention->isPreserve() ? $this->group($element, $children) : $children[0]);
+            $authorOwnedLayoutChild = fn (): bool => $this->context->authorLayoutOwnership->isDirectChildOfAuthorOwnedLayout($element);
+            $retention = WrapperDecision::singleChildRetention($this->context->wrapperDisposition($element, $tagName), $authorOwnedLayoutChild);
+            if ( $retention->isPreserve() ) {
+                $this->session->wrapperRefusalLedger()->record($element, WrapperDecision::PATH_WRAPPER_RETENTION, $retention, $this->context->wrapperRetentionRefusals($element, $authorOwnedLayoutChild));
+                return ConversionOutcome::handled($this->group($element, $children));
+            }
+            return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $this->context->withImageLine($element, $children[0])));
         }
         if ( array() !== $children ) {
             return ConversionOutcome::handled($this->group($element, $children));
@@ -532,7 +550,7 @@ final class FlowContainerElementConverter implements ElementConverter
         $panels = array();
         $xpath = new \DOMXPath($container->ownerDocument);
         foreach ($xpath->query('.//*[@aria-expanded][not(@aria-haspopup) or @aria-haspopup="false"][@aria-controls]', $container) ?: array() as $control) {
-            $panels[$control->getAttribute('aria-controls')] = true;
+            if ($control instanceof DOMElement) $panels += array_fill_keys(SourceDom::controlledIds($control), true);
         }
         return $panels;
     }

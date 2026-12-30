@@ -103,10 +103,13 @@ final class NavigationToggleRecognizer
         // A panel probe can re-enter navigation recognition on the same control.
         // Its local structural evidence is sufficient for that inner probe.
         $kind = null;
-        if ( ($isButton || $isRoleButton) && ! isset($this->probing[$element]) ) {
+        if ( ! isset($this->probing[$element]) ) {
             $this->probing[$element] = true;
             try {
-                $kind = $this->openerKind($element);
+                // A plain link is an opener only through an explicit collapse binding.
+                $kind = $isButton || $isRoleButton
+                    ? $this->openerKind($element)
+                    : ($this->controlsCollapsibleNavigation($element) ? NavigationToggleKind::Button : null);
             } finally {
                 unset($this->probing[$element]);
             }
@@ -167,6 +170,10 @@ final class NavigationToggleRecognizer
             return NavigationToggleKind::Button;
         }
 
+        if ( $this->isLabelledToggleInsideNavigation($element) ) {
+            return NavigationToggleKind::Button;
+        }
+
         if ( '' !== $this->visibleMenuToggleLabel($element) ) {
             return null;
         }
@@ -206,6 +213,19 @@ final class NavigationToggleRecognizer
         // aria-label/title, or the text it hides visually (an off-screen
         // "Menu" behind a CSS-drawn glyph) — names a menu.
         return $this->accessibleNameNamesMenu($element) ? NavigationToggleKind::Button : null;
+    }
+
+    /**
+     * A worded "Menu" button among the links of the menu it opens. Its text
+     * alone could label a real control, but a disclosure the wide layout hides,
+     * named a menu and held by the navigation itself, opens that navigation.
+     */
+    private function isLabelledToggleInsideNavigation(DOMElement $element): bool
+    {
+        return $element->hasAttribute('aria-expanded')
+            && $this->accessibleNameNamesMenu($element)
+            && self::isStructuralNavigationTarget(self::menuToggleScope($element))
+            && ($this->isHiddenAtDefaultViewport)($element);
     }
 
     /** @var \WeakMap<DOMDocument, array<string, list<DOMElement>>>|null Document labels by trimmed `for`, during read-only scans. */
@@ -604,7 +624,7 @@ final class NavigationToggleRecognizer
      * stripped. Empty means the control shows no text label; accessible
      * names remain separate semantics.
      */
-    private function visibleMenuToggleLabel(DOMElement $element): string
+    public function visibleMenuToggleLabel(DOMElement $element): string
     {
         if ( $this->hidesTextVisually($element, false) ) {
             return '';

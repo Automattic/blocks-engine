@@ -11,14 +11,16 @@ $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m
 $files = array('index.html' => '<html><head><title>Journal</title></head><body><p>Journal home</p></body></html>');
 foreach (array('first', 'second', 'third') as $index => $slug) {
     $day = $index + 1;
-    $files[$slug . '.html'] = '<html><head><title>' . $slug . ' story</title><meta property="og:type" content="article"><meta property="article:published_time" content="2024-03-0' . $day . '"></head><body><main><article><h1>' . $slug . ' story</h1><div class="post-date"><div>March ' . $day . ', 2024</div></div><div class="post-body"><div class="lead-media"><img src="/media/' . $slug . '.png" srcset="/media/' . $slug . '.png 500w, /media/' . $slug . '.png 1080w" sizes="100vw" alt="' . $slug . ' image"></div><div class="article-text"><p>Unique body for ' . $slug . '.</p></div></div></article></main></body></html>';
+    $files[$slug . '.html'] = '<html><head><title>' . $slug . ' story</title><meta property="og:type" content="article"><meta property="article:published_time" content="2024-03-0' . $day . '"></head><body><main><article><h1>' . $slug . ' story</h1><div class="post-date"><div>March ' . $day . ', 2024</div></div><div class="post-body"><div class="lead-media"><img src="/media/' . $slug . '.png" srcset="/media/' . $slug . '.png 500w, /media/' . $slug . '-large.png 1080w" sizes="100vw" alt="' . $slug . ' image"></div><div class="article-text"><p>Unique body for ' . $slug . '.</p></div></div></article></main></body></html>';
     $files['media/' . $slug . '.png'] = $png;
+    $files['media/' . $slug . '-large.png'] = $png;
 }
 $plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray());
 WordPressSitePlan::assertValid($plan);
 $single = '';
 foreach ($plan['templates'] as $template) if ('single' === $template['slug']) $single = $template['canonical_block_markup'];
 $assert(str_contains($single, '<!-- wp:post-featured-image'), 'The single template must bind the responsive lead image, not freeze it as chrome.');
+$assert(str_contains($single, '<!-- wp:post-featured-image {"isLink":false'), 'An image the source does not link gains no link.');
 $assert(!preg_match('/<(?:img|picture)\b/i', $single), 'The single template contains no literal post image.');
 $assert(str_contains($single, 'wp:post-title') && str_contains($single, 'wp:post-date'), 'Title and wrapper-class date still lift.');
 $posts = array_values(array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']));
@@ -32,8 +34,8 @@ foreach ($posts as $post) {
 foreach (array('/unowned/', 'https://example.org/unowned/') as $prefix) {
     $unowned = $files;
     foreach (array('first', 'second', 'third') as $slug) {
-        unset($unowned['media/' . $slug . '.png']);
-        $unowned[$slug . '.html'] = str_replace(array('/media/' . $slug . '.png', $slug . ' image'), array($prefix . 'lead.png', ''), $unowned[$slug . '.html']);
+        unset($unowned['media/' . $slug . '.png'], $unowned['media/' . $slug . '-large.png']);
+        $unowned[$slug . '.html'] = str_replace(array('/media/' . $slug . '-large.png', '/media/' . $slug . '.png', $slug . ' image'), array($prefix . 'lead-large.png', $prefix . 'lead.png', ''), $unowned[$slug . '.html']);
     }
     $fallback = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $unowned))->toArray());
     $single = array_values(array_filter($fallback['templates'], static fn(array $template): bool => 'single' === $template['slug']))[0]['canonical_block_markup'];

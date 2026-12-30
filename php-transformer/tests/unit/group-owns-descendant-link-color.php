@@ -18,7 +18,9 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $css = ':root{--ink:#192b2b;--wine:#772f3b;--serif:Georgia,serif}'
     . 'body{color:var(--ink);font-family:Arial,sans-serif}a{color:inherit}a:hover{color:var(--wine)}'
@@ -194,6 +196,74 @@ foreach ( $renderedLinkColors($owned) as $index => $color ) {
 foreach ( $renderedLinkColors('#ff0000') as $index => $color ) {
     if ( '#ff0000' !== $color ) {
         $failures[] = 'article link ' . $index . ' follows the group link colour #ff0000, got ' . $color;
+    }
+}
+
+// A capture can flatten `.link-region a` into an engine-class selector.
+// Recover the original scope for the resting color, not the hover color or unrelated typography.
+$capturedCss = '.link-region{padding:1em;font-family:Georgia,serif}'
+    . '.link-region a{color:#684693b3;text-decoration:none}.link-region a:hover{color:#382348}';
+$captured = '<!doctype html><html><head><style data-blocks-engine-node-id="n1">' . $capturedCss . '</style></head>'
+    . '<body><footer class="link-region" data-blocks-engine-node-id="n2">'
+    . '<p><a href="/one" data-blocks-engine-node-id="n3">One</a></p>'
+    . '<p><a href="/two" data-blocks-engine-node-id="n4">Two</a></p></footer></body></html>';
+$nodes = array();
+foreach ( array( 'n1', 'n2', 'n3', 'n4' ) as $id ) {
+    $nodes[ $id ] = array(
+        'children' => array(),
+        'viewports' => array( 'desktop' => array( 'border_box' => array( 'x' => 0, 'y' => 0, 'width' => 10, 'height' => 10 ), 'used_styles' => array() ) ),
+    );
+}
+$rules = array();
+$matches = array();
+foreach ( array( '.link-region', '.link-region a', '.link-region a:hover' ) as $index => $selector ) {
+    $arm = array( 'text' => $selector );
+    if ( 2 === $index ) {
+        $arm += array( 'matched_as' => '.link-region a', 'state' => array( 'hover' ) );
+    }
+    $rules[] = array( 'sheet' => 0, 'path' => array( $index ), 'selector' => $selector, 'selectors' => array( $arm ) );
+    $matches[] = array( 0 === $index ? array( 'n2' ) : array( 'n3', 'n4' ) );
+}
+$tree = array(
+    'schema' => BoxTree::SCHEMA,
+    'source_path' => 'index.html',
+    'viewports' => array( 'desktop' => array( 'width' => 1440, 'height' => 900 ) ),
+    'nodes' => $nodes,
+    'rule_matches' => array(
+        'schema' => BoxTree::RULE_MATCHES_SCHEMA,
+        'sheets' => array( array( 'owner' => 'n1', 'inline' => 0 ) ),
+        'rules' => $rules,
+        'viewports' => array( 'desktop' => $matches ),
+    ),
+);
+$compiled = ( new HtmlTransformer() )->transform($captured, array( 'box_tree' => $tree ))->toArray();
+$compiledCss = implode('', array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), $compiled['assets'] ?? array()));
+if ( ! preg_match('/<!--\s*wp:group\s+(\{(?:(?!-->).)*"className":"link-region(?:(?!-->).)*\})\s*-->/s', (string) $compiled['serialized_blocks'], $footer) ) {
+    throw new RuntimeException('Captured footer did not import as a group');
+}
+$footerAttrs = (array) json_decode($footer[1], true);
+if ( '#684693b3' !== ($footerAttrs['style']['elements']['link']['color']['text'] ?? null)
+    || ! preg_match('/<footer class="[^"]*\bhas-link-color\b/', (string) $compiled['serialized_blocks'])
+    || str_contains($compiledCss, 'color:#684693b3')
+    || ! preg_match('/\.be-m-[^{}]*\{text-decoration:none\}/', $compiledCss)
+    || ! preg_match('/\.be-m-[^{}]*:hover\{color:#382348\}/', $compiledCss) ) {
+    $failures[] = 'only the compiled resting link color yields to the footer control';
+}
+if ( ! str_contains($compiledCss, 'font-family:Georgia,serif') ) {
+    $failures[] = 'link ownership keeps the footer font rule in author CSS';
+}
+
+// Core has a menu's links inherit their item's colour over the group's link
+// control: the rule through the group keeps painting them, and the control
+// stands for the group's plain links alone.
+foreach ( array( '' => false, '<p>Call <a href="/call">us</a></p>' => true ) as $plain => $owns ) {
+    $menu = ( new HtmlTransformer() )->transform('<!doctype html><html><head><style>footer{background:#222}footer a{color:#eee}</style></head><body><main><h1>Home</h1></main>'
+        . '<footer><nav><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></nav>' . $plain . '</footer></body></html>', array())->toArray();
+    if ( ! preg_match('/wp-block-navigation-item__content[^{}]*\{[^{}]*color:#eee/', implode("\n", array_column($menu['assets'], 'content'))) ) {
+        $failures[] = 'the footer rule still paints the menu links';
+    }
+    if ( $owns !== str_contains((string) $menu['serialized_blocks'], '"elements":{"link":{"color":{"text":"#eee"}}}') ) {
+        $failures[] = 'the footer link control stands for its plain links alone';
     }
 }
 

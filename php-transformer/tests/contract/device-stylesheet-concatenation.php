@@ -36,7 +36,8 @@ eval(substr($bootstrap, 5));
 $fail = static function (string $message): never { fwrite(STDERR, "FAIL: $message\n"); exit(1); };
 $attributes = $blocks_engine_stylesheet_attributes ?? array();
 $deviceHandles = array_keys(array_filter($attributes, static fn(int $index): bool => isset($blocks_engine_stylesheet_attribute_bodies[$index]['data-blocks-engine-capture-device-style'])));
-if (2 !== count($deviceHandles)) $fail('both device stylesheets carry activation markers: ' . json_encode($attributes));
+// Each sheet has a handle for its own page and one lent to pages made later.
+if (4 !== count($deviceHandles)) $fail('both device stylesheets carry activation markers: ' . json_encode($attributes));
 if (array() === ($filters['css_do_concat'] ?? array())) $fail('the theme registers no css_do_concat filter, so a concatenating host bundles the device stylesheets without their markers');
 $concat = static function (string $handle) use ($filters): bool {
     $result = true;

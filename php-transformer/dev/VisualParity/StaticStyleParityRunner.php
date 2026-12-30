@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\VisualParity;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DeviceDocumentGroups;
 
 /**
  * Render-free end-to-end static visual-parity runner.
@@ -146,6 +148,7 @@ final class StaticStyleParityRunner
             static function (array $match) use (&$groupTags): string {
                 if (str_starts_with($match[0], '</')) {
                     $tag = array_pop($groupTags);
+                    if (is_array($tag)) return $match[0] . '</div>';
                     if ('' === $tag) return '<!-- /wp:group -->';
                     return null === $tag ? $match[0] : '</' . $tag . '><!-- /wp:group -->';
                 }
@@ -154,17 +157,35 @@ final class StaticStyleParityRunner
                 // An adopted panel's shell renders no element; its bindings
                 // join the panel's own opening tag (resolved below).
                 if (is_array($shell) && !empty($shell['adopt'])) {
-                    $groupTags[] = '';
-                    return '<!--blocks-engine-adopt:' . base64_encode((string) json_encode($shell['attributes'] ?? array())) . '-->';
+                    // The Group that is itself the panel keeps its element.
+                    $self = true === ($shell['self'] ?? null);
+                    $groupTags[] = $self ? null : '';
+                    return '<!--blocks-engine-adopt:' . base64_encode((string) json_encode($shell['attributes'] ?? array())) . '-->' . ($self ? $match[0] : '');
+                }
+                $stateWrapper = $attrs['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER]['class'] ?? null;
+                if (is_string($stateWrapper)) {
+                    $groupTags[] = array('state_wrapper' => true);
+                    return '<div class="' . htmlspecialchars($stateWrapper, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $match[0];
                 }
                 $tag = is_array($shell) ? ($shell['tagName'] ?? null) : null;
                 $groupTags[] = $tag;
-                if (null === $tag) return $match[0];
+                if (null === $tag) {
+                    // A device document's gate rides in runtime metadata;
+                    // the render filter restates it on the group's element.
+                    $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null;
+                    $gate = is_array($runtime) ? array_intersect_key($runtime, array_flip(DeviceDocumentGroups::GATE_ATTRIBUTES)) : array();
+                    if (array() === $gate) return $match[0];
+                    $rendered = '';
+                    foreach ($gate as $name => $value) $rendered .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                    $open = strrpos($match[0], '<');
+                    $nameEnd = $open + 1 + strspn($match[0], 'abcdefghijklmnopqrstuvwxyz', $open + 1);
+                    return substr($match[0], 0, $nameEnd) . $rendered . substr($match[0], $nameEnd);
+                }
                 $opening = '<' . $tag;
                 foreach ($shell['attributes'] ?? array() as $name => $value) {
                     $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 }
-                return $opening . '>' . (!empty($shell['addCloseButton']) ? '<button type="button" data-blocks-engine-dialog-close="true" aria-label="Close">Close</button>' : '');
+                return $opening . '>' . (!empty($shell['addCloseButton']) ? '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">Close</button>' : '');
             },
             $serializedBlocks
         ) ?? $serializedBlocks;

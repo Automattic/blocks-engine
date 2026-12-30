@@ -39,7 +39,7 @@ $compile = static function (string $html, string $css): string {
 
 $containerRule = static function (string $css, string $class): string {
     foreach ( explode('}', $css) as $chunk ) {
-        if ( str_contains($chunk, '.' . $class . ' .wp-block-navigation__container') ) {
+        if ( preg_match('/\.' . preg_quote($class, '/') . '\)? \.wp-block-navigation__container/', $chunk) ) {
             return trim($chunk) . '}';
         }
     }
@@ -64,6 +64,25 @@ $assert('' !== $framedRule, 'a framed source menu records a container reset');
 $assert(str_contains($framedRule, 'padding:0!important'), 'the container reset drops the duplicated menu padding');
 $assert(str_contains($framedRule, 'border:0!important'), 'the container reset drops the duplicated menu rules');
 $assert(! str_contains($framedRule, 'background:none!important'), 'an unpainted menu records no paint reset');
+
+// Core copies the menu class to its generated list even when the frame
+// appears only at a breakpoint.
+$compactCss = '.compact-nav{display:flex}@media(max-width:800px){.compact-nav{padding:8px 16px;border-bottom:1px solid}}';
+$narrow = $compile($document('compact-nav'), $compactCss);
+$assert(
+    1 === preg_match('/@media\s*\(max-width:800px\)\{[^{}]*\.compact-nav\) \.wp-block-navigation__container\{padding:0!important;border:0!important\}/', $narrow),
+    'only the narrow menu sheds its duplicated padding and border'
+);
+
+$authoredList = $compile(
+    '<html><head><link rel="stylesheet" href="styles.css"></head><body><nav class="compact-nav"><ul><li><a href="/one">One</a></li><li><a href="/two">Two</a></li></ul></nav></body></html>',
+    $compactCss . '.compact-nav ul{padding:6px}'
+);
+$listRule = $containerRule($authoredList, 'compact-nav');
+$assert(
+    str_contains($listRule, 'border:0!important') && ! str_contains($listRule, 'padding:0!important'),
+    'a distinct source list keeps its own padding and drops only the repeated border'
+);
 
 // A menu that spaces itself from the content above it must not push its own
 // list down by the same amount.

@@ -30,6 +30,13 @@ describe('package exports', () => {
     expect(exports['.'].import).not.toContain('/src/');
     expect(exports['.'].types).not.toContain('/src/');
 
+    expect(exports['./core']).toEqual({
+      types: './dist/core/index.d.ts',
+      source: './src/core/index.ts',
+      import: './dist/core/index.js',
+      require: './dist/core/index.cjs',
+    });
+
     expect(exports['./theme']).toEqual({
       types: './dist/theme/index.d.ts',
       source: './src/theme/index.ts',

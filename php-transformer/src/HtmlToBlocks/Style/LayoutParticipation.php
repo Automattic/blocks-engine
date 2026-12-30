@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
+use DOMText;
 
 /**
  * How a source element participates in its parent's formatting context, and
@@ -48,7 +49,8 @@ final class LayoutParticipation
         public readonly bool $sourceIsNativeControl = false,
         public readonly bool $sourceWrappersAreNative = false,
         public readonly bool $intrinsicRatioItem = false,
-        public readonly bool $ownsAlignedLine = false
+        public readonly bool $ownsAlignedLine = false,
+        public readonly bool $blockCarriesInlineLevelBox = false
     ) {}
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
@@ -93,14 +95,15 @@ final class LayoutParticipation
         } elseif ( array_intersect($parentDisplays, array( 'grid', 'inline-grid' )) ) {
             $context = self::GRID_ITEM;
         } elseif ( 'inline' === $sourceDisplay || (
-            $authoredDisplay === $sourceDisplay
-            && in_array(strtolower($element->tagName), array( 'a', 'button', 'input' ), true)
+            in_array(strtolower($element->tagName), array( 'a', 'button', 'input' ), true)
             && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true)
+            && ( $authoredDisplay === $sourceDisplay || self::sharesLine($element, $styleResolver) )
             && ! self::cannotShareLine($element, $styleResolver)
         ) ) {
             // An authored inline-level box shares line boxes with its
             // siblings in block flow; a block-level wrapper would put each
-            // control on its own line. Source presentation wrappers (for
+            // control on its own line. So does a native control that keeps its
+            // browser display beside text or another control. Source presentation wrappers (for
             // example a div[role=button] around a link) retain their canonical
             // carrier and spacing rather than transferring their box to the link.
             $context = self::INLINE;
@@ -115,10 +118,8 @@ final class LayoutParticipation
             in_array(strtolower($element->tagName), array( 'button', 'input' ), true),
             self::hasNativeButtonSaveWrappers($element),
             self::isIntrinsicRatioColumnItem($element, $styleResolver, $context),
-            // An inline control alone on a line its wrapper aligns: the
-            // synthesized core/buttons wrapper restates that alignment as
-            // justifyContent, which needs the wrapper's flex box.
-            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
+            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element),
+            self::BLOCK === $context && in_array($sourceDisplay, self::AUTHORED_INLINE_LEVEL, true) && ! self::isBlockified($element, $styleResolver)
         );
     }
 
@@ -182,14 +183,23 @@ final class LayoutParticipation
     /**
      * Synthesized core/buttons must not generate a box when it would change
      * the source element's participation (inline / flattened flex item) or
-     * steal a positioned child's containing block. An inline control that
-     * fills an aligned line alone keeps the wrapper's flex box: it is the
-     * only box left to hold the restated justifyContent. Decided by
+     * steal a positioned child's containing block. A lone inline control in
+     * an aligned line keeps the wrapper box to carry that alignment. Decided by
      * {@see WrapperDecision::buttonsSaveWrapper()} (#7471).
      */
     public function neutralizeButtonsWrapper(): bool
     {
         return WrapperDecision::buttonsSaveWrapper($this)->isCssOwned();
+    }
+
+    /**
+     * The alignment carrier can supply a line box instead of a flex row.
+     * This preserves the strut and baseline alignment of the inline-block link.
+     */
+    public function needsAlignedButtonLineBox(): bool
+    {
+        return $this->ownsAlignedLine && 'inline-block' === $this->sourceDisplay
+            && ! $this->sourceIsNativeControl && ! $this->sourceWrappersAreNative;
     }
 
     /**
@@ -241,12 +251,17 @@ final class LayoutParticipation
      * alignment), rather than resolving core's percentage against the row.
      * `:where()` cannot outrank those selectors; these
      * declarations are therefore important. Author `!important` sizes that
-     * arrive later still win. The width and height resets live in
-     * EngineSupportCss axis rules, which spare author-sized buttons.
+     * arrive later still win. The display, width and height resets live in
+     * EngineSupportCss rules, which spare buttons whose author states them.
+     *
+     * Core's link `word-break:break-word` (`overflow-wrap:anywhere` in newer
+     * releases) makes every character a wrap opportunity, so a squeezed row
+     * shrinks the link below its longest word. The source control inherits
+     * its line breaking, so the link does too.
      */
     public static function transferredItemDeclarations(): string
     {
-        return 'display:inline!important;word-break:normal!important';
+        return 'word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -259,7 +274,7 @@ final class LayoutParticipation
      */
     public static function transferredFlexContainerDeclarations(): string
     {
-        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important';
+        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -304,7 +319,7 @@ final class LayoutParticipation
      */
     public static function retainedWrapperLinkDeclarations(): string
     {
-        return 'display:block;word-break:normal';
+        return 'display:block;word-break:normal;overflow-wrap:inherit';
     }
 
     /**
@@ -342,18 +357,103 @@ final class LayoutParticipation
     }
 
     /**
-     * An authored inline-level box still cannot share a line when it is a
-     * float or out of flow, which makes it block-level (CSS 2.1 section 9.7),
-     * or when it is authored to fill the whole line (`width: 100%`).
+     * An authored inline-level box still cannot share a line when it is
+     * blockified or when it is authored to fill the whole line (`width: 100%`).
      */
     private static function cannotShareLine(DOMElement $element, StyleResolver $styleResolver): bool
     {
-        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
-        $float = CssValueInspector::declared($declarations, 'float');
-        $position = CssValueInspector::declared($declarations, 'position');
         $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element))['width'] ?? ''));
 
-        return ( '' !== $float && 'none' !== $float ) || in_array($position, array( 'absolute', 'fixed' ), true) || 100 === self::widthPreset('width:' . $width);
+        return self::isBlockified($element, $styleResolver) || 100 === self::widthPreset('width:' . $width);
+    }
+
+    /** A float or out-of-flow box is block-level whatever its display (CSS 2.1 section 9.7). */
+    private static function isBlockified(DOMElement $element, StyleResolver $styleResolver): bool
+    {
+        $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
+        $float = CssValueInspector::declared($declarations, 'float');
+
+        return ( '' !== $float && 'none' !== $float ) || in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true);
+    }
+
+    /**
+     * What {@see self::sharesLine()} can read of a native control's
+     * siblings. Equal controls with different siblings can participate
+     * differently, so they must not share one projected rule arm. Empty when
+     * no sibling is loose text, a control or a phrasing element holding text.
+     */
+    public static function lineSiblingIdentity(DOMElement $element): string
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'button', 'input' ), true) ) {
+            return '';
+        }
+        $siblings = array();
+        $shared = false;
+        foreach ( $element->parentNode?->childNodes ?? array() as $node ) {
+            $hasText = '' !== trim($node->textContent);
+            if ( $node === $element ) {
+                $siblings[] = '';
+            } elseif ( $node instanceof DOMElement ) {
+                $siblings[] = $node->ownerDocument->saveHTML($node->cloneNode(false)) . (int) $hasText;
+                $shared = $shared || self::holdsLineContent($node);
+            } elseif ( $node instanceof DOMText && $hasText ) {
+                $siblings[] = 'text';
+                $shared = true;
+            }
+        }
+
+        return $shared ? "\0" . implode("\0", $siblings) : '';
+    }
+
+    /**
+     * Whether the run of in-flow inline siblings around an element holds text
+     * or another control, so that the two stand on the same line. A line break
+     * or a block-level sibling ends the run.
+     */
+    private static function sharesLine(DOMElement $element, StyleResolver $styleResolver): bool
+    {
+        // Markup the engine saved: a wrapper without a box hides the siblings
+        // the control stands beside.
+        if ( $element->parentNode instanceof DOMElement
+            && SourceDom::hasClass($element->parentNode, SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS) ) {
+            return true;
+        }
+        foreach ( array( 'previousSibling', 'nextSibling' ) as $direction ) {
+            for ( $node = $element->$direction; null !== $node; $node = $node->$direction ) {
+                if ( $node instanceof DOMText && '' !== trim($node->data) ) {
+                    return true;
+                }
+                if ( ! $node instanceof DOMElement ) {
+                    continue;
+                }
+                $tag = strtolower($node->tagName);
+                $phrasing = in_array($tag, self::PHRASING_UA_INLINE, true);
+                $display = self::resolvedDisplay($node, $styleResolver);
+                if ( 'none' === $display ) {
+                    continue;
+                }
+                $inline = '' === $display
+                    ? $phrasing || in_array($tag, self::UA_INLINE_BLOCK, true)
+                    : 'inline' === $display || in_array($display, self::AUTHORED_INLINE_LEVEL, true);
+                if ( ! $inline || self::cannotShareLine($node, $styleResolver) ) {
+                    break;
+                }
+                if ( self::holdsLineContent($node) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** An inline sibling that puts something on the line: a control, or text. */
+    private static function holdsLineContent(DOMElement $node): bool
+    {
+        $tag = strtolower($node->tagName);
+
+        return in_array($tag, self::UA_INLINE_BLOCK, true)
+            || ( in_array($tag, self::PHRASING_UA_INLINE, true) && '' !== trim($node->textContent) );
     }
 
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string

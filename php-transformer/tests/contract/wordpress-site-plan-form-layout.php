@@ -23,7 +23,7 @@ $galleryPlanEntry = current(array_filter($galleryResult['source_reports']['wordp
 $assert(1 === preg_match_all('/<header class="wp-block-group site-header[" ]/', (string) ($galleryEntry['block_markup'] ?? '')) && !str_contains((string) ($galleryPlanEntry['canonical_block_markup'] ?? ''), 'site-header') && in_array('wordpress_site_plan_shell_extracted', array_column($galleryResult['source_reports']['wordpress_site_plan']['diagnostics'] ?? array(), 'code'), true), 'Fixture 37 keeps its entry header exactly once in compiled-site markup and extracts it as shared chrome once route-current navigation state is normalized out of shell identity.');
 $galleryPages = array_column($galleryResult['source_reports']['wordpress_site_plan']['pages'] ?? array(), 'canonical_block_markup', 'source_path');
 $galleryCurrentExhibition = (string) ($galleryPages['current-exhibition.html'] ?? '');
-$assert(2 === substr_count($galleryCurrentExhibition, '<!-- wp:custom/description-list') && str_contains($galleryCurrentExhibition, '<div><dt>Opening date</dt><dd><time datetime="2026-04-19">19 April 2026</time></dd></div>') && str_contains($galleryCurrentExhibition, '<dl class="pub__meta"><div><dt>Publisher</dt><dd>Spector Books, Leipzig</dd></div>'), 'Fixture 37 sidebar and publication grouped description lists retain companion blocks, div row topology, and source ordering in canonical site-plan markup.');
+$assert(2 === substr_count($galleryCurrentExhibition, '<!-- wp:custom/description-list') && str_contains($galleryCurrentExhibition, '<div><dt>Opening date</dt><dd><time datetime="2026-04-19">19 April 2026</time></dd></div>') && 1 === preg_match('#<dl class="pub__meta[ "][^>]*><div><dt>Publisher</dt><dd>Spector Books, Leipzig</dd></div>#', $galleryCurrentExhibition), 'Fixture 37 sidebar and publication grouped description lists retain companion blocks, div row topology, and source ordering in canonical site-plan markup.');
 $galleryForms = current(array_filter($galleryResult['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array(), static fn(array $declaration): bool => 'forms' === ($declaration['type'] ?? null)));
 $galleryGraph = array(); foreach ($galleryForms['payload']['entities'] ?? array() as $galleryForm) foreach ($galleryForm['layout_graph']['nodes'] ?? array() as $node) if (in_array('row-2', $node['source']['classes'] ?? array(), true)) { $galleryGraph = $galleryForm['layout_graph']; break 2; }
 $galleryNodes = array_column($galleryGraph['nodes'] ?? array(), null, 'id'); $galleryByClass = array(); foreach ($galleryNodes as $node) foreach ($node['source']['classes'] ?? array() as $class) $galleryByClass[$class] ??= $node;
@@ -50,6 +50,8 @@ $persistedV1Declaration = current(array_filter($persistedV1Plan['runtime_declara
 $assert('generic/computed-layout-graph/v1' === ($persistedV1Declaration['payload']['entities'][0]['layout_graph']['schema'] ?? null) && 8 === ($persistedV1Declaration['payload']['entities'][0]['layout_graph']['limits']['depth'] ?? null), 'Runtime declaration intake preserves valid persisted v1 depth-8 layout graphs unchanged.');
 $crossVersionCallerGraph = $persistedV1Graph; $crossVersionCallerGraph['limits']['depth'] = 16;
 $throws(static fn() => (new ArtifactCompiler())->compile($callerGraph($crossVersionCallerGraph)), 'Runtime declaration intake rejects malformed cross-version layout graph limits.');
+$oversizedCallerGraph = $persistedV1Graph; $oversizedCallerGraph['limits']['nodes'] = 100000;
+$throws(static fn() => (new ArtifactCompiler())->compile($callerGraph($oversizedCallerGraph)), 'Runtime declaration intake rejects a layout graph limit above the contract.');
 $cyclicCallerGraph = $galleryGraph; $cyclicCallerGraph['nodes'][0]['parent'] = $cyclicCallerGraph['nodes'][0]['id'];
 $throws(static fn() => (new ArtifactCompiler())->compile($callerGraph($cyclicCallerGraph)), 'Runtime declaration intake rejects caller-supplied layout graph parent cycles.');
 $mismatchedCallerGraph = $galleryGraph; $mismatchedCallerGraph['nodes'][0]['provenance'][0]['properties'] = array('flex-direction');
@@ -228,6 +230,21 @@ $assert(68 === count($bookingEntity['controls'] ?? array()), 'The booking form d
 $assert(false === ($bookingEntity['control_topology']['truncated'] ?? null), 'The booking form declares an untruncated control topology.');
 $assert(false === ($bookingEntity['layout_graph']['truncated'] ?? null) && count($bookingEntity['layout_graph']['nodes'] ?? array()) > 128 && array() === ($bookingEntity['layout_graph']['source_contract_losses'] ?? array()), 'The booking form declares an untruncated layout graph without source contract losses.');
 $assert(array() === array_filter($bookingResult['diagnostics'] ?? array(), static fn(array $diagnostic): bool => 'runtime_form_declaration_declined' === ($diagnostic['code'] ?? null)), 'The booking form has no runtime declaration decline.');
+
+// A long form keeps its layout graph, and one element may
+// match as many rules as the presentation graph reads.
+$formLayoutEntity = static function (string $css, string $fields): array {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>' . $css . '</style><main><form method="post" action="/apply">' . $fields . '<button class="send" type="submit">Send</button></form></main>')))->toArray();
+    $declaration = current(array_filter($result['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array(), static fn(array $declaration): bool => 'forms' === ($declaration['type'] ?? null))) ?: array();
+    return $declaration['payload']['entities'][0] ?? array();
+};
+$longFormFields = ''; for ($index = 0; $index < 90; ++$index) $longFormFields .= '<div class="row"><div class="cell"><input type="text" name="field-' . $index . '"></div></div>';
+$longFormEntity = $formLayoutEntity('.row { display: grid; } .cell { padding: 0; } .cell input { width: 100%; }', $longFormFields);
+$assert(false === ($longFormEntity['control_topology']['truncated'] ?? null) && false === ($longFormEntity['layout_graph']['truncated'] ?? null) && count($longFormEntity['layout_graph']['nodes'] ?? array()) > 256 && ! isset($longFormEntity['source_contract_losses']), 'A long form with a complete topology declares its layout graph.');
+$manyRules = ''; for ($index = 1; $index <= 20; ++$index) $manyRules .= str_repeat('main ', $index % 2) . '.send { padding: ' . $index . 'px; } ';
+$manyRulesEntity = $formLayoutEntity($manyRules, '<div class="row"><input type="text" name="name"></div><div class="row"><input type="email" name="email"></div>');
+$manyRulesButton = current(array_filter($manyRulesEntity['layout_graph']['nodes'] ?? array(), static fn(array $node): bool => 'button' === ($node['source']['tag'] ?? null))) ?: array();
+$assert('19px' === ($manyRulesButton['layout']['padding'] ?? $manyRulesButton['layout']['padding_top'] ?? null) && ! isset($manyRulesEntity['source_contract_losses']), 'An element that matches many rules keeps its layout: ' . json_encode($manyRulesButton['layout'] ?? null));
 
 // A prepared form declaration is never dropped silently: a failed contract is
 // named so a consumer can see which check declined the metadata.

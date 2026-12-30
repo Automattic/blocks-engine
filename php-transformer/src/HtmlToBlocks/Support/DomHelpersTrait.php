@@ -28,12 +28,14 @@ trait DomHelpersTrait
         return SourceDom::safeFallbackHtmlString(SourceDom::outerHtml($element));
     }
 
-    private function sourceTagProjectedClone(DOMElement $element): ?DOMElement
+    /** @param (\Closure(DOMElement, DOMElement): void)|null $projectClone */
+    private function sourceTagProjectedClone(DOMElement $element, ?\Closure $projectClone = null): ?DOMElement
     {
         $clone = $element->cloneNode(true);
         if ( ! $clone instanceof DOMElement ) {
             return null;
         }
+        if (null !== $projectClone) $projectClone($element, $clone);
         SourceDom::materializeMissingImageSources($clone);
         $this->materializeFallbackSourceTagMarker($clone);
         foreach ( $clone->getElementsByTagName('*') as $descendant ) {

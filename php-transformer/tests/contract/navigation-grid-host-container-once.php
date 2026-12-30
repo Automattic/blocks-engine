@@ -56,6 +56,11 @@ $centeredSource = '<style>
 </nav></footer>';
 [$centeredCss, $centeredMarkup] = $materialize($centeredSource);
 
+// A content list elsewhere on the page shares the menu's grid class. The menu
+// was not built from it, so its links are still laid out once.
+$peerSource = str_replace('<footer>', '<ul class="links notes"><li>Wool</li><li>Felt</li></ul><footer>', $source);
+[$peerCss, $peerMarkup] = $materialize($peerSource);
+
 // Core's navigation and flex-layout rules for this surface.
 $core = '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}'
     . '.wp-block-navigation{position:relative;--navigation-layout-direction:row;--navigation-layout-wrap:wrap;--navigation-layout-justify:flex-start;--navigation-layout-align:center}'
@@ -66,16 +71,14 @@ $core = '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}'
 
 $dir = sys_get_temp_dir() . '/navigation-grid-host-' . bin2hex(random_bytes(6));
 mkdir($dir);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for the navigation grid host contract.');
+$chrome = HeadlessChrome::find(true);
 $measure = static function (string $html, string $listSelector) use ($dir, $chrome): string {
     $file = $dir . '/' . bin2hex(random_bytes(4)) . '.html';
     file_put_contents($file, $html . '<script>const r=e=>Math.round(e.getBoundingClientRect().width*2)/2;const list=document.querySelector(' . json_encode($listSelector) . ');'
         . 'const nav=list.closest("nav");const x=list.getBoundingClientRect().left;'
         . 'const label=a=>{const g=document.createRange();g.selectNodeContents(a);return Math.round(g.getBoundingClientRect().left-x)};'
         . 'document.body.dataset.geometry=[r(nav),r(list),getComputedStyle(list).gridTemplateColumns,...[...list.children].map(r),...[...list.querySelectorAll("a")].map(label)].join("|")</script>');
-    $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+    $output = (string) shell_exec(HeadlessChrome::command($chrome)
         . ' --window-size=390,800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     if (!preg_match('/data-geometry="([^"]*)"/', $output, $match)) {
@@ -92,6 +95,11 @@ try {
     }
     if ($expected !== $actual) {
         throw new RuntimeException('The links grid must be laid out once (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
+    }
+    $expected = $measure('<!doctype html><html><head><style>body{margin:0}</style></head><body>' . $peerSource, 'nav.links');
+    $actual = $measure('<!doctype html><html><head><style>body{margin:0}' . $core . '</style><style>' . $peerCss . '</style></head><body>' . $peerMarkup, 'ul.wp-block-navigation__container');
+    if ($expected !== $actual) {
+        throw new RuntimeException('A content list sharing the grid class must not double the menu grid (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
     }
     $expected = $measure('<!doctype html><html><head><style>body{margin:0}</style></head><body>' . $centeredSource, 'nav.links');
     $actual = $measure('<!doctype html><html><head><style>body{margin:0}' . $core . '</style><style>' . $centeredCss . '</style></head><body>' . $centeredMarkup, 'ul.wp-block-navigation__container');

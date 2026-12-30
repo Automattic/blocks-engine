@@ -53,8 +53,29 @@ foreach (array(
 
 $childOwned = $transform('<style>.surface{display:flex;padding:12px;border-radius:6px;background:#123456;color:white}</style><a href="/contact"><span class="surface">Contact</span></a>');
 $child = $findButton($childOwned['blocks']);
-$assert('#123456' === ($child['attrs']['style']['color']['background'] ?? ''), 'a genuinely child-owned surface still provides its paint');
-$assert('12px' === ($child['attrs']['style']['spacing']['padding']['top'] ?? ''), 'a genuinely child-owned surface still provides its sizing');
+$assert(!isset($child['attrs']['style']['color']['background']) && 1 === preg_match('/<mark class="surface[^>]*background:#123456/', $child['attrs']['text'] ?? ''), 'a child-owned surface the label still renders keeps its paint to itself');
+$assert('0px' === ($child['attrs']['style']['spacing']['padding']['top'] ?? '') && 1 === preg_match('/<mark class="surface[^>]*padding:12px/', $child['attrs']['text'] ?? ''), 'a child-owned surface the label still renders keeps its sizing to itself');
+
+// A label box is painted once: by the label when the saved RichText still
+// renders it, by the link when the box is folded away.
+$box = '.b{position:fixed;right:6px;bottom:48px;display:flex}.t{font-size:15px;display:inline-block;margin-left:-15px;height:35px;margin-top:6px;background:#8e7242;color:#fff;padding:0 15px 0 20px;border:3px solid #fff;border-radius:10px}';
+$iconFont = '.b .ico{display:inline-block}.ico::before{content:"x";font-family:icons}';
+$inline = 'background:#8e7242;padding:0 15px 0 20px;border:3px solid #fff;border-radius:10px';
+foreach (array(
+    'a label span'                                 => array(true, $box, '<span class="t">Call Now</span>'),
+    'a label span beside a ::before icon'          => array(true, $box . $iconFont, '<span class="t">Call Now</span><i class="ico" aria-hidden="true"></i>'),
+    'a label span folded away'                     => array(false, '', '<span style="' . $inline . '">Call Now</span>'),
+    'a label div folded away'                      => array(false, $box, '<div class="t">Call Now</div>'),
+) as $case => [$kept, $css, $label]) {
+    $row = $findButton($transform('<style>' . $css . '</style><main><p>Hello</p><a class="b" href="tel:1">' . $label . '</a></main>')['blocks']);
+    $style = $row['attrs']['style'] ?? array();
+    $text = $row['attrs']['text'] ?? '';
+    $assert(null !== $row && str_contains($text, 'Call Now'), $case . ' stays one native button');
+    $assert($kept === (1 === preg_match('/<mark class="t [^>]*margin-left:-15px;height:35px;[^>]*padding:0 15px 0 20px;border:3px solid #fff/', $text)), $case . ': the label renders the box only when kept: ' . $text);
+    $assert(($kept ? '0px' : '20px') === ($style['spacing']['padding']['left'] ?? ''), $case . ': link padding ' . json_encode($style));
+    $assert($kept === !isset($style['color']['background']) && $kept === !isset($style['border']), $case . ': link paint ' . json_encode($style));
+    if ('' !== $css) $assert('15px' === ($style['typography']['fontSize'] ?? ''), $case . ': the label text size still reaches the link');
+}
 
 if ($failures) { fwrite(STDERR, implode("\n", $failures) . "\n"); exit(1); }
 echo "Anchor-owned button surface passed\n";

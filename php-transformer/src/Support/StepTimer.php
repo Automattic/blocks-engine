@@ -49,7 +49,7 @@ final class StepTimer
     public function start(string $step): void
     {
         $now = hrtime(true);
-        $this->steps[$this->active]['ms'] += ($now - $this->since) / 1000000;
+        $this->steps[$this->active]['ms'] += ($now - $this->since) / 1e6;
         $this->since = $now;
         $this->active = $step;
         $this->enter($step);
@@ -84,10 +84,10 @@ final class StepTimer
     public function result(TransformerResult $result): TransformerResult
     {
         $now = hrtime(true);
-        $this->steps[$this->active]['ms'] += ($now - $this->since) / 1000000;
+        $this->steps[$this->active]['ms'] += ($now - $this->since) / 1e6;
         $this->since = $now;
         return $result->withMetrics(array_merge($result->metrics, array(
-            'transform_duration_ms' => ($now - $this->startedAt) / 1000000,
+            'transform_duration_ms' => ($now - $this->startedAt) / 1e6,
             'step_timings' => array_values($this->steps),
         )));
     }

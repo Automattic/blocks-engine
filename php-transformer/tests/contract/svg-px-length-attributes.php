@@ -29,4 +29,35 @@ foreach ( $sources as $label => $source ) {
     }
 }
 
-echo "OK: px-suffixed SVG width/height attributes keep their rendered size\n";
+// Any other CSS length keeps its unit too, so a `1em` icon follows the font
+// size of its text. One authored axis leaves the other to the viewBox ratio.
+// CSS that states only a limit or a conditioned size leaves the attribute as
+// the resting size. Rows: SVG attributes, extra CSS, expected image sizes.
+$lengths = array(
+    'font-relative' => array( 'width="1em" height="1em"', '', array( 'width:1em', 'height:1em' ) ),
+    'absolute unit' => array( 'width="12pt" height="12pt"', '', array( 'width:12pt', 'height:12pt' ) ),
+    'width only' => array( 'width="1em"', '', array( 'width:1em' ) ),
+    'height only' => array( 'height="40"', '', array( 'height:40px' ) ),
+    'CSS limit' => array( 'width="1em" height="1em"', '.glyph{max-width:100%}', array( 'width:1em', 'height:1em' ) ),
+    'CSS width' => array( 'width="1em" height="1em"', '.glyph{width:2em}', array( 'width:2em', 'height:1em' ) ),
+    'conditioned size' => array( 'width="1em" height="1em"', '@media (max-width:600px){.glyph{width:32px;height:32px}}', array( 'width:1em', 'height:1em' ) ),
+);
+foreach ( $lengths as $label => [ $attributes, $extraCss, $expected ] ) {
+    $svg = '<svg class="glyph" viewBox="0 0 24 24" fill="currentColor" ' . $attributes . '><path d="M15 19V5l-9 7z"/></svg>';
+    $result = (new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<style>.back{display:inline-block;margin-bottom:40px}.glyph{display:inline-block;vertical-align:middle}' . $extraCss . '</style>'
+            . '<main><a class="back" href="/blog">' . $svg . '<span>All posts</span></a><h3>Title</h3></main>',
+    ) ))->toArray();
+    if ( ! preg_match('/<img\b[^>]*class="[^"]*(be-inline-geometry-[a-f0-9]+)[^"]*"[^>]*>/', (string) $result['serialized_blocks'], $image) ) {
+        throw new RuntimeException($label . ': the SVG must materialize as an image with a geometry carrier.');
+    }
+    $css = implode("\n", array_column($result['assets'], 'content'));
+    $resting = preg_match('/style="([^"]*)"/', $image[0], $style) ? $style[1] : '';
+    $resting .= preg_match('/(?:^|\})\s*\.' . $image[1] . '\{([^}]*)\}/m', $css, $rule) ? ';' . $rule[1] : '';
+    $sizes = array_values(array_filter(explode(';', $resting), static fn (string $declaration): bool => 1 === preg_match('/^(?:width|height):/', $declaration)));
+    if ( $expected !== $sizes ) {
+        throw new RuntimeException($label . ': expected ' . implode(';', $expected) . ', got ' . implode(';', $sizes));
+    }
+}
+
+echo "OK: SVG width/height length attributes keep their rendered size\n";

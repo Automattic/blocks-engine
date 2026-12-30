@@ -16,6 +16,9 @@ if (!is_string($testsDir) || !is_file($testsDir . '/includes/bootstrap.php')) {
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require $testsDir . '/includes/bootstrap.php';
 
+// Exercise the same shared-template contract through core's render callbacks.
+(static function (): void { require dirname(__DIR__) . '/contract/post-chrome-terms-and-date.php'; })();
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;

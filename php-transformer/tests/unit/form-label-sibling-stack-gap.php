@@ -48,6 +48,8 @@ $rows = $rows('<form class="space-y-4">'
     . '<div class="space-y-1.5"><label for="m" class="text-sm leading-none">Message</label><textarea id="m" class="flex w-full"></textarea></div>'
     . '<div class="space-y-1.5"><label for="e" class="block text-sm leading-none">Email</label><input id="e" class="flex h-9 w-full"></div>'
     . '<div class="space-y-1.5"><label for="p" class="text-sm leading-none">Phone</label><input id="p"></div>'
+    . '<label class="block"><span class="text-sm leading-none">City</span><input class="w-full"></label>'
+    . '<label class="block"><span class="text-sm leading-none">Code</span><input></label>'
     . '<button type="submit">Send</button></form>');
 
 foreach ( array( 0 => 'input', 1 => 'textarea' ) as $index => $kind ) {
@@ -66,6 +68,10 @@ $check(! isset($rows[2]['label']['styles']['padding_top']), 'a block label is no
 $check('.375rem' === ($rows[2]['label']['styles']['margin_block_end'] ?? null), 'a block label still carries the gap');
 // An inline-block control shares the label's line: no line box is carried.
 $check(! isset($rows[3]['label']['styles']['padding_top']), 'a label beside an inline control is not padded to a line box');
+
+// A wrapping label is the line itself; a full-width inline control still wraps below its caption.
+$check('5px' === ($rows[4]['label']['styles']['padding_top'] ?? null) && '5px' === ($rows[4]['label']['styles']['padding_bottom'] ?? null), 'a caption inside its label, above a full-width control, keeps the label\'s 24px line box', json_encode($rows[4]['label']['styles'] ?? null));
+$check(! isset($rows[5]['label']['styles']['padding_top']), 'a caption beside a control inside its label is not padded to a line box');
 
 // The site plan must ship both the marker the provider puts on its block
 // label and the style that recreates the parent's baseline. The graph-only

@@ -182,9 +182,28 @@ $assert(
     $compiledMarkup
 );
 $assert(
-    1 === preg_match('/>\\.wp-block-button__link\\{[^}]*text-align:center!important/', $cssFor($compiled)),
+    1 === preg_match('/>\\.wp-block-button__link(?::not\([^{]*\))?\\{[^}]*text-align:center!important/', $cssFor($compiled)),
     'the anchor retains its own centered label styling',
     $cssFor($compiled)
+);
+
+// An `!important` inherited alignment centers the control just the same; the
+// flag must not hide the value and shrink-wrap the wrapper to the left edge.
+$importantOut = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => (string) file_get_contents(dirname(__DIR__) . '/fixtures/important-inherited-center-button.html')),
+))->toArray();
+$importantButtons = $buttonsBlockFor((string) ($importantOut['serialized_blocks'] ?? ''), 'Learn More');
+$importantMarker = $controlMarkerOf($importantButtons);
+$assert(
+    str_contains($importantButtons, '"justifyContent":"center"') && '' !== $importantMarker,
+    'an !important inherited center justifies the core/buttons wrapper center',
+    $importantButtons
+);
+$assert(
+    ! preg_match('/' . preg_quote($importantMarker, '/') . '\.' . preg_quote($importantMarker, '/') . '\.wp-block-buttons\{width:fit-content/', $cssFor($importantOut)),
+    'an !important inherited center does not pin the buttons wrapper to fit-content',
+    $cssFor($importantOut)
 );
 
 if ( $failures ) {

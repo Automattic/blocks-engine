@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /**
@@ -86,7 +87,7 @@ final class RepeatedBlockStyles
     private const DYNAMIC_PARAGRAPHS = array('core/site-title', 'core/site-tagline', 'core/post-excerpt', 'core/comment-content', 'core/term-description', 'core/tag-cloud', 'core/latest-comments', 'core/rss');
 
     /** Group tags with no user-agent margin. */
-    private const MARGINLESS_GROUP_TAGS = array('div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav');
+    public const MARGINLESS_GROUP_TAGS = array('div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav');
 
     /** Declarations that set each physical margin side (horizontal, left-to-right writing). */
     private const SIDE_PROPERTIES = array(
@@ -600,8 +601,7 @@ final class RepeatedBlockStyles
             $at = $block['tag']['offset'] + strlen($block['tag']['name']) + 1;
             $html = substr_replace($html, ' data-be-hoist="' . $index . '"', $at, 0);
         }
-        $dom = new \DOMDocument();
-        @$dom->loadHTML('<!doctype html><html><body>' . $html . '</body></html>');
+        $dom = HtmlSerialization::parseDocument('<!doctype html><html><body>' . $html . '</body></html>');
         foreach ((new \DOMXPath($dom))->query('//*[@data-be-hoist]') as $element) {
             $blocks[(int) $element->getAttribute('data-be-hoist')]['element'] = $element;
         }

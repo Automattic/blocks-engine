@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use InvalidArgumentException;
 
 /** Maps browser-visible asset URLs to declared plan tokens. */
@@ -14,6 +15,9 @@ final class AssetReferenceCanonicalizer
 {
     /** @var array<string,string> */
     private array $tokensBySource = array();
+
+    /** @var array<string,string|null> Tokens by lowercased source; null when several sources share the spelling. */
+    private array $tokensByFoldedSource = array();
 
     private string $siteRoot;
 
@@ -27,11 +31,15 @@ final class AssetReferenceCanonicalizer
                 throw new InvalidArgumentException('WordPress site plan has colliding declared asset source identities.');
             }
             $this->tokensBySource[$source] = WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}';
+            $folded = strtolower($source);
+            $this->tokensByFoldedSource[$folded] = array_key_exists($folded, $this->tokensByFoldedSource) ? null : $this->tokensBySource[$source];
         }
     }
 
     public function reference(string $reference, string $origin): ?string
     {
+        // Captured frame URLs are relative to the capture's fixed website root.
+        if (isset($this->tokensBySource['website' . $reference]) && null !== EmbeddedDocument::sourcePath($reference)) return $this->tokensBySource['website' . $reference];
         if ('' === trim($reference) || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|#|\?)~i', $reference)) {
             return null;
         }
@@ -48,44 +56,46 @@ final class AssetReferenceCanonicalizer
         if (str_starts_with($normalizedPath, '/')) {
             // The entry document's directory is the website root when an
             // artifact is packaged beneath a wrapper such as `website/`.
-            $identity = self::rootedIdentity($path, $this->siteRoot);
+            $identities = array(self::rootedIdentity($path, $this->siteRoot));
             // Keep bare artifact-root references working for standalone assets
             // and transport-only `_external/` paths.
-            if ('' !== $identity && !isset($this->tokensBySource[$identity])) $identity = self::identity(ltrim($path, '/'));
+            if ('' !== $identities[0]) $identities[] = self::identity(ltrim($path, '/'));
         } elseif ($external) {
             // Downloaded remote assets retain this artifact-root staging namespace.
-            $identity = self::identity($path);
-            if (!isset($this->tokensBySource[$identity])) {
-                $relativeIdentity = self::relativeIdentity($path, $origin);
-                if (isset($this->tokensBySource[$relativeIdentity])) {
-                    $identity = $relativeIdentity;
-                }
-            }
+            $identities = array(self::identity($path), self::relativeIdentity($path, $origin));
         } else {
-            $identity = self::relativeIdentity($path, $origin);
             // Compiler block markup may already carry an artifact-relative identity.
-            if (!isset($this->tokensBySource[$identity])) $identity = self::identity($path);
-        }
-        if ('' !== $identity && isset($this->tokensBySource[$identity])) {
-            return $this->tokensBySource[$identity] . $suffix;
+            $identities = array(self::relativeIdentity($path, $origin), self::identity($path));
         }
         // `_external/` is a transport-only prefix used by downloaded remote
         // assets; match its declared artifact-relative identity when present.
         if ($external) {
-            $relativeIdentity = self::relativeIdentity($externalPath, $origin);
-            if (isset($this->tokensBySource[$relativeIdentity])) {
-                return $this->tokensBySource[$relativeIdentity] . $suffix;
-            }
+            $identities[] = self::relativeIdentity($externalPath, $origin);
             // Generated stylesheets can retain a transport-root reference after
             // moving away from the source document's website/ wrapper.
-            $rootedIdentity = self::rootedIdentity($externalPath, $this->siteRoot);
-            if (isset($this->tokensBySource[$rootedIdentity])) {
-                return $this->tokensBySource[$rootedIdentity] . $suffix;
-            }
-            $stagedIdentity = substr($externalPath, strlen('_external/'));
-            if (isset($this->tokensBySource[$stagedIdentity])) {
-                return $this->tokensBySource[$stagedIdentity] . $suffix;
-            }
+            $identities[] = self::rootedIdentity($externalPath, $this->siteRoot);
+            $identities[] = substr($externalPath, strlen('_external/'));
+        }
+        $token = $this->declaredToken($identities);
+        return null === $token ? null : $token . $suffix;
+    }
+
+    /**
+     * The token of the first identity that names a declared asset.
+     *
+     * A reference and its asset can differ only by letter case: the source
+     * served both spellings, or a case-insensitive filesystem merged their
+     * directories. An exact spelling always wins, and a folded one resolves
+     * only when it names a single asset.
+     *
+     * @param array<int,string> $identities
+     */
+    private function declaredToken(array $identities): ?string
+    {
+        foreach ($identities as $identity) if (isset($this->tokensBySource[$identity])) return $this->tokensBySource[$identity];
+        foreach ($identities as $identity) {
+            $token = $this->tokensByFoldedSource[strtolower($identity)] ?? null;
+            if (null !== $token) return $token;
         }
         return null;
     }
@@ -120,6 +130,10 @@ final class AssetReferenceCanonicalizer
             $content = self::replaceRegex('~<style\b[^>]*>(.*?)</style\s*>~is', static function (array $match) use ($replace, $stylesheet): string {
                 return str_replace($match[1], self::css($stylesheet($match[1]), $replace), $match[0]);
             }, $content);
+        }
+        // The embed save shape repeats its URL as text for WordPress autoembed.
+        if (str_contains($content, '/embedded-documents/')) {
+            $content = self::replaceRegex('~(class="wp-block-embed__wrapper">\s*)([^\s<]+)(\s*</div>)~', static fn(array $match): string => null === EmbeddedDocument::sourcePath($match[2]) ? $match[0] : $match[1] . $replace($match[2]) . $match[3], $content);
         }
         // Block comments are the supported serialized JSON transport. Restricting
         // rewrites to them avoids treating arbitrary text or SVG data as markup.
@@ -427,8 +441,24 @@ final class AssetReferenceCanonicalizer
 
     private static function relativeIdentity(string $reference, string $origin): string
     {
-        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', dirname($origin));
+        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', self::directory($origin));
         return self::segments(array_merge($base, explode('/', str_replace('\\', '/', $reference))));
+    }
+
+    // Static Site Importer loads this file standalone; avoid new class dependencies.
+    private static function directory(string $path): string
+    {
+        if ( '' === $path ) {
+            return '';
+        }
+        $trimmed = rtrim($path, '/');
+        $separator = strrpos($trimmed, '/');
+        if ( false === $separator ) {
+            return str_starts_with($path, '/') ? '/' : '.';
+        }
+
+        $directory = rtrim(substr($trimmed, 0, $separator), '/');
+        return '' === $directory ? '/' : $directory;
     }
 
     private static function identity(string $path): string

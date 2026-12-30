@@ -95,27 +95,26 @@ $assert(array() === $dead, 'no emitted rule keeps an img.class or img#id subject
 // 2. The float, the box and its margin reach the figure that carries the
 // class. That figure is the sized, bordered box being placed, so the margin
 // stays outside its border rather than moving inside it onto the leaf (#7879).
-$figure = '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\([^)]*\))*$/';
+$figure = '/^#hero\s+:where\(figure\)[^{,]*\.pic:where\(\.wp-block-image\)(?::not\([^)]*\))*$/';
 $assert(array() !== $rules($frontEnd, $figure, array( 'float:left', 'width:250px', 'height:200px', 'border:1pxsolid#ccc', 'padding:3px', 'background:#eee' )), 'the box and paint of the class rule land on the figure that carries the class', $frontEnd);
-$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\(\.[\w-]+\))*$/', array( 'margin:2.3em' )), 'the margin of the class rule lands on the figure', $frontEnd);
+$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic:where\(\.wp-block-image\)(?::not\(\.[\w-]+\))*$/', array( 'margin:2.3em' )), 'the margin of the class rule lands on the figure', $frontEnd);
 $assert(array() === $rules($frontEnd, '/^:where\(\s*#hero\s+:where\(figure\).*\.pic\.wp-block-image\s*>\s*img\s*\)/', array( 'margin:2.3em' )), 'the margin is not replayed inside the figure on the image leaf', $frontEnd);
 // …and the <img> inside keeps filling that box through the existing bridge.
 // The fill is scoped away from box-less inline figures, which this page also has.
-$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image\s*>\s*img/', array( 'display:block' )), 'the image bridge still reaches the <img> in the figure box');
 $assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\(:where\(\.blocks-engine-synthetic-image-figure-inline\)\))?\s*>\s*img/', array( 'width:100%', 'height:100%' )), 'the image bridge still makes the <img> fill the figure box');
 
 // 3. A linked image: the figure now holds the link, so the rule names the figure the same way.
-$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.wp-block-image/', array( 'float:right' )), 'a class rule on a linked image reaches its figure');
-$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.wp-block-image/', array( 'margin:1em' )), 'the margin of a linked image rule reaches its figure');
+$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic:where\(\.wp-block-image\)/', array( 'float:right' )), 'a class rule on a linked image reaches its figure');
+$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic:where\(\.wp-block-image\)/', array( 'margin:1em' )), 'the margin of a linked image rule reaches its figure');
 // A bare `a >` right before the subject named the link the figure absorbed; it is dropped.
-$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.wp-block-image/', array( 'opacity:.8' )), 'a bare link compound above the subject is dropped once the figure absorbs the link');
+$assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic:where\(\.wp-block-image\)/', array( 'opacity:.8' )), 'a bare link compound above the subject is dropped once the figure absorbs the link');
 
 // 4. A selector list is handled per selector. These inline images get
 // box-less line figures, so the display reaches each image leaf, and stays
 // on any other figure the class reaches (#7963).
 $lineFigures = '\.blocks-engine-synthetic-image-figure-inline,\.blocks-engine-synthetic-image-figure-strut';
-$assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic\.wp-block-image:not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' ))
-    && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other\.wp-block-image:not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' )), 'each selector of a list follows its class to the figure', implode(' | ', $rules($frontEnd, '/#pair/', array())));
+$assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic:where\(\.wp-block-image\):not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' ))
+    && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other:where\(\.wp-block-image\):not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' )), 'each selector of a list follows its class to the figure', implode(' | ', $rules($frontEnd, '/#pair/', array())));
 $assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic\.wp-block-image:where\(' . $lineFigures . '\) > img$/', array( 'display:inline-block' ))
     && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other\.wp-block-image:where\(' . $lineFigures . '\) > img$/', array( 'display:inline-block' )), 'each selector of a list carries its display to the image leaf', implode(' | ', $rules($frontEnd, '/#pair/', array())));
 
@@ -141,10 +140,10 @@ foreach ( $mixed['assets'] ?? array() as $asset ) {
         $mixedCss .= "\n" . (string) ($asset['content'] ?? '');
     }
 }
-$assert(array() !== $rules($mixedCss, '/^:where\(figure\)\S*\.pic\.wp-block-image:has\(> a\)$/', array( 'border:0' )), 'a descendant link compound becomes :has(> a) on the figure, with no space before it', implode(' | ', $rules($mixedCss, '/has/', array())));
-$assert(array() !== $rules($mixedCss, '/^#linked\s+:where\(figure\)\S*\.pic\.wp-block-image:has\(> a\):hover$/', array( 'opacity:.8' )), 'a child link compound with a state suffix keeps the suffix after :has(> a)', implode(' | ', $rules($mixedCss, '/hover/', array())));
+$assert(array() !== $rules($mixedCss, '/^:where\(figure\)\S*\.pic:where\(\.wp-block-image\):has\(> a\)$/', array( 'border:0' )), 'a descendant link compound becomes :has(> a) on the figure, with no space before it', implode(' | ', $rules($mixedCss, '/has/', array())));
+$assert(array() !== $rules($mixedCss, '/^#linked\s+:where\(figure\)\S*\.pic:where\(\.wp-block-image\):has\(> a\):hover$/', array( 'opacity:.8' )), 'a child link compound with a state suffix keeps the suffix after :has(> a)', implode(' | ', $rules($mixedCss, '/hover/', array())));
 $assert(array() !== $rules($mixedCss, '/^img\.pic(?::not\(.*\))?$/', array( 'max-width:100%' )), 'an image that stayed an inline <img> keeps the authored subject in the list', implode(' | ', $rules($mixedCss, '/img\.pic/', array())));
-$assert(array() !== $rules($mixedCss, '/^:where\(figure\)\S*\.pic\.wp-block-image$/', array( 'max-width:100%' )), 'the same rule also reaches the figures of the lowered images', implode(' | ', $rules($mixedCss, '/wp-block-image/', array( 'max-width:100%' ))));
+$assert(array() !== $rules($mixedCss, '/^:where\(figure\)\S*\.pic:where\(\.wp-block-image\)$/', array( 'max-width:100%' )), 'the same rule also reaches the figures of the lowered images', implode(' | ', $rules($mixedCss, '/wp-block-image/', array( 'max-width:100%' ))));
 $assert(array() !== $rules($mixedCss, '/^:where\(\.blocks-engine-semantic-[a-z0-9-]+\)/', array( 'border-radius:12px' )) && array() === $rules($mixedCss, '/a#thumb\s*>\s*:where\(figure\)/', array()), 'an image behind an id-carrying link keeps its semantic marker route', implode(' | ', $rules($mixedCss, '/border-radius/', array())));
 
 // 8. A type-only subject keeps matching the <img> inside the figure, as before.

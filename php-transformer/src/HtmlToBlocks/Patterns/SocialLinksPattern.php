@@ -12,20 +12,28 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgPathCoverage;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SocialSourceStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 
 /** Lowers explicit social-profile clusters to the core social-links family. */
 final class SocialLinksPattern implements PatternRecognizerInterface
 {
+    /** Core's icon size presets in pixels. */
+    private const ICON_SIZE_PRESETS = array( 'small' => 16.0, 'normal' => 24.0, 'large' => 36.0, 'huge' => 48.0 );
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
     }
 
     use PatternDomHelpersTrait;
+
+    /** The source row lays its items out as inline boxes in block flow, so they share a line. */
+    public const INLINE_ITEMS_CLASS = 'blocks-engine-social-source-inline-items';
 
     /** @var array<string,string> */
     private const HOST_SERVICES = array(
@@ -58,14 +66,16 @@ final class SocialLinksPattern implements PatternRecognizerInterface
 
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
-        return $this->recognizeCluster($element, $context, self::hasSocialIntent($element));
+        $iconNavigation = 'nav' === strtolower($element->tagName) && $this->hasOnlyServiceIcons($element, $context);
+        return $this->recognizeCluster($element, $context, $iconNavigation || self::hasSocialIntent($element), $iconNavigation);
     }
 
-    private function recognizeCluster(DOMElement $element, PatternContext $context, bool $explicit): ?PatternRecognitionResult
+    private function recognizeCluster(DOMElement $element, PatternContext $context, bool $explicit, bool $iconNavigation = false): ?PatternRecognitionResult
     {
         // A source navigation landmark carries menu semantics that core/social-links
         // cannot retain; NavigationPattern owns that dynamic landmark contract.
-        if ( self::hasOtherSemanticOwner($element) ) {
+        // A landmark holding nothing but social icons has no menu to retain.
+        if ( ! $iconNavigation && self::hasOtherSemanticOwner($element) ) {
             return null;
         }
         $anchors = $this->anchors($element);
@@ -78,12 +88,12 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         // alignment belongs to the outer box, while responsive gap and margins
         // belong to the inner row; flattening them loses the row's CSS hooks.
         $children = $this->directChildElements($element);
-        if ( in_array(strtolower($element->tagName), array('div', 'section', 'span'), true)
+        if ( ($iconNavigation || in_array(strtolower($element->tagName), array('div', 'section', 'span'), true))
             && 1 === count($children)
-            && in_array(strtolower($children[0]->tagName), array('div', 'span'), true)
+            && in_array(strtolower($children[0]->tagName), $iconNavigation ? array('div', 'span', 'ul', 'ol') : array('div', 'span'), true)
             && $this->hasOnlyChild($element, $children[0])
         ) {
-            $row = $this->recognizeCluster($children[0], $context, $explicit);
+            $row = $this->recognizeCluster($children[0], $context, $explicit, $iconNavigation);
             if ( null !== $row ) {
                 return new PatternRecognitionResult($this->createBlock->createBlock(
                     'core/group',
@@ -109,89 +119,76 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             return null;
         }
 
+        if ($this->isTextRow($anchors, $context)) return null;
+
         // Core's filled service glyph cannot reproduce arbitrary source artwork.
         // Keep SVG live (rather than freezing currentColor) and images intact
         // unless monochrome glyph evidence and a known service permit replacement.
-        $sourceArtwork = false;
+        $artworkAnchors = array();
         $capturedPaint = array();
-        foreach ($anchors as $anchor) {
+        foreach ($anchors as $index => $anchor) {
             $service = self::serviceForUrl($anchor->getAttribute('href')) ?? $this->serviceFromLabel($anchor->getAttribute('aria-label') ?: $anchor->getAttribute('title'));
             foreach ($anchor->getElementsByTagName('img') as $image) {
                 if (!$this->isUsableSocialUrl(LinkUrlSanitizer::sanitize($anchor->getAttribute('href')))
                     && !($explicit && null !== $service && $this->isLocalPlaceholderUrl($anchor->getAttribute('href')))) {
-                    return null;
+                    // The link itself is not a social profile; decided below.
+                    continue 2;
                 }
                 if (null === $service || '' === ($this->glyphColor($image, $context) ?: $this->sameDestinationGlyphColor($anchor, $image, $context))) {
-                    $sourceArtwork = true;
+                    $artworkAnchors[$index] = $anchor;
                 }
             }
             foreach ($anchor->getElementsByTagName('svg') as $svg) {
-                $hasArtwork = false;
-                foreach ($svg->childNodes as $child) {
-                    if ($child instanceof DOMElement && !in_array(strtolower($child->tagName), array('title', 'desc'), true)) $hasArtwork = true;
-                }
-                if (!$hasArtwork) continue;
+                if ($iconNavigation) SourceDom::inlineSpriteUses($svg);
+                if (!$this->drawsArtwork($svg)) continue;
                 $color = $context->capturedGlyphColor($svg);
                 if (!$this->matchesCoreArtwork($svg, $service)) {
-                    $sourceArtwork = true;
+                    $artworkAnchors[$index] = $anchor;
                 }
                 // Never freeze authored currentColor: it must keep responding
                 // to hover/focus. Capture paint is only a missing-paint fallback.
                 if ('' !== $color && $color !== $this->concreteColor($context->authoredIconColor($anchor)) && !preg_match('/currentcolor/i', $svg->ownerDocument->saveHTML($svg) ?: '')) {
-                    $capturedPaint[] = array($svg, $color);
+                    $capturedPaint[$index][] = array($svg, $color);
                 }
             }
         }
-        // A filled, single-colour glyph on a bare link needs no markup of its
+        // A single-colour glyph (filled or outlined) needs no markup of its
         // own: the native block paints it, so the owner gets Social Icons.
-        $nativeArtwork = $sourceArtwork && $this->canPaintArtworkOnNativeLinks($anchors, $context);
-        if ($sourceArtwork && !$nativeArtwork && !$this->hasNavigationAncestor($element) && null !== $context->markupContext() && null !== $context->buttonContext()) {
+        // Each link answers for itself, so one that must keep its own markup
+        // leaves the icon-font, core and paintable glyphs beside it native.
+        $artworkPaint = array();
+        foreach ($artworkAnchors as $index => $anchor) {
+            $paint = $this->nativeArtworkPaint($anchor, $context);
+            if (null !== $paint) $artworkPaint[$index] = $paint;
+        }
+        $declined = ! $iconNavigation && $this->hasNavigationAncestor($element) ? array() : array_diff_key($artworkAnchors, $artworkPaint);
+        // The menu's own links can draw artwork the native icons cannot.
+        if ($iconNavigation && array() !== $declined) return null;
+        $nativeArtwork = array() !== $artworkPaint && count($artworkPaint) === count($artworkAnchors);
+        if (count($declined) === count($anchors) && null !== $context->markupContext() && null !== $context->buttonContext()) {
             // The existing editable link companion retains inline artwork and
             // its source selectors without a Custom HTML escape hatch.
-            foreach ($capturedPaint as [$svg, $color]) {
-                $svg->setAttribute('style', rtrim($svg->getAttribute('style'), "; \t\n\r") . ';fill:' . $color);
-            }
+            $this->restoreCapturedPaint($capturedPaint);
             $artworkLinks = array();
             foreach ($anchors as $anchor) {
-                $content = '';
-                foreach ($anchor->childNodes as $child) {
-                    if ($child instanceof DOMElement) {
-                        $content .= $context->markupContext()->safeArtworkHtml($child);
-                    } elseif ($child instanceof \DOMText) {
-                        $content .= htmlspecialchars($child->textContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                    }
-                }
-                $safeDocument = HtmlSerialization::parseDocument($context->markupContext()->safeFallbackHtml($anchor));
-                $safeAnchor = $safeDocument->getElementsByTagName('a')->item(0);
-                if (!$safeAnchor instanceof DOMElement) continue;
-                $link = $context->buttonContext()->accessibleNameCompanion($safeAnchor, $content, null, true, $anchor)->block();
-                $item = $this->structuralItem($anchor, $element);
-                if (!$item->isSameNode($anchor)) {
-                    $itemAttrs = $context->presentationAttributes($item);
-                    if ('li' === strtolower($item->tagName)) $itemAttrs['tagName'] = 'li';
-                    $link = $this->createBlock->createBlock('core/group', $itemAttrs, array($link), $item);
-                }
-                $artworkLinks[] = $link;
+                $link = $context->buttonContext()->sourceArtworkCompanion($anchor, $context->markupContext())?->block();
+                if (null !== $link) $artworkLinks[] = $this->sourceItem($link, $anchor, $element, $context);
             }
-            $attrs = $context->presentationAttributes($element);
-            // A source list keeps its tag so element-type rules and its inline
-            // formatting context carry over; only other containers need an
-            // invented flex row.
-            if (in_array(strtolower($element->tagName), array('ul', 'ol'), true)) {
-                $attrs['tagName'] = strtolower($element->tagName);
-            } else {
-                $attrs['layout'] ??= array('type' => 'flex', 'flexWrap' => 'wrap');
-            }
-            return new PatternRecognitionResult($this->createBlock->createBlock('core/group', $attrs, $artworkLinks, $element));
+            return new PatternRecognitionResult($this->sourceRow($element, $artworkLinks, $context));
         }
 
-        $links = array();
+        $social = array();
         $linkAnchors = array();
         $showLabels = false;
         $iconOnly = true;
         $structuralItems = true;
+        $inlineItems = true;
         $sourceRow = !in_array(strtolower($element->tagName), array('ul', 'ol'), true) && $this->hasMixedParent($element);
-        foreach ( $anchors as $anchor ) {
+        $converter = $this->hasNavigationAncestor($element) ? null : $context->recursiveConverter();
+        $namesService = false;
+        $pageLink = false;
+        $pageText = false;
+        foreach ( $anchors as $index => $anchor ) {
             $url = LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'));
             $label = trim(SourceDom::attr($anchor, 'aria-label'));
             if ( '' === $label ) {
@@ -208,29 +205,58 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $labeledPlaceholder = $explicit
                 && $this->isLocalPlaceholderUrl($url)
                 && null !== $service;
-            if ( '' === $url || (! $this->isUsableSocialUrl($url) && ! $labeledPlaceholder) ) {
-                return null;
+            $profile = '' !== $url && ($this->isUsableSocialUrl($url) || $labeledPlaceholder);
+            if ( ! $profile || isset($declined[$index]) ) {
+                if ( null === $converter ) {
+                    return null;
+                }
+                // Only this link leaves the native list; its siblings stay.
+                $pageLink = $pageLink || ! $profile;
+                $pageText = $pageText || (! $profile && '' !== $text);
+                continue;
             }
+            $namesService = $namesService || ! in_array($service, array(null, 'mail'), true);
             $showLabels = $showLabels || '' !== $text;
             $iconOnly = $iconOnly && '' === $text && $this->hasIcon($anchor);
             $sourceElement = $this->structuralItem($anchor, $element);
             $structuralItems = $structuralItems && ! $sourceElement->isSameNode($anchor);
-            $linkAnchors[] = $anchor;
-            $linkAttrs = $context->presentationAttributes($sourceElement);
-            if ($sourceRow) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
-            if ($nativeArtwork) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' ' . SocialSourceStyleProjector::ARTWORK_CLASS);
-            $links[] = $this->createBlock->createBlock('core/social-link', array_merge(
-                $linkAttrs,
-                array_filter(array(
+            $inlineItems = $inlineItems && $this->sharesLine($sourceElement, $context);
+            $linkAnchors[$index] = $anchor;
+            $social[$index] = array($sourceElement, array_filter(array(
                 'url' => $url,
                 'service' => $service ?? 'chain',
                 'label' => $label,
-                ), static fn(string $value): bool => '' !== $value)
-            ), array(), $sourceElement);
+            ), static fn(string $value): bool => '' !== $value));
         }
-
-        if ( array() === $links ) {
+        $split = count($social) < count($anchors);
+        // Text links to pages, or contact links without a single profile, are an
+        // ordinary link row whatever its class says.
+        if ( array() === $social || $pageText || ($pageLink && ! $namesService) ) {
+            $this->restoreCapturedPaint($capturedPaint);
             return null;
+        }
+        $iconColor = $iconOnly ? $this->uniformIconColor($linkAnchors, $context, $artworkPaint) : '';
+        // Image icons keep the size they are drawn at until a preset is chosen.
+        $imageSizes = $iconOnly && ($sourceRow || $split) ? $this->imageFileSizes($linkAnchors, $element, $context) : array();
+        if ($iconOnly && array() === $imageSizes) $imageSizes = $this->drawnImageSizes($linkAnchors, $element, $context);
+        $links = array();
+        foreach ( $social as $index => [$sourceElement, $socialAttrs] ) {
+            $linkAttrs = $context->presentationAttributes($sourceElement);
+            if ('' !== $this->visibleText($linkAnchors[$index], $context)) $linkAttrs[SocialSourceStyleProjector::VISIBLE_LABEL] = true;
+            if (isset($imageSizes[$index])) {
+                $linkAttrs[SocialSourceStyleProjector::IMAGE_SIZE] = $imageSizes[$index];
+            }
+            $artwork = $iconOnly ? $this->imageFileArtwork($linkAnchors[$index], (string) ($socialAttrs['service'] ?? ''), $context) : '';
+            if ('' !== $artwork) $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK] = $artwork;
+            if ($sourceRow || $split) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
+            if (isset($artworkPaint[$index])) {
+                $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' ' . SocialSourceStyleProjector::ARTWORK_CLASS);
+                // The row's icon colour paints the glyph when they agree;
+                // otherwise the glyph keeps the colour the source gave it.
+                $paint = $artworkPaint[$index];
+                if ('' !== $paint) $linkAttrs[SocialSourceStyleProjector::ARTWORK_PAINT] = $paint === $iconColor ? 'inherit' : $paint;
+            }
+            $links[$index] = $this->createBlock->createBlock('core/social-link', array_merge($linkAttrs, $socialAttrs), array(), $sourceElement);
         }
 
         $attrs = $context->presentationAttributes($element);
@@ -261,10 +287,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         if ( $iconOnly ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' is-style-logos-only');
             // Painted artwork carries its exact source size until a preset is chosen.
-            if ( ! $nativeArtwork ) {
+            if ( ! $nativeArtwork && array() === $imageSizes ) {
                 $attrs['size'] = $this->iconSize($anchors, $element, $context) ?? 'small';
             }
-            $iconColor = $this->uniformIconColor($linkAnchors, $context);
             if ( '' !== $iconColor ) {
                 $attrs['iconColorValue'] = $iconColor;
                 $attrs['customIconColor'] = $iconColor;
@@ -278,19 +303,105 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         if ( $structuralItems ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-source-social-item-spacing');
         }
-        if ($sourceRow) {
+        if ($sourceRow || $split) {
             // The row's source box is a div/span, not a list. Retain that box
             // as an editable Group; the inserted native list/items contribute
             // no extra boxes or browser list defaults to its authored layout.
             $nativeAttrs = array_intersect_key($attrs, array_flip(array('layout', 'inlineGeometryStyle', 'showLabels', 'size', 'iconColor', 'iconColorValue', 'customIconColor', 'iconBackgroundColor', 'iconBackgroundColorValue', 'customIconBackgroundColor')));
-            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '');
+            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '') . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : '')
+                . (array() !== $imageSizes ? ' ' . SocialSourceStyleProjector::IMAGE_SIZE_CLASS : '');
+            if ($split) {
+                $this->restoreCapturedPaint(array_diff_key($capturedPaint, $social));
+                return $this->splitRow($element, $anchors, $links, $nativeAttrs, $converter, $context);
+            }
             $native = $this->createBlock->createBlock('core/social-links', $nativeAttrs, $links);
             return new PatternRecognitionResult($this->createBlock->createBlock('core/group', $context->presentationAttributes($element), array($native), $element));
         }
         if (!in_array(strtolower($element->tagName), array('ul', 'ol'), true)) {
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-social-source-non-list');
+            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-social-source-non-list' . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : ''));
         }
         return new PatternRecognitionResult($this->createBlock->createBlock('core/social-links', $attrs, $links, $element));
+    }
+
+    /**
+     * Source markup that lost its paint in capture gets it back as a fill.
+     *
+     * @param array<int,list<array{DOMElement,string}>> $capturedPaint Glyphs and colours by anchor index.
+     */
+    private function restoreCapturedPaint(array $capturedPaint): void
+    {
+        foreach ($capturedPaint as $glyphs) {
+            foreach ($glyphs as [$svg, $color]) {
+                $svg->setAttribute('style', rtrim($svg->getAttribute('style'), "; \t\n\r") . ';fill:' . $color);
+            }
+        }
+    }
+
+    /**
+     * A row holding links core/social-links cannot: each run of social links is
+     * one native list, and every other link converts on its own between them.
+     *
+     * @param array<int,DOMElement> $anchors
+     * @param array<int,array<string,mixed>> $links Native social links by anchor index.
+     * @param array<string,mixed> $nativeAttrs
+     */
+    private function splitRow(DOMElement $element, array $anchors, array $links, array $nativeAttrs, PatternTreeConverter $converter, PatternContext $context): PatternRecognitionResult
+    {
+        $fallbacks = array();
+        $row = array();
+        $run = array();
+        $flush = function () use (&$row, &$run, $nativeAttrs): void {
+            if (array() !== $run) $row[] = $this->createBlock->createBlock('core/social-links', $nativeAttrs, $run);
+            $run = array();
+        };
+        foreach ($anchors as $index => $anchor) {
+            $wrapped = !$this->structuralItem($anchor, $element)->isSameNode($anchor);
+            if (isset($links[$index]) && !$wrapped) {
+                $run[] = $links[$index];
+                continue;
+            }
+            $flush();
+            // A wrapped link keeps its source item, and so the item's own box.
+            $block = isset($links[$index])
+                ? $this->createBlock->createBlock('core/social-links', $nativeAttrs, array($links[$index]))
+                : $converter->element($anchor, $fallbacks, true);
+            if (null !== $block) $row[] = $this->sourceItem($block, $anchor, $element, $context);
+        }
+        $flush();
+        return new PatternRecognitionResult($this->sourceRow($element, $row, $context), $fallbacks);
+    }
+
+    /**
+     * The link's block inside the source item that wrapped it, if any.
+     *
+     * @param array<string,mixed> $block
+     * @return array<string,mixed>
+     */
+    private function sourceItem(array $block, DOMElement $anchor, DOMElement $element, PatternContext $context): array
+    {
+        $item = $this->structuralItem($anchor, $element);
+        if ($item->isSameNode($anchor)) return $block;
+        $attrs = $context->presentationAttributes($item);
+        if ('li' === strtolower($item->tagName)) $attrs['tagName'] = 'li';
+        return $this->createBlock->createBlock('core/group', $attrs, array($block), $item);
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $blocks
+     * @return array<string,mixed>
+     */
+    private function sourceRow(DOMElement $element, array $blocks, PatternContext $context): array
+    {
+        $attrs = $context->presentationAttributes($element);
+        // A source list keeps its tag so element-type rules and its inline
+        // formatting context carry over; only other containers need an
+        // invented flex row.
+        if (in_array(strtolower($element->tagName), array('ul', 'ol'), true)) {
+            $attrs['tagName'] = strtolower($element->tagName);
+        } else {
+            $attrs['layout'] ??= array('type' => 'flex', 'flexWrap' => 'wrap');
+        }
+        return $this->createBlock->createBlock('core/group', $attrs, $blocks, $element);
     }
 
     /**
@@ -312,41 +423,70 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         return false;
     }
 
-    /**
-     * Whether every link is a known service with one captured, filled,
-     * single-colour glyph and no box of its own. Anything else (several paints,
-     * strokes, gradients, images, painted tiles, visible text) cannot be
-     * expressed through the block's icon colour, so it keeps its source markup.
-     *
-     * @param array<int,DOMElement> $anchors
-     */
-    private function canPaintArtworkOnNativeLinks(array $anchors, PatternContext $context): bool
+    /** Whether an SVG paints anything of its own; shapes without geometry do not. */
+    private function drawsArtwork(DOMElement $svg): bool
     {
-        foreach ($anchors as $anchor) {
-            $service = self::serviceForUrl($anchor->getAttribute('href')) ?? $this->serviceFromLabel($anchor->getAttribute('aria-label'));
-            $svgs = $anchor->getElementsByTagName('svg');
-            $svg = $svgs->item(0);
-            if (null === $service || 1 !== $svgs->length || !$svg instanceof DOMElement
-                || '' === ($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))
-                || '' !== $this->visibleText($anchor, $context)
-                || 0 < $anchor->getElementsByTagName('img')->length
-                || '' === $context->capturedGlyphColor($svg)
-                || !SocialSourceStyleProjector::isSingleColourArtwork($svg)
-                || $this->hasOwnBox($anchor, $context)) {
-                return false;
-            }
-        }
-        return array() !== $anchors;
-    }
-
-    private function hasOwnBox(DOMElement $anchor, PatternContext $context): bool
-    {
-        foreach ($context->socialPresentationDeclarations($anchor) as $property => $value) {
-            $value = strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $value)));
-            if (preg_match('/^background(-color|-image)?$/', $property) && !in_array($value, array('', 'none', 'transparent', 'initial', 'unset'), true)) return true;
-            if (preg_match('/^(padding|border)(-(top|right|bottom|left))?(-width)?$/', $property) && 1 !== preg_match('/^(0|0px|none)(\s+(0|0px|none))*$/', $value)) return true;
+        foreach ($svg->childNodes as $child) {
+            if (!$child instanceof DOMElement || in_array(strtolower($child->tagName), array('title', 'desc'), true)) continue;
+            if ('' !== trim($child->textContent) || array() !== BoxTree::authoredAttributes($child) || $this->drawsArtwork($child)) return true;
         }
         return false;
+    }
+
+    /**
+     * The colour of a link's own single-colour SVG glyph (filled or stroked)
+     * when the native block can paint it: empty when it follows the link's
+     * colour, null when the link must keep its source markup. The anchor's box
+     * (border, background, padding, hover paint) moves to the native anchor with
+     * its source rules, and the glyph is a mask. Several paints, gradients,
+     * images, visible text or a wrapped glyph cannot be expressed through that
+     * mask. An unknown service keeps core's generic glyph slot (`chain`) under
+     * the mask.
+     */
+    private function nativeArtworkPaint(DOMElement $anchor, PatternContext $context): ?string
+    {
+        $service = self::serviceForUrl($anchor->getAttribute('href'));
+        $svgs = $anchor->getElementsByTagName('svg');
+        $svg = $svgs->item(0);
+        if ((null === $service && null === $this->serviceFromLabel($anchor->getAttribute('aria-label')) && !$this->isUsableSocialUrl(LinkUrlSanitizer::sanitize($anchor->getAttribute('href'))))
+            || 1 !== $svgs->length || !$svg instanceof DOMElement
+            || !$anchor->isSameNode($svg->parentNode)
+            || '' === ($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))
+            || '' !== $this->visibleText($anchor, $context)
+            || 0 < $anchor->getElementsByTagName('img')->length
+            || !SocialSourceStyleProjector::isSingleColourArtwork($svg)) {
+            return null;
+        }
+        $authored = $this->authoredArtworkPaint($svg, $context);
+        $paint = $context->capturedGlyphColor($svg);
+        if ('' === $paint) {
+            // Without capture evidence the destination must name the service,
+            // and the styles the glyph's one colour and a definite box.
+            if (null === $service || null === $authored || str_contains($svg->getAttribute('width') . $svg->getAttribute('height'), '%')) return null;
+            $paint = $authored;
+        }
+        return $authored === $this->authoredLinkColor($anchor, $context) || preg_match('/currentcolor/i', $svg->ownerDocument->saveHTML($svg) ?: '') ? '' : $paint;
+    }
+
+    /** The one concrete colour the source styles give every painted shape, or null. */
+    private function authoredArtworkPaint(DOMElement $svg, PatternContext $context): ?string
+    {
+        $paints = array();
+        foreach ($svg->getElementsByTagName('*') as $shape) {
+            if (in_array(strtolower($shape->tagName), array('g', 'title', 'desc'), true)) continue;
+            foreach (array('fill' => '#000000', 'stroke' => 'none') as $property => $initial) {
+                $paint = $context->svgPaint($shape, $property) ?: $initial;
+                if ('none' !== strtolower($paint)) $paints[$this->concreteColor($paint)] = true;
+            }
+        }
+        $paint = (string) array_key_first($paints);
+        return 1 === count($paints) && '' !== $paint ? $paint : null;
+    }
+
+    /** Empty when the source sets none: core's own link colour would then paint the glyph. */
+    private function authoredLinkColor(DOMElement $anchor, PatternContext $context): string
+    {
+        return $this->concreteColor($context->svgPaint($anchor, 'color'));
     }
 
     /** Core's icon snapshot is evidence of geometry parity, not URL identity. */
@@ -355,14 +495,14 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         static $icons = null;
         $icons ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/resources/wordpress-social-link-icons.json'), true);
         if (null === $service || !isset($icons[$service])) return false;
-        $core = new \DOMDocument();
-        if (!@$core->loadXML($icons[$service]) || !$core->documentElement instanceof DOMElement) return false;
+        $core = SvgDocument::parse($icons[$service]);
+        if (!$core?->documentElement instanceof DOMElement) return false;
         $signature = static function (DOMElement $element): string {
             $parts = array();
             foreach ($element->getElementsByTagName('*') as $child) {
                 if (in_array(strtolower($child->tagName), array('title', 'desc'), true)) continue;
                 $attrs = array();
-                foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($child) as $attr) {
+                foreach (BoxTree::authoredAttributes($child) as $attr) {
                     $attrs[$attr->name] = preg_replace('/[\s,]+/', '', $attr->value);
                 }
                 ksort($attrs);
@@ -462,6 +602,19 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $links++;
         }
         return 2 <= $links;
+    }
+
+    /** Every link is a bare icon for a known service, and at least one is a profile rather than an email address. */
+    private function hasOnlyServiceIcons(DOMElement $element, PatternContext $context): bool
+    {
+        $services = array();
+        foreach ($this->anchors($element) as $anchor) {
+            $service = self::serviceForUrl(LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href')));
+            if (null === $service || !$this->hasIcon($anchor) || '' !== $this->visibleText($anchor, $context)) return false;
+            $services[$service] = true;
+        }
+        unset($services['mail']);
+        return array() !== $services;
     }
 
     /** Social intent declared by the element or an enclosing region it is not owned away from. */
@@ -620,6 +773,15 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         return str_starts_with(ltrim(trim($url), '/'), '#');
     }
 
+    /** An inline-level item in block flow: it sits on a line with its siblings. */
+    private function sharesLine(DOMElement $item, PatternContext $context): bool
+    {
+        $participation = $context->layoutParticipation($item);
+        return null !== $participation
+            && !in_array($participation->context, array(LayoutParticipation::FLEX_ITEM, LayoutParticipation::GRID_ITEM), true)
+            && str_starts_with($participation->sourceDisplay, 'inline');
+    }
+
     private function structuralItem(DOMElement $anchor, DOMElement $cluster): DOMElement
     {
         for ($parent = $anchor->parentNode; $parent instanceof DOMElement && !$parent->isSameNode($cluster); $parent = $parent->parentNode) {
@@ -638,6 +800,21 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             if ($this->isFontGlyph($glyph)) return true;
         }
         return '' === trim((string) $anchor->textContent) && 0 < $anchor->getElementsByTagName('span')->length;
+    }
+
+    /**
+     * Every link shows its name as text and draws no icon: a row of ordinary
+     * links, whatever its class says. core/social-link always adds its service
+     * glyph and shrinks the label beside it.
+     *
+     * @param array<int,DOMElement> $anchors
+     */
+    private function isTextRow(array $anchors, PatternContext $context): bool
+    {
+        foreach ($anchors as $anchor) {
+            if ('' === $this->visibleText($anchor, $context) || $this->hasIcon($anchor) || $this->hasIconHook($anchor) || $context->paintsCssIcon($anchor)) return false;
+        }
+        return true;
     }
 
     /** An empty element named as an icon, painted by CSS (`.icon-facebook::before`). */
@@ -685,6 +862,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 }
                 $width = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'width')) ?? 0.0;
                 $height = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'height')) ?? 0.0;
+                if ( 0.0 === $width && 0.0 === $height && 'img' === $tagName ) {
+                    $width = $height = $this->imageFileSize($icon, $context);
+                }
                 if ( 0 < $width && 0 < $height ) {
                     $dimensions[] = min($width, $height);
                 }
@@ -697,14 +877,112 @@ final class SocialLinksPattern implements PatternRecognizerInterface
 
         sort($dimensions, SORT_NUMERIC);
         $sourceSize = $dimensions[(int) floor((count($dimensions) - 1) / 2)];
-        $presets = array( 'small' => 16.0, 'normal' => 24.0, 'large' => 36.0, 'huge' => 48.0 );
         $closest = 'normal';
-        foreach ( $presets as $preset => $pixels ) {
-            if ( abs($sourceSize - $pixels) < abs($sourceSize - $presets[ $closest ]) ) {
+        foreach ( self::ICON_SIZE_PRESETS as $preset => $pixels ) {
+            if ( abs($sourceSize - $pixels) < abs($sourceSize - self::ICON_SIZE_PRESETS[ $closest ]) ) {
                 $closest = $preset;
             }
         }
         return $closest;
+    }
+
+    /**
+     * The longer side of an image's file, its size when nothing else sizes it.
+     * A narrow mark (a letter) fills its file; core draws every glyph in a square.
+     */
+    private function imageFileSize(DOMElement $image, PatternContext $context): float
+    {
+        $file = $context->assetMetadata(trim(SourceDom::attr($image, 'src')))['image_dimensions'] ?? array();
+        return (float) max($file['width'] ?? 0, $file['height'] ?? 0);
+    }
+
+    /**
+     * An icon file's drawing, when a mask can paint it and core's own glyph is
+     * another one: the markup of an SVG file, or a raster icon as a data URI.
+     */
+    private function imageFileArtwork(DOMElement $anchor, string $service, PatternContext $context): string
+    {
+        $image = $anchor->getElementsByTagName('img')->item(0);
+        $asset = $image instanceof DOMElement ? $context->assetMetadata(trim(SourceDom::attr($image, 'src'))) : array();
+        if ('' !== ($asset['glyph_image'] ?? '')) return (string) $asset['glyph_image'];
+        $file = (string) ($asset['glyph_svg'] ?? '');
+        $svg = SvgDocument::parse($file)?->documentElement;
+        return null !== $svg && '' !== $svg->getAttribute('viewBox') && $this->drawsArtwork($svg)
+            && SocialSourceStyleProjector::isSingleColourArtwork($svg) && !$this->matchesCoreArtwork($svg, $service) ? $file : '';
+    }
+
+    /**
+     * Each link's icon size when every icon is an image at its file's size.
+     *
+     * @param array<int,DOMElement> $anchors
+     * @return array<int,float> By anchor index; empty when anything else sizes one.
+     */
+    private function imageFileSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
+    {
+        $sizes = array();
+        foreach ($anchors as $index => $anchor) {
+            $image = $anchor->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement || '' !== SourceDom::attr($image, 'width') . SourceDom::attr($image, 'height')) return array();
+            foreach (array($this->structuralItem($anchor, $cluster), $anchor) as $item) {
+                if (null !== $this->cssBoxSize($item, $context)) return array();
+            }
+            $style = $context->socialPresentationDeclarations($image);
+            if (array() !== array_diff(array_intersect_key($style, array('width' => true, 'height' => true)), array('auto'))) return array();
+            $size = $this->imageFileSize($image, $context);
+            if ($size <= 0) return array();
+            $sizes[$index] = $size;
+        }
+        return $sizes;
+    }
+
+    /**
+     * Each link's icon size when every icon is an image and no preset draws
+     * them all at their size; the nearest one would shrink or enlarge them.
+     *
+     * @param array<int,DOMElement> $anchors
+     * @return array<int,float> By anchor index; empty when a preset fits, or a size is unknown or changes with the viewport.
+     */
+    private function drawnImageSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
+    {
+        $sizes = array();
+        foreach ($anchors as $index => $anchor) {
+            $image = $anchor->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) return array();
+            $item = $this->structuralItem($anchor, $cluster);
+            foreach (array($image, $anchor, $item) as $box) {
+                if ($context->hasConditionalSize($box)) return array();
+            }
+            $size = $this->drawnImageSize($image, $this->cssBoxSize($anchor, $context) ?? $this->cssBoxSize($item, $context), $context);
+            if ($size <= 0) return array();
+            $sizes[$index] = $size;
+        }
+        $drawn = array_values(array_unique($sizes));
+        return 1 === count($drawn) && in_array($drawn[0], self::ICON_SIZE_PRESETS, true) ? array() : $sizes;
+    }
+
+    /** The size an icon's image is drawn at in its link's box, if that box has one. Zero when unknown. */
+    private function drawnImageSize(DOMElement $image, ?float $box, PatternContext $context): float
+    {
+        $style = $context->socialPresentationDeclarations($image);
+        $authored = array_diff(array_intersect_key($style, array('width' => true, 'height' => true)), array('auto'));
+        if (array() === $authored) {
+            $size = min(
+                HtmlDimensionAttribute::pixels(SourceDom::attr($image, 'width')) ?? 0.0,
+                HtmlDimensionAttribute::pixels(SourceDom::attr($image, 'height')) ?? 0.0
+            );
+        } elseif (2 === count($authored) && array('100%') === array_values(array_unique($authored))) {
+            $size = $box ?? 0.0;
+        } else {
+            $size = $this->cssBoxSize($image, $context) ?? 0.0;
+        }
+        foreach (array('max-width', 'max-height') as $property) {
+            $limit = $style[$property] ?? 'none';
+            if ('none' === $limit) continue;
+            if ('100%' === $limit) $size = min($size, $box ?? $size);
+            elseif (1 === preg_match('/^(\d+(?:\.\d+)?)px$/', $limit, $match)) $size = min($size, (float) $match[1]);
+            else return 0.0;
+        }
+        return (float) $size;
     }
 
     private function cssBoxSize(DOMElement $element, PatternContext $context): ?float
@@ -743,12 +1021,15 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         return $shared ?? array();
     }
 
-    /** @param array<int,DOMElement> $anchors */
-    private function uniformIconColor(array $anchors, PatternContext $context): string
+    /**
+     * @param array<int,DOMElement> $anchors
+     * @param array<int,string> $artworkPaint Painted source artwork colours by anchor index.
+     */
+    private function uniformIconColor(array $anchors, PatternContext $context, array $artworkPaint): string
     {
         $colors = array();
-        foreach ( $anchors as $anchor ) {
-            $color = $this->iconColor($anchor, $context);
+        foreach ( $anchors as $index => $anchor ) {
+            $color = ($artworkPaint[$index] ?? '') ?: $this->iconColor($anchor, $context);
             if ( '' === $color ) {
                 return '';
             }

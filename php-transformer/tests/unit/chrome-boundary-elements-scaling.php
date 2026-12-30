@@ -52,20 +52,20 @@ $page = static function (int $sections): string {
     $half = intdiv($sections, 2);
     return '<main>' . str_repeat($section, $half) . '</main><footer><!--engine-chrome-start-->' . str_repeat($section, 2) . '<!--engine-chrome-end--></footer><aside>' . str_repeat($section, $sections - $half) . '</aside>';
 };
-$time = static function (DOMDocument $document): float {
-    $best = INF;
-    for ($run = 0; $run < 3; ++$run) {
-        $start = hrtime(true);
-        ShellCandidateDiscovery::chromeBoundaryElements($document);
-        $best = min($best, (hrtime(true) - $start) / 1e6);
-    }
-    return $best;
-};
 $small = $document($page(250));
 $large = $document($page(1000));
 $assert(16 === count(ShellCandidateDiscovery::chromeBoundaryElements($large)), 'The marked tail run holds its two sections.');
-$smallMs = $time($small);
-$largeMs = $time($large);
+// Alternate the pages: timed in separate windows, a busy host can slow all
+// samples of one page and none of the other.
+$smallMs = $largeMs = INF;
+for ($run = 0; $run < 10; ++$run) {
+    $start = hrtime(true);
+    ShellCandidateDiscovery::chromeBoundaryElements($small);
+    $between = hrtime(true);
+    ShellCandidateDiscovery::chromeBoundaryElements($large);
+    $smallMs = min($smallMs, ($between - $start) / 1e6);
+    $largeMs = min($largeMs, (hrtime(true) - $between) / 1e6);
+}
 // Four times the page: linear work grows about fourfold, the XPath's sixteenfold.
 $assert($largeMs < max(1.0, $smallMs) * 8, sprintf('Boundary elements scale linearly (%.2f ms for %d elements, %.2f ms for %d).', $smallMs, $small->getElementsByTagName('*')->length, $largeMs, $large->getElementsByTagName('*')->length));
 

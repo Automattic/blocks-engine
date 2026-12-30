@@ -12,7 +12,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -42,14 +44,29 @@ final class NavigationResponsiveProjection
      */
     private const LIST_NAVIGATION_CLASS = 'blocks-engine-list-navigation';
 
+    /** Marks a right-to-left menu, whose list browsers indent on the right. */
+    public const RIGHT_TO_LEFT_CLASS = 'blocks-engine-rtl-navigation';
+
+    /** A menu whose links are inline boxes of its own line, as bare anchors in a block are. */
+    public const INLINE_LINKS_NAVIGATION_CLASS = 'blocks-engine-navigation-inline-links';
     /** Marks responsive navigation whose items are direct anchor children. */
     public const ANCHOR_ITEMS_NAVIGATION_CLASS = 'blocks-engine-anchor-items-navigation';
+
+    /**
+     * Marks responsive navigation whose root is a wrapper around the source
+     * list (a collapse panel the toggle targets): Core's inner container is
+     * that list's own box, so it keeps the list's authored display.
+     */
+    public const LIST_WRAPPER_NAVIGATION_CLASS = 'blocks-engine-list-wrapper-navigation';
 
     /** The navigation that took over an absorbed menu dialog. */
     private const MENU_FOLD_NAVIGATION_CLASS = 'blocks-engine-menu-fold-navigation';
 
     /** A row control the absorbed menu dialog repeats; hidden where the hamburger takes over. */
     public const MENU_FOLD_HIDE_CLASS = 'blocks-engine-menu-fold-hide';
+
+    /** The generated list fills the navigation, which draws the source list's box. */
+    private const SOURCE_FLOW_LIST_BOX = 'width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;border-width:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;opacity:1!important;filter:none!important;float:none!important;position:static!important;transform:none!important;columns:auto!important';
 
     /** A dialog entry carried into the overlay; hidden where the row shows in full. */
     private const MENU_FOLD_OVERLAY_ONLY_CLASS = 'blocks-engine-menu-fold-overlay-only';
@@ -198,7 +215,7 @@ final class NavigationResponsiveProjection
      * @param array<int, array<string, mixed>> $links
      * @return array<int, array<string, mixed>>
      */
-    public function markDirectNavigationLinkColors(array $links): array
+    public function markDirectNavigationLinkColors(array $links, GeneratedSupportStylesheetState $styles): array
     {
         foreach ( $links as &$link ) {
             $attrs = ArrayField::array($link, 'attrs');
@@ -206,11 +223,15 @@ final class NavigationResponsiveProjection
             if ( '' !== $color ) {
                 $link['attrs'] = $this->withClassName(
                     $attrs,
-                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(hash('sha256', $color), 0, 12)
+                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(NavigationStyleProjector::navigationColorHash(
+                        $color,
+                        null,
+                        $styles->navigationLinkConditionalColors(SourceDom::tokens((string) ($attrs['className'] ?? '')))
+                    ), 0, 12)
                 );
             }
             if ( is_array($link['innerBlocks'] ?? null) ) {
-                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks']);
+                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks'], $styles);
             }
         }
         unset($link);
@@ -357,10 +378,13 @@ final class NavigationResponsiveProjection
     {
         $top = 0;
         $bottom = 0;
+        // Wrappers that render again as boxes around Core's anchor keep their
+        // author classes, margins included; restating them would count twice.
+        $retained = $navigationContext->retainsAnchorBoxes($anchor, $item);
         for ( $node = $item; $node instanceof DOMElement && ! $node->isSameNode($anchor); ) {
             // Native list items survive as core/navigation-item hosts. Their
             // margins are projected there, not discarded with the wrappers.
-            $margins = 'li' === strtolower($node->tagName)
+            $margins = 'li' === strtolower($node->tagName) || ( $retained && ! $node->isSameNode($item) )
                 ? array('top' => 0, 'bottom' => 0)
                 : self::blockAxisMargins($navigationContext->resolvedStyle($node));
             if ( null === $margins ) {
@@ -473,14 +497,15 @@ final class NavigationResponsiveProjection
      * projected item rule carries. UA-only floated items keep the existing
      * horizontal output rather than being mistaken for a stack. An explicitly
      * block-displayed list uses a vertical, non-wrapping flex layout because its
-     * list-box projection maps the authored display onto the native flex root.
+     * list-box projection maps the authored display onto the native flex root,
+     * also when the list itself hosts the navigation and already resolved to flow.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
     public function withStackedBlockListLayout(array $attrs, DOMElement $host, ?DOMElement $list, NavigationPatternContext $navigationContext): array
     {
-        if ( ! $list instanceof DOMElement || is_array($attrs['layout'] ?? null)
+        if ( ! $list instanceof DOMElement || ! in_array($attrs['layout'] ?? null, array( null, array( 'type' => 'default' ) ), true)
             || ! in_array($navigationContext->cascadeDisplay($host, true), array( 'block', 'flow-root' ), true)
             || ! in_array($navigationContext->cascadeDisplay($list, true), array( 'block', 'flow-root' ), true)
         ) {
@@ -516,6 +541,45 @@ final class NavigationResponsiveProjection
     }
 
     /**
+     * A labeled section (a heading over its links) stacks its links under the
+     * label, so it renders as core's vertical flex column. A section whose
+     * items stack as block boxes in a block host keeps that stack instead
+     * ({@see self::withStackedBlockListLayout()}): in core's column the items
+     * shrink to their content. A `<nav>` holding its `<li>` items directly is
+     * its own list (the HTML parser keeps them there), and its box stays on
+     * the group the label sits in, so no authored display is projected onto
+     * core's root: it renders as core flow, where the items' margins collapse
+     * with their wrappers' and the label's as they do in the source.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withLabeledNavigationLayout(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $navigationContext): array
+    {
+        unset($attrs['layout']);
+        if ( 'never' === ( $attrs['overlayMenu'] ?? '' ) ) {
+            if ( ! $list instanceof DOMElement ) {
+                foreach ( $element->childNodes as $child ) {
+                    if ( $child instanceof DOMElement && 'li' === strtolower($child->tagName) ) {
+                        $list = $element;
+                        break;
+                    }
+                }
+            }
+            $stacked = $this->withStackedBlockListLayout($attrs, $element, $list, $navigationContext);
+            if ( is_array($stacked['layout'] ?? null) ) {
+                if ( $list instanceof DOMElement && $list->isSameNode($element) ) {
+                    $stacked['layout'] = array( 'type' => 'default' );
+                }
+                return $this->withClassName($stacked, self::LIST_NAVIGATION_CLASS);
+            }
+        }
+        $attrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
+
+        return $attrs;
+    }
+
+    /**
      * Carry a source menu whose cascade stacks its items in a column onto
      * core/navigation's vertical orientation.
      *
@@ -532,20 +596,20 @@ final class NavigationResponsiveProjection
      */
     public function withResolvedVerticalNavigationOrientation(array $attrs, DOMElement $element, NavigationPatternContext $navigationContext): array
     {
-        if ( is_array($attrs['layout'] ?? null) ) {
+        if ( is_array($attrs['layout'] ?? null) && 'flex' !== ($attrs['layout']['type'] ?? null) ) {
             return $attrs;
         }
 
-        $style = $navigationContext->resolvedStyle($element);
-        if ( ! CssValueInspector::isFlexColumn(SourceDeclarations::parse($style)) ) {
+        $column = $navigationContext->navigationColumn($element);
+        if ( array() === $column ) {
             return $attrs;
         }
 
         $attrs['layout'] = array(
             'type' => 'flex',
             'orientation' => 'vertical',
-            'justifyContent' => $this->verticalNavigationJustification($style),
-        );
+            'justifyContent' => $this->verticalNavigationJustification($column),
+        ) + ($attrs['layout'] ?? array());
         $marker = 'blocks-engine-navigation-direction-' . substr(hash('sha256', SourceDom::elementSelector($element)), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
         $navigationContext->projectNavigationDirection($element, $marker);
@@ -629,10 +693,10 @@ final class NavigationResponsiveProjection
         return 0 < $items;
     }
 
-    /** The source column's cross-axis alignment, in core's vertical-flex vocabulary. */
-    private function verticalNavigationJustification(string $style): string
+    /** @param array<string, string> $column The source column's cross-axis alignment, in core's vocabulary. */
+    private function verticalNavigationJustification(array $column): string
     {
-        $value = CssValueInspector::declared(SourceDeclarations::parse($style), 'align-items');
+        $value = CssValueInspector::declared($column, 'align-items');
         if ( '' !== $value ) {
             if ( str_contains($value, 'flex-end') || preg_match('/(?:^|\s|,)(?:end|self-end)(?:\s|$|,)/', $value) ) {
                 return 'right';
@@ -661,6 +725,9 @@ final class NavigationResponsiveProjection
      */
     public function withResolvedListPackingJustification(array $attrs, DOMElement $list, NavigationPatternContext $navigationContext): array
     {
+        if ( str_contains((string) ($attrs['className'] ?? ''), 'blocks-engine-navigation-direction-') ) {
+            return $attrs;
+        }
         $style = $navigationContext->resolvedStyle($list);
         if ( ! in_array($navigationContext->styleResolver()->conditionalStyle()->resolvedConditionalDisplay($list), array( 'flex', 'inline-flex' ), true)
             && $this->isResolvedNavigationRow($list, $navigationContext) ) {
@@ -670,7 +737,7 @@ final class NavigationResponsiveProjection
                 $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'justifyContent' => $justification ));
             }
 
-            return $attrs;
+            return $this->withUnbreakableInlineRow($attrs, $list, $justification, $navigationContext);
         }
         $justification = $this->listPackingJustification($style);
         if ( '' === $justification ) {
@@ -690,11 +757,7 @@ final class NavigationResponsiveProjection
             default => '',
         };
         if ( '' !== $justify ) {
-            $scope = CssIdent::compoundClassSelector($this->authorClassNames(SourceDom::attr($list, 'class')));
-            if ( '' === $scope ) {
-                $id = trim(SourceDom::attr($list, 'id'));
-                $scope = 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $id) ? '#' . CssIdent::escape($id) : '';
-            }
+            $scope = $this->listScopeSelector($list);
             if ( '' !== $scope ) {
                 $declarations = 'flex-direction:row!important;justify-content:' . $justify . '!important';
                 if ( 'nowrap' === CssValueInspector::declared(SourceDeclarations::parse($style), 'white-space') ) {
@@ -709,6 +772,195 @@ final class NavigationResponsiveProjection
         }
 
         return $attrs;
+    }
+
+    /**
+     * Keep a list of inline items on one line where `white-space` forbids the
+     * break between them. core/navigation is a wrapping flex row, so in a box
+     * narrower than the menu each item would drop to a line of its own.
+     *
+     * A line that overflows its box starts at the box's start edge whatever
+     * its `text-align`, which is what `safe` alignment does for a flex row. Its
+     * items keep their widths, where a flex row would shrink them to fit.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withUnbreakableInlineRow(array $attrs, DOMElement $list, string $justification, NavigationPatternContext $context): array
+    {
+        $styles = $context->styleResolver();
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
+            if ( 'nowrap' !== strtolower($styles->typography()->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value']) ) {
+                return $attrs;
+            }
+        }
+        $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'flexWrap' => 'nowrap' ));
+        $scope = $this->listScopeSelector($list);
+        $justify = array( 'center' => 'safe center', 'right' => 'safe flex-end' )[$justification] ?? '';
+        if ( '' === $scope ) {
+            return $attrs;
+        }
+        $navigation = '.wp-block-navigation.blocks-engine-list-navigation' . $scope;
+        $rules = array( $navigation . ' .wp-block-navigation__container>.wp-block-navigation-item' => 'flex-shrink:0' );
+        if ( '' !== $justify ) {
+            $rules[$navigation . '>.wp-block-navigation__container'] = 'justify-content:' . $justify . '!important';
+            // Items inherit the list's alignment for the text inside them.
+            $rules[$navigation] = 'text-align:' . $justification . ';justify-content:' . $justify . '!important';
+        }
+        foreach ( $rules as $target => $declarations ) {
+            $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations);
+        }
+
+        return $attrs;
+    }
+
+    /** The author classes, or else the id, that a source list's navigation block keeps. */
+    private function listScopeSelector(DOMElement $list): string
+    {
+        $scope = CssIdent::compoundClassSelector($this->authorClassNames(SourceDom::attr($list, 'class')));
+        if ( '' !== $scope ) {
+            return $scope;
+        }
+        $id = trim(SourceDom::attr($list, 'id'));
+
+        return 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $id) ? '#' . CssIdent::escape($id) : '';
+    }
+
+    /**
+     * Preserve the source's inline formatting context instead of approximating
+     * a collapsible space with a fixed gap. The browser sizes and wraps the
+     * space using the list's own typography, including at breakpoints.
+     *
+     * @param array<string, mixed> $attrs
+     * @param list<array<string, mixed>> $links
+     * @param list<DOMElement> $items
+     */
+    public function projectInlineListFlow(array &$attrs, array &$links, DOMElement $list, array $items, NavigationPatternContext $context): bool
+    {
+        if ( 'default' !== ($attrs['layout']['type'] ?? 'default')
+            || ! in_array($context->cascadeDisplay($list, true), array( 'block', 'flow-root' ), true)
+            || count($links) !== count($items) || count($items) < 2 ) {
+            return false;
+        }
+
+        $styles = $context->styleResolver();
+        $typography = $styles->typography();
+        if ( 'center' !== strtolower($typography->authoredInheritedPropertyWinner($list, 'text-align')) ) {
+            return false;
+        }
+        if ( ! $this->collapsesSpaces($list, $context) ) {
+            return false;
+        }
+        $conditional = $styles->conditionalStyle();
+        foreach ( $conditional->authorDeclaredValuesAtAnyViewport($list, array( 'display' ))['display'] ?? array() as $display ) {
+            if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'block', 'flow-root', 'none' ), true) ) {
+                return false;
+            }
+        }
+        $boundaries = array();
+        foreach ( $items as $index => $item ) {
+            if ( ! $item->parentNode?->isSameNode($list) || 'li' !== strtolower($item->tagName)
+                || ! in_array($links[$index]['blockName'] ?? '', array( 'core/navigation-link', 'core/navigation-submenu' ), true)
+                || ! in_array($conditional->resolvedConditionalDisplay($item), array( 'inline-block', 'none' ), true)
+                || $context->isFloated($item) || $context->isOutOfFlow($item) ) {
+                return false;
+            }
+            foreach ( $conditional->authorDeclaredValuesAtAnyViewport($item, array( 'display' ))['display'] ?? array() as $display ) {
+                if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'inline-block', 'none' ), true) ) {
+                    return false;
+                }
+            }
+            if ( ! isset($items[$index + 1]) ) {
+                break;
+            }
+            if ( $this->hasSpaceBetween($item, $items[$index + 1]) ) {
+                $boundaries[] = $index;
+            }
+        }
+        if ( array() === $boundaries ) {
+            return false;
+        }
+
+        foreach ( $boundaries as $index ) {
+            $links[$index]['attrs'] = $this->withClassName($links[$index]['attrs'] ?? array(), 'blocks-engine-navigation-space-after');
+        }
+        $attrs = $this->withClassName($attrs, 'blocks-engine-navigation-inline-flow');
+        $context->session()->authorSelectorProjectionState()->markInlineFlowNavigationList($list->getNodePath() ?? '');
+        $context->inheritedListPackingAlignment($list, $attrs, true);
+        return true;
+    }
+
+    /**
+     * A row of bare inline links has no item boxes: a link's vertical padding
+     * paints over the lines around it and a space in the source separates the
+     * links. Core's flex items would make room for that padding and drop the
+     * space, so keep the links in the menu's own line. A link the source
+     * makes a block at some width still stacks there.
+     *
+     * @param array<string, mixed> $attrs
+     * @param list<array<string, mixed>> $links
+     * @param list<DOMElement> $anchors
+     */
+    public function projectInlineLinkFlow(array &$attrs, array &$links, DOMElement $navigation, array $anchors, NavigationPatternContext $context): bool
+    {
+        if ( 'default' !== ($attrs['layout']['type'] ?? 'default') || count($anchors) < 2
+            || ! $this->displaysOnlyAs($navigation, array( 'block', 'flow-root' ), $context) || ! $this->collapsesSpaces($navigation, $context) ) {
+            return false;
+        }
+        $display = $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchors[0], array( 'display' ));
+        foreach ( $anchors as $index => $anchor ) {
+            if ( $display !== $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchor, array( 'display' )) ) {
+                return false;
+            }
+            if ( 'core/navigation-link' !== ($links[$index]['blockName'] ?? '') || ! in_array($context->cascadeDisplay($anchor, true), array( 'inline', 'inline-block' ), true)
+                || ! $this->displaysOnlyAs($anchor, array( 'inline', 'inline-block', 'block' ), $context)
+                || $context->isFloated($anchor) || $context->isOutOfFlow($anchor) ) {
+                return false;
+            }
+        }
+        foreach ( $anchors as $index => $anchor ) {
+            if ( isset($anchors[$index + 1]) && $this->hasSpaceBetween($anchor, $anchors[$index + 1]) ) {
+                $links[$index]['attrs'] = $this->withClassName($links[$index]['attrs'] ?? array(), 'blocks-engine-navigation-space-after');
+            }
+        }
+        $attrs = $this->withClassName($attrs, self::INLINE_LINKS_NAVIGATION_CLASS);
+        return true;
+    }
+
+    /** @param list<string> $displays */
+    private function displaysOnlyAs(DOMElement $element, array $displays, NavigationPatternContext $context): bool
+    {
+        $declared = $context->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array();
+        return in_array($context->cascadeDisplay($element, true), $displays, true)
+            && array() === array_diff(array_map(CssValueInspector::withoutImportant(...), $declared), array( ...$displays, 'none' ));
+    }
+
+    /** Whether the element collapses a text run to one space, at every viewport. */
+    private function collapsesSpaces(DOMElement $element, NavigationPatternContext $context): bool
+    {
+        $styles = $context->styleResolver();
+        $typography = $styles->typography();
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($element)) as $conditions ) {
+            $whitespace = $typography->conditionedInheritedPropertyOrigin($element, 'white-space', $conditions)['value'];
+            $collapse = $typography->conditionedInheritedPropertyOrigin($element, 'white-space-collapse', $conditions)['value'];
+            if ( ! in_array(strtolower($whitespace), array( '', 'normal', 'nowrap' ), true)
+                || ! in_array(strtolower($collapse), array( '', 'collapse' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function hasSpaceBetween(DOMElement $item, DOMElement $next): bool
+    {
+        for ( $node = $item->nextSibling; null !== $node && ! $node->isSameNode($next); $node = $node->nextSibling ) {
+            if ( XML_TEXT_NODE === $node->nodeType && 1 === preg_match('/^[\x09\x0a\x0c\x0d\x20]+$/D', $node->textContent ?? '') ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function listPackingJustification(string $style): string
@@ -867,6 +1119,84 @@ final class NavigationResponsiveProjection
         return '' === $color || 'inherit' === strtolower($color) ? null : $color;
     }
 
+    /**
+     * Let the navigation own the colour, font size and font weight its
+     * top-level links all declare, so a plain link added beside them takes
+     * them too. Read from the resolved cascade: an author class counts the
+     * same as an inline style. A property stays on the items unless every
+     * submenu link declares its own value, because those would inherit it.
+     *
+     * @param array<string, mixed> $attrs
+     * @param array<int, array<string, mixed>> $links
+     * @param list<DOMElement> $directAnchors
+     * @param list<DOMElement> $listItems
+     * @return array<string, mixed>
+     */
+    public function withSharedLinkText(array $attrs, array $links, array $directAnchors, array $listItems, DOMElement $navigation, NavigationPatternContext $context): array
+    {
+        $top = $nested = array();
+        foreach ( array( ...$directAnchors, ...$listItems ) as $item ) {
+            $anchor = 'a' === strtolower($item->tagName) ? $item : $this->discovery->primaryNavigationAnchor($item);
+            if ( null === $anchor ) {
+                return $attrs;
+            }
+            $isNested = array() !== array_filter($listItems, static fn (DOMElement $other): bool => ! $other->isSameNode($item) && str_starts_with($item->getNodePath() ?? '', ($other->getNodePath() ?? '') . '/'));
+            if ( ! $isNested ) {
+                $top[] = array( $item, $anchor );
+                // A submenu may hold its links in list items or directly.
+                foreach ( $item->getElementsByTagName('a') as $descendant ) {
+                    if ( ! $descendant->isSameNode($anchor) ) {
+                        $nested[] = $descendant;
+                    }
+                }
+            }
+        }
+        // Every rendered item must be one of these links, or a value could
+        // reach something that was not checked.
+        if ( array() === $top || count($top) !== count($links) || count($top) + count($nested) !== $this->navigationLinkCount($links) ) {
+            return $attrs;
+        }
+
+        $shared = array();
+        foreach ( array( 'color', 'font-size', 'font-weight' ) as $property ) {
+            $values = array_unique(array_map(static fn (array $link): string => CssValueInspector::comparable($context->restingLinkText($link[1], $property)), $top));
+            if ( 1 === count($values) && '' !== $values[0] && ! CssValueInspector::isTransparentColor($values[0])
+                && 1 !== preg_match('/var\(|^(?:currentcolor|bolder|lighter|larger|smaller)$|[\d.](?:%|em|ex|ch)(?![a-z])/i', 'color' === $property ? str_replace('%', '', $values[0]) : $values[0])
+                && array() === array_filter($nested, static fn (DOMElement $anchor): bool => '' === $context->restingLinkText($anchor, $property))
+            ) {
+                $shared[ $property ] = $context->restingLinkText($top[0][1], $property);
+            }
+        }
+        // A link at the browser's own colour on some widths states its author
+        // colours per condition; the menu cannot own one for every width.
+        if ( isset($attrs['textColor']) || isset($attrs['customTextColor']) || $context->defaultLinkPresentation()->showsDefaultColor($top[0][1]) ) {
+            unset($shared['color']);
+        }
+        $shared = $context->retainInheritedItemText($navigation, array_column($top, 0), $attrs, $shared);
+        $context->carrySharedLinkBox($navigation, array_column($top, 1), array_keys($shared));
+        $style = ( new StyleAttributeMapper() )->map($shared)['style'] ?? array();
+        if ( isset($style['color']['text']) ) {
+            $attrs['customTextColor'] = $style['color']['text'];
+        }
+
+        return isset($style['typography']) ? array_replace_recursive($attrs, array( 'style' => array( 'typography' => $style['typography'] ) )) : $attrs;
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks The links and submenus at every level, or -1 when anything else is among them. */
+    private function navigationLinkCount(array $blocks): int
+    {
+        $count = 0;
+        foreach ( $blocks as $block ) {
+            $inner = $this->navigationLinkCount(ArrayField::array($block, 'innerBlocks'));
+            if ( $inner < 0 || ! in_array($block['blockName'] ?? '', array( 'core/navigation-link', 'core/navigation-submenu' ), true) ) {
+                return -1;
+            }
+            $count += 1 + $inner;
+        }
+
+        return $count;
+    }
+
     /** @param array<string, mixed> $linkAttrs */
     private function restingNavigationLinkColorClass(array $linkAttrs): ?string
     {
@@ -1007,11 +1337,53 @@ final class NavigationResponsiveProjection
             $attrs['openSubmenusOnClick'] = true;
             return $this->withClassName($attrs, NavigationPatternContext::LABEL_TOGGLE_SUBMENUS_CLASS);
         }
-        if ( ( $navigationContext->hasSubmenuToggleIndicatorWithin($source)
-                || $navigationContext->hasUnindicatedSubmenuParentWithin($source) ) ) {
+        $drawsNoIcon = $navigationContext->hasSubmenuToggleIndicatorWithin($source)
+            || $navigationContext->hasUnindicatedSubmenuParentWithin($source);
+        // Without its icon core opens a submenu on hover or on focus of the
+        // parent's link. A label that links nowhere takes no focus.
+        $needsToggle = $navigationContext->hasLinklessSubmenuParentWithin($source);
+        $toggleMarker = $this->overlaySubmenuToggleMarker($attrs, $source, $navigationContext);
+        if ( '' !== $toggleMarker ) {
+            // The overlay needs core's toggle; elsewhere the source's choice
+            // to draw no icon is restated by the stylesheet.
+            $attrs['showSubmenuIcon'] = true;
+            $restingMarker = $needsToggle ? NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS : NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS;
+            return $this->withClassName($attrs, $toggleMarker . ( $drawsNoIcon ? ' ' . $restingMarker : '' ));
+        }
+        if ( $drawsNoIcon && $needsToggle ) {
+            $attrs['showSubmenuIcon'] = true;
+            return $this->withClassName($attrs, NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS);
+        }
+        if ( $drawsNoIcon ) {
             $attrs['showSubmenuIcon'] = false;
+            return $this->withClassName($attrs, NavigationPatternContext::NO_SUBMENU_ICON_CLASS);
         }
         return $attrs;
+    }
+
+    /**
+     * The markers for a navigation whose source keeps its submenus closed
+     * behind separate toggles wherever core shows its overlay, or ''. Core's
+     * click mode is no substitute: it would replace the parent links.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function overlaySubmenuToggleMarker(array $attrs, DOMElement $source, NavigationPatternContext $navigationContext): string
+    {
+        $overlay = $attrs['overlayMenu'] ?? 'never';
+        if ( ! in_array($overlay, array( 'mobile', 'always' ), true) || true === ( $attrs['openSubmenusOnClick'] ?? false ) ) {
+            return '';
+        }
+        $boundary = $navigationContext->session()->navigationProjectionState()->currentCollapseBreakpoint($source);
+        $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH );
+        if ( 'always' === $overlay ) {
+            $widths[] = StyleResolver::DESKTOP_REFERENCE_WIDTH;
+        } elseif ( null !== $boundary && $boundary > StyleResolver::MOBILE_REFERENCE_WIDTH ) {
+            $widths[] = $boundary;
+        }
+        $toggle = $navigationContext->closedSubmenuToggleWithin($source, $widths);
+
+        return null === $toggle ? '' : ( $navigationContext->projectedNavigation()?->overlaySubmenuToggleMarker($toggle) ?? '' );
     }
 
     public function projectBlockListDisplay(DOMElement $listSource, NavigationPatternContext $navigationContext, bool $preserveSemanticBlockStack = false): void
@@ -1030,6 +1402,112 @@ final class NavigationResponsiveProjection
             '.wp-block-navigation.blocks-engine-list-navigation>.wp-block-navigation__responsive-container>.wp-block-navigation__responsive-container-content>.wp-block-navigation__container',
             'display:block!important'
         );
+    }
+
+    /**
+     * Lay out the list of a menu kept in its source panel as the source does.
+     *
+     * Without core's overlay the generated list is `display:contents`, so its
+     * items lay out in the navigation's own flex row. That stands in for a flex
+     * or grid source list, but puts the links of a block list side by side.
+     * A list that is a block at some width therefore lays its items out itself:
+     * the root's layout is resolved at one viewport and cannot follow a list
+     * that is a stack on phones and a row on desktop. The navigation root
+     * already draws the source list's box, and WordPress copies the root's
+     * classes onto the list, so the list adds no box of its own. A list hidden
+     * at some width does not say how it opens there and stays transparent.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSourcePanelListDisplay(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $context): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( ! $list instanceof DOMElement || 'never' !== ($attrs['overlayMenu'] ?? '')
+            // A conversion that is itself building the model has no suppressor.
+            || null === $context->toggleSuppressor()
+            || ! ( $context->session()->navigationProjectionState()->model($element)?->keepsSourcePanel ?? false )
+            || ! in_array(self::LIST_NAVIGATION_CLASS, $classes, true)
+            // An inline flow already lays its items out in a block root.
+            || in_array('blocks-engine-navigation-inline-flow', $classes, true) ) {
+            return $attrs;
+        }
+
+        $styles = $context->styleResolver();
+        $declared = $styles->conditionalStyle()->declaredPresentation($list, 'display');
+        $base = $declared->resolvedValueWhere(static fn (array $conditions): bool => array() === preg_grep('/^@layer\b/i', $conditions, PREG_GREP_INVERT));
+        $conditional = $declared->conditional();
+        $inline = SourceDeclarations::inline($list)['display'] ?? '';
+        if ( '' !== $inline && ( CssValueInspector::isImportant($inline) || ! CssValueInspector::isImportant($base) ) ) {
+            $base = $inline;
+            $conditional = CssValueInspector::isImportant($inline) ? array() : array_filter($conditional, CssValueInspector::isImportant(...));
+        }
+        $layout = static fn (string $display): string => match ( CssValueInspector::comparable(CssValueInspector::withoutImportant($styles->customProperties->resolve($display, $list))) ) {
+            'block', 'flow-root', 'list-item' => 'block',
+            'flex', 'inline-flex' => 'flex',
+            'grid', 'inline-grid' => 'grid',
+            default => 'contents',
+        };
+        $displays = array( array( array(), $layout('' === $base ? $styles->defaultTagDisplay($list) : $base) ) );
+        foreach ( $conditional as $queries => $display ) {
+            $displays[] = array( explode('{', $queries), $layout($display) );
+        }
+        $layouts = array_column($displays, 1);
+        if ( ! in_array('block', $layouts, true) ) {
+            return $attrs;
+        }
+
+        $rules = array( array( array(), self::SOURCE_FLOW_LIST_BOX ) );
+        foreach ( $displays as [$conditions, $display] ) {
+            $rules[] = array( $conditions, 'display:' . $display . '!important' );
+        }
+        if ( array() !== array_intersect(array( 'flex', 'grid' ), $layouts) ) {
+            array_push($rules, ...$this->sourceListItemLayout($list, $context));
+        }
+
+        // Named by its rules, so a shared menu carries one marker on every route.
+        $marker = 'blocks-engine-navigation-source-flow-' . substr(hash('sha256', serialize($rules)), 0, 12);
+        // One class more than the engine's `display:contents` rule for these lists.
+        $target = '.wp-block-navigation.' . self::LIST_NAVIGATION_CLASS . '.' . $marker . ':not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container';
+        foreach ( $rules as [$conditions, $declarations] ) {
+            $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations, $conditions);
+        }
+
+        return $this->withClassName($attrs, $marker);
+    }
+
+    /**
+     * How a source list places its items where it is a flex or grid box. Core
+     * sets these on the generated list from the root's layout; a block ignores
+     * them. The resting gap is the root's block gap, which the list inherits.
+     *
+     * @return list<array{0: list<string>, 1: string}> Conditions and declarations, in cascade order.
+     */
+    private function sourceListItemLayout(DOMElement $list, NavigationPatternContext $context): array
+    {
+        $initial = array(
+            'flex-direction' => 'row', 'flex-wrap' => 'nowrap', 'justify-content' => 'normal', 'align-items' => 'normal',
+            'grid-template-columns' => '', 'gap' => '', 'row-gap' => '', 'column-gap' => '',
+        );
+        $resting = array();
+        $rules = array();
+        foreach ( $initial as $property => $default ) {
+            $declared = $context->styleResolver()->conditionalStyle()->declaredPresentation($list, $property);
+            $values = array( '' => str_ends_with($property, 'gap') ? '' : ( $declared->base() ?: $default ) ) + $declared->conditional();
+            foreach ( $values as $queries => $value ) {
+                $value = trim(CssValueInspector::withoutImportant($value));
+                if ( '' === $value || 1 === preg_match('~[{}<>;]|/\*~', $value) ) {
+                    continue;
+                }
+                if ( '' === $queries ) {
+                    $resting[] = $property . ':' . $value . '!important';
+                } else {
+                    $rules[] = array( explode('{', $queries), $property . ':' . $value . '!important' );
+                }
+            }
+        }
+
+        return array( array( array(), implode(';', $resting) ), ...$rules );
     }
 
     /**
@@ -1073,13 +1551,14 @@ final class NavigationResponsiveProjection
 
     /**
      * Every bounded class the block carries, engine markers included: the set
-     * WordPress copies onto core/navigation's inner container list.
+     * WordPress copies onto core/navigation's inner container list. The
+     * editor-only icon marker is left out: front-end selectors never need it.
      *
      * @return array<int, string>
      */
     private function carriedClassNames(string $className): array
     {
-        $classes = SourceDom::tokens($className);
+        $classes = array_diff(SourceDom::tokens($className), array( NavigationPatternContext::NO_SUBMENU_ICON_CLASS ));
 
         return array_values(array_filter($classes, SourceDom::isBoundedClassToken(...)));
     }

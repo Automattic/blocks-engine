@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -19,6 +20,7 @@ final class StructuredInlineItemLowering
 {
     public function __construct(
         private readonly SourceBlockCreator $blocks,
+        private readonly HtmlTransformerSession $session,
         private readonly Runtime $runtime,
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly StyleResolver $styleResolver,
@@ -36,11 +38,11 @@ final class StructuredInlineItemLowering
         // CSS paints them inline. Keep a genuinely inline source run in one
         // RichText carrier instead of manufacturing boundaries between items.
         // An unspecified display is not proof of inline layout: retain the
-        // established per-item carriers for unstyled fragments.
+        // established per-item carriers for unstyled fragments, unless the
+        // capture observed the item as inline at every viewport.
         $hasIndependentBox = false;
         foreach ( $element->childNodes as $child ) {
-            if ( $child instanceof DOMElement
-                && ! in_array($this->styleResolver->resolvedDeclaration($child, 'display'), array( 'inline', 'none' ), true) ) {
+            if ( $child instanceof DOMElement && ! $this->rendersInline($child) ) {
                 $hasIndependentBox = true;
                 break;
             }
@@ -116,5 +118,16 @@ final class StructuredInlineItemLowering
             return false;
         }
         return array() === array_diff($classes, SourceDom::tokens($match[1]));
+    }
+
+    private function rendersInline(DOMElement $item): bool
+    {
+        $display = $this->styleResolver->resolvedDeclaration($item, 'display');
+        if ( '' !== $display ) {
+            return in_array($display, array( 'inline', 'none' ), true);
+        }
+        $observed = $this->session->boxTreeWrapperEvidence()->usedValues($item, 'display');
+
+        return null !== $observed && array( 'inline' ) === array_values(array_unique($observed));
     }
 }

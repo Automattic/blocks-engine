@@ -74,7 +74,7 @@ $identityMutation['plan_identity']['hash'] = str_repeat('0', 64);
 $assert(WordPressSitePlan::planIdentity($identityMutation) !== $identityMutation['plan_identity'], 'Consumers can reject a stale explicit plan identity.');
 $assert(isset($writes['style.css'], $writes['theme.json'], $writes['functions.php'], $writes['templates/index.html'], $writes['templates/page.html'], $writes['parts/header.html'], $writes['parts/footer.html'], $writes['parts/sidebar.html']), 'Plan declares the complete block-theme scaffold.');
 $assert(str_contains((string) $writes['style.css']['payload']['data'], 'Theme Name:'), 'Theme stylesheet has a recognition header.');
-$assert(str_contains((string) $writes['functions.php']['payload']['data'], "\$style['template_part_slugs'] = \$entry[5] ?? array();") && str_contains((string) $writes['functions.php']['payload']['data'], "'wp_template_part' === \$post->post_type") && str_contains((string) $writes['functions.php']['payload']['data'], "'site-editor' === \$screen->base"), 'Theme bootstrap declares post-scoped template-part and postless site-editor style admission.');
+$assert(str_contains((string) $writes['functions.php']['payload']['data'], "'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ]") && str_contains((string) $writes['functions.php']['payload']['data'], "'wp_template_part' === \$post->post_type") && str_contains((string) $writes['functions.php']['payload']['data'], "'site-editor' === \$screen->base"), 'Theme bootstrap declares post-scoped template-part and postless site-editor style admission.');
 $assert(str_contains((string) $writes['functions.php']['payload']['data'], ThemeBootstrap::SOURCE_TEXT_TYPOGRAPHY), 'Theme bootstrap keeps WordPress typography off captured text.');
 $textOnlyPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><p>Plain page</p></main>')))->toArray()['source_reports']['wordpress_site_plan'] ?? array();
 $textOnlyWrites = $writeMap($textOnlyPlan['writes'] ?? array());
@@ -116,7 +116,7 @@ $responsiveTypographyPlan = (new ArtifactCompiler())->compile($responsiveTypogra
 $responsiveTypographyWrites = $writeMap($responsiveTypographyPlan['writes'] ?? array());
 $responsiveTypographyTheme = json_decode((string) ($responsiveTypographyWrites['theme.json']['payload']['data'] ?? ''), true);
 $responsiveTypographyCss = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), $responsiveTypographyPlan['assets'] ?? array()));
-$assert(!isset($responsiveTypographyTheme['styles']['elements']['h1']['typography']['fontSize']) && 'var:preset|color|contrast' === ($responsiveTypographyTheme['styles']['elements']['h1']['color']['text'] ?? null) && str_contains($responsiveTypographyCss, 'h1{font-size:var(--wp--preset--font-size--medium,3.5rem);color:var(--wp--preset--color--contrast,#123456)}') && str_contains($responsiveTypographyCss, '@media (max-width:768px){h1{font-size:2.2rem}}'), 'Global Styles leave properties with conditional source overrides in authored CSS so responsive selectors retain their cascade while unaffected properties remain projected.');
+$assert(!isset($responsiveTypographyTheme['styles']['elements']['h1']['typography']['fontSize']) && 'var:preset|color|contrast' === ($responsiveTypographyTheme['styles']['elements']['h1']['color']['text'] ?? null) && str_contains($responsiveTypographyCss, 'h1{font-size:var(--wp--preset--font-size--medium,3.5rem)}') && str_contains($responsiveTypographyCss, '@media (max-width:768px){h1{font-size:2.2rem}}'), 'Global Styles leave properties with conditional source overrides in authored CSS so responsive selectors retain their cascade while unaffected properties remain projected.');
 $frontPageTemplate = ThemeTemplates::rendered($plan)['front-page'];
 $indexTemplate = (string) $writes['templates/index.html']['payload']['data'];
 $assert(str_contains($frontPageTemplate, '"slug":"header"') && str_contains($frontPageTemplate, '"slug":"footer"') && strpos($frontPageTemplate, '"slug":"header"') < strpos($frontPageTemplate, 'wp:post-content') && strpos($frontPageTemplate, 'wp:post-content') < strpos($frontPageTemplate, '"slug":"footer"'), 'Front-page template wraps post content between extracted header and footer parts.');
@@ -329,9 +329,10 @@ $editorStatePlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'inde
 $editorStateAsset = current(array_filter($editorStatePlan['assets'] ?? array(), static fn (array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')));
 $editorStateWrites = $writeMap($editorStatePlan['writes'] ?? array());
 $editorStateFunctions = (string) ($editorStateWrites['functions.php']['payload']['data'] ?? '');
-$editorStateFrontend = substr($editorStateFunctions, 0, (int) strpos($editorStateFunctions, '$blocks_engine_presentation_styles_rows ='));
-$assert(is_array($editorStateAsset) && 'editor' === ($editorStateAsset['stylesheet_target'] ?? null) && 1 === preg_match('/:where\\(\\.blocks-engine-editor-anchor-process\\):not\\(#be-i-\\d+\\):where\\(:not\\(#process\\)\\)\\{background:(?:#111|var\\(--wp--preset--color--[a-z0-9-]+,#111\\))\\}/', (string) ($editorStateAsset['content'] ?? '')) && !str_contains($editorStateFrontend, (string) ($editorStateAsset['target_path'] ?? '')) && str_contains($editorStateFunctions, "'editor_only'=>true") && str_contains($editorStateFunctions, "'author_css'=>false") && str_contains($editorStateFunctions, "add_action( 'enqueue_block_assets'"), 'WordPress site plans retain editor-only engine-support metadata and exclude it from frontend enqueue and Theme JSON.');
-$editorStateFontPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<link rel="stylesheet" href="assets/site.css"><main id="content">Home</main>', 'assets/site.css' => '@font-face{font-family:Test;src:url("font.woff2")}#content{background:#111;font-family:Test}', 'assets/font.woff2' => "wOF2\x00\x01\x00\x00")))->toArray()['source_reports']['wordpress_site_plan'] ?? array();
+$editorStateRows = array_column(\Automattic\BlocksEngine\PhpTransformer\Tests\Support\BootstrapStyles::registry($editorStateFunctions, 'blocks_engine_presentation_styles'), null, 'target_path');
+$editorStateFrontend = substr($editorStateFunctions, 0, (int) strpos($editorStateFunctions, '$blocks_engine_presentation_files ='));
+$assert(is_array($editorStateAsset) && 'editor' === ($editorStateAsset['stylesheet_target'] ?? null) && 1 === preg_match('/:where\\(\\.blocks-engine-editor-anchor-process\\):not\\(#be-i-\\d+\\):where\\(:not\\(#process\\)\\)\\{background:(?:#111|var\\(--wp--preset--color--[a-z0-9-]+,#111\\))\\}/', (string) ($editorStateAsset['content'] ?? '')) && !str_contains($editorStateFrontend, (string) ($editorStateAsset['target_path'] ?? '')) && true === ($editorStateRows[$editorStateAsset['target_path']]['editor_only'] ?? null) && in_array(false, array_column($editorStateRows, 'author_css'), true) && str_contains($editorStateFunctions, "add_action( 'enqueue_block_assets'"), 'WordPress site plans retain editor-only engine-support metadata and exclude it from frontend enqueue and Theme JSON.');
+$editorStateFontPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<link rel="stylesheet" href="assets/site.css"><main id="content">Home</main><p>Longer text in the site font</p>', 'assets/site.css' => '@font-face{font-family:Test;src:url("font.woff2")}body{font-family:serif}#content{background:#111;font-family:Test}', 'assets/font.woff2' => "wOF2\x00\x01\x00\x00")))->toArray()['source_reports']['wordpress_site_plan'] ?? array();
 $editorStateFontWrites = $writeMap($editorStateFontPlan['writes'] ?? array());
 $editorStateFontAsset = current(array_filter($editorStateFontPlan['assets'] ?? array(), static fn(array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')));
 $editorStateFontCss = FontPresetReads::resolve((string) ($editorStateFontWrites[$editorStateFontAsset['target_path'] ?? '']['payload']['data'] ?? ''), $editorStateFontPlan);
@@ -345,7 +346,7 @@ $imagePointerPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'ind
 $imagePointerSitePlan = $imagePointerPlan['source_reports']['wordpress_site_plan'] ?? array();
 $imagePointerWrites = $writeMap($imagePointerSitePlan['writes'] ?? array());
 $imagePointerFunctions = (string) ($imagePointerWrites['functions.php']['payload']['data'] ?? '');
-$imagePointerFrontend = strpos($imagePointerFunctions, '$blocks_engine_presentation_styles =') === false ? $imagePointerFunctions : substr($imagePointerFunctions, 0, (int) strpos($imagePointerFunctions, '$blocks_engine_presentation_styles ='));
+$imagePointerFrontend = strpos($imagePointerFunctions, '$blocks_engine_presentation_files =') === false ? $imagePointerFunctions : substr($imagePointerFunctions, 0, (int) strpos($imagePointerFunctions, '$blocks_engine_presentation_files ='));
 $imagePointerFrontendCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') && 'editor' !== ($asset['stylesheet_target'] ?? 'both') ? (string) ($asset['content'] ?? '') : '', $imagePointerSitePlan['assets'] ?? array()));
 $imagePointerMarkup = (string) ($imagePointerSitePlan['pages'][0]['canonical_block_markup'] ?? '');
 $imagePointerRule = ThemeBootstrap::EDITOR_CORE_IMAGE_INTERACTION_CSS;
@@ -578,7 +579,7 @@ $assert(str_contains($markerCurrentMarkup, ' aria-current="page"'), 'The static 
 // this, a slug rename, reparenting, or importer slug dedupe silently drops the
 // page's authored CSS in the editor while the front end (which still matches by
 // route_path in wp_enqueue_scripts) stays correct.
-$pageScopeIdentityFirstCondition = "if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) { \$matches = true; break; } }";
+$pageScopeIdentityFirstCondition = "if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || ( '' !== \$scope['route_path'] && \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) ) { \$matches = true; break; } }";
 $legacyUnguardedPageCondition = "'page' === \$scope['kind'] && 'page' === \$post->post_type && ( ( \$scope['front_page']";
 $assert(str_contains($bootstrap, $pageScopeIdentityFirstCondition) && !str_contains($bootstrap, $legacyUnguardedPageCondition), 'The editor presentation matcher resolves a page scope by persisted reconciliation identity before falling back to route path, matching the post scope identity-first behavior.');
 if (!class_exists('WP_Post')) {
@@ -872,7 +873,7 @@ foreach (array(' – ', ' | ', ' - ') as $termTitleSeparator) {
     $rootEnd = strpos($termIdentityBootstrap, "add_filter( 'language_attributes'", $rootStart);
     unset($blocks_engine_document_roots, $blocks_engine_document_attributes, $blocks_engine_document_fallback);
     eval(substr($termIdentityBootstrap, $rootStart, $rootEnd - $rootStart) . "\n}");
-    $termRootRows = array_column($blocks_engine_document_roots, null, 'path');
+    $termRootRows = array_column(array_filter($blocks_engine_document_roots, static fn(array $row): bool => null !== ($row['path'] ?? null)), null, 'path');
     $tagRoot = $termRootRows['tag/ai'] ?? array();
     $expectedTagBody = \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::projectRoot(array('class' => 'archive tag tag-ai tag-970'));
     $assert($expectedTagBody === ($tagRoot['body_attributes'] ?? null) && !empty($tagRoot['identity']) && in_array('be-r', explode(' ', $tagRoot['attributes']['class'] ?? ''), true), 'Projected tag archives retain their canonical path, root attributes, body source classes and identity in the emitted registry.');
@@ -940,7 +941,7 @@ $rootStart = strpos($prefixedArchiveBootstrap, 'global $blocks_engine_document_r
 $rootEnd = strpos($prefixedArchiveBootstrap, "add_filter( 'language_attributes'", $rootStart);
 unset($blocks_engine_document_roots, $blocks_engine_document_attributes, $blocks_engine_document_fallback, $blocks_engine_archive_routes);
 eval(substr($prefixedArchiveBootstrap, $rootStart, $rootEnd - $rootStart) . "\n}");
-$prefixedRoot = array_column($blocks_engine_document_roots, null, 'path')['blog/tag/sample'] ?? array();
+$prefixedRoot = array_column(array_filter($blocks_engine_document_roots, static fn(array $row): bool => null !== ($row['path'] ?? null)), null, 'path')['blog/tag/sample'] ?? array();
 $savedNavQuery = $blocksEngineNavQueryState;
 $blocksEngineNavQueryState = array('page' => false, 'front_page' => false, 'queried_id' => 971);
 $GLOBALS['rootArchiveKind'] = 'tag';
@@ -1079,10 +1080,8 @@ $explicitRouteCollision = (new ArtifactCompiler())->compile(array('entrypoint' =
 $explicitRouteDiagnostics = array_values(array_filter($explicitRouteCollision['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_not_self_contained' === ($diagnostic['code'] ?? null)));
 $assert('failed' === ($explicitRouteCollision['status'] ?? null) && !isset($explicitRouteCollision['source_reports']['wordpress_site_plan']) && 1 === count($explicitRouteDiagnostics) && 'error' === ($explicitRouteDiagnostics[0]['severity'] ?? null) && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), 'one.html') && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), 'two.html') && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), '/shared'), 'Two explicit route declarations naming one route are an authored contradiction that still fails closed, naming both colliding paths.');
 $emptyIdentityFiles = array();
-$emptyIdentityPaths = array();
 for ($emptyPage = 0; $emptyPage < 16; ++$emptyPage) {
     $emptyPath = 0 === $emptyPage ? 'website/index.html' : 'website/page-' . $emptyPage . '.html';
-    $emptyIdentityPaths[] = $emptyPath;
     $emptyIdentityFiles[$emptyPath] = '';
 }
 $emptyIdentityFiles['parts/sidebar.html'] = '';
@@ -1095,18 +1094,18 @@ foreach ($emptyIdentityDiagnostics as $diagnostic) {
     }
 }
 ConversionFindingContract::assertFindings($emptyIdentityDiagnostics, 'empty document identity diagnostics');
-$assert('failed' === ($emptyIdentity['status'] ?? null) && !isset($emptyIdentity['source_reports']['wordpress_site_plan']) && 17 === count($emptyIdentityDiagnostics) && 17 === count($emptyIdentityByPath) && $emptyIdentityDiagnostics === ($emptyIdentity['source_reports']['wordpress_site_plan_diagnostics'] ?? null), 'Empty compiled documents fail closed with one diagnostic per page and template part.');
-foreach ($emptyIdentityPaths as $emptyPath) {
-    $diagnostic = $emptyIdentityByPath[$emptyPath] ?? array();
-    $assert('empty_block_markup' === ($diagnostic['reason'] ?? null) && 'page' === ($diagnostic['document_kind'] ?? null) && 17 === ($diagnostic['document_count'] ?? null) && str_contains((string) ($diagnostic['message'] ?? ''), $emptyPath) && str_contains((string) ($diagnostic['message'] ?? ''), 'empty block markup') && 'site_plan_document' === ($diagnostic['pattern_family'] ?? null) && ArtifactCompiler::class === ($diagnostic['source'] ?? null) && '' === (string) ($emptyIdentity['source_reports']['compiled_site']['pages'][array_search($emptyPath, array_column($emptyIdentity['source_reports']['compiled_site']['pages'], 'source_path'), true)]['block_markup'] ?? 'missing'), 'Empty page diagnostics name the source path, empty-markup condition, and total document count.');
-}
+$assert('failed' === ($emptyIdentity['status'] ?? null) && !isset($emptyIdentity['source_reports']['wordpress_site_plan']) && 2 === count($emptyIdentityDiagnostics) && 2 === count($emptyIdentityByPath) && $emptyIdentityDiagnostics === ($emptyIdentity['source_reports']['wordpress_site_plan_diagnostics'] ?? null), 'Only the empty entry page and template part fail identity validation.');
+$emptyPath = 'website/index.html';
+$diagnostic = $emptyIdentityByPath[$emptyPath] ?? array();
+$assert('empty_block_markup' === ($diagnostic['reason'] ?? null) && 'page' === ($diagnostic['document_kind'] ?? null) && 2 === ($diagnostic['document_count'] ?? null) && str_contains((string) ($diagnostic['message'] ?? ''), $emptyPath) && str_contains((string) ($diagnostic['message'] ?? ''), 'empty block markup') && 'site_plan_document' === ($diagnostic['pattern_family'] ?? null) && ArtifactCompiler::class === ($diagnostic['source'] ?? null) && '' === (string) ($emptyIdentity['source_reports']['compiled_site']['pages'][array_search($emptyPath, array_column($emptyIdentity['source_reports']['compiled_site']['pages'], 'source_path'), true)]['block_markup'] ?? 'missing'), 'The empty entry page diagnostic names the source path, empty-markup condition, and total failing document count.');
 $emptyPartDiagnostic = $emptyIdentityByPath['parts/sidebar.html'] ?? array();
 $assert('empty_block_markup' === ($emptyPartDiagnostic['reason'] ?? null) && 'template_part' === ($emptyPartDiagnostic['document_kind'] ?? null) && str_contains((string) ($emptyPartDiagnostic['message'] ?? ''), 'parts/sidebar.html'), 'Empty template parts are named with the markup condition and document kind.');
 $emptyIdentityWithFont = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<link rel="stylesheet" href="assets/fonts.css">', 'assets/fonts.css' => '@font-face{font-family:Test;src:url("font.woff2")}', 'assets/font.woff2' => 'font-data')))->toArray();
 $assert('failed' === ($emptyIdentityWithFont['status'] ?? null) && !isset($emptyIdentityWithFont['source_reports']['wordpress_site_plan']) && array() !== ($emptyIdentityWithFont['source_reports']['font_materialization'] ?? array()) && 'blocks-engine/php-transformer/font-materialization-plan/v1' === ($emptyIdentityWithFont['source_reports']['font_materialization']['schema'] ?? null), 'Identity-failure results retain established report-only font materialization evidence.');
 $mixedIdentity = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main>Home</main>', 'about.html' => '', 'contact.html' => '')))->toArray();
-$mixedIdentityDiagnostics = array_values(array_filter($mixedIdentity['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_not_self_contained' === ($diagnostic['code'] ?? null)));
-$assert(array('about.html', 'contact.html') === array_column($mixedIdentityDiagnostics, 'source_path') && array('empty_block_markup', 'empty_block_markup') === array_column($mixedIdentityDiagnostics, 'reason') && 2 === ($mixedIdentityDiagnostics[0]['document_count'] ?? null), 'Identity diagnostics name every empty document and omit pages that compiled to block markup.');
+$mixedIdentityPlan = $mixedIdentity['source_reports']['wordpress_site_plan'] ?? array();
+$mixedIdentityDiagnostics = array_values(array_filter($mixedIdentityPlan['diagnostics'] ?? array(), static fn(array $diagnostic): bool => 'page_compile_omitted' === ($diagnostic['code'] ?? null)));
+$assert(array('about.html', 'contact.html') === array_column($mixedIdentityDiagnostics, 'source_path') && array('page_compile_empty_block_markup', 'page_compile_empty_block_markup') === array_column($mixedIdentityDiagnostics, 'reason_code') && array('index.html') === array_column($mixedIdentityPlan['pages'] ?? array(), 'source_path'), 'Omission diagnostics name every dropped page and the healthy entry page remains planned.');
 $unsafeIdentityInput = $first;
 $unsafeIdentityInput['source_reports']['compiled_site']['pages'][0]['source_path'] = '../escape.html';
 $unsafeIdentityInput['source_reports']['compiled_site']['pages'][1]['source_path'] = '/absolute.html';

@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /** Converts description lists and their term/detail children. */
@@ -50,9 +52,14 @@ final class DescriptionListElementConverter implements ElementConverter
             return ConversionOutcome::handled(null);
         }
 
+        // <dt> and <dd> have no user-agent block margins; the emitted <p> would
+        // gain the paragraph's 1em on any side the author left unset.
+        $attrs = $this->presentationResolver->presentationAttributes($element);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+
         return ConversionOutcome::handled($this->createBlock->createBlock(
             'core/paragraph',
-            array_merge($this->presentationResolver->presentationAttributes($element), array( 'content' => $content )),
+            array_merge($attrs, array( 'content' => $content )),
             array(),
             $element
         ));
@@ -71,12 +78,17 @@ final class DescriptionListElementConverter implements ElementConverter
             return $metadataGrid;
         }
 
-        $items = $this->context->definitionListItems($element);
+        // A term/description pair becomes one list item whose content is the
+        // term and the description's rich text. A description holding block
+        // content (a nested list, paragraphs) cannot be that rich text, so the
+        // list keeps its terms and descriptions as separate blocks instead.
+        // A source grid lays out the terms and descriptions; it stays
+        // author-owned on whichever block carries them.
+        $attributes = $this->context->authorLayoutOwnership->isCssOwnedGridElement($element)
+            ? $this->context->authorLayoutOwnership->cssOwnedGridAttributes($element)
+            : $this->presentationResolver->presentationAttributes($element);
+        $items = $this->hasBlockContentDescription($element) ? array() : $this->context->definitionListItems($element);
         if ( array() !== $items ) {
-            $attributes = $this->context->authorLayoutOwnership->isCssOwnedGridElement($element)
-                ? $this->context->authorLayoutOwnership->cssOwnedGridAttributes($element)
-                : $this->presentationResolver->presentationAttributes($element);
-
             return $this->createBlock->createBlock('core/list', $attributes, $items, $element);
         }
 
@@ -85,6 +97,17 @@ final class DescriptionListElementConverter implements ElementConverter
             return null;
         }
 
-        return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
+        return $this->createBlock->createBlock('core/group', UserAgentMarginBox::withClass($attributes, $element), $children, $element);
+    }
+
+    private function hasBlockContentDescription(DOMElement $list): bool
+    {
+        foreach ( $list->childNodes as $child ) {
+            if ( $child instanceof DOMElement && 'dd' === strtolower($child->tagName) && $this->sourceElementClassifier->hasBlockContentChildren($child) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

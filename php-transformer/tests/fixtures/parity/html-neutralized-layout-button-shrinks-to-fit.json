@@ -52,6 +52,6 @@
     { "path": "assets.0.content", "assert": "contains", "value": ":where(.blocks-engine-layout-child-button){display:contents!important}" },
     { "path": "assets.0.content", "assert": "contains", "value": ":where(.blocks-engine-layout-child-button:not(.blocks-engine-layout-child-button-author-width):not(.blocks-engine-layout-child-button-conditional-width))>.wp-block-button__link{width:fit-content!important}" },
     { "path": "assets.0.content", "assert": "contains", "value": ":where(.blocks-engine-layout-child-button.flex,.blocks-engine-layout-child-button.inline-flex)>.wp-block-button__link{display:flex!important;" },
-    { "path": "assets.0.content", "assert": "contains", "value": ":where(.blocks-engine-layout-neutral-buttons)>.wp-block-button:not(.blocks-engine-layout-child-button)>.wp-block-button__link{display:block;word-break:normal}" }
+    { "path": "assets.0.content", "assert": "contains", "value": ":where(.blocks-engine-layout-neutral-buttons)>.wp-block-button:not(.blocks-engine-layout-child-button)>.wp-block-button__link{display:block;word-break:normal;overflow-wrap:inherit}" }
   ]
 }

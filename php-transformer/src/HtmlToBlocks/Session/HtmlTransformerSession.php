@@ -20,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolut
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperRefusalLedger;
 use DOMElement;
 
 /**
@@ -45,26 +46,37 @@ final class HtmlTransformerSession
     private readonly GeneratedSupportStylesheetState $generatedSupportStylesheetState;
     private bool $preserveShellLandmarks = false;
     private bool $fallbackReductionMode = false;
+    private bool $sharedChromePaired = false;
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} */
+    private array $destinationBlockSupports = array();
     private string $sourcePath = '';
     private string $sourceRootTheme = '';
+    private bool $sourceIsPage = false;
     /** @var list<string> */
     private array $declaredDocumentHosts = array();
     /** @var \SplObjectStorage<DOMElement, string>|null Captured `data-blocks-engine-capture-glyph-color` values keyed by glyph element. */
     private ?\SplObjectStorage $capturedGlyphColors = null;
+    /** @var \SplObjectStorage<DOMElement, array{open: bool, svg: DOMElement}>|null */
+    private ?\SplObjectStorage $capturedDisclosureIcons = null;
+    /** @var \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>|null */
+    private ?\SplObjectStorage $capturedButtonActions = null;
     private readonly PresentationResolutionCache $presentationResolutionCache;
     private readonly SourceStyleResolutionState $sourceStyleResolutionState;
     private ?LayoutGeometryState $layoutGeometryState = null;
     private ?BoxTreeWrapperEvidence $boxTreeWrapperEvidence = null;
+    private readonly WrapperRefusalLedger $wrapperRefusalLedger;
     private readonly FallbackEmitter $fallbackEmitter;
+
+    private bool $compilesSharedShell = false;
 
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
     {
         $this->reusableComponentState = new ReusableComponentState();
-        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState);
         $this->presentationResolutionCache = new PresentationResolutionCache();
         $this->sourceStyleResolutionState = new SourceStyleResolutionState();
         $this->runtimeDomState = new RuntimeDomState();
         $this->authorSelectorProjectionState = new AuthorSelectorProjectionState();
+        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState, $this->authorSelectorProjectionState);
         $this->generatedSupportStylesheetState = new GeneratedSupportStylesheetState();
         $this->transformationProvenanceState = new TransformationProvenanceState();
         $this->transformationEvidenceState = new TransformationEvidenceState();
@@ -72,12 +84,21 @@ final class HtmlTransformerSession
         $this->navigationProjectionState = new NavigationProjectionState();
         $this->sourceTargetProjectionState = new SourceTargetProjectionState();
         $this->runtimeSelectorState = new RuntimeSelectorState(array(), array(), array());
+        $this->wrapperRefusalLedger = new WrapperRefusalLedger();
     }
 
     public function installAuthorStyleAnalysis(AuthorStyleAnalysis $analysis): void
     {
         $this->authorStyleAnalysis = $analysis;
         $this->authorSelectorProjectionState->installAuthorStyles($analysis);
+    }
+
+    /** Forget the document's style analysis and matches once it is converted. */
+    public function release(): void
+    {
+        $this->sourceStyleResolutionState->invalidateSelectorMatches();
+        $this->authorStyleAnalysis = null;
+        $this->authorSelectorProjectionState->releaseAuthorStyles();
     }
 
     public function authorStyleAnalysis(): AuthorStyleAnalysis
@@ -91,6 +112,16 @@ final class HtmlTransformerSession
         $index = $this->authorStyleAnalysis()->styleRuleCandidateIndex();
         $selectorCache ??= $this->sourceStyleResolutionState()->selectorMatchCache;
         return $selectorCache->styleRuleCandidates($element, 'author-rules', $index);
+    }
+
+    /** Candidates for callers that match the original selector, without rewriting its subject. */
+    public function authorStyleMatchCandidates(DOMElement $element): array
+    {
+        return $this->sourceStyleResolutionState()->selectorMatchCache->styleRuleCandidates(
+            $element,
+            'author-structural',
+            $this->authorStyleAnalysis()->styleRuleMatchIndex()
+        );
     }
 
     public function installLayoutGeometryState(LayoutGeometryState $state): void
@@ -108,6 +139,12 @@ final class HtmlTransformerSession
     public function boxTreeWrapperEvidence(): BoxTreeWrapperEvidence
     {
         return $this->boxTreeWrapperEvidence ??= new BoxTreeWrapperEvidence();
+    }
+
+    /** Why each single-child wrapper of this route was kept (#8239). */
+    public function wrapperRefusalLedger(): WrapperRefusalLedger
+    {
+        return $this->wrapperRefusalLedger;
     }
 
     public function installGeneratedBlockRegistry(GeneratedBlockRegistry $registry): void
@@ -248,11 +285,18 @@ final class HtmlTransformerSession
      *
      * @param string $rootTheme Theme class (`dark` or `light`) on the source `<html>`, or empty.
      * @param list<string> $declaredHosts Hosts the source document declares as its own.
+     * @param bool $isPage Whether the source is a page rather than a bare fragment, which cannot tell what styles its elements.
      */
-    public function installSourceDocument(string $rootTheme, array $declaredHosts): void
+    public function installSourceDocument(string $rootTheme, array $declaredHosts, bool $isPage): void
     {
+        $this->sourceIsPage = $isPage;
         $this->sourceRootTheme = $rootTheme;
         $this->declaredDocumentHosts = $declaredHosts;
+    }
+
+    public function sourceIsPage(): bool
+    {
+        return $this->sourceIsPage;
     }
 
     public function sourceRootTheme(): string
@@ -278,6 +322,34 @@ final class HtmlTransformerSession
         return null !== $this->capturedGlyphColors && isset($this->capturedGlyphColors[$glyph]) ? $this->capturedGlyphColors[$glyph] : '';
     }
 
+    /** @param \SplObjectStorage<DOMElement, array{open: bool, svg: DOMElement}> $icons */
+    public function installCapturedDisclosureIcons(\SplObjectStorage $icons): void
+    {
+        $this->capturedDisclosureIcons = $icons;
+    }
+
+    /**
+     * The icon observed in place of a disclosure control's own icon, and whether the open or the closed state shows it.
+     *
+     * @return array{open: bool, svg: DOMElement}|null
+     */
+    public function capturedDisclosureIcon(DOMElement $svg): ?array
+    {
+        return null !== $this->capturedDisclosureIcons && isset($this->capturedDisclosureIcons[$svg]) ? $this->capturedDisclosureIcons[$svg] : null;
+    }
+
+    /** @param \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}> $actions */
+    public function installCapturedButtonActions(\SplObjectStorage $actions): void
+    {
+        $this->capturedButtonActions = $actions;
+    }
+
+    /** @return array{action: string, mediaToken: string}|null */
+    public function capturedButtonAction(DOMElement $button): ?array
+    {
+        return $this->capturedButtonActions[$button] ?? null;
+    }
+
     public function configurePolicy(bool $preserveShellLandmarks, bool $fallbackReductionMode): void
     {
         $this->preserveShellLandmarks = $preserveShellLandmarks;
@@ -289,9 +361,21 @@ final class HtmlTransformerSession
         return $this->preserveShellLandmarks;
     }
 
+    /** Whether no shared chrome is left to pair, so a device variant holding a landmark no longer needs its shell. */
+    public function sharedChromeIsPaired(): bool
+    {
+        return $this->sharedChromePaired;
+    }
+
     public function usesFallbackReductionMode(): bool
     {
         return $this->fallbackReductionMode;
+    }
+
+    /** @return array<string, list<string>> */
+    public function destinationBlockSupports(): array
+    {
+        return $this->destinationBlockSupports;
     }
 
     public function presentationResolutionCache(): PresentationResolutionCache
@@ -339,15 +423,30 @@ final class HtmlTransformerSession
         ));
     }
 
+    /**
+     * Whether the document is a landmark compiled apart from its pages. Its
+     * styles join every page, whose other elements it cannot see.
+     */
+    public function compilesSharedShell(): bool
+    {
+        return $this->compilesSharedShell;
+    }
+
     public function installTransformOptions(array $options): void
     {
+        $this->compilesSharedShell = 'artifact-shared-shell' === ($options['source_scope'] ?? '');
         $this->transformationProvenanceState()->installFallback(TransformationOptions::provenance($options));
         $this->installGeneratedBlockRegistry(new GeneratedBlockRegistry(TransformOptions::generatedBlockNamespaceFromOptions($options)));
         $this->installAssetMaterializationState(new AssetMaterializationState(
             trim((string) ($options['generated_asset_root'] ?? ''), '/'),
             TransformOptions::assetMetadataFromOptions($options)
         ));
+        $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
+        // Only an artifact compile pairs shared chrome after conversion; a
+        // standalone document or fragment has none left to pair.
+        $this->sharedChromePaired = (bool) ($options['shared_chrome_paired']
+            ?? ! ( array_key_exists('extract_global_shell', $options) || str_starts_with((string) ($options['source_scope'] ?? ''), 'artifact-') ));
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')
@@ -359,9 +458,12 @@ final class HtmlTransformerSession
         $this->installRuntimeSelectorState(new RuntimeSelectorState(
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_dom_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_behavioral_selectors'),
-            TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors')
+            TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors'),
+            is_array($options['runtime_motion_names'] ?? null) ? array_values(array_filter($options['runtime_motion_names'], is_string(...))) : null,
+            is_array($options['runtime_custom_properties'] ?? null) ? array_values(array_filter($options['runtime_custom_properties'], is_string(...))) : null
         ));
-        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'));
+        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'), ArrayField::array($options, 'state_box_trees'));
+        $this->wrapperRefusalLedger->reset();
         $this->installLayoutGeometryState(new LayoutGeometryState(
             is_array($options['layout_geometry_proof']['reductions'] ?? null) ? $options['layout_geometry_proof']['reductions'] : array()
         ));

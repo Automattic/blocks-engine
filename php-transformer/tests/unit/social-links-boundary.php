@@ -84,6 +84,19 @@ if (str_contains($unusable['serialized_blocks'], '<!-- wp:social-links') || !str
     throw new RuntimeException('A cluster must not consume an unusable sibling URL or invent its service.');
 }
 
+// Beside a sibling, the row's list and items generate no box: the links are laid
+// out by the source container, so inline links must stay inline there.
+foreach (array('' => true, '.icons a{display:block}' => false) as $css => $inline) {
+    $row = (new HtmlTransformer())->transform('<style>.icons{margin-bottom:40px}' . $css . '.glyph::before{content:"\\f16d"}</style><div><p>Follow us</p><div class="icons">'
+        . '<a href="https://instagram.com/example" title="Instagram"><i class="glyph"></i></a> <a href="https://facebook.com/example" title="Facebook"><i class="glyph"></i></a></div></div>')->toArray();
+    $sheet = implode('', array_column($row['assets'] ?? array(), 'content'));
+    if (!str_contains($row['serialized_blocks'], 'blocks-engine-social-source-row')
+        || $inline !== str_contains($row['serialized_blocks'], 'blocks-engine-social-source-inline-items')
+        || ($inline && !str_contains($sheet, ':root .blocks-engine-social-source-row:where(.blocks-engine-social-source-inline-items)>:where(.wp-social-link)>a{display:inline}'))) {
+        throw new RuntimeException('Only inline links in a source row beside other content share a line: ' . $css);
+    }
+}
+
 $ctaRow = (new HtmlTransformer())->transform('<style>.closing-links{display:flex;flex-wrap:wrap;gap:1.4rem;align-items:center}.button{display:inline-flex;padding:.88rem 1.2rem;border-radius:5px}.closing-links>a:not(.button){font-weight:750}</style>'
     . '<section class="closing"><h2>Generate freely.</h2><p>Every import is a measurement.</p><div class="closing-links"><a class="button inverted" href="https://github.com/example/engine">Explore the engine</a><a href="https://github.com/example/importer">Importer on GitHub <span aria-hidden="true">↗</span></a></div></section>')->toArray();
 if (str_contains($ctaRow['serialized_blocks'], '<!-- wp:social-links') || !str_contains($ctaRow['serialized_blocks'], 'Explore the engine') || !str_contains($ctaRow['serialized_blocks'], 'Importer on GitHub')) {

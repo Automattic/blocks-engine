@@ -21,6 +21,8 @@ final class InlineContentElementContext
      * @param Closure(DOMElement): array<string, mixed> $emptyVisualSpacerBlock
      * @param (Closure(DOMElement): void)|null $rememberNativeDisclosureRoot
      * @param (Closure(DOMElement): bool)|null $retainsRuntimeTextLeafInRichText
+     * @param (Closure(DOMElement): list<string>)|null $semanticMarkers
+     * @param (Closure(DOMElement): bool)|null $isPseudoPaintedRichTextInline
      */
     public function __construct(
         private readonly PatternTreeConverter $tree,
@@ -34,7 +36,9 @@ final class InlineContentElementContext
         private readonly Closure $shouldPreserveEmptyVisualElement,
         private readonly Closure $emptyVisualSpacerBlock,
         private readonly ?Closure $rememberNativeDisclosureRoot = null,
-        private readonly ?Closure $retainsRuntimeTextLeafInRichText = null
+        private readonly ?Closure $retainsRuntimeTextLeafInRichText = null,
+        private readonly ?Closure $semanticMarkers = null,
+        private readonly ?Closure $isPseudoPaintedRichTextInline = null
     ) {
     }
 
@@ -48,6 +52,8 @@ final class InlineContentElementContext
     /** @param array<int, array<string, mixed>> $fallbacks @return array<string, mixed>|null */
     public function positionedInlineCarrierBlock(DOMElement $element, array &$fallbacks): ?array { return ($this->positionedInlineCarrierBlock)($element, $fallbacks); }
     public function hasAuthorSemanticMarker(DOMElement $element): bool { return ($this->hasAuthorSemanticMarker)($element); }
+    /** @return list<string> The projection classes the element's author rules address it by. */
+    public function semanticMarkers(DOMElement $element): array { return null === $this->semanticMarkers ? array() : ($this->semanticMarkers)($element); }
 
     /** @param array<int, array<string, mixed>> $fallbacks @return array<int, array<string, mixed>> */
     public function convertChildren(DOMElement $element, array &$fallbacks): array { return $this->tree->children($element, $fallbacks, true); }
@@ -73,6 +79,7 @@ final class InlineContentElementContext
     }
     public function isStructuralListItem(DOMElement $element): bool { return $this->listStructure->isStructuralListItem($element); }
     public function shouldPreserveEmptyVisualElement(DOMElement $element): bool { return ($this->shouldPreserveEmptyVisualElement)($element); }
+    public function isPseudoPaintedRichTextInline(DOMElement $element): bool { return null !== $this->isPseudoPaintedRichTextInline && ($this->isPseudoPaintedRichTextInline)($element); }
     /** @return array<string, mixed> */
     public function emptyVisualSpacerBlock(DOMElement $element): array { return ($this->emptyVisualSpacerBlock)($element); }
     public function rememberNativeDisclosureRoot(DOMElement $element): void { if ( null !== $this->rememberNativeDisclosureRoot ) { ($this->rememberNativeDisclosureRoot)($element); } }

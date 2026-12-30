@@ -5,7 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDisclosureState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -36,10 +39,25 @@ final class AccordionPattern implements PatternRecognizerInterface
             return null;
         }
 
+        // A flex or grid wrapper lays the item container out as one item. Folding
+        // the two would lay out the rows instead, so the container converts alone.
+        // Neither can one block hold the padding of both on the same side.
+        // Nor can one block be both the box and the flex or grid list inside it.
+        $container = $itemElements[0]->parentNode;
+        if ( $container instanceof DOMElement
+            && $element->isSameNode($container->parentNode)
+            && ( $this->isFlexOrGridItem($container, $context)
+                || $this->displaysConflict($element, $container, $context)
+                || array() !== array_intersect_key($this->paddedSides($element, $context), $this->paddedSides($container, $context)) )
+            && array() !== $this->accordionItemElements($container)
+        ) {
+            return null;
+        }
+
         $fallbacks = array();
         $items = array();
         foreach ( $itemElements as $child ) {
-            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...));
+            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->labelDrawingMarkup(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...), $context->logoContext());
             if ( null === $item ) {
                 return null;
             }
@@ -67,6 +85,11 @@ final class AccordionPattern implements PatternRecognizerInterface
         $leftIcons = array_filter($items, static fn (array $item): bool => 'left' === ( $item['innerBlocks'][0]['attrs']['iconPosition'] ?? '' ));
         if ( count($leftIcons) === count($items) ) {
             $attributes['iconPosition'] = 'left';
+        }
+        // Core hides the icon for a whole accordion, so every row must draw its own.
+        $ownIcons = array_filter($items, static fn (array $item): bool => false === ( $item['innerBlocks'][0]['attrs']['showIcon'] ?? true ));
+        if ( count($ownIcons) === count($items) ) {
+            $attributes['showIcon'] = false;
         }
         for ($node = $itemElements[0]->parentNode, $depth = 0; $node instanceof DOMElement && $depth < 8; $node = $node->parentNode, $depth++) {
             if ('true' === strtolower(SourceDom::attr($node, CaptureEvidence::EXCLUSIVE_DISCLOSURES))) {
@@ -99,8 +122,75 @@ final class AccordionPattern implements PatternRecognizerInterface
         );
     }
 
+    /**
+     * The sides the source pads at any viewport, keyed as in
+     * CssValueInspector::expandBoxShorthand().
+     *
+     * @return array<int, true>
+     */
+    private function paddedSides(DOMElement $element, PatternContext $context): array
+    {
+        $sidesOf = array(
+            'padding'              => array(0, 1, 2, 3),
+            'padding-block'        => array(0, 2),
+            'padding-inline'       => array(1, 3),
+            'padding-top'          => array(0),
+            'padding-block-start'  => array(0),
+            'padding-right'        => array(1),
+            'padding-inline-end'   => array(1),
+            'padding-bottom'       => array(2),
+            'padding-block-end'    => array(2),
+            'padding-left'         => array(3),
+            'padding-inline-start' => array(3),
+        );
+        $padded = array();
+        foreach ( array_intersect_key($context->spacerAuthoredValues($element), $sidesOf) as $property => $values ) {
+            foreach ( $values as $value ) {
+                $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
+                $sizes = 'padding' === $property && CssValueInspector::hasPositionalSides($value)
+                    ? CssValueInspector::expandBoxShorthand($value)
+                    : array_fill_keys($sidesOf[$property], $value);
+                foreach ( $sizes as $side => $size ) {
+                    if ( CssValueInspector::isNonZero($size) ) {
+                        $padded[$side] = true;
+                    }
+                }
+            }
+        }
+
+        return $padded;
+    }
+
+    /** Whether the author gives the wrapper a `display` of its own that would replace the container's flex or grid. */
+    private function displaysConflict(DOMElement $element, DOMElement $container, PatternContext $context): bool
+    {
+        return isset($context->spacerAuthoredValues($element)['display'])
+            && array() !== array_intersect(
+                array( 'flex', 'grid', 'inline-flex', 'inline-grid' ),
+                array_map(CssValueInspector::comparable(...), $context->spacerAuthoredValues($container)['display'] ?? array())
+            );
+    }
+
+    /** Follows `display:inherit` up, which makes a wrapper the flex or grid its own parent is. */
+    private function isFlexOrGridItem(DOMElement $element, PatternContext $context): bool
+    {
+        for ( $item = $element; $item instanceof DOMElement; $item = $item->parentNode ) {
+            if ( in_array($context->layoutParticipation($item)?->context, array( LayoutParticipation::FLEX_ITEM, LayoutParticipation::GRID_ITEM ), true) ) {
+                return true;
+            }
+            $parent = $item->parentNode;
+            if ( ! $parent instanceof DOMElement
+                || ! in_array('inherit', array_map(CssValueInspector::comparable(...), $context->spacerAuthoredValues($parent)['display'] ?? array()), true)
+            ) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     /** @param list<array<string, mixed>> $fallbacks */
-    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $accordionItemBox, callable $startsHidden, callable $headingTypography): ?array
+    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $labelDrawingMarkup, callable $accordionItemBox, callable $startsHidden, callable $headingTypography, ?LogoPatternContext $svgFallback): ?array
     {
         if ( ! $this->isAccordionItemElement($item) || $this->hasRuntimeHeavyDescendant($item) ) {
             return null;
@@ -124,11 +214,9 @@ final class AccordionPattern implements PatternRecognizerInterface
 
         $header = $this->headerRowElement($item, $title, $panel);
         $toggle = $accordionToggle($control, $header);
-        $carriedIcon = '' !== $toggle['iconSvg'] && 1 === $header->getElementsByTagName('svg')->length
-            ? $header->getElementsByTagName('svg')->item(0) : null;
         if ( $panel instanceof DOMElement ) {
             if ( SourceDom::elementContains($panel, $title)
-                || ! $this->itemContentIsCovered($item, $control, $panel, $header, $carriedIcon instanceof DOMElement ? $carriedIcon : null)
+                || ! $this->itemContentIsCovered($item, $control, $panel, $header, $toggle['iconElements'])
             ) {
                 return null;
             }
@@ -146,16 +234,34 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
         }
 
-        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml);
-        if ( '' === trim(strip_tags($titleHtml)) ) {
+        if ( '' === trim(strip_tags($this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements']))) ) {
             return null;
         }
 
+        $concealed = $panel instanceof DOMElement && 'false' === strtolower($this->trimmedAttribute($stateControl, 'aria-expanded')) ? $this->revealPanelContent($panel) : array();
         $panelBlocks = $panel instanceof DOMElement
             ? $converter->children($panel, $fallbacks, true)
             : $converter->childrenWithoutTags($item, $fallbacks, array( 'summary' ));
+        // The list can still turn out to be no accordion.
+        foreach ( $concealed as list($wrapper, $style) ) {
+            $wrapper->setAttribute('style', $style);
+        }
         if ( array() === $panelBlocks && ! $panel instanceof DOMElement ) {
             return null;
+        }
+
+        $drawings = array();
+        foreach ( $toggle['drawings'] as $drawing ) {
+            $markup = 'svg' === strtolower($drawing->tagName) ? $labelDrawingMarkup($drawing) : '';
+            if ( null !== $markup ) {
+                $drawings[] = array( 'element' => $drawing, 'markup' => $markup );
+            }
+        }
+        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements'], $drawings);
+        foreach ( $toggle['lostIcons'] as $lostIcon ) {
+            if ( ! in_array($lostIcon, array_column($drawings, 'element'), true) ) {
+                $svgFallback?->captureSvgFallback($lostIcon, $fallbacks);
+            }
         }
 
         // core saves the toggle button with a fixed class and no others, so the
@@ -177,6 +283,7 @@ final class AccordionPattern implements PatternRecognizerInterface
                 1 === preg_match('/^h[1-6]$/i', $title->tagName) ? '' : SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS
             ),
             'iconPosition' => $toggle['iconPosition'] ?? '',
+            'showIcon' => $toggle['drawsOwnIcon'] ? false : '',
             'metadata' => '' !== $toggle['iconSvg'] ? array('blocksEngineIcon' => $toggle['iconSvg']) : '',
         ), static fn ($value): bool => '' !== $value && array() !== $value);
 
@@ -416,7 +523,10 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
 
             $title = $this->titleElement($element);
-            if ( ! $title instanceof DOMElement || ! ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) ) ) {
+            if ( ! $title instanceof DOMElement
+                || ! ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) )
+                || $this->isDialogTriggerItem($element, $title)
+            ) {
                 return false;
             }
             $hasNonNativeDisclosure = true;
@@ -454,6 +564,11 @@ final class AccordionPattern implements PatternRecognizerInterface
             return false;
         }
 
+        $title = $this->titleElement($element);
+        if ( $title instanceof DOMElement && $this->isDialogTriggerItem($element, $title) ) {
+            return false;
+        }
+
         $class = strtolower($this->trimmedAttribute($element, 'class'));
         if ( str_contains($class, 'item')
             || str_contains($class, 'accordion')
@@ -462,8 +577,6 @@ final class AccordionPattern implements PatternRecognizerInterface
         ) {
             return true;
         }
-
-        $title = $this->titleElement($element);
 
         return $title instanceof DOMElement && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) );
     }
@@ -476,7 +589,11 @@ final class AccordionPattern implements PatternRecognizerInterface
                 continue;
             }
             $title = $this->titleElement($child);
-            if ( $title instanceof DOMElement && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($child, $title) ) && 2 <= ++$disclosures ) {
+            if ( $title instanceof DOMElement
+                && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($child, $title) )
+                && ! $this->isDialogTriggerItem($child, $title)
+                && 2 <= ++$disclosures
+            ) {
                 return true;
             }
         }
@@ -508,6 +625,14 @@ final class AccordionPattern implements PatternRecognizerInterface
         }
 
         return false;
+    }
+
+    /** Buttons that each open a dialog can sit side by side without being the rows of an accordion. */
+    private function isDialogTriggerItem(DOMElement $item, DOMElement $title): bool
+    {
+        $control = $this->isItemLevelDisclosure($item, $title) ? $item : $this->disclosureControlElement($title);
+
+        return $this->opensDialog($control, $this->panelElement($item, $control));
     }
 
     private function isDisclosureTitle(DOMElement $title): bool
@@ -621,12 +746,9 @@ final class AccordionPattern implements PatternRecognizerInterface
                 }
             }
         }
-        if ( '' !== $controlledId ) {
-            foreach ( $item->getElementsByTagName('*') as $candidate ) {
-                if ( $candidate instanceof DOMElement && $candidate->getAttribute('id') === $controlledId ) {
-                    return $candidate;
-                }
-            }
+        $controlled = SourceDom::controlledPanel($title, $item);
+        if ( $controlled instanceof DOMElement ) {
+            return $controlled;
         }
 
         $siblings = array();
@@ -654,10 +776,12 @@ final class AccordionPattern implements PatternRecognizerInterface
     /**
      * Wrappers may surround the title and panel, but cannot hide unrelated
      * content. Only a header's disclosure glyph is replaced by core's icon.
+     *
+     * @param list<DOMElement> $carriedIcons Source elements core's icon slot paints.
      */
-    private function itemContentIsCovered(DOMElement $node, DOMElement $title, DOMElement $panel, DOMElement $header, ?DOMElement $carriedIcon): bool
+    private function itemContentIsCovered(DOMElement $node, DOMElement $title, DOMElement $panel, DOMElement $header, array $carriedIcons): bool
     {
-        if ( $node->isSameNode($title) || $node->isSameNode($panel) || ( $carriedIcon instanceof DOMElement && $node->isSameNode($carriedIcon) ) ) {
+        if ( $node->isSameNode($title) || $node->isSameNode($panel) || in_array($node, $carriedIcons, true) ) {
             return true;
         }
 
@@ -682,7 +806,7 @@ final class AccordionPattern implements PatternRecognizerInterface
             if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
                 return false;
             }
-            if ( $child instanceof DOMElement && ! $this->itemContentIsCovered($child, $title, $panel, $header, $carriedIcon) ) {
+            if ( $child instanceof DOMElement && ! $this->itemContentIsCovered($child, $title, $panel, $header, $carriedIcons) ) {
                 return false;
             }
         }
@@ -702,7 +826,7 @@ final class AccordionPattern implements PatternRecognizerInterface
         }
 
         foreach ( array_filter(array( $item, $title, $panel )) as $element ) {
-            if ( $element instanceof DOMElement && preg_match('/(?:^|\s)(?:active|open|is-active|is-open|expanded)(?:\s|$)/i', $this->trimmedAttribute($element, 'class')) ) {
+            if ( $element instanceof DOMElement && array() !== array_intersect(SourceDisclosureState::OPEN_CLASSES, SourceDom::tokens(strtolower($this->trimmedAttribute($element, 'class')))) ) {
                 return true;
             }
         }

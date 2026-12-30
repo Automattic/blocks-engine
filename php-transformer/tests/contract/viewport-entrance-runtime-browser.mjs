@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chromium } from '../../tools/visual-parity/node_modules/playwright/index.mjs';
@@ -6,7 +7,7 @@ const root = new URL('../..', import.meta.url).pathname;
 const runtime = execFileSync('php', ['-r', `require '${root}/vendor/autoload.php'; echo Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\Generators\\ViewportEntranceRuntime::script('{"mobile":"(width <= 750px)","desktop":"(width > 750px)"}');`], { encoding: 'utf8' });
 const state = (repeat, devices) => JSON.stringify({ ...(devices ? { devices } : {}), attributes: { class: { before: 'reveal', after: 'reveal in' }, style: { before: 'translate: 0 8px', after: null }, 'data-pose': { before: null, after: 'done' } }, threshold: [0.12], rootMargin: '0px 0px 0px 0px', repeat });
 const html = (devices) => `<style>.reveal{height:200px;opacity:0;transform:translateY(24px);transition:opacity .8s linear,transform .8s}.reveal.in{opacity:1;transform:none}</style><div style="height:1400px"></div>${[false, true].map((repeat, index) => `<section id="card${index}" class="wp-block-group reveal in" style="color: rgb(1, 2, 3)" data-blocks-engine-capture-viewport-entrance='${state(repeat, devices)}'>Card</section>`).join('')}<div style="height:1400px"></div>`;
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+const browser = await launchHeadlessChrome(chromium);
 try {
     for (const mode of ['normal', 'reduced', 'no-observer', 'no-js', 'other-device']) {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference', javaScriptEnabled: mode !== 'no-js' });
@@ -42,6 +43,23 @@ try {
         if (mode !== 'no-js') await compiled('#card0');
         await page.close();
     }
+    // A selected device document outranks the viewport query: a tablet document
+    // laid out at desktop width settles entrances only the desktop one plays.
+    for (const [selected, expected] of [['tablet', 'wp-block-group reveal in'], ['desktop', 'wp-block-group reveal']]) {
+        const page = await browser.newPage({ viewport: { width: 980, height: 612 } });
+        await page.setContent(html(['desktop']));
+        await page.evaluate(value => document.documentElement.setAttribute('data-blocks-engine-capture-selected-document', value), selected);
+        await page.addScriptTag({ content: runtime });
+        await page.waitForTimeout(100);
+        assert.equal(await page.locator('#card0').getAttribute('class'), expected, `${selected} document at desktop width`);
+        await page.close();
+    }
+    // An inline transition longhand survives the replay's startup.
+    const staggered = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await staggered.setContent(`<style>.reveal{opacity:0;transition:opacity .8s}.reveal.in{opacity:1}</style><p id="late" class="reveal in" style="transition-delay:320ms" data-blocks-engine-capture-viewport-entrance='${JSON.stringify({ attributes: { class: { before: 'reveal', after: 'reveal in' } }, threshold: [0], rootMargin: '0px', repeat: false })}'>Card</p>`);
+    await staggered.addScriptTag({ content: runtime });
+    assert.equal(await staggered.locator('#late').evaluate(node => getComputedStyle(node).transitionDelay), '0.32s', 'replay keeps an inline transition delay');
+    await staggered.close();
     // A below-only repeating entrance replays only when it leaves below the viewport.
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const belowOnly = JSON.stringify({ attributes: { class: { before: 'reveal', after: 'reveal in' } }, threshold: [0], rootMargin: '0px', repeat: true, repeatSides: ['below'] });

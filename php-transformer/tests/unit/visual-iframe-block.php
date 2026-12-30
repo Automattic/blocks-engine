@@ -2,9 +2,12 @@
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once __DIR__ . '/../fixtures/captured-components.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\IframeEmbedRendererFixture;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\BlockValidityValidator;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
 $assertions = 0;
@@ -102,5 +105,44 @@ $fixedFrame = (new HtmlTransformer())->transform($fillStyle . '<main><div class=
 $assert(str_contains((string) ($fixedFrame['serialized_blocks'] ?? ''), 'be-inline-geometry-'), 'a frame with its own authored pixel size still carries that height');
 $positioned = IframeEmbedRendererFixture::render((string) ((new HtmlTransformer())->transform('<style>.pinned{position:absolute}</style><main><div class="slot"><iframe class="pinned" src="https://forms.example.test/share" title="Signup" width="398" height="497"></iframe></div></main>')->toArray()['serialized_blocks'] ?? ''));
 $assert(str_contains($positioned, 'width="398" height="497"'), 'a frame whose rules only position it keeps the source size attributes that size it');
+
+// The browser paints a 2px inset border around a frame without frameborder="0".
+$frameborders = array( ' frameborder="0"' => '0', ' frameborder="1"' => '1', '' => null, ' frameborder=""' => null, ' frameborder="no"' => null, ' frameborder="2"' => null, ' frameborder="00"' => null, ' frameborder=" 0"' => null );
+$frameShapes = array(
+    'attribute-sized frame' => '<main><iframe src="https://example.test/map" width="640" height="360"%s></iframe></main>',
+    'CSS-sized provider frame' => '<style>.fill{width:100%%;height:100%%}</style><main><div><iframe class="fill" src="https://www.youtube-nocookie.com/embed/aBcDeFgHiJk"%s></iframe></div></main>',
+    'hidden provider frame' => '<style>.off{display:none}</style><main><p>Text</p><iframe class="off" src="https://www.youtube.com/embed/aBcDeFgHiJk" width="640" height="360"%s></iframe></main>',
+    'custom host' => '<main><vendor-iframe data-src="https://example.test/map" width="640" height="360"%s></vendor-iframe></main>',
+    'frame inside a custom host' => '<main><vendor-iframe><div><iframe src="https://example.test/map" width="640" height="360"%s></iframe></div></vendor-iframe></main>',
+    'captured tab panel' => '<div><p>Intro</p><iframe src="https://maps.example.org/map" width="640" height="360"%s></iframe></div>',
+);
+$transform = static fn (string $html): array => (new HtmlTransformer())->transform($html)->toArray();
+$compilePanel = static function (string $html): array {
+    $member = static fn (int $index, string $label, string $panel): array => array(
+        'status' => 'captured',
+        'kind' => 'selectable-set',
+        'trigger' => array( 'selector' => 'body > main > div > button:nth-of-type(' . ($index + 1) . ')', 'tag' => 'button', 'label' => $label ),
+        'dialog' => array( 'selector' => 'body > main > div:nth-of-type(2)', 'tag' => 'div', 'html' => $panel, 'htmlBytes' => strlen($panel), 'htmlTruncated' => false ),
+        'set' => array( 'selector' => 'body > main > div:nth-of-type(1)', 'size' => 2, 'index' => $index ),
+    );
+    return (new ArtifactCompiler())->compile(array( 'entrypoint' => 'website/index.html', 'files' => array(
+        'website/index.html' => '<html><body><main><div><button type="button">Alpha</button><button type="button">Beta</button></div><div><p>Select an item</p></div></main></body></html>',
+        'capture-receipt.json' => json_encode(array( 'schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => array( array( 'url' => 'https://example.test/', 'path' => 'website/index.html' ) ) )),
+        'interaction-states.json' => json_encode(array( 'schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array( array( 'sourceUrl' => 'https://example.test/', 'components' => captured_components(array( $member(0, 'Alpha', $html), $member(1, 'Beta', '<div><p>Other</p></div>') )) ) ) )),
+    ) ))->toArray();
+};
+foreach ( $frameShapes as $shape => $html ) {
+    $convert = 'captured tab panel' === $shape ? $compilePanel : $transform;
+    $plain = (string) $convert(sprintf($html, ''))['serialized_blocks'];
+    foreach ( $frameborders as $attribute => $expected ) {
+        $case = "{$shape} with [{$attribute}]";
+        $bordered = $convert(sprintf($html, $attribute));
+        $borderedMarkup = (string) $bordered['serialized_blocks'];
+        $rendered = IframeEmbedRendererFixture::render($borderedMarkup);
+        $assert(1 === substr_count($borderedMarkup, '"blocksEngineIframe"') && 1 === substr_count($rendered, '<iframe'), "{$case} is one core embed frame");
+        $assert(null === $expected ? $plain === $borderedMarkup && ! str_contains($rendered, 'frameborder') : str_contains($rendered, ' frameborder="' . $expected . '"'), "{$case} renders only a plain frameborder");
+        $assert(array() === $bordered['fallbacks'] && 'pass' === (new BlockValidityValidator())->validateBlocks($bordered['blocks'])['status'], "{$case} stays a valid block");
+    }
+}
 
 echo "Visual iframe tests passed ({$assertions} assertions)\n";

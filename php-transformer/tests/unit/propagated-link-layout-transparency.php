@@ -41,12 +41,14 @@ $card = $transform(
     . '<span class="pill"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg><span>Listen Now</span></span></div></a>'
 );
 $markup = (string) ($card['serialized_blocks'] ?? '');
+// The card's heading carries the stretched link, so the flex pill stays a
+// plain inline row: no propagated anchor is wrapped around its children.
 $assert(
-    str_contains($markup, '<a class="card" href="https://example.com/">') && !str_contains($markup, $class),
-    'the flex pill retains its ancestor link without a propagated anchor',
+    1 === substr_count($markup, '<a ') && 1 === preg_match('~<h3[^>]*><a href="https://example.com/">Show</a></h3>~', $markup)
+        && 0 === preg_match('/class="[^"]*\\b' . preg_quote($class, '/') . '(?![\\w-])/', $markup),
+    'the flex pill carries no propagated anchor',
     $markup
 );
-$assert(!str_contains($supportCss($card), $rule), 'retained container needs no propagated-anchor layout rule', $supportCss($card));
 
 $plain = $transform('<p>Just text with <a href="/x">an authored link</a>.</p>');
 $assert(! str_contains((string) ($plain['serialized_blocks'] ?? ''), $class), 'authored links are never marked');

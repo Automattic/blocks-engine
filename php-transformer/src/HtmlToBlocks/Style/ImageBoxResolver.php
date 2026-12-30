@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
-use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
@@ -20,6 +21,14 @@ use DOMElement;
  */
 final class ImageBoxResolver
 {
+    /** Property families (see ResponsivePropertyFamily) that shape or paint an element's own box. */
+    private const BOX_FAMILIES = array(
+        'margin', 'padding', 'border', 'background', 'box-shadow', 'opacity', 'filter', 'backdrop-filter', 'clip-path',
+        'transform', 'rotate', 'scale', 'translate', 'position', 'top', 'right', 'bottom', 'left', 'inset', 'float',
+        'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'aspect-ratio', 'box-sizing',
+        'overflow', 'overflow-x', 'overflow-y',
+    );
+
     /**
      * @param Closure(): InlineGeometry $inlineGeometry
      * @param Closure(DOMElement): array<string, string> $authorStructuralDeclarations
@@ -46,6 +55,7 @@ final class ImageBoxResolver
         private readonly Closure $conditionedCustomProperties,
         private readonly Closure $cssDeclarationString,
         private readonly Closure $authorNormalDeclarationSpecificity,
+        private readonly Closure $authorImportantDeclarationSpecificity,
         private readonly Closure $authorDeclaredPropertyValues,
         private readonly Closure $geometryStructuralPath,
         private readonly Closure $conditionsApplyAtReferenceViewport
@@ -84,6 +94,62 @@ final class ImageBoxResolver
         // The figure's carrier plus the caption type outranks core's single
         // class + :where(figcaption), without !important or load-order reliance.
         $this->session->layoutGeometryState()->registerRule($className, '.' . $className . ' figcaption{' . implode(';', $restatements) . '}');
+        return $className;
+    }
+
+    /**
+     * Restate the inline paint and type of a figure's image or caption.
+     *
+     * core/image saves both parts itself, so neither can keep a source style
+     * attribute. Author rules reach them by selector; only inline declarations
+     * need a carrier, and those outrank any author rule that is not important.
+     */
+    public function figurePartInlineStyleClassName(DOMElement $part, string $partSelector): string
+    {
+        $restatements = array();
+        foreach (SourceDeclarations::inline($part) as $property => $value) {
+            if (1 !== preg_match('/^(?:color|background(?:-color|-image)?|border(?:-[a-z-]+)?|box-shadow|padding(?:-[a-z]+)?|font(?:-[a-z]+)?|line-height|letter-spacing|text-(?:align|transform|decoration|shadow)|white-space)$/', $property)) {
+                continue;
+            }
+            $value = CssValueInspector::carriableDeclarationValue($value);
+            if ('' !== $value) {
+                $restatements[] = $property . ':' . $value . '!important';
+            }
+        }
+        if (array() === $restatements) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($part) . "\nfigure-part-inline-style\n" . implode(';', $restatements));
+        $this->session->layoutGeometryState()->registerRule($className, '.' . $className . ' ' . $partSelector . '{' . implode(';', $restatements) . '}');
+        return $className;
+    }
+
+    /**
+     * Restate a bare block image's inline auto side margins on its figure.
+     *
+     * The synthetic figure takes the image's width, so the image fills it and
+     * its own auto margins no longer place it on the line.
+     */
+    public function injectedFigureAutoMarginClassName(DOMElement $image): string
+    {
+        $inline = SourceDeclarations::inline($image);
+        $declared = ($this->authorDeclaredPropertyValues)($image, array('display'))['display'] ?? array();
+        $display = $inline['display'] ?? (array() === $declared ? '' : end($declared));
+        if ('block' !== CssValueInspector::comparable($display)) {
+            return '';
+        }
+        $sides = isset($inline['margin']) ? CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($inline['margin'])) : array();
+        $margins = array();
+        foreach (array('right' => 1, 'left' => 3) as $side => $index) {
+            if ('auto' === CssValueInspector::comparable($inline['margin-' . $side] ?? $sides[$index] ?? '')) {
+                $margins[] = 'margin-' . $side . ':auto';
+            }
+        }
+        if (array() === $margins) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\ninjected-figure-auto-margin\n" . implode(';', $margins));
+        $this->session->layoutGeometryState()->registerRule($className, ':root .' . $className . '{' . implode(';', $margins) . '}');
         return $className;
     }
 
@@ -154,6 +220,23 @@ final class ImageBoxResolver
     }
 
     /**
+     * Whether an out-of-flow image resolves its offsets and percentages against
+     * its own link. core/image keeps that link between its figure and the
+     * image, so the image is still positioned there; the figure must not take
+     * the image's position, or the link's box leaves the flow with it.
+     */
+    public function imageIsPositionedByLink(DOMElement $image): bool
+    {
+        $link = $image->parentNode;
+        if ( 'img' !== strtolower($image->tagName) || ! $link instanceof DOMElement || 'a' !== strtolower($link->tagName) ) {
+            return false;
+        }
+
+        return 'absolute' === CssValueInspector::declared(($this->structuralPresentationDeclarations)($image), 'position')
+            && in_array(CssValueInspector::declared(($this->structuralPresentationDeclarations)($link), 'position'), array( 'relative', 'absolute', 'fixed', 'sticky' ), true);
+    }
+
+    /**
      * Carry runtime-authored inline image placement on the native image leaf.
      *
      * When the image keeps its source figure, the figure block is that box,
@@ -161,15 +244,21 @@ final class ImageBoxResolver
      * carrier. A relatively positioned image (a focal-point crop that shifts
      * the image inside its clipping frame, `position:relative;top:-156px`)
      * keeps those offsets on the leaf. Without a source figure the synthetic
-     * figure takes the image's positioning instead.
+     * figure takes the image's positioning instead, unless the image's own
+     * link positions it ({@see self::imageIsPositionedByLink()}).
      */
-    public function imageLeafPlacementClassName(DOMElement $image, bool $sourceFigure = false): string
+    public function imageLeafPlacementClassName(DOMElement $image, bool $sourceFigure = false, bool $positionedByLink = false): string
     {
         $declarations = SourceDeclarations::inline($image);
         $placement = array_merge(
             array_keys(array_filter($declarations, NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY)),
             $this->imageLeafBackgroundProperties($image)
         );
+        if ( $positionedByLink ) {
+            // The box properties already ride their own leaf carrier.
+            $box = array_keys(array_filter($declarations, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
+            return ($this->inlineGeometry)()->className($image, array_values(array_diff($box, $placement)), $placement, array(), false, true);
+        }
         $overrides = array();
         if ( $sourceFigure ) {
             $position = CssValueInspector::declared($declarations, 'position');
@@ -183,6 +272,17 @@ final class ImageBoxResolver
                 )));
                 $overrides = $this->fluidCropOffsets($image, $declarations);
             }
+        } elseif ( 'relative' === CssValueInspector::declared($declarations, 'position')
+            && array() !== ($this->authorDeclaredValuesAtAnyViewport)($image, array( 'top', 'right', 'bottom', 'left', 'inset' ))
+        ) {
+            // The synthetic figure takes the inline position, but a stylesheet
+            // offset still reaches the image, where it needs that position too.
+            $placement[] = 'position';
+        }
+        if ( ! $sourceFigure && isset($declarations['vertical-align']) && 'a' === strtolower($image->parentNode?->nodeName ?? '') ) {
+            // An unlinked image inherits this from its figure. The link between
+            // them does not pass it on.
+            $placement[] = 'vertical-align';
         }
         if ( array() === $placement ) {
             return '';
@@ -275,25 +375,64 @@ final class ImageBoxResolver
         // Sampling two viewports misses intermediate breakpoints and cannot
         // evaluate container/supports queries. Any conditional declaration owns
         // this axis in CSS; it must never become a native inline dimension.
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
-            if ($property !== ($rule['property'] ?? '')) continue;
-            // A print or speech rule (`@media print{img{max-width:100%}}`)
-            // never draws a screen box, so it is not a viewport variant.
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                if (preg_match('/^@media\s*(.*)$/is', trim($condition), $media) && ! MediaCondition::targetsScreen($media[1])) {
-                    continue 2;
-                }
-            }
-            // A layer, a known-true `@supports` or a media-type-only query
-            // holds at every viewport, so it does not condition the axis.
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return true;
-            }
+        foreach ($this->conditionsRestateDeclaration($image, $property) ? array() : $this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '') && ! $this->ruleHoldsAtEveryViewport($rule)) return true;
         }
         $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));
         $mobile = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->collapsed($image, array( $property ))[$property] ?? ''));
 
-        return $desktop !== $mobile;
+        return $desktop !== $mobile || $this->authorViewport->differsByCaptureDevice($image, $property);
+    }
+
+    /**
+     * Whether every rule for this property states the value an unconditional
+     * rule states too, so its conditions change nothing (a builder's
+     * `img{height:100%}` restated per breakpoint).
+     */
+    public function conditionsRestateDeclaration(DOMElement $image, string $property): bool
+    {
+        $values = array();
+        $unconditional = false;
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property !== ($rule['property'] ?? '')) continue;
+            $unconditional = $unconditional || $this->ruleHoldsAtEveryViewport($rule);
+            $values[CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $rule['value']))] = true;
+        }
+
+        return $unconditional && 1 === count($values);
+    }
+
+    /**
+     * Whether every author rule for this property, conditioned or not, states
+     * a value the callback accepts.
+     *
+     * @param callable(string): bool $accepts Receives the comparable value.
+     */
+    public function everyStatedValue(DOMElement $image, string $property, callable $accepts): bool
+    {
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '')
+                && ! $accepts(CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $rule['value'])))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A layer, a known-true `@supports` or a media-type-only query holds at
+     * every viewport, so it does not condition the axis.
+     *
+     * @param array<string, mixed> $rule
+     */
+    private function ruleHoldsAtEveryViewport(array $rule): bool
+    {
+        foreach ($rule['conditions'] ?? array() as $condition) {
+            if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return false;
+        }
+
+        return true;
     }
 
     /**
@@ -444,14 +583,17 @@ final class ImageBoxResolver
         // `width:100%`) keeps core's responsive default untouched. Percentage
         // heights depend on the containing block and may become auto when
         // positioning moves to a wrapper; they must not lift the clamp.
-        // An inline definite width the source does not clamp (a focal-point
-        // crop sized `width:1440px` or `width:max(674px, 100vw)` inside a
-        // narrower clipping frame) overflowed its container the same way.
+        // A definite width the source does not clamp (a focal-point crop
+        // sized `width:1440px` or `width:max(674px, 100vw)` inside a narrower
+        // clipping frame), inline or, when no native width carries it, from
+        // the stylesheet at both reference viewports, overflowed its
+        // container the same way.
         if (
             (('' === $nativeWidth
                 && (1 === preg_match('/^(?:\d+|\d*\.\d+)(?:px|em|rem|ch|ex|cap|ic|lh|rlh|cm|mm|q|in|pt|pc|[sld]?v[whib]|[sld]?vmin|[sld]?vmax)?$/i', $nativeHeight)
                     || $this->imageHasViewportDerivedWidth($image)))
-                || $this->imageInlineWidthIsDefinite($declarations))
+                || $this->imageInlineWidthIsDefinite($declarations)
+                || ('' === $nativeWidth && $this->imageCascadedWidthIsDefinite($image)))
             && ! isset($box['max-width'])
             && ! $this->imageAxisVariesByViewport($image, 'max-width')
             && $this->imageComputedMaxWidthIsNone($declarations)
@@ -478,34 +620,134 @@ final class ImageBoxResolver
         $declarationList = array();
         $inlineDeclarationList = array();
         $inlineProperties = array();
+        $importantInlineDeclarationList = array();
+        $importantInlineProperties = array();
+        // core/image's save writes `height:auto` inline whenever the block has
+        // a width and no height. A height this carrier states for the same
+        // image is the source's used height, so it has to outrank that inline
+        // value; otherwise the image falls back to the file's aspect ratio.
+        $coreWritesInlineAutoHeight = '' !== $nativeWidth && '' === $nativeHeight;
         foreach ($box as $property => $value) {
             $sourceImportant = (bool) ($declarations[$property]['important'] ?? false);
-            $important = $sourceImportant && ! CssValueInspector::isImportant($value) ? '!important' : '';
+            $overridesCoreAuto = 'height' === $property && $coreWritesInlineAutoHeight
+                && 'auto' !== CssValueInspector::comparable($value);
+            $important = ($sourceImportant || $overridesCoreAuto) && ! CssValueInspector::isImportant($value) ? '!important' : '';
             if (($declarations[$property]['inline'] ?? false) && ! $sourceImportant) {
-                $inlineDeclarationList[] = $property . ':' . $value;
+                $inlineDeclarationList[] = $property . ':' . $value . $important;
                 $inlineProperties[] = $property;
+                continue;
+            }
+            if (($declarations[$property]['inline'] ?? false)
+                && array(0, 0, 0) !== ($this->authorImportantDeclarationSpecificity)($image, array($property))) {
+                $importantInlineDeclarationList[] = $property . ':' . $value . $important;
+                $importantInlineProperties[] = $property;
                 continue;
             }
             $declarationList[] = $property . ':' . $value . $important;
         }
-        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $inlineDeclarationList));
+        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $importantInlineDeclarationList, $inlineDeclarationList));
         $className = $this->session->layoutGeometryState()->allocateCarrier($signature);
         $rules = array() === $declarationList ? '' : '.' . $className . ' img{' . implode(';', $declarationList) . '}';
         if (array() !== $inlineDeclarationList) {
             // A source inline declaration outranks every normal author rule.
-            // Projection moves an author image rule's subject onto the figure
-            // and adds the leaf step (`.photo{}` becomes
-            // `.photo.wp-block-image>img`, one class and one type more), so the
-            // carrier must out-specify the source rule by more than that.
-            [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties);
-            $compound = 0 < $ids
-                ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
-                : str_repeat('.' . $className, $classes + 1);
-            $rules .= ':root ' . $compound . ' img{' . implode(';', $inlineDeclarationList) . '}';
+            $rules .= self::outrankingImageSelector($className, ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties))
+                . '{' . implode(';', $inlineDeclarationList) . '}';
+        }
+        if (array() !== $importantInlineDeclarationList) {
+            // An inline `!important` declaration outranks every author rule,
+            // `!important` ones included.
+            $rules .= self::outrankingImageSelector($className, ($this->authorImportantDeclarationSpecificity)($image, $importantInlineProperties))
+                . '{' . implode(';', $importantInlineDeclarationList) . '}';
         }
         $this->session->layoutGeometryState()->registerRule($className, $rules);
 
         return $className;
+    }
+
+    /**
+     * The carrier's image selector, more specific than an author image rule.
+     *
+     * Projection moves an author image rule's subject onto the figure and adds
+     * the leaf step (`.photo{}` becomes `.photo.wp-block-image>img`, one class
+     * and one type more), so the carrier must out-specify the source rule by
+     * more than that.
+     *
+     * @param array{int, int, int} $specificity
+     */
+    private static function outrankingImageSelector(string $className, array $specificity): string
+    {
+        [$ids, $classes] = $specificity;
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+
+        return ':root ' . $compound . ' img';
+    }
+
+    /**
+     * The height cap of an image whose own padding moved to its figure.
+     *
+     * A `border-box` cap includes the image's padding. The figure takes that
+     * padding along with the author's class, and projection repeats the cap
+     * on the image inside it, which would then be as tall as the whole
+     * source box and overflow the figure by the padding.
+     */
+    public function paddedFigureImageCapClassName(DOMElement $image): string
+    {
+        $properties = array('max-height', 'box-sizing', 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'padding-block-start', 'padding-block-end');
+        $normalize = static fn (array $declarations): array => array_map(static fn (string $value): string => trim(CssValueInspector::withoutImportant($value)), $declarations);
+        $box = $normalize($this->authorViewport->reference($image, $properties));
+        $cap = $box['max-height'] ?? '';
+        if ('border-box' !== strtolower($box['box-sizing'] ?? '') || ! self::isCarriableLength($cap)
+            || $normalize($this->authorViewport->collapsed($image, $properties)) != $box
+            || $this->imageAxisVariesByViewport($image, 'max-height')
+            || array() === $this->paddingMovedToFigure($image)) {
+            return '';
+        }
+        $sides = isset($box['padding']) ? CssValueInspector::expandBoxShorthand($box['padding']) : array('0', '0', '0', '0');
+        $block = isset($box['padding-block']) ? CssValueInspector::expandBoxShorthand($box['padding-block']) : array($sides[0], '', $sides[2]);
+        $insets = array(
+            $box['padding-block-start'] ?? $box['padding-top'] ?? $block[0],
+            $box['padding-block-end'] ?? $box['padding-bottom'] ?? (isset($box['padding-block']) ? $block[1] : $block[2]),
+        );
+        $insets = array_values(array_filter($insets, static fn (string $inset): bool => 1 !== preg_match('/^0(?:\.0+)?[a-z]*$/i', $inset)));
+        if (array() === $insets || array() !== array_filter($insets, static fn (string $inset): bool => ! self::isCarriableLength($inset))) {
+            return '';
+        }
+        $value = 'calc(' . $cap . ' - ' . implode(' - ', $insets) . ')';
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\npadded-image-cap\n" . $value);
+        // Projection adds a class and the leaf step to the author's selector.
+        [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, array('max-height'));
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+        $this->session->layoutGeometryState()->registerRule($className, ':root ' . $compound . ' img{max-height:' . $value . '}');
+
+        return $className;
+    }
+
+    /** @return list<string> Selectors whose padding follows the image's class to its figure; a bare `img` rule stays on the image. */
+    private function paddingMovedToFigure(DOMElement $image): array
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $moved = array();
+        foreach ($state->matchingRules($image, 'static-conditional') as $rule) {
+            if (array() === preg_grep('/^padding(?:-|$)/', array_map(strval(...), array_keys($rule['declarations'] ?? array())))) {
+                continue;
+            }
+            $parsed = $state->parsedSelector((string) $rule['selector']);
+            if (CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()))) {
+                return array();
+            }
+            $moved[] = (string) $rule['selector'];
+        }
+
+        return $moved;
+    }
+
+    private static function isCarriableLength(string $value): bool
+    {
+        return '' !== $value && 1 === preg_match('/^(?:\d*\.?\d+[a-z]+|(?:calc|min|max|clamp|var)\([^{}<>;%]*\))$/i', $value);
     }
 
     /**
@@ -526,21 +768,90 @@ final class ImageBoxResolver
         $className = $this->session->layoutGeometryState()->allocateCarrier(
             'flattened-image-frame-overflow:' . ($frame->getNodePath() ?? '') . serialize($groups)
         );
+        $this->session->layoutGeometryState()->registerRule($className, $this->restatedBoxRules('.' . $className, $frame, $groups));
+        return $className;
+    }
+
+    /**
+     * The figure carrier that makes the link inside a core/image the box of a
+     * source mat (`a.frame > div.mat > img` lowered as `figure.frame > a.mat >
+     * img`): the mat's clip, ratio, corners and paint stay on a box of its own
+     * between the frame and the image, where the source draws them. Core lays
+     * the link out inline-block, engine support makes a propagated link
+     * box-less with the figure's corners, and rules that reach the source link
+     * by tag (`a{padding}`) still match the moved one while the figure already
+     * carries them, so the box is restated above all of these.
+     *
+     * @param list<string> $properties The mat declarations the link's box carries.
+     */
+    public function imageMatLinkClassName(DOMElement $mat, DOMElement $link, array $properties): string
+    {
+        $groups = ($this->authoredControlPresentation)($mat, $properties);
+        $groups[''] = array_merge(
+            array_fill_keys($this->boxFamiliesReachingUnnamedLink($link), 'initial'),
+            array('display' => 'block', 'border-radius' => '0'),
+            $groups[''] ?? array()
+        );
+        $geometry = $this->session->layoutGeometryState();
+        $className = $geometry->allocateCarrier('image-mat-link:' . ($mat->getNodePath() ?? '') . serialize($groups));
+        $geometry->registerRule($className, $this->restatedBoxRules(':root figure.' . $className . '>a', $mat, $groups, true));
+
+        return $className;
+    }
+
+    /**
+     * Box property families that author rules, in any viewport or state, give
+     * this link without naming its class or id: the ones that follow the
+     * `<a>` when its identity moves to another element.
+     *
+     * @return list<string>
+     */
+    private function boxFamiliesReachingUnnamedLink(DOMElement $link): array
+    {
+        $author = $this->session->authorStyleAnalysis();
+        $families = array();
+        foreach ($author->styleRules() as $rule) {
+            $reached = array_intersect(array_map(ResponsivePropertyFamily::of(...), array_keys($rule['declarations'] ?? array())), self::BOX_FAMILIES);
+            if (array() === $reached) continue;
+            foreach ($rule['selectors'] ?? array() as $record) {
+                $parsed = $record['parsed'] ?? array();
+                $compounds = $parsed['compounds'] ?? array();
+                $subject = end($compounds);
+                if (! is_array($subject) || array() !== ($subject['classes'] ?? array()) || array() !== ($subject['ids'] ?? array())) continue;
+                if ($author->selectorMatchCache()->matches($link, (string) ($record['selector'] ?? ''), $parsed, true)['matches']) {
+                    $families += array_fill_keys($reached, true);
+                    break;
+                }
+            }
+        }
+
+        return array_keys($families);
+    }
+
+    /**
+     * Restate a removed or moved box's authored declarations on a selector,
+     * keeping each value under the conditions it was authored in.
+     *
+     * @param array<string, array<string, string>> $groups Result of authoredControlPresentation().
+     */
+    private function restatedBoxRules(string $selector, DOMElement $box, array $groups, bool $important = false): string
+    {
         $rules = '';
         foreach ($groups as $conditions => $values) {
             if (array() === $values) continue;
             $stack = '' === $conditions ? array() : explode('{', $conditions);
             foreach ($values as $property => $value) {
-                $values[$property] = $this->customProperties->expand($value, ($this->conditionedCustomProperties)($value, $frame, $stack));
+                $value = $this->customProperties->expand($value, ($this->conditionedCustomProperties)($value, $box, $stack));
+                $values[$property] = $important ? CssValueInspector::withoutImportant($value) . '!important' : $value;
             }
-            $rule = '.' . $className . '{' . ($this->cssDeclarationString)($values) . '}';
+            $rule = $selector . '{' . ($this->cssDeclarationString)($values) . '}';
             foreach (array_reverse($stack) as $condition) {
                 $rule = $condition . '{' . $rule . '}';
             }
             $rules .= $rule;
         }
-        $this->session->layoutGeometryState()->registerRule($className, $rules);
-        return $className;
+
+        return $rules;
     }
 
     /**
@@ -630,6 +941,22 @@ final class ImageBoxResolver
         return false;
     }
 
+    /** Whether a responsive image relies on its candidate's density-corrected size. */
+    public function responsiveImageUsesSourceSize(DOMElement $image): bool
+    {
+        if ('img' !== strtolower($image->tagName) || $image->hasAttribute('width') || $image->hasAttribute('height')) {
+            return false;
+        }
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ($candidates as $candidate) {
+            if (! preg_match('/^[1-9][0-9]*w$/', $candidate['descriptor'])) {
+                return false;
+            }
+        }
+
+        return array() !== $candidates;
+    }
+
     /** Preserve source overflow on responsive media emitted without a figure. */
     public function responsiveImageOverflowClassName(DOMElement $image): string
     {
@@ -653,10 +980,31 @@ final class ImageBoxResolver
      */
     private function imageInlineWidthIsDefinite(array $declarations): bool
     {
-        if (! ($declarations['width']['inline'] ?? false)) {
-            return false;
+        return ($declarations['width']['inline'] ?? false)
+            && self::isContainerIndependentLength((string) ($declarations['width']['value'] ?? ''));
+    }
+
+    /**
+     * Whether the image's winning width, from any rule, is a definite length
+     * that does not depend on its container at both reference viewports.
+     */
+    private function imageCascadedWidthIsDefinite(DOMElement $image): bool
+    {
+        foreach (array(
+            $this->authorViewport->reference($image, array('width')),
+            $this->authorViewport->collapsed($image, array('width')),
+        ) as $declarations) {
+            if (! self::isContainerIndependentLength($this->customProperties->resolveCascaded($declarations['width'] ?? '', $image))) {
+                return false;
+            }
         }
-        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations['width']['value'] ?? '')));
+
+        return true;
+    }
+
+    private static function isContainerIndependentLength(string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
 
         return '' !== $value
             && ! str_contains($value, '%')

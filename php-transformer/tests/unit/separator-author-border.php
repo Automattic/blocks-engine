@@ -50,6 +50,26 @@ $assert(1 === $typeAt && 1 === $classAt && $typeMatch[0][1] < $classMatch[0][1],
 $assert(str_contains($css, 'opacity:.25') && ! preg_match('/wp-block-separator\)[^{]*\{[^}]*opacity/', $css), 'only border declarations are raised', $css);
 $assert(! str_contains($css, '.rule:where(.wp-block-separator)'), 'a rule reaching no hr gains no separator copy', $css);
 
+$inline = ( new HtmlTransformer() )->transform(
+    '<style>@layer dividers{.accent{border-bottom-width:6px}}</style>'
+    . '<main><h2>Schedule</h2><hr style="border-style:none none solid;border-bottom-color:navy">'
+    . '<hr class="accent" style="border-bottom-style:dashed;border-bottom-width:4px"><hr></main>'
+)->toArray();
+$inlineCss = '';
+foreach ( $inline['assets'] ?? array() as $asset ) {
+    if ( is_array($asset) && 'css' === ($asset['kind'] ?? null) ) {
+        $inlineCss .= (string) ($asset['content'] ?? '');
+    }
+}
+$assert(
+    2 === preg_match_all('/<hr\b[^>]*class="[^"]*\bblocks-engine-separator-inline-border-style\b/', $inline['serialized_blocks'] ?? '')
+    && str_contains($inlineCss, '@layer blocks-engine-reset{hr.wp-block-separator:where(.blocks-engine-separator-inline-border-style){border-width:thin}}')
+    && str_contains($inlineCss, 'hr.wp-block-separator:where(.blocks-engine-separator-inline-border-style){border-width:revert-layer}')
+    && str_contains($inlineCss, 'border-bottom-width:4px !important'),
+    'inline border style keeps the native hr width as a fallback, without masking an explicit width or changing plain separators',
+    $inlineCss
+);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "separator author border FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

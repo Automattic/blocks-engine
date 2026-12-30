@@ -57,10 +57,11 @@ $markup = $footers[0]['canonical_block_markup'];
 
 // The fixed-position anchor sibling stays in the shared chrome, right after </footer>.
 $close = strpos($markup, '</footer><!-- /wp:group -->');
-$link  = strpos($markup, '<!-- wp:custom/accessible-link {"href":"https://wa.me/60173678753"');
+$link  = strpos($markup, '<!-- wp:buttons ', (int) $close);
 $assert(false !== $close && false !== $link, 'the footer part must hold the footer and the floating link');
 $assert($link === $close + strlen('</footer><!-- /wp:group -->'), 'the floating link must directly follow the footer group');
-$assert(1 === substr_count($markup, '<!-- wp:custom/accessible-link '), 'the floating link must be emitted once');
+$assert(1 === substr_count($markup, 'href="https://wa.me/60173678753"') && 1 === substr_count($markup, 'title="Chat with us on WhatsApp"'), 'the floating link must be emitted once, as a core button named by its source label');
+$assert(! str_contains($markup, 'accessible-link'), 'the floating icon link needs no generated link block');
 
 // The "Book Now" buttons wrapper and its button share one control class.
 $assert(1 === preg_match('/<!-- wp:buttons \{[^\n]*?"className":"(blocks-engine-control-[0-9a-f]+-0)"\} -->/', $markup, $buttons), 'the footer buttons wrapper must carry its control class');

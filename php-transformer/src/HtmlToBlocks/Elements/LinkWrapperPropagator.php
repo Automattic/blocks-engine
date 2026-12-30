@@ -55,18 +55,22 @@ final class LinkWrapperPropagator
     );
 
     /**
-     * Marks a RichText block whose text was painted by the source, and into
-     * whose content a content-wrapping anchor's link had to be pushed. The
-     * synthesized inline `<a>` becomes the text's nearest painted ancestor, so
-     * the browser's link colour would replace the source colour; the projected
-     * rule makes that anchor inherit its host block's colour instead.
+     * Shorthands that also set an inherited text property, so a rule declaring
+     * only the shorthand still owns the property.
      */
-    private const PROPAGATED_LINK_COLOR_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_COLOR_CLASS;
+    private const INHERITED_PROPERTY_SHORTHANDS = array(
+        'font-weight' => array( 'font' ),
+    );
 
     public const PROPAGATED_LINK_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_CLASS;
 
     public const STRETCHED_LINK_GROUP_CLASS = 'blocks-engine-stretched-link';
+    /** The box of a link whose image an empty painted element is drawn over. */
+    public const OVERLAID_LINK_GROUP_CLASS = 'blocks-engine-overlaid-link';
     public const STRETCHED_LINK_CARRIER_CLASS = 'blocks-engine-stretched-link-carrier';
+
+    /** A button inside the card, which repeats the card's destination above its hitbox. */
+    public const STRETCHED_LINK_BUTTON_CLASS = 'blocks-engine-stretched-link-button';
 
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -93,39 +97,52 @@ final class LinkWrapperPropagator
         // leaves the wrapper undecorated.
         $textDecoration = CssValueInspector::declared($declarations, 'text-decoration');
 
-        return array_filter(array(
+        $attributes = array(
             'href'           => $href,
             'target'         => SourceDom::attr($anchor, 'target'),
             'rel'            => SourceDom::attr($anchor, 'rel'),
             'textDecoration' => 'none' === $textDecoration ? 'none' : '',
-            'color'          => $this->linkWrapperPaintsAuthoredTextColor($anchor) ? 'inherit' : '',
-        ), static fn (string $value): bool => '' !== trim($value));
+        );
+        foreach ( array_keys(SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES) as $property ) {
+            $attributes[$property] = $this->wrappedTextOwnsInheritedProperty($anchor, $property) ? 'inherit' : '';
+        }
+
+        $attributes = array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
+        // A bare `download` is meaningful, so its empty value is kept.
+        if ( $anchor->hasAttribute('download') ) {
+            $attributes['download'] = SourceDom::attr($anchor, 'download');
+        }
+
+        return $attributes;
     }
 
     /**
-     * Whether an element strictly inside a content-wrapping anchor paints every
-     * run of the anchor's text.
+     * Whether the source sets an inherited text property (`color`,
+     * `font-weight`) on every run of a content-wrapping anchor's text from
+     * somewhere a generic link rule cannot reach once the anchor is rebuilt.
      *
      * Pushing the wrapper's href down onto an inner RichText block (see
      * {@see self::propagateInlineLink()}) rebuilds the anchor INSIDE the block
      * that the painting element became, so the synthesized `<a>` — not that
      * element — is now the text's nearest painted ancestor and the browser's
-     * link colour replaces the source colour. Making the anchor inherit
-     * restores the source's painted colour, whatever it is, because the block
-     * that inherits from still carries the source's own styling hooks.
+     * link colour replaces the source colour, and a type rule such as
+     * `a{font-weight:400}` replaces the weight the text inherited from a
+     * class on the wrapper. Making the anchor inherit restores the source's
+     * value, whatever it is, because the block that inherits from still
+     * carries the source's own styling hooks.
      *
-     * The wrapper's own colour counts only when it is owned by the wrapper's
+     * The wrapper's own value counts only when it is owned by the wrapper's
      * identity (an inline style, a class, id or attribute selector). That
      * identity stays on the container block the wrapper became, so the rebuilt
      * bare anchor loses it, including an explicit `color:inherit` that opts out
-     * of generic link paint; a colour reaching the wrapper by type alone still
-     * reaches the rebuilt anchor, and no repaint is owed. Text sitting directly
-     * in the anchor is unpainted from within, so a wrapper that holds any is
+     * of generic link paint; a value reaching the wrapper by type alone still
+     * reaches the rebuilt anchor, and nothing is owed. Text sitting directly
+     * in the anchor is unstyled from within, so a wrapper that holds any is
      * left exactly as it is.
      */
-    private function linkWrapperPaintsAuthoredTextColor(DOMElement $anchor): bool
+    private function wrappedTextOwnsInheritedProperty(DOMElement $anchor, string $property): bool
     {
-        $wrapperOwnsColor = $this->wrapperIdentityOwnsTextColor($anchor);
+        $wrapperOwnsValue = $this->wrapperIdentityOwns($anchor, $property);
         $textOwners = array();
         foreach ( array_merge(array( $anchor ), SourceDom::descendantElements($anchor)) as $element ) {
             foreach ( $element->childNodes as $node ) {
@@ -144,7 +161,7 @@ final class LinkWrapperPropagator
             if ( $textOwner->isSameNode($anchor) ) {
                 return false;
             }
-            if ( ! $wrapperOwnsColor && ! $this->paintsTextColorBelow($textOwner, $anchor) ) {
+            if ( ! $wrapperOwnsValue && ! $this->declaresValueBelow($textOwner, $anchor, $property) ) {
                 return false;
             }
         }
@@ -153,13 +170,14 @@ final class LinkWrapperPropagator
     }
 
     /**
-     * Whether the wrapper anchor's text colour comes from its own inline style
-     * or from a rule selecting it by class, id or attribute.
+     * Whether the wrapper anchor's value for an inherited text property comes
+     * from its own inline style or from a rule selecting it by class, id or
+     * attribute.
      */
-    private function wrapperIdentityOwnsTextColor(DOMElement $anchor): bool
+    private function wrapperIdentityOwns(DOMElement $anchor, string $property): bool
     {
         $inline = SourceDeclarations::inline($anchor);
-        if ( '' !== trim((string) ($inline['color'] ?? '')) ) {
+        if ( '' !== trim((string) ($inline[$property] ?? '')) ) {
             return true;
         }
         $declarations = SourceDeclarations::parse(
@@ -168,26 +186,29 @@ final class LinkWrapperPropagator
         // An explicit inheritance/reset value is still presentation owned by
         // this identity. It stays on the replacement container, while the new
         // bare anchor would otherwise pick up the site's generic link colour.
-        if ( '' === trim((string) ($declarations['color'] ?? '')) ) {
+        if ( '' === trim((string) ($declarations[$property] ?? '')) ) {
             return false;
         }
-        list( $ids, $classes ) = $this->styleResolver->authorNormalDeclarationSpecificity($anchor, array( 'color' ));
+        list( $ids, $classes ) = $this->styleResolver->authorNormalDeclarationSpecificity(
+            $anchor,
+            array_merge(array( $property ), self::INHERITED_PROPERTY_SHORTHANDS[$property] ?? array())
+        );
 
         return $ids > 0 || $classes > 0;
     }
 
-    private function isPaintedColor(string $color): bool
+    private function isOwnValue(string $value): bool
     {
-        $color = strtolower(trim($color));
+        $value = strtolower(trim($value));
 
-        return '' !== $color && ! in_array($color, array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'currentcolor' ), true);
+        return '' !== $value && ! in_array($value, array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'currentcolor' ), true);
     }
 
     /**
-     * Whether the cascade paints `$element` — or an ancestor of it below
-     * `$anchor` — with a colour of its own. That is the inheritance chain the
-     * rebuilt anchor severs, so it is the chain that decides whether the anchor
-     * must inherit.
+     * Whether the cascade gives `$element` — or an ancestor of it below
+     * `$anchor` — a value of its own for `$property`. That is the inheritance
+     * chain the rebuilt anchor severs, so it is the chain that decides whether
+     * the anchor must inherit.
      *
      * The paint is read through
      * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::controlSurfaceResolvedStyle()}
@@ -198,13 +219,13 @@ final class LinkWrapperPropagator
      * rendered white. Conditions that never hold at the reference viewport
      * still count for nothing, matching what the document renders with.
      */
-    private function paintsTextColorBelow(DOMElement $element, DOMElement $anchor): bool
+    private function declaresValueBelow(DOMElement $element, DOMElement $anchor, string $property): bool
     {
         for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
             $declarations = SourceDeclarations::parse(
                 $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($node)
             );
-            if ( $this->isPaintedColor((string) ($declarations['color'] ?? '')) ) {
+            if ( $this->isOwnValue((string) ($declarations[$property] ?? '')) ) {
                 return true;
             }
         }
@@ -220,14 +241,16 @@ final class LinkWrapperPropagator
      * content. Layout containers (group/columns/column/…) are recursed into so a
      * card whose heading/image/text lives behind wrapper `<div>`s is still
      * covered. Blocks that manage their own link
-     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped.
+     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped, and so is the inline
+     * SVG artwork of a native control: it is the control's icon, and an anchor
+     * around it would nest a link inside the published `<button>`.
      *
      * Returns true when the link was carried onto at least one inner block.
      *
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
      */
-    public function propagateLinkWrapper(array &$blocks, array $linkAttrs): bool
+    public function propagateLinkWrapper(array &$blocks, array $linkAttrs, bool $insideControl = false): bool
     {
         $preserved = false;
         foreach ( $blocks as $index => $block ) {
@@ -250,6 +273,9 @@ final class LinkWrapperPropagator
             }
 
             if ( 'core/image' === $name ) {
+                if ( $insideControl && isset($block['attrs']['metadata']['blocksEngineInlineSvg']) ) {
+                    continue;
+                }
                 if ( $this->propagateLinkOntoImage($blocks[$index], $linkAttrs) ) {
                     $preserved = true;
                 }
@@ -264,7 +290,8 @@ final class LinkWrapperPropagator
             }
 
             if ( isset($blocks[$index]['innerBlocks']) && is_array($blocks[$index]['innerBlocks']) ) {
-                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs) ) {
+                $isControl = $insideControl || isset($block['attrs']['metadata']['blocksEngineControlBox']);
+                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs, $isControl) ) {
                     $preserved = true;
                 }
             }
@@ -282,11 +309,15 @@ final class LinkWrapperPropagator
      *
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
+     * @param (\Closure(array<string, mixed>): bool)|null $matchesCarrier An explicit source title, with no fallback to metadata.
      */
-    public function propagateStretchedLink(array &$blocks, array $linkAttrs): bool
+    public function propagateStretchedLink(array &$blocks, array $linkAttrs, ?\Closure $matchesCarrier = null): bool
     {
         $linkAttrs['color'] = 'inherit';
         $linkAttrs['stretched'] = 'true';
+        if ( null !== $matchesCarrier ) {
+            return $this->propagateFirstTextLink($blocks, $linkAttrs, array('core/paragraph'), $matchesCarrier);
+        }
         foreach ( array( array('core/heading'), self::LINK_BEARING_TEXT_BLOCKS ) as $names ) {
             if ( $this->propagateFirstTextLink($blocks, $linkAttrs, $names) ) {
                 return true;
@@ -296,11 +327,62 @@ final class LinkWrapperPropagator
     }
 
     /**
+     * Give the card's destination to the buttons that only followed its link.
+     * False, with nothing changed, unless every one of the `$expected` source
+     * buttons became a native button.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @param array<string, string> $linkAttrs
+     */
+    public function propagateButtonLinks(array &$blocks, array $linkAttrs, int $expected): bool
+    {
+        if ( 0 === $expected ) {
+            return true;
+        }
+        $linked = $blocks;
+        if ( $expected !== $this->linkButtons($linked, $linkAttrs) ) {
+            return false;
+        }
+        $blocks = $linked;
+        return true;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $blocks
+     * @param array<string, string> $linkAttrs
+     */
+    private function linkButtons(array &$blocks, array $linkAttrs): int
+    {
+        $count = 0;
+        foreach ( $blocks as &$block ) {
+            $attrs = ArrayField::array($block, 'attrs');
+            if ( 'core/button' === ($block['blockName'] ?? '') && 'button' === ($attrs['tagName'] ?? '') ) {
+                unset($attrs['tagName'], $attrs['type']);
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::STRETCHED_LINK_BUTTON_CLASS);
+                $block = $this->blockFactory->rebuild($block, array_merge($attrs, array_filter(array(
+                    'url'        => (string) ($linkAttrs['href'] ?? ''),
+                    'linkTarget' => (string) ($linkAttrs['target'] ?? ''),
+                    'rel'        => (string) ($linkAttrs['rel'] ?? ''),
+                ), static fn (string $value): bool => '' !== $value)));
+                ++$count;
+            } elseif ( is_array($block['innerBlocks'] ?? null) && array() !== $block['innerBlocks'] ) {
+                $inner = $this->linkButtons($block['innerBlocks'], $linkAttrs);
+                $count += $inner;
+                if ( 0 < $inner ) {
+                    $block = $this->blockFactory->rebuild($block, ArrayField::array($block, 'attrs'));
+                }
+            }
+        }
+        return $count;
+    }
+
+    /**
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
      * @param list<string> $names
+     * @param (\Closure(array<string, mixed>): bool)|null $matchesCarrier
      */
-    private function propagateFirstTextLink(array &$blocks, array $linkAttrs, array $names): bool
+    private function propagateFirstTextLink(array &$blocks, array $linkAttrs, array $names, ?\Closure $matchesCarrier = null): bool
     {
         foreach ( $blocks as &$block ) {
             $name = (string) ($block['blockName'] ?? '');
@@ -308,11 +390,12 @@ final class LinkWrapperPropagator
                 continue;
             }
             if ( in_array($name, $names, true)
+                && ( null === $matchesCarrier || $matchesCarrier($block) )
                 && ! str_contains((string) ($block['attrs']['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS)
                 && $this->propagateInlineLink($block, $linkAttrs) ) {
                 return true;
             }
-            if ( isset($block['innerBlocks']) && $this->propagateFirstTextLink($block['innerBlocks'], $linkAttrs, $names) ) {
+            if ( isset($block['innerBlocks']) && $this->propagateFirstTextLink($block['innerBlocks'], $linkAttrs, $names, $matchesCarrier) ) {
                 return true;
             }
         }
@@ -336,7 +419,13 @@ final class LinkWrapperPropagator
             'linkDestination' => 'custom',
             'linkTarget'      => (string) ($linkAttrs['target'] ?? ''),
             'rel'             => (string) ($linkAttrs['rel'] ?? ''),
+            'linkClass'       => (string) ($linkAttrs['linkClass'] ?? ''),
         ), static fn (string $value): bool => '' !== trim($value));
+        // The image becomes the link's whole content, so an unnamed image
+        // carries the name the caller resolved for the source link.
+        if ( '' === trim((string) ($attrs['alt'] ?? '')) && '' !== trim((string) ($linkAttrs['imageAlt'] ?? '')) ) {
+            $imageLink['alt'] = (string) $linkAttrs['imageAlt'];
+        }
 
         // The image had no immediate source link. The synthesized anchor must
         // carry navigation without introducing Core's inline-block line box.
@@ -382,11 +471,13 @@ final class LinkWrapperPropagator
         if ( 'true' === ($linkAttrs['stretched'] ?? '') ) {
             $replacementAttrs['className'] = SourceDom::mergeClassNames((string) ($replacementAttrs['className'] ?? ''), self::STRETCHED_LINK_CARRIER_CLASS);
         }
-        if ( 'inherit' === (string) ($linkAttrs['color'] ?? '') ) {
-            $replacementAttrs['className'] = SourceDom::mergeClassNames(
-                (string) ($replacementAttrs['className'] ?? ''),
-                self::PROPAGATED_LINK_COLOR_CARRIER_CLASS
-            );
+        foreach ( SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES as $property => $carrierClass ) {
+            if ( 'inherit' === (string) ($linkAttrs[$property] ?? '') ) {
+                $replacementAttrs['className'] = SourceDom::mergeClassNames(
+                    (string) ($replacementAttrs['className'] ?? ''),
+                    $carrierClass
+                );
+            }
         }
         if ( 'none' === (string) ($linkAttrs['textDecoration'] ?? '') ) {
             $replacementAttrs['className'] = SourceDom::mergeClassNames(
@@ -433,6 +524,9 @@ final class LinkWrapperPropagator
         }
         if ( '' !== trim((string) ($linkAttrs['rel'] ?? '')) ) {
             $attributes .= ' rel="' . htmlspecialchars($linkAttrs['rel'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+        }
+        if ( isset($linkAttrs['download']) ) {
+            $attributes .= '' === $linkAttrs['download'] ? ' download' : ' download="' . htmlspecialchars($linkAttrs['download'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
         }
 
         return '<a' . $attributes . '>' . $content . '</a>';

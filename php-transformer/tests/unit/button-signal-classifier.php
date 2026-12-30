@@ -156,8 +156,13 @@ $wrappedDifferentName = ( new HtmlTransformer() )->transform('<a href="/go" aria
 $differentName = $wrappedDifferentName['blocks'][0] ?? array();
 $assert('custom/accessible-link' === ($differentName['blockName'] ?? '') && 'Open account' === ($differentName['attrs']['accessibleLabel'] ?? '') && str_contains((string) ($differentName['attrs']['content'] ?? ''), '>Go<'), '36: wrapped text CTA with a distinct source name retains that name through the accessible-link companion', json_encode($differentName));
 
+$wrappedDisabled = '<a href="/go"><button class="cta" disabled style="padding:8px;background:#135e96">Go</button></a>';
+$assert(! $wrappedButtons->requiresWrappedButtonPreservation($element($wrappedDisabled)), '37-disabled: a disabled visual surface does not require HTML preservation');
+$disabled = ( new HtmlTransformer() )->transform($wrappedDisabled, array())->toArray();
+$disabledMarkup = (string) ($disabled['serialized_blocks'] ?? '');
+$assert(str_contains($disabledMarkup, '<!-- wp:button ') && str_contains($disabledMarkup, 'href="/go"') && ! str_contains($disabledMarkup, '<button'), '37-disabled: the outer link remains and the disabled button is reduced to presentation', $disabledMarkup);
+
 foreach ( array(
-    'disabled' => '<a href="/go"><button class="cta" disabled style="padding:8px;background:#135e96">Go</button></a>',
     'implicit-submit' => '<form><a href="/go"><button class="cta" style="padding:8px;background:#135e96">Go</button></a></form>',
     'form-action' => '<a href="/go"><button class="cta" type="button" formaction="/submit" formmethod="post" style="padding:8px;background:#135e96">Go</button></a>',
     'popover' => '<a href="/go"><button class="cta" type="button" popovertarget="menu" style="padding:8px;background:#135e96">Go</button></a>',

@@ -38,6 +38,18 @@ $assert(!str_contains($html, 'Unsupported secret content') && !str_contains($htm
 $proofs = $result['source_reports']['native_runtime_replacements'] ?? array();
 $assert(in_array(CaptureEvidence::COMPONENT_RUNTIME, array_column($proofs, 'attribute'), true) && in_array(CaptureEvidence::COMPONENT_CAROUSEL_RUNTIME, array_column($proofs, 'attribute'), true), 'Native tabs and carousel replace their exact capture helpers.');
 
+// A captured tabs root with no role=tab controls (a tablist-labelled row of
+// filter buttons) gives the tabs runtime nothing to bind: the row lowers to
+// core blocks and the inert helper is retired, not kept in a layout-shell.
+preg_match('/<script data-blocks-engine-capture-component-runtime="">.*?<\/script>/s', file_get_contents($fixture . 'component-capture.html'), $tabsRuntime);
+$filterRow = '<!DOCTYPE html><html><head><title>Filters</title>' . $tabsRuntime[0] . '</head><body><main><section><p>Kind</p><div id="kind-filters" class="row" role="tablist" ' . CaptureEvidence::TABS . '=""><button type="button" class="chip on">All</button><button type="button" class="chip">First</button><button type="button" class="chip">Second</button></div></section></main></body></html>';
+$filterReport = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => array(array('kind' => 'tabs', 'selector' => '#kind-filters', 'status' => 'captured', 'initial' => 'tab-0', 'states' => array(array('id' => 'tab-0', 'html' => '<div></div>')), 'transitions' => array())))));
+$filterResult = $compile($filterReport, $filterRow);
+$filterHtml = $markup($filterResult);
+$assert(!str_contains($filterHtml, '/layout-shell') && !str_contains($filterHtml, CaptureEvidence::TABS), 'A tabs root without tab controls is not a runtime shell.');
+$assert(3 === substr_count($filterHtml, '<!-- wp:button ') && str_contains($filterHtml, 'id="kind-filters"'), 'The filter row keeps native buttons and its anchor.');
+$assert(in_array(CaptureEvidence::COMPONENT_RUNTIME, array_column($filterResult['source_reports']['native_runtime_replacements'] ?? array(), 'attribute'), true), 'The inert tabs helper is retired.');
+
 // A partial node must not infer a third panel/slide from controls or transitions.
 $partial = $report;
 $partial['pages'][0]['components'][2]['status'] = 'partial';

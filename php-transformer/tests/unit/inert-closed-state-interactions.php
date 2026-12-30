@@ -114,11 +114,7 @@ HTML;
 foreach ( array(
     'nested Canva video controls' => $nestedMediaControls,
     'nested audio controls' => str_replace(array( '<video muted></video>', 'Video controls' ), array( '<audio></audio>', 'Audio controls' ), $nestedMediaControls),
-    'media at the third ancestor' => str_replace(
-        array( '<div class="QhExXw">', "      </div>\n    </div>" ),
-        array( '<div class="QhExXw"><div>', "      </div></div>\n    </div>" ),
-        $nestedMediaControls
-    ),
+    'phone controls over a poster image' => str_replace('<video muted></video>', '<img src="poster.jpg" alt="">', $nestedMediaControls),
 ) as $case => $playerChrome ) {
     $playerResult = ( new HtmlTransformer() )->transform($playerChrome)->toArray();
     $playerCss = $cssContent($playerResult, 'after-author', 'both');
@@ -140,10 +136,6 @@ $assert(
 );
 
 foreach ( array(
-    'without a media element' => str_replace('<video muted src="v.mp4"></video>', '', $mediaControls),
-    'with media only in body' => '<html><body><video></video>' . str_replace('<video muted src="v.mp4"></video>', '', $mediaControls) . '</body></html>',
-    'with media only in html' => '<html><video></video><body>' . str_replace('<video muted src="v.mp4"></video>', '', $mediaControls) . '</body></html>',
-    'with media beyond three ancestors' => str_replace('<video muted src="v.mp4"></video>', '', '<div><video></video><div><div>' . $mediaControls . '</div></div></div>'),
     'without a controls group' => str_replace('role="group" aria-label="Video controls"', 'role="region" aria-label="Settings"', $mediaControls),
     'without a seek range' => str_replace('type="range"', 'type="text"', $mediaControls),
     'without a media button' => str_replace('aria-label="Play"', 'aria-label="Submit"', $mediaControls),
@@ -589,6 +581,38 @@ $assert(
         && ! str_contains($focusRevealedSkipAfterAuthor, '.skip-links{opacity:1!important}'),
     'focus-revealed skip controls retain their authored hidden rest state and keyboard destinations',
     $focusRevealedSkipMarkup . "\n" . $focusRevealedSkipAfterAuthor
+);
+
+// #9290: hovering opens the header submenu only. A footer list reusing its
+// class outside that menu stays closed at the source, and at the import.
+$submenu = '<ul class="sub"><li><a href="/legal.html">Legal</a></li><li><a href="/medical.html">Medical</a></li></ul>';
+$sharedSubmenuStyle = '<style>.sub{display:none}.menu .has:hover>.sub{display:block}</style>';
+$sharedSubmenuBody = '<header><nav aria-label="Primary"><ul class="menu"><li><a href="/index.html">Home</a></li><li class="has"><a href="/services.html">Services</a>' . $submenu . '</li></ul></nav></header>'
+    . '<main><p>Body</p></main>'
+    . '<footer><ul class="items"><li><a href="/index.html">Home</a></li><li class="has"><a href="/services.html">Services</a>' . $submenu . '</li></ul></footer>';
+$sharedSubmenuCss = $cssContent(( new HtmlTransformer() )->transform($sharedSubmenuStyle . $sharedSubmenuBody)->toArray(), 'after-author', 'both');
+$assert(
+    ! str_contains($sharedSubmenuCss, ':root .sub{display:revert!important}'),
+    'a repair for an openable submenu leaves a list sharing its class closed',
+    $sharedSubmenuCss
+);
+$assert(
+    1 === preg_match('/:root \.blocks-engine-semantic-[a-f0-9]+-\d+\{display:revert!important\}/', $sharedSubmenuCss),
+    'the openable submenu keeps its own repair',
+    $sharedSubmenuCss
+);
+
+// A header compiled once for several pages cannot see their footers, yet its
+// styles join each of them.
+$sharedShellPages = array();
+foreach ( array( 'index', 'services', 'contact' ) as $sharedShellPage ) {
+    $sharedShellPages[$sharedShellPage . '.html'] = '<!doctype html><html><head><title>' . $sharedShellPage . '</title>' . $sharedSubmenuStyle . '</head><body>'
+        . str_replace('<p>Body</p>', '<h1>' . $sharedShellPage . '</h1><p>Body of ' . $sharedShellPage . '</p>', $sharedSubmenuBody) . '</body></html>';
+}
+$sharedShellPlan = json_encode(( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => $sharedShellPages ))->toArray()['source_reports']['wordpress_site_plan'] ?? array(), JSON_UNESCAPED_SLASHES);
+$assert(
+    str_contains((string) $sharedShellPlan, 'template_parts') && ! str_contains((string) $sharedShellPlan, ':root .sub{display:revert!important}'),
+    'a shared header repair leaves the pages\' lists sharing its class closed'
 );
 
 if ( $failures > 0 ) {

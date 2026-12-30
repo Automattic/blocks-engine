@@ -200,4 +200,74 @@ $assert(
     'a positioned collage is not promoted to core/gallery'
 );
 
+// A scrolling row of tiles: an empty link and a text overlay sit beside each
+// image's own wrapper, tiles are placed by offset, and the set repeats.
+$tile = static fn (string $name, int $left, int $width, int $height = 300, int $margin = 5, string $file = ''): string => '<div class="slide-group" aria-hidden="false"><div class="tile-item" style="left:' . $left . 'px;margin:' . $margin . 'px;width:' . $width . 'px;height:' . $height . 'px">'
+    . '<a class="hit" href="/' . $name . '/" aria-label="Open ' . $name . '"></a>'
+    . '<div class="photo-item"><img src="' . $name . $file . '.jpg" alt="" style="width:' . $width . 'px;height:' . $height . 'px"></div>'
+    . '<div class="overlay" style="width:' . $width . 'px;height:' . $height . 'px"><div class="label"><div class="title">' . ucfirst($name) . ' &amp; co</div><div>Region</div></div></div></div></div>';
+$strip = static function (string $overflow, string $phone = '') use ($tile): string {
+    $tiles = '';
+    foreach ( array( 0, 890 ) as $cycle ) {
+        $tiles .= $tile('forest', $cycle, 200) . $tile('harbour', $cycle + 210, 260) . $tile('island', $cycle + 480, 400);
+    }
+
+    return '<style>.strip{' . $overflow . ';white-space:nowrap;position:relative;height:310px}.strip-inner{position:relative}.tile-item{position:absolute;overflow:hidden}'
+        . '.overlay{position:absolute;top:0;left:0;display:flex;align-items:flex-end}.label{color:#fff;font:700 17px/21px sans-serif;padding:20px 30px;text-align:left}.title{margin-bottom:6px}</style>'
+        . '<main><div class="gallery">' . $phone . '<div class="gallery-scroll strip"><div class="strip-inner">' . $tiles . '</div></div><button aria-label="Next Item">&gt;</button></div></main>';
+};
+$stripResult = ( new HtmlTransformer() )->transform($strip('overflow-x:scroll;overflow-y:hidden'))->toArray();
+$stripGalleries = $collect($stripResult['blocks'] ?? array(), 'core/gallery');
+$stripImages = $stripGalleries[0]['innerBlocks'] ?? array();
+$column = static fn (string $attribute): array => array_map(static fn (array $image): mixed => $image['attrs'][$attribute] ?? null, $stripImages);
+$assert(1 === count($stripGalleries) && array( 'forest.jpg', 'harbour.jpg', 'island.jpg' ) === $column('url'), 'a repeating image strip becomes one core/gallery with each image once');
+$assert(array( 'Forest &amp; co<br>Region', 'Harbour &amp; co<br>Region', 'Island &amp; co<br>Region' ) === $column('caption'), 'text beside a slide image wrapper becomes the image caption, one line per source block');
+$assert(array( '/forest/', '/harbour/', '/island/' ) === $column('href'), 'a link laid over a slide becomes the image link');
+$assert(array( '200px', '260px', '400px' ) === $column('width') && array( '300px', '300px', '300px' ) === $column('height'), 'a scrolling strip keeps its tile sizes');
+$stripCss = '';
+array_walk_recursive($stripResult, static function (mixed $value) use (&$stripCss): void {
+    if ( is_string($value) && str_contains($value, '.blocks-engine-slideshow-strip.has-nested-images') ) {
+        $stripCss .= $value;
+    }
+});
+$assert(str_contains($stripCss, 'flex-wrap:nowrap') && str_contains($stripCss, 'overflow-x:auto') && str_contains($stripCss, '{gap:10px}'), 'the strip stays one scrolling row at the source spacing');
+$assert(str_contains($stripCss, 'text-align:left') && str_contains($stripCss, 'line-height:27px') && str_contains($stripCss, 'padding:20px 30px;padding-top:17px;padding-bottom:17px'), 'the caption keeps the source type, box and line margin');
+$assert('pass' === ( $stripResult['source_reports']['wp_block_validity']['status'] ?? null ), 'the strip serialization is editor-valid');
+
+$phoneStrip = '<div class="gallery-scroll strip" data-blocks-engine-capture-device-only="mobile"><div class="strip-inner">' . $tile('forest', 0, 120, 180, 2, '-2') . $tile('harbour', 124, 156, 180, 2, '-2') . '</div></div>';
+$phoneResult = ( new HtmlTransformer() )->transform($strip('overflow-x:scroll;overflow-y:hidden', $phoneStrip))->toArray();
+$phoneGalleries = $collect($phoneResult['blocks'] ?? array(), 'core/gallery');
+$phoneJson = (string) json_encode($phoneResult, JSON_UNESCAPED_SLASHES);
+$assert(1 === count($phoneGalleries) && 3 === count($phoneGalleries[0]['innerBlocks'] ?? array()) && '200px' === ( $phoneGalleries[0]['innerBlocks'][0]['attrs']['width'] ?? null ), 'a phone-only copy of the strip adds no second set of images');
+$assert(str_contains($phoneJson, 'width:120px!important;max-width:100%!important;height:auto!important;aspect-ratio:120/180!important') && str_contains($phoneJson, 'width:156px!important;') && str_contains($phoneJson, '{gap:4px!important}'), 'tiles take the phone copy\'s size and spacing on phones');
+
+// One slide in view: later slides hold their offset, but their images are not
+// sized yet, and the set starts over. Without links or captions, phone tiles pair by order.
+$slider = static function (array $lefts, int $width, string $only = ''): string {
+    $tiles = '';
+    foreach ( $lefts as $index => $left ) {
+        $size = 0 === $index ? 'width:' . $width . 'px;height:400px' : '';
+        $tiles .= '<div class="slide-group"' . ( 0 === $index ? '' : ' aria-hidden="true"' ) . '><div class="tile-item" style="left:' . $left . 'px;' . $size . '"><div class="photo-item"><img src="photo-' . $index % 3 . '.jpg" alt="" style="' . $size . '"></div></div></div>';
+    }
+
+    return '<div class="gallery-scroll strip"' . $only . '><div class="strip-inner">' . $tiles . '</div></div>';
+};
+$lazy = static fn (array $lefts): array => ( new HtmlTransformer() )->transform('<style>.strip{overflow-x:scroll;position:relative;height:400px}.tile-item{position:absolute}.photo-item img{width:100%;height:100%}</style><main><p>Client</p><div class="gallery">'
+    . $slider($lefts, 600) . $slider(array( 0, 324, 648, 972 ), 300, ' data-blocks-engine-capture-device-only="mobile"') . '</div></main>')->toArray();
+$lazyResult = $lazy(array( 0, 624, 1248, 1872 ));
+$lazyGallery = $collect($lazyResult['blocks'] ?? array(), 'core/gallery')[0] ?? array();
+$assert(array( '600px', '600px', '600px' ) === array_map(static fn (array $image): mixed => $image['attrs']['width'] ?? null, $lazyGallery['innerBlocks'] ?? array()), 'slides not yet in view take the size of the first when they step evenly');
+$assert(str_contains((string) json_encode($lazyResult, JSON_UNESCAPED_SLASHES), 'width:300px!important;max-width:100%!important'), 'unnamed phone tiles pair with the desktop ones by order');
+$phoneSized = array_filter($lazyGallery['innerBlocks'] ?? array(), static fn (array $image): bool => str_contains((string) ($image['attrs']['className'] ?? ''), 'inline-geometry'));
+$assert(3 === count($phoneSized), 'phone tiles not yet in view take the size of the first phone tile');
+$lazyHost = $lazyResult['blocks'][0]['innerBlocks'][1] ?? $lazyResult['blocks'][1] ?? array();
+$assert('core/group' === ($lazyHost['blockName'] ?? null) && str_contains((string) ($lazyHost['attrs']['className'] ?? ''), 'gallery') && 'core/gallery' === ($lazyHost['innerBlocks'][0]['blockName'] ?? null), 'the slider\'s own box stays around the strip, so the rules that place it still apply');
+$assert(! str_contains((string) json_encode($lazy(array( 0, 624, 1000, 1624 ))['blocks']), 'slideshow-strip'), 'an unsized slide at an uneven offset has no known size');
+
+$still = $collect(( new HtmlTransformer() )->transform($strip('overflow:hidden'))->toArray()['blocks'] ?? array(), 'core/gallery');
+$assert(
+    'blocks-engine-slideshow-gallery' === ( $still[0]['attrs']['className'] ?? null ) && '/forest/' === ( $still[0]['innerBlocks'][0]['attrs']['href'] ?? null ),
+    'a slideshow that does not scroll keeps the thumbnail grid, with its links'
+);
+
 fwrite(STDOUT, "Image slideshow gallery tests passed\n");

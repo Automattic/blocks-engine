@@ -37,7 +37,7 @@
         var initial = Math.min( Math.max( 0, Math.round( Number( attributes.initialSlide ) || 0 ) ), Math.max( 0, normalizedCount( attributes.slideCount ) - 1 ) );
         var aspect = attributes.viewportHeight > 0 ? '' : normalizedAspect( attributes.stageAspectRatio );
         var style = { position: 'relative' };
-        if ( attributes.viewportHeight > 0 ) { style[ '--blocks-engine-carousel-height' ] = Math.round( attributes.viewportHeight ) + 'px'; style[ '--blocks-engine-carousel-transition' ] = Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms'; }
+        if ( attributes.viewportHeight > 0 ) { if ( true !== attributes.stageFillsRoot ) style[ '--blocks-engine-carousel-height' ] = Math.round( attributes.viewportHeight ) + 'px'; style[ '--blocks-engine-carousel-transition' ] = Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms'; }
         if ( aspect ) {
             style = { position: 'relative', '--blocks-engine-carousel-stage-aspect': aspect, '--blocks-engine-carousel-transition': Math.max( 0, Math.round( Number( attributes.transitionDuration ) || 0 ) ) + 'ms' };
             var stageWidth = Math.max( 0, Math.round( Number( attributes.stageMaxWidth ) || 0 ) );
@@ -125,7 +125,7 @@
                         )
                         : null
                 ),
-                editorSourceScope( props.attributes, createElement( 'div', { className: 'blocks-engine-authored-carousel-editor' + ( 'slideshow' === props.attributes.presentation ? ' blocks-engine-authored-carousel-editor--slideshow' : '' ), style: 'slideshow' === props.attributes.presentation && props.attributes.viewportHeight > 0 ? { '--blocks-engine-carousel-height': Math.round( props.attributes.viewportHeight ) + 'px' } : undefined }, createElement( 'strong', null, props.attributes.ariaLabel || 'Carousel' ), createElement( InnerBlocks, { allowedBlocks: [ 'core/image', 'core/group' ], renderAppender: InnerBlocks.ButtonBlockAppender } ) ) )
+                editorSourceScope( props.attributes, createElement( 'div', blockEditor.useBlockProps( { className: 'blocks-engine-authored-carousel-editor' + ( 'slideshow' === props.attributes.presentation ? ' blocks-engine-authored-carousel-editor--slideshow' : '' ), style: 'slideshow' === props.attributes.presentation && props.attributes.viewportHeight > 0 ? { '--blocks-engine-carousel-height': Math.round( props.attributes.viewportHeight ) + 'px' } : undefined } ), createElement( 'strong', null, props.attributes.ariaLabel || 'Carousel' ), createElement( InnerBlocks, { allowedBlocks: [ 'core/image', 'core/group' ], renderAppender: InnerBlocks.ButtonBlockAppender } ) ) )
             );
         },
         save: function( props ) {

@@ -19,7 +19,10 @@ foreach ($plan['pages'] as $page) {
     }
 }
 $assert(null !== $button, 'The second route must contain the native primary core/button.');
-$assert(!isset($button['style']['color']['background']) && !isset($button['style']['color']['text']), 'Class-painted native buttons must not freeze resting colours as literal block styles.');
+$assert(!isset($button['style']['color']['background']), 'Class-painted native buttons must not freeze a background their hover rule changes.');
+// The hover rule states the resting text colour again, so the block may own it,
+// as the palette reference and never as a literal.
+$assert('var:preset|color|base' === ($button['style']['color']['text'] ?? null), 'A text colour hover repeats must be the palette reference in the block.');
 $assert(!isset($button['backgroundColor']) && !isset($button['textColor']), 'Resting preset classes must not override the authored hover colours.');
 $css = implode("\n", array_column(array_filter($plan['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
 $assert(str_contains($css, ':where(:root:not(.be-r-') && str_contains($css, ':where(:root:is(.be-r-'), 'The fixture must exercise both route-scoped author and control projections.');

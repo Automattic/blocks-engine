@@ -45,4 +45,28 @@ $assert(isset($owners['width'][0]), 'Outer float is sized to its content.');
 foreach (array('padding-left:10px', 'border-width:1px', 'background-color:#234567') as $paint) {
     $assert(str_contains($link->getAttribute('style'), $paint), 'Paint and box decoration stay on the link: ' . $paint);
 }
+// A floated control is shrink-to-fit even when an ancestor centers its text.
+// The centered inline-block path would stretch the wrapper across its table
+// parent, so the float could only sit at the left edge of that full-width box.
+$centeredHtml = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><main class="page"><h1>News</h1><div class="view"><a class="btn pull-right" href="/news/">Back</a><div class="story"><h2>First story</h2><p>Some text about the story.</p></div></div></main></body></html>';
+$centeredCss = '.page{text-align:center}.view{display:table;width:100%}.pull-right{float:right!important}.btn{display:inline-block;padding:5px 10px;background:#234567;color:#fff}';
+$centered = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $centeredHtml, 'styles.css' => $centeredCss)))->toArray();
+$centeredDocument = new DOMDocument();
+@$centeredDocument->loadHTML($centered['serialized_blocks']);
+$centeredLink = (new DOMXPath($centeredDocument))->query('//a[@href="/news/"]')->item(0);
+$assert($centeredLink instanceof DOMElement && $centeredLink->parentNode->parentNode instanceof DOMElement, 'Centered floated link lowers to buttons > button > link.');
+$centeredWrapper = $centeredLink->parentNode->parentNode;
+$wrapperWidths = array();
+foreach ($centered['assets'] as $asset) {
+    if ('css' !== ($asset['kind'] ?? '')) continue;
+    preg_match_all('/([^{}]+)\{([^{}]*)\}/', $asset['content'] ?? '', $rules, PREG_SET_ORDER);
+    foreach ($rules as $rule) {
+        if (! preg_match('/(?:^|;)width:([^;!]+)/', $rule[2], $width)) continue;
+        foreach (CssStylesheetTransformer::splitSelectorList(trim($rule[1])) ?? array() as $selector) {
+            $parsed = CssSelectorMatcher::parse($selector);
+            if ($parsed['supported'] && CssSelectorMatcher::matches($centeredWrapper, $parsed)['matches']) $wrapperWidths[] = trim($width[1]);
+        }
+    }
+}
+$assert(array('fit-content') === array_values(array_unique($wrapperWidths)), 'Centered floated buttons wrapper is sized to its content, not its line: ' . implode(', ', $wrapperWidths));
 echo "Floated button carrier contract passed.\n";

@@ -20,5 +20,5 @@ foreach (array(4, 12) as $count) {
     if (null !== $previousBytes && $previousBytes !== strlen($output)) throw new RuntimeException('Adding root identities must not repeat shared rules');
     $previousBytes = strlen($output);
     if (1 !== substr_count($output, ':root{--ink:')) throw new RuntimeException('Root custom properties must be emitted once');
-    if (1 !== substr_count($output, 'mark[style*="--blocks-engine-richtext-marker:blocks-engine-richtext-')) throw new RuntimeException('Repeated labels must use one shared selector');
+    if (1 !== substr_count($output, 'mark[style*="blocks-engine-richtext-')) throw new RuntimeException('Repeated labels must use one shared selector');
 }

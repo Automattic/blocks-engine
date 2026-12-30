@@ -16,7 +16,7 @@
     "content": "<nav class=\"main-nav\" aria-label=\"Main navigation\"><div class=\"nav-item\"><a href=\"by-outing.html\" class=\"nav-link\">By Outing <svg class=\"nav-chevron\" viewBox=\"0 0 10 6\"><path d=\"M1 1l4 4 4-4\"></path></svg></a><div class=\"dropdown\"><a href=\"by-outing.html#day-hike\" class=\"dropdown__link\"><span class=\"dropdown__dot\"></span>Day Hike</a><a href=\"by-outing.html#camp\" class=\"dropdown__link\"><span class=\"dropdown__dot\"></span>Weekend Camp</a></div></div><div class=\"nav-item\"><a href=\"bundles.html\" class=\"nav-link\">Bundles</a></div></nav>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "main-nav" } },
+    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "main-nav blocks-engine-no-submenu-icon", "showSubmenuIcon": false } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/navigation-submenu", "attrs": { "label": "By Outing", "url": "by-outing.html", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.0", "name": "core/navigation-link", "attrs": { "label": "Day Hike", "url": "by-outing.html#day-hike", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.0.innerBlocks.1", "name": "core/navigation-link", "attrs": { "label": "Weekend Camp", "url": "by-outing.html#camp", "kind": "custom" } },

@@ -12,10 +12,11 @@ $assert = static function (bool $ok, string $message): void {
 $css = '';
 // Eight rule pairs keep first, middle and last samples distinct; no route or
 // rule count threshold applies, so the doubling check needs only 4 -> 8 routes.
+// A `calc()` a browser might drop overrides no earlier rule, so each rule ships.
 $samples = array(0, 3, 7);
 for ($i = 0; $i < 8; ++$i) {
     foreach (array('listing', 'detail') as $variant) {
-        foreach (array('body.', '.') as $prefix) $css .= $prefix . 'tweak-' . $variant . ' .foo{--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:' . ($i + 1) . 'px}';
+        foreach (array('body.', '.') as $prefix) $css .= $prefix . 'tweak-' . $variant . ' .foo{--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:calc(' . ($i + 1) . 'px)}';
     }
 }
 // Native subjects exercise identical arms; lowered navigation subjects also
@@ -47,7 +48,8 @@ foreach (array('native', 'navigation') as $subject) {
         (new CssStylesheetTransformer())->visitStyleRules($compiled, static function (string $selector, string $body) use (&$rules, $samples): void {
             if (preg_match('/--sample-(listing|detail)-(' . implode('|', $samples) . '):/', $body, $sample)) $rules[$sample[1] . '-' . $sample[2]][] = $selector;
         });
-        $writes = json_encode($plan['writes']);
+        $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'] ?? '';
+        $published = implode('', array_column($plan['assets'], 'content'));
         foreach ($plan['pages'] as $page) {
             if (!preg_match('/^page-(\d+)\.html$/', $page['source_path'], $match)) continue;
             $i = (int) $match[1];
@@ -57,7 +59,8 @@ foreach (array('native', 'navigation') as $subject) {
                 foreach ($page['document_metadata'][$key] as $name => $value) $dom->getElementsByTagName($tag)->item(0)->setAttribute($name, $value);
             }
             // Render the public navigation contract's host/container/item.
-            // Its route-specific classes are emitted on the host by Core.
+            // Its route-specific classes are emitted on the host by Core, and
+            // the item's own on the item.
             if ('navigation' === $subject) {
                 preg_match('/wp:navigation (\{.*?\}) \/-->/', $page['canonical_block_markup'], $block);
                 $attributes = json_decode($block[1], true);
@@ -65,14 +68,15 @@ foreach (array('native', 'navigation') as $subject) {
                 $nav->setAttribute('class', 'wp-block-navigation ' . $attributes['className']);
                 $ul = $dom->createElement('ul');
                 $ul->setAttribute('class', 'wp-block-navigation__container');
+                preg_match('/wp:navigation-link (\{.*?\}) \/-->/', array_column($plan['menus'], 'block_markup', 'token')[preg_replace('/^.*:|\}\}$/', '', $attributes['ref'])], $link);
                 $li = $dom->createElement('li');
-                $li->setAttribute('class', 'wp-block-navigation-item foo');
+                $li->setAttribute('class', 'wp-block-navigation-item foo ' . json_decode($link[1], true)['className']);
                 $ul->appendChild($li);
                 $nav->appendChild($ul);
                 $dom->getElementsByTagName('body')->item(0)->appendChild($nav);
             }
             foreach (preg_split('/\s+/', $page['document_metadata']['root_attributes']['class']) as $class) {
-                if (str_starts_with($class, 'be-rs-')) $assert(str_contains($writes, $class), 'Materialized runtime root registry retains set membership');
+                if (str_starts_with($class, 'be-rs-') && str_contains($published, $class)) $assert(str_contains($bootstrap, $class), 'Materialized runtime root registry retains set membership');
             }
             foreach (array('listing', 'detail') as $variant) {
                 foreach ($samples as $sample) {

@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssAnalysisLimits;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleListCandidates;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -17,14 +19,17 @@ use InvalidArgumentException;
 /** Emits bounded declared layout facts; it never computes browser geometry. */
 final class FormLayoutGraphBuilder
 {
-    private const MAX_NODES = 256;
+    // A truncated graph is withheld whole, so these match the sibling builders:
+    // FormControlTopologyBuilder's nodes and FormPresentationGraphBuilder's rules.
+    private const MAX_NODES = 512;
     private const MAX_DEPTH = 16;
-    private const MAX_RULES_PER_NODE = 16;
+    private const MAX_RULES_PER_NODE = 96;
     private const MAX_RULES = 512;
     private const MAX_SELECTORS = 1024;
     private const MAX_CONDITION_DEPTH = 8;
     private const MAX_VARIANTS = 256;
     private const MAX_PROVENANCE = 16;
+    private const FOREIGN_CONTENT = array( 'copy', 'label', 'link', 'button', 'select' );
     private const SOURCE_BOX_PROPERTIES = array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'position', 'top', 'right', 'bottom', 'left', 'place-self');
     // Shorthands read from source and expanded into their longhands before the
     // cascade; they never appear as graph keys themselves.
@@ -51,6 +56,8 @@ final class FormLayoutGraphBuilder
     private ?array $firstDataEntryControls = null;
     /** Selector match memo for one build's document; replaced at every build() so it never spans documents. */
     private CssSelectorMatchCache $selectorCache;
+    /** Subject indexes over one build's rule lists; replaced with {@see $selectorCache} at every build(). */
+    private CssRuleListCandidates $ruleCandidates;
     /** Custom-property resolution over {@see $selectorCache}; replaced with it at every build(). */
     private FormCustomPropertyResolver $customProperties;
 
@@ -65,10 +72,14 @@ final class FormLayoutGraphBuilder
         return self::$builds;
     }
 
-    /** @param list<DOMElement>|null $controlElements Explicit inventory in metadata row order. */
-    public function __construct(private readonly ?array $controlElements = null)
+    /**
+     * @param list<DOMElement>|null $controlElements Explicit inventory in metadata row order.
+     * @param CssSelectorMatchCache|null $sharedMatchCache The compile's match memo for the form's document; by default each build owns one.
+     */
+    public function __construct(private readonly ?array $controlElements = null, private readonly ?CssSelectorMatchCache $sharedMatchCache = null)
     {
-        $this->selectorCache = new CssSelectorMatchCache();
+        $this->selectorCache = $sharedMatchCache ?? new CssSelectorMatchCache();
+        $this->ruleCandidates = new CssRuleListCandidates($this->selectorCache);
         $this->customProperties = new FormCustomPropertyResolver($this->selectorCache);
     }
 
@@ -85,7 +96,8 @@ final class FormLayoutGraphBuilder
         // One match memo per build: the layout analyses and both presentation
         // builders below re-ask the same (element, selector) questions of the
         // same stylesheet set, and each match is computed once for all of them.
-        $selectorCache = $this->selectorCache = new CssSelectorMatchCache();
+        $selectorCache = $this->selectorCache = $this->sharedMatchCache ?? new CssSelectorMatchCache();
+        $this->ruleCandidates = new CssRuleListCandidates($selectorCache);
         $this->customProperties = new FormCustomPropertyResolver($selectorCache);
         $controls = array();
         $relevant = array();
@@ -170,6 +182,8 @@ final class FormLayoutGraphBuilder
         // rightmost compound's key.
         $scopeIndex = $selectorCache->subjectElementIndex($scopeElements);
         $ancestorIndex = $selectorCache->subjectElementIndex(array_values($ancestorVisits));
+        $deviceClasses = new DeviceClassLayout($ancestorVisits);
+        $deviceIndexes = array_map(static fn (CssSelectorMatchCache $matches): array => $matches->subjectElementIndex($scopeElements), $deviceClasses->matchesByDevice());
         $analysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -178,7 +192,17 @@ final class FormLayoutGraphBuilder
             self::MAX_RULES,
             self::MAX_SELECTORS,
             self::MAX_CONDITION_DEPTH,
-            static fn (array $selector, string $selectorText): bool => $selectorCache->anySubjectMatches($scopeIndex, $selectorText, $selector, true),
+            static function (array $selector, string $selectorText) use ($selectorCache, $scopeIndex, $deviceClasses, $deviceIndexes): bool {
+                if ( $selectorCache->anySubjectMatches($scopeIndex, $selectorText, $selector, true) ) {
+                    return true;
+                }
+                foreach ( $deviceClasses->matchesByDevice() as $device => $matches ) {
+                    if ( $matches->anySubjectMatches($deviceIndexes[$device], $selectorText, $selector, false) ) {
+                        return true;
+                    }
+                }
+                return false;
+            },
             CssAnalysisLimits::MAX_SCANNED_SELECTORS
         );
         $this->diagnostics = array_merge($this->diagnostics, $analysis['diagnostics']);
@@ -350,9 +374,21 @@ final class FormLayoutGraphBuilder
             }
         }
 
+        $foreignContent = self::foreignContent($form);
         foreach ( $entries as $entry ) {
             if ( isset($nodes[$entry['id']]) && 'container' === $entry['kind'] ) {
+                $nodes[$entry['id']]['foreign_content'] = array_values(array_intersect(self::FOREIGN_CONTENT, array_keys($foreignContent[$entry['element']->getNodePath()] ?? array())));
                 $nodes[$entry['id']]['in_flow_children'] = $this->inFlowChildren($entry['element'], $analysis['rules'], $customPropertyAnalysis['rules'], $nonRendered);
+                // Last, so every pass above measured the resolved height.
+                $height = 'form' === $entry['id'] || ! isset($nodes[$entry['id']]['layout']['height']) ? null
+                    : $this->deviceHeight($resolved[$entry['id']][0]['base'], $entry['element'], $customPropertyAnalysis['rules']);
+                if ( null !== $height ) {
+                    $nodes[$entry['id']]['layout']['height'] = $height;
+                    if ( isset($nodes[$entry['id']]['presentation']['styles']['height']) ) $nodes[$entry['id']]['presentation']['styles']['height'] = $height;
+                }
+                foreach ( $this->deviceClassReferences($deviceClasses, $resolved[$entry['id']][0]['base'], $entry['element'], $analysis['rules']) as $property => $reference ) {
+                    if ( isset($nodes[$entry['id']]['layout'][self::layoutKey($property)]) ) $nodes[$entry['id']]['layout'][self::layoutKey($property)] = $reference;
+                }
             }
         }
 
@@ -371,6 +407,78 @@ final class FormLayoutGraphBuilder
         $graph['nodes'] = array_map(static fn (array $entry): array => $nodes[$entry['id']], $graph['nodes']);
         self::assertValid($graph);
         return $graph;
+    }
+
+    /**
+     * A field box's height that another captured device's own stylesheets
+     * change, kept live so the box follows the field inside it.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param list<array<string, mixed>> $customPropertyRules
+     */
+    private function deviceHeight(array $base, DOMElement $element, array $customPropertyRules): ?string
+    {
+        $value = $base['height']['value'] ?? null;
+        // A media condition that changes the value is already a variant of it.
+        return null === $value || array() !== $this->customProperties->conditionsChanging($value, $element, $customPropertyRules) ? null
+            : $this->customProperties->deviceReference($value, $element, $customPropertyRules);
+    }
+
+    /**
+     * The base tracks and gaps that the classes the box has on another captured
+     * device change, kept live so the provider's box follows the source's.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param list<array<string, mixed>> $rules
+     * @return array<string, string>
+     */
+    private function deviceClassReferences(DeviceClassLayout $deviceClasses, array $base, DOMElement $element, array $rules): array
+    {
+        if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) {
+            return array();
+        }
+        // The reads below answer for another device, not for this graph's evidence.
+        $state = array( $this->selectorCache, $this->ruleCandidates, $this->diagnostics, $this->truncated );
+        $deviceBases = array();
+        foreach ( $deviceClasses->matchesByDevice() as $device => $matches ) {
+            $this->selectorCache = $matches;
+            $this->ruleCandidates = new CssRuleListCandidates($matches);
+            $deviceBases[$device] = $this->matched($element, array_values(array_filter(
+                $rules,
+                static fn (array $rule): bool => ! isset($rule['capture_devices']) || in_array($device, $rule['capture_devices'], true)
+            )))['base'];
+        }
+        [ $this->selectorCache, $this->ruleCandidates, $this->diagnostics, $this->truncated ] = $state;
+        return $deviceClasses->references($base, $deviceBases);
+    }
+
+    /**
+     * What each element of the form holds besides data-entry controls, by node
+     * path: visible copy, labels, links, buttons and selects, at any depth. Text
+     * inside one of those counts as that element, not as copy. A control's
+     * captured option list that rests hidden is part of the control.
+     *
+     * @return array<string, array<string, true>>
+     */
+    private static function foreignContent(DOMElement $form): array
+    {
+        $outside = 'not(ancestor-or-self::*[@hidden and @' . CaptureEvidence::LISTBOX_PANEL . '])';
+        $found = $form->ownerDocument instanceof \DOMDocument ? ( new \DOMXPath($form->ownerDocument) )->query(
+            './/*[self::label or self::a or self::button or self::select][' . $outside . ']'
+            . '|.//text()[translate(normalize-space(.), "' . "\u{a0}\u{200b}" . ' ", "") != ""][' . $outside . '][not(ancestor::label or ancestor::a or ancestor::button or ancestor::select or ancestor::textarea or ancestor::svg or ancestor::style or ancestor::script or ancestor::template)]',
+            $form
+        ) : false;
+        $content = array();
+        foreach ( false === $found ? array() : $found as $node ) {
+            $kind = $node instanceof DOMElement ? ( 'a' === strtolower($node->tagName) ? 'link' : strtolower($node->tagName) ) : 'copy';
+            for ( $holder = $node->parentNode; $holder instanceof DOMElement; $holder = $holder->parentNode ) {
+                $path = $holder->getNodePath();
+                if ( isset($content[$path][$kind]) ) break;
+                $content[$path][$kind] = true;
+                if ( $holder->isSameNode($form) ) break;
+            }
+        }
+        return $content;
     }
 
     /** Count direct element boxes and non-whitespace anonymous text items using the base cascade. */
@@ -418,6 +526,12 @@ final class FormLayoutGraphBuilder
         return $other;
     }
 
+    /** A stored graph may have been built under a smaller limit than today's. */
+    private static function isLimit(mixed $limit, int $maximum): bool
+    {
+        return is_int($limit) && $limit > 0 && $limit <= $maximum;
+    }
+
     /** @param array<string, mixed> $graph */
     public static function assertValid(array $graph): void
     {
@@ -431,10 +545,10 @@ final class FormLayoutGraphBuilder
             $properties = array_merge($properties, self::SOURCE_BOX_PROPERTIES);
             $layoutKeys = array_merge($layoutKeys, self::SOURCE_BOX_KEYS);
         }
-        if ( (! $v1 && ! $v2 && 'generic/computed-layout-graph/v3' !== $schema) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || self::MAX_NODES !== ($graph['limits']['nodes'] ?? null) || $depth !== ($graph['limits']['depth'] ?? null) || self::MAX_RULES_PER_NODE !== ($graph['limits']['rules_per_node'] ?? null) || ! is_array($graph['nodes'] ?? null) || ! is_array($graph['variants'] ?? null) || ! is_array($graph['diagnostics'] ?? null) ) {
+        if ( (! $v1 && ! $v2 && 'generic/computed-layout-graph/v3' !== $schema) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || ! self::isLimit($graph['limits']['nodes'] ?? null, self::MAX_NODES) || $depth !== ($graph['limits']['depth'] ?? null) || ! self::isLimit($graph['limits']['rules_per_node'] ?? null, self::MAX_RULES_PER_NODE) || ! is_array($graph['nodes'] ?? null) || ! is_array($graph['variants'] ?? null) || ! is_array($graph['diagnostics'] ?? null) ) {
             throw new InvalidArgumentException('Form layout graph envelope is invalid.');
         }
-        if ( count($graph['nodes']) > self::MAX_NODES ) {
+        if ( count($graph['nodes']) > $graph['limits']['nodes'] ) {
             throw new InvalidArgumentException('Form layout graph exceeds its node limit.');
         }
         $v3 = ! $v1 && ! $v2;
@@ -527,7 +641,7 @@ final class FormLayoutGraphBuilder
     private static function assertNodeIdentity(array $node, int $classLimit, bool $v3): void
     {
         $nodeKeys = array( 'id', 'kind', 'parent', 'order', 'source', 'layout', 'provenance', 'sizing' );
-        if ( $v3 ) array_push($nodeKeys, 'presentation', 'important', 'in_flow_children', 'content', 'for_control');
+        if ( $v3 ) array_push($nodeKeys, 'presentation', 'important', 'in_flow_children', 'foreign_content', 'content', 'for_control');
         $validContent = 'spacer' === ($node['kind'] ?? null) ? 'whitespace_only' === ($node['content'] ?? null) : ! array_key_exists('content', $node);
         if ( array_key_exists('for_control', $node) && ( 'label' !== ($node['kind'] ?? null) || ! is_string($node['for_control']) ) ) {
             throw new InvalidArgumentException('Form layout graph label reference owner is invalid.');
@@ -537,6 +651,9 @@ final class FormLayoutGraphBuilder
         }
         if ( array_key_exists('in_flow_children', $node) && ( 'container' !== ($node['kind'] ?? null) || ! is_int($node['in_flow_children']) || $node['in_flow_children'] < 0 ) ) {
             throw new InvalidArgumentException('Form layout graph in-flow child count is invalid.');
+        }
+        if ( array_key_exists('foreign_content', $node) && ( 'container' !== ($node['kind'] ?? null) || ! is_array($node['foreign_content']) || ! array_is_list($node['foreign_content']) || array_diff_key($node['foreign_content'], array_unique($node['foreign_content'], SORT_REGULAR)) || array_filter($node['foreign_content'], static fn (mixed $kind): bool => ! in_array($kind, self::FOREIGN_CONTENT, true)) ) ) {
+            throw new InvalidArgumentException('Form layout graph foreign content is invalid.');
         }
         $id = $node['id'] ?? null;
         if ( ! $validContent || array_diff(array_keys($node), $nodeKeys) || ! is_string($id) || 1 !== preg_match($v3 ? '/^(?:form|wrapper-[0-9]+|control-[0-9]+|context-[0-9]+|spacer-[0-9]+|label-[0-9]+)$/D' : '/^(?:form|wrapper-[0-9]+|control-[0-9]+)$/D', $id) || (str_starts_with($id, 'spacer-') !== ('spacer' === ($node['kind'] ?? null))) || (str_starts_with($id, 'context-') && 'container' !== ($node['kind'] ?? null)) || ! is_int($node['order'] ?? null) || $node['order'] < 0 ) {
@@ -984,7 +1101,7 @@ final class FormLayoutGraphBuilder
         }
         $conditional = array();
         $matched = 0;
-        foreach ( $rules as $rule ) {
+        foreach ( $this->ruleCandidates->forElement($element, $rules) as $rule ) {
             // Cascade layers reorder precedence; they are not unlayered
             // structural facts. Emitting them here as if they were unlayered
             // made optional layout graphs look complete, so providers declined

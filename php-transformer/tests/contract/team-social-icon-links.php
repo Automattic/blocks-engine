@@ -48,7 +48,7 @@ foreach ($plan['writes'] as $write) {
 // style is weaker than the projected `.btn` rule. Each link keeps its own
 // radius and padding, as `.btn-social` beat `.btn` in the source.
 $assert('100%' === ($theme['styles']['elements']['button']['border']['radius'] ?? null), 'fixture promotes the round look to the button element');
-$assert(1 === preg_match('/blocks-engine-control-[^{}]*\{[^}]*border-radius:var\(--bs-btn-border-radius\)/', $css), 'fixture projects the square .btn radius onto the controls');
+$assert(1 === preg_match('/blocks-engine-control-[^{}]*\{[^}]*--bs-btn-border-radius:/', $css), 'fixture projects the square .btn rule onto the controls');
 // The three routes are copies of one source document, not independent
 // evidence that the team section is shared chrome.
 $assert(3 === count($plan['pages']), 'all three routes are published');

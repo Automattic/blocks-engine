@@ -198,6 +198,101 @@ foreach ( array(false, true) as $materialized ) {
     $assert(isset($settledIds['attribute-only']), 'attribute-only replay does not exempt an unbound paused reveal');
 }
 
+// The exclusion names the animation, not the record: its size must not follow
+// the entrance count or the record length, and it must own the same elements.
+$entranceName = 'révéal/in';
+$entranceRecord = static fn (string $name, int $index): array => array(
+    'attributes' => array('data-entered' => array('before' => null, 'after' => 'done')),
+    'threshold' => array(0.1),
+    'cssAnimations' => array(
+        array('name' => 'other', 'frames' => array()),
+        array('name' => $name, 'timing' => array('delay' => $index), 'frames' => array_fill(0, 40, array('opacity' => '0', 'transform' => "translateY({$index}px)"))),
+    ),
+);
+$literal = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+$entrancePage = static function (int $count) use ($entranceRecord, $entranceName, $literal): array {
+    $records = array('undriven' => null);
+    for ( $index = 0; $index < $count; ++$index ) {
+        $records['driven-' . $index] = json_encode($entranceRecord($entranceName, $index), $literal);
+    }
+    $quoted = $entranceRecord('other', 0);
+    $quoted['attributes']['aria-label'] = array('before' => null, 'after' => '"name":"' . $entranceName . '"');
+    $records['undriven-longer-name'] = json_encode($entranceRecord($entranceName . '-up', 0), $literal);
+    $records['undriven-quoted-name'] = json_encode($quoted, $literal);
+    $records['undriven-rejected-record'] = json_encode(array_diff_key($entranceRecord($entranceName, 0), array('threshold' => true)), $literal);
+    $html = '';
+    foreach ( $records as $id => $record ) {
+        $html .= '<p id="' . $id . '" class="entrance"' . ( null === $record ? '' : ' data-blocks-engine-capture-viewport-entrance="' . htmlspecialchars($record, ENT_QUOTES) . '"' ) . '>Text</p>';
+    }
+
+    return array($html, array_keys($records));
+};
+$entranceCss = '@keyframes ' . $entranceName . '{from{opacity:0}to{opacity:1}}.entrance{animation:' . $entranceName . ' 1s backwards paused}';
+[ $fewHtml ] = $entrancePage(1);
+[ $manyHtml, $manyIds ] = $entrancePage(60);
+$manyRules = $settler->settleRules($entranceCss, '', $manyHtml);
+$assert(1 === count($manyRules) && $settler->settleRules($entranceCss, '', $fewHtml) === $manyRules, 'the exclusion stays constant as entrances are added', strlen(implode('', $manyRules)) . ' bytes');
+$manyDocument = new DOMDocument();
+// The render filter may serve a record re-encoded with PHP's JSON escapes.
+$manyDocument->loadHTML('<?xml encoding="UTF-8">' . $manyHtml
+    . '<p id="driven-re-encoded" class="entrance" data-blocks-engine-capture-viewport-entrance="' . htmlspecialchars((string) json_encode($entranceRecord($entranceName, 0)), ENT_QUOTES) . '">Text</p>');
+$manySelector = CssSelectorMatcher::parse(substr($manyRules[0] ?? '', 0, (int) strrpos($manyRules[0] ?? '', '{')));
+foreach ( array_merge($manyIds, array('driven-re-encoded')) as $id ) {
+    $settles = (bool) ( CssSelectorMatcher::matches($manyDocument->getElementById($id), $manySelector)['matches'] ?? false );
+    $assert(str_starts_with($id, 'undriven') === $settles, 'only entrances the replay does not drive settle', $id);
+}
+
+// A phone sheet can name another entrance than the desktop sheet for one
+// element. Its repair must not cancel the desktop entrance the replay drives.
+$otherDeviceCss = $revealFrames . '#card:not([data-entered="done"]){animation:reveal 1s backwards paused}';
+$otherDeviceCard = static fn (string $after): string => '<div id="card" data-blocks-engine-capture-viewport-entrance="'
+    . htmlspecialchars((string) json_encode(array('attributes' => array('data-entered' => array('before' => null, 'after' => $after)), 'threshold' => array(0.1), 'cssAnimations' => array(array('name' => 'fade')))), ENT_QUOTES) . '">Card</div>';
+foreach ( array(
+    'a replayed entrance keeps its animation when another device names a different one' => array($otherDeviceCard('done'), false),
+    'a rule the final pose does not release still settles' => array($otherDeviceCard('seen'), true),
+    'an element without replay still settles' => array('<div id="card">Card</div>' . str_replace('id="card"', 'id="other"', $otherDeviceCard('done')), true),
+) as $label => [ $cardHtml, $settles ] ) {
+    $rules = $settler->settleRules($otherDeviceCss, '', $cardHtml);
+    $cardDocument = new DOMDocument();
+    $cardDocument->loadHTML($cardHtml);
+    $selector = CssSelectorMatcher::parse(substr($rules[0] ?? '', 0, (int) strrpos($rules[0] ?? '', '{')));
+    $assert(1 === count($rules) && $settles === (bool) ( CssSelectorMatcher::matches($cardDocument->getElementById('card'), $selector)['matches'] ?? false ), $label, implode('', $rules));
+}
+
+// A different device's rule may be released by several recorded bindings.
+// The container tests should not be repeated for every animation name.
+$sharedGuardHtml = '';
+$sharedGuardIds = array('slide', 'glow', 'lift', 'unrelated');
+foreach ( $sharedGuardIds as $binding ) {
+    $record = array(
+        'attributes' => array('data-entered' => array('before' => null, 'after' => 'unrelated' === $binding ? 'seen' : 'done')),
+        'threshold' => array(0.1),
+        'cssAnimations' => array(array('name' => $binding)),
+    );
+    $sharedGuardHtml .= '<p id="' . $binding . '" class="tile" data-blocks-engine-capture-viewport-entrance="'
+        . htmlspecialchars((string) json_encode($record), ENT_QUOTES) . '">Replay tile</p>';
+}
+$sharedGuardResult = ( new HtmlTransformer() )->transform($sharedGuardHtml, array(
+    'static_css' => $revealFrames . '.tile:not([data-entered="done"]){animation:reveal 1s backwards paused}',
+))->toArray();
+$sharedGuardCss = $collect($sharedGuardResult['assets'], static fn (array $asset): bool => 'engine-support' === ($asset['source'] ?? '') && 'after-author' === ($asset['stylesheet_placement'] ?? ''));
+$assert(1 === substr_count($sharedGuardCss, '"cssAnimations":'), 'the repair shares the container tests across differently named bindings');
+$sharedGuardDocument = new DOMDocument();
+$sharedGuardDocument->loadHTML($sharedGuardHtml);
+$sharedGuardMatches = array();
+( new CssStylesheetTransformer() )->visitStyleRules($sharedGuardCss, static function (string $selector, string $body) use ($sharedGuardDocument, $sharedGuardIds, &$sharedGuardMatches): void {
+    if ( ! str_contains($body, 'animation:none!important') || ! str_contains($selector, '"cssAnimations":') ) {
+        return;
+    }
+    $parsed = CssSelectorMatcher::parse($selector);
+    foreach ( $sharedGuardIds as $id ) {
+        if ( CssSelectorMatcher::matches($sharedGuardDocument->getElementById($id), $parsed)['matches'] ?? false ) {
+            $sharedGuardMatches[] = $id;
+        }
+    }
+});
+$assert(array('unrelated') === $sharedGuardMatches, 'the compact guard still excludes all and only the replayed bindings', implode(', ', $sharedGuardMatches));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "reveal animation settling: {$failures} failed, {$passes} passed\n");
     exit(1);

@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -91,7 +92,7 @@ const runtime = ({script, wrappers, figure}) => {
 };
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const browser = await chromium.launch({headless: true});
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage({viewport: {width: 600, height: 300}});
     await page.setContent('<!doctype html><html><body></body></html>');

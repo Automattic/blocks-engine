@@ -50,6 +50,21 @@ $heading = $document('<form class="f" method="post"><div class="eyebrow"><p clas
 $inherited = (new FormPresentationGraphBuilder())->buildElement($heading, array(), '.eyebrow { text-transform: uppercase; }');
 $assert('uppercase' === ($inherited['styles']['text_transform'] ?? null), 'in-form copy inherits its case from the nearest declaring ancestor', json_encode($inherited));
 
+$choices = static function (string $css, string $second = '<div class="choice"><label class="chip"><input type="checkbox" name="b"><span>B</span></label></div>') use ($document): array {
+    $form = $document('<form class="f" method="post"><div class="row"><div class="choice"><label class="chip"><input type="checkbox" name="a"><span>A</span></label></div>' . $second . '</div><button type="submit">Send</button></form>')->getElementsByTagName('form')->item(0);
+    $graph = (new FormPresentationGraphBuilder())->build($form, array(), $css);
+    return array( array_column($graph['controls'], null, 'index')[0]['label']['styles'] ?? array(), array_values(array_filter($graph['variants'] ?? array(), static fn (array $variant): bool => 0 === $variant['index'] && 'label' === $variant['role'])) );
+};
+$optionCss = '.choice { font-family: Georgia, serif; font-size: 14px; color: #123456; } @media (max-width: 600px) { .choice { font-size: 12px; } } .chip { padding: 8px; }';
+foreach ( array(
+    'an option label inherits its option wrapper\'s typography' => array( $choices($optionCss), array( 'Georgia, serif', '14px', '#123456' ), array( '12px' ) ),
+    'typography the option label sets itself wins' => array( $choices($optionCss . '.chip { font: 700 20px/1.2 Arial; }'), array( null, null, '#123456' ), array() ),
+    'a lone choice\'s wrapper stays with its own block' => array( $choices($optionCss, ''), array( null, null, null ), array() ),
+) as $message => [[$styles, $optionVariants], $expected, $sizes] ) {
+    $actual = array( $styles['font_family'] ?? null, $styles['font_size'] ?? null, $styles['color'] ?? null );
+    $assert($expected === $actual && $sizes === array_column(array_column($optionVariants, 'style_patch'), 'font_size'), $message, json_encode(array( $styles, $optionVariants )));
+}
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "form label carrier case FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

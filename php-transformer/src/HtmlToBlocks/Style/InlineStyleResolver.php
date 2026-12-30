@@ -125,7 +125,8 @@ final class InlineStyleResolver
         array $forcedProperties = array(),
         array $forcedDeclarations = array(),
         bool $carrierOwnsInlineGeometry = false,
-        bool $buttonLinkShadow = false
+        bool $buttonLinkShadow = false,
+        bool $imageLeaf = false
     ): string {
         $carrier = ($this->inlineGeometry)()->className(
             $element,
@@ -133,7 +134,7 @@ final class InlineStyleResolver
             $forcedProperties,
             $forcedDeclarations,
             $carrierOwnsInlineGeometry,
-            false,
+            $imageLeaf,
             $buttonLinkShadow
         );
 
@@ -220,9 +221,9 @@ final class InlineStyleResolver
      * paint, for empty source containers kept as visual boundaries. '' when the
      * inline style paints no image.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
-        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor);
+        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor, $preserveCascade);
     }
 
     /**
@@ -395,13 +396,15 @@ final class InlineStyleResolver
      * would project a value the source never showed.
      *
      * Applies to every styled descendant of $root, collected up front so the
-     * style rewrites never disturb the iteration.
+     * style rewrites never disturb the iteration. Preparation already read some
+     * elements' presentation, so those results are forgotten.
      */
     public function dropAuthorOverriddenInlineDeclarations(DOMElement $root): void
     {
         foreach ( iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//*[@style]', $root)) as $element ) {
             $this->dropAuthorOverriddenInlineDeclarationsOn($element);
         }
+        $this->session->presentationResolutionCache()->clear();
     }
 
     private function dropAuthorOverriddenInlineDeclarationsOn(DOMElement $element): void
@@ -417,11 +420,17 @@ final class InlineStyleResolver
             // no author rule, so the element's own inline value still stands.
             if ( isset($captureOnly[ trim((string) ( $rule['selector'] ?? '' )) ]) ) continue;
             foreach ( $rule['declarations'] as $property => $value ) {
-                if ( CssValueInspector::isImportant((string) $value) ) {
-                    $overridden[ strtolower((string) $property) ] = true;
+                $property = strtolower((string) $property);
+                // A rule repeating the inline value hides nothing. It may sit in
+                // a sheet only one captured device loads, where the inline value
+                // is all the other devices have.
+                if ( CssValueInspector::isImportant((string) $value)
+                    && CssValueInspector::comparable((string) $value) !== CssValueInspector::declared($inline, $property) ) {
+                    $overridden[ $property ] = true;
                 }
             }
         }
+        $overridden += $this->unpaintedInlineBorderWidths($element, $inline);
         $kept = array();
         foreach ( $inline as $property => $value ) {
             if ( ! isset($overridden[ $property ]) || CssValueInspector::isImportant((string) $value) ) {
@@ -431,6 +440,43 @@ final class InlineStyleResolver
         if ( count($kept) !== count($inline) ) {
             $element->setAttribute('style', array() === $kept ? '' : implode(';', $kept) . ';');
         }
+    }
+
+    /**
+     * Inline border widths on an element no declaration ever gives a border
+     * style. CSS starts at `none`, so they draw nothing, but WordPress core
+     * makes every element with an inline `border-width` solid.
+     *
+     * @param array<string, string> $inline
+     * @return array<string, true>
+     */
+    private function unpaintedInlineBorderWidths(DOMElement $element, array $inline): array
+    {
+        $widths = array_filter(
+            array_keys($inline),
+            static fn (string $property): bool => 1 === preg_match('/^border(?:-[a-z]+)*-width$/', $property)
+        );
+        // The browser itself draws a border on these.
+        if ( array() === $widths
+            || in_array(strtolower($element->tagName), array( 'button', 'fieldset', 'hr', 'iframe', 'input', 'select', 'textarea' ), true) ) {
+            return array();
+        }
+
+        $sources = array( $inline );
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
+            $sources[] = $rule['declarations'];
+        }
+        foreach ( $sources as $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                if ( str_starts_with(strtolower((string) $property), 'border')
+                    && 1 === preg_match('/\b(?:solid|dotted|dashed|double|groove|ridge|inset|outset|inherit)\b|var\(/i', (string) $value)
+                    && 1 !== preg_match('/-(?:width|color|radius)$/i', (string) $property) ) {
+                    return array();
+                }
+            }
+        }
+
+        return array_fill_keys($widths, true);
     }
 
     public function inlineGeometryStyle(DOMElement $element, array $excludedProperties = array(), array $forcedProperties = array()): string
@@ -619,6 +665,12 @@ final class InlineStyleResolver
                 // reference from one of those was invisible here, so the inline
                 // definition an ancestor declared was judged unused and dropped,
                 // leaving the reader invalid at computed-value time.
+                $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
+            }
+            // Interaction-state readers (`:hover`, `:focus-within`, and the
+            // `:has(:hover)` family) match their resting selector here: the
+            // browser applies them live, so the definition must survive.
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'state-custom-property-readers') as $rule ) {
                 $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
             }
         };

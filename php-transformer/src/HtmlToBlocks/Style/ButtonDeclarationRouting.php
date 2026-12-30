@@ -64,6 +64,7 @@ final class ButtonDeclarationRouting
             $name = strtolower(trim(false === $colon ? $declaration : substr($declaration, 0, $colon)));
             $value = false === $colon ? '' : trim(substr($declaration, $colon + 1));
             if ( $this->isCollapsedButtonKeywordWidth($name, $value) && ! $this->buttonSubjectsKeepIntrinsicRatio($controls) ) {
+                if ( $this->limitsToUnwrappedLabel($name, $controls) ) $inner['label-limit'] = self::unwrappedLabelLimit($value);
                 continue;
             }
             if ( 'min-width' === $name && $this->percentageResolvesAgainstButtonWrapper($value, $controls) ) {
@@ -109,6 +110,7 @@ final class ButtonDeclarationRouting
                 continue;
             }
             if ( $this->isCollapsedButtonKeywordWidth($name, $value) ) {
+                if ( $this->limitsToUnwrappedLabel($name, $controls) ) $control['label-limit'] = self::unwrappedLabelLimit($value);
                 continue;
             }
             if ( $this->declarationPlacesTheButton($name, $placementVars)
@@ -272,10 +274,31 @@ final class ButtonDeclarationRouting
         return true;
     }
 
+    /**
+     * A label that never wraps is one line at its minimum content width too, so
+     * `max-width:min-content` still ends the link at its label.
+     *
+     * @param list<DOMElement> $controls
+     */
+    private function limitsToUnwrappedLabel(string $property, array $controls): bool
+    {
+        if ( 'max-width' !== $property || array() === $controls ) return false;
+        foreach ( $controls as $control ) {
+            $whiteSpace = CssValueInspector::comparable($this->styleResolver->structuralPresentationDeclarations($control)['white-space'] ?? '');
+            if ( ! in_array($whiteSpace, array( 'nowrap', 'pre' ), true) ) return false;
+        }
+        return true;
+    }
+
+    private static function unwrappedLabelLimit(string $value): string
+    {
+        return 'max-width:max-content' . ( CssValueInspector::isImportant($value) ? '!important' : '' );
+    }
+
     public function isCollapsedButtonKeywordWidth(string $property, string $value): bool
     {
         $value = strtolower(CssValueInspector::withoutImportant($value));
-        if ( 'min-content' !== $value ) {
+        if ( ! in_array($value, array( 'min-content', '-moz-min-content', '-webkit-min-content' ), true) ) {
             return false;
         }
         return in_array($property, array( 'width', 'min-width', 'max-width' ), true)
@@ -396,6 +419,27 @@ final class ButtonDeclarationRouting
             $declared[ $declaration['name'] ] = $declaration['value'];
         }
         $source = array_merge($resolved, $declared);
+        $terms = self::paddingAndBorderLengths($source, $sides);
+        if ( null === $terms || array() === $terms ) {
+            return null;
+        }
+        $box = implode(' + ', $terms);
+        $zero = 1 === preg_match('/^0(?:[a-z%]+)?$/i', $basis);
+        if ( 'border-box' === strtolower(trim($source['box-sizing'] ?? '')) ) {
+            return $zero ? 'calc(' . $box . ')' : 'max(' . $basis . ', calc(' . $box . '))';
+        }
+        return 'calc(' . ( $zero ? '' : $basis . ' + ' ) . $box . ')';
+    }
+
+    /**
+     * The nonzero padding and visible border widths on the given sides.
+     *
+     * @param array<string, string> $source Resolved declarations.
+     * @param list<int> $sides Indexes into top, right, bottom, left.
+     * @return list<string>|null Null when a width is not a plain length.
+     */
+    public static function paddingAndBorderLengths(array $source, array $sides): ?array
+    {
         $padding = CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($source['padding'] ?? '0'));
         $border = array( '0', '0', '0', '0' );
         foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
@@ -434,15 +478,8 @@ final class ButtonDeclarationRouting
                 $terms[] = $length;
             }
         }
-        if ( array() === $terms ) {
-            return null;
-        }
-        $box = implode(' + ', $terms);
-        $zero = 1 === preg_match('/^0(?:[a-z%]+)?$/i', $basis);
-        if ( 'border-box' === strtolower(trim($source['box-sizing'] ?? '')) ) {
-            return $zero ? 'calc(' . $box . ')' : 'max(' . $basis . ', calc(' . $box . '))';
-        }
-        return 'calc(' . ( $zero ? '' : $basis . ' + ' ) . $box . ')';
+
+        return $terms;
     }
 
     /** @param array<string, true> $placementVars */

@@ -103,20 +103,23 @@ $assert(
     'A directly authored anchor list reserves no collapsed band.'
 );
 
-// Native li margins already target the navigation-item host. Only the
-// discarded descendant wrapper contributes to the collapsed band.
+// Native li margins already target the navigation-item host, and a wrapper
+// that renders again as a box around core's anchor keeps its own margin:
+// neither is discarded, so neither reserves a band.
 $nativeItems = (new HtmlTransformer())->transform(
     '<html><body><nav><li><div><a href="/">Home</a></div></li>'
         . '<li><div><a href="/about">About</a></div></li></nav></body></html>',
     array('source' => 'index.html', 'static_css' => 'li{margin-bottom:6px}li>div{margin-top:4px}')
 );
+$nativeCss = implode('', array_column($nativeItems->toArray()['assets'], 'content'));
 $assert(
-    ! str_contains($nativeItems->serializedBlocks, 'navigation-band-t4-b6'),
-    'Native list-item margins are not counted as discarded wrapper margins.'
+    ! str_contains($nativeItems->serializedBlocks, 'blocks-engine-navigation-band-'),
+    'Native list-item margins and retained wrapper boxes reserve no band.'
 );
 $assert(
-    str_contains($nativeItems->serializedBlocks, 'navigation-band-t4-b0'),
-    'Discarded wrappers inside native items still reserve their own band.'
+    str_contains($nativeItems->serializedBlocks, '"boxes":[{"tag":"div"')
+        && 1 === preg_match('/>div\.blocks-engine-navigation-box-[^{]*\{margin-top:4px\}/', $nativeCss),
+    'The retained wrapper box carries its own margin.'
 );
 
 if (0 < $failures) {

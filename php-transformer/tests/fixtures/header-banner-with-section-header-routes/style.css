@@ -1,0 +1,5 @@
+.site-bar{display:flex;justify-content:space-between;align-items:center;padding:16px;background:#fff}
+.menu{display:flex;gap:16px}
+.hero{padding:64px 16px;background:#e2e8f0}
+.band{padding:48px 16px}
+.site-foot{padding:24px 16px;background:#0f172a;color:#fff}

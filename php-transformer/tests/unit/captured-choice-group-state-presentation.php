@@ -12,6 +12,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 
 $failures = 0;
 $passes = 0;
@@ -40,17 +41,23 @@ $runtime = str_replace(
     trim((string) file_get_contents(dirname(__DIR__) . '/fixtures/capture-choice-runtime.js'))
 );
 $source = str_replace('<div id="g"', '<div data-blocks-engine-capture-choice-group="0" id="g"', $group(0));
-$html = '<html><head><style>.on{background:#122a4d;color:#fff}.off{background:#fff;color:#0b1320}</style>'
-    . '<script data-blocks-engine-capture-choice-runtime="true">' . $runtime . '</script></head>'
-    . '<body><main>' . $source . '</main></body></html>';
-$result = (new ArtifactCompiler())->compile(array(
-    'site' => array('name' => 'Choice State Site', 'slug' => 'choice-state-site'),
-    'entrypoint' => 'website/index.html',
-    'files' => array(array('path' => 'website/index.html', 'content' => $html)),
-))->toArray();
-
+$compile = static function (string $styles) use ($runtime, $source): array {
+    $html = '<html><head><style>' . $styles . '</style>'
+        . '<script data-blocks-engine-capture-choice-runtime="true">' . $runtime . '</script></head>'
+        . '<body><main>' . $source . '</main></body></html>';
+    return (new ArtifactCompiler())->compile(array(
+        'site' => array('name' => 'Choice State Site', 'slug' => 'choice-state-site'),
+        'entrypoint' => 'website/index.html',
+        'files' => array(array('path' => 'website/index.html', 'content' => $html)),
+    ))->toArray();
+};
+$publishedCss = static function (array $result): string {
+    $assets = array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null));
+    return implode("\n", array_column($assets, 'content'));
+};
+$result = $compile('.on{background:#122a4d;color:#fff}.off{background:#fff;color:#0b1320}');
 $markup = (string) ($result['serialized_blocks'] ?? '');
-$css = implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), array_filter($result['assets'] ?? array(), 'is_array')));
+$css = $publishedCss($result);
 $companion = array_values(array_filter($result['source_reports']['companion_plugin_payload']['blocks'] ?? array(), static fn (array $block): bool => 'captured-choice-group' === ($block['name'] ?? null)));
 $viewJs = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CapturedChoiceGroupRuntime::bootstrap();
 
@@ -60,19 +67,20 @@ $assert(str_contains($viewJs, 'data-blocks-engine-choice-active'), 'the runtime 
 
 // The baseline still renders the source state (the static inline paint), so
 // the state rules must be able to outrank it once a selection is made.
-$assert(str_contains($markup, 'style="border-radius:0px;color:#fff;background-color:#122a4d;line-height:normal">One<'), 'before any selection the source state is rendered');
+$assert(str_contains($markup, 'style="border-radius:0px;color:#fff;background-color:#122a4d;padding-top:1px;padding-right:6px;padding-bottom:1px;padding-left:6px;line-height:normal">One<'), 'before any selection the source state is rendered');
 
-$groupClass = '';
-if (1 === preg_match('/<div id="g" class="([^"]*)"/', $markup, $match)) {
-    foreach (preg_split('/\s+/', $match[1]) ?: array() as $token) {
-        if (str_starts_with($token, 'blocks-engine-choice-state-')) {
-            $groupClass = $token;
+$stateClass = static function (string $markup): string {
+    if (1 === preg_match('/<div id="g" class="([^"]*)"/', $markup, $match)) {
+        foreach (preg_split('/\s+/', $match[1]) ?: array() as $token) {
+            if (str_starts_with($token, 'blocks-engine-choice-state-')) {
+                return $token;
+            }
         }
     }
-}
-$assert('' !== $groupClass, 'the choice group carries a class that scopes its per-state presentation');
-$rule = static function (int $index, string $active) use ($css, $groupClass): string {
-    $selector = '.' . $groupClass . ' [data-blocks-engine-choice-index="' . $index . '"][data-blocks-engine-choice-active="' . $active . '"]{';
+    return '';
+};
+$rule = static function (string $css, string $groupClass, string $suffix): string {
+    $selector = '.' . $groupClass . $suffix . '{';
     $start = '' === $groupClass ? false : strpos($css, $selector);
     if (false === $start) {
         return '';
@@ -80,9 +88,12 @@ $rule = static function (int $index, string $active) use ($css, $groupClass): st
     $start += strlen($selector);
     return substr($css, $start, (int) strpos($css, '}', $start) - $start);
 };
+$groupClass = $stateClass($markup);
+$assert('' !== $groupClass, 'the choice group carries a class that scopes its per-state presentation');
 foreach (array_keys($labels) as $index) {
-    $active = $rule($index, 'true');
-    $inactive = $rule($index, 'false');
+    $choice = ' [data-blocks-engine-choice-index="' . $index . '"]';
+    $active = $rule($css, $groupClass, $choice . '[data-blocks-engine-choice-active="true"]');
+    $inactive = $rule($css, $groupClass, $choice . '[data-blocks-engine-choice-active="false"]');
     $assert(str_contains($active, 'background:#122a4d!important') && str_contains($active, 'color:#fff!important'), "selecting choice {$index} paints it with the active state's background over the baked inline style");
     $assert(str_contains($inactive, 'background:#fff!important') && str_contains($inactive, 'color:#0b1320!important'), "deselecting choice {$index} paints it with the inactive state's background over the baked inline style");
 }
@@ -104,6 +115,33 @@ foreach ($wrappers[0] as $wrapper) {
     }
 }
 $assert(! isset($staticClasses['on']) && ! isset($staticClasses['off']), 'state-bound classes are not baked onto the static choice wrappers');
+
+// #10687: a percentage must survive unchanged in both shapes of state rule.
+$percentages = array(
+    'linear-gradient(90deg,#122a4d 0%,#fff 100%)',
+    'color-mix(in srgb,#122a4d 50%,#fff)',
+    'rgb(10% 20% 30% / 80%)',
+    'hsl(210 50% 20%)',
+);
+$choice = ' [data-blocks-engine-choice-index="1"]';
+$shapes = array(
+    'active flag' => array('', $choice . '[data-blocks-engine-choice-active="true"]'),
+    // Choice 1 now has different inactive backgrounds in states 0 and 2.
+    'selected index' => array('.off + .off{background:#ccc}', '[data-blocks-engine-choice-selected-index="1"]' . $choice),
+);
+foreach ($percentages as $value) {
+    foreach ($shapes as $shape => [$extraStyles, $activeSelector]) {
+        $message = "the published {$shape} rule preserves {$value}";
+        try {
+            $result = $compile('.on{background:' . $value . '}.off{background:#fff}' . $extraStyles);
+        } catch (ValueError | ArgumentCountError $error) {
+            $assert(false, $message . ': ' . $error->getMessage());
+            continue;
+        }
+        $body = $rule($publishedCss($result), $stateClass((string) ($result['serialized_blocks'] ?? '')), $activeSelector);
+        $assert(in_array(array('name' => 'background', 'value' => $value . '!important'), CssRuleAnalyzer::declarationList($body), true), $message);
+    }
+}
 
 if (0 !== $failures) {
     fwrite(STDERR, "captured-choice-group-state-presentation failed: {$failures} failure(s), {$passes} pass(es)\n");

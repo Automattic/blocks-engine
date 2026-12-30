@@ -81,12 +81,12 @@ $variants = array_values(array_filter($conditional['variants'] ?? array(), stati
 $assert('0' === ($variants[0]['style_patch']['opacity'] ?? null), 'conditional choice paint is a control variant', json_encode($conditional['variants'] ?? array()));
 FormPresentationGraphBuilder::assertValid($conditional);
 
-// Paint facts are owned by choice controls; a label claiming one is invalid.
+// Clips are owned by choice controls; a label claiming one is invalid.
 $tampered = $presentation;
 foreach ( $tampered['controls'] as &$controlRow ) {
     if ( 0 === $controlRow['index'] ) {
-        $controlRow['label']['styles']['opacity'] = '0';
-        $controlRow['label']['provenance'][0]['properties'][] = 'opacity';
+        $controlRow['label']['styles']['clip_path'] = 'inset(50%)';
+        $controlRow['label']['provenance'][0]['properties'][] = 'clip-path';
     }
 }
 unset($controlRow);
@@ -113,6 +113,9 @@ $proxyCases = array(
     'a visible input keeps its own paint' => array( $proxyConsent, '.review-consent>span{width:17px;height:17px}.review-consent input:checked+span{background:#000}', null, null ),
     'a sibling without a box is not a proxy' => array( $proxyConsent, '.review-consent input{opacity:0}.review-consent>span{color:red}', null, null ),
     'a sibling with text is not a proxy' => array( '<label class="review-consent"><input type="checkbox" name="consent" required><span>I agree</span></label>', '.review-consent input{opacity:0}.review-consent>span{width:17px;height:17px}', null, null ),
+    // The option's text can sit between the input and the box it draws.
+    'a box after the option text' => array( '<label class="choice"><input type="checkbox" name="consent" required><span class="choice-label">I agree</span><span class="choice-mark"></span><span class="choice-outline"></span></label>', '.choice{display:inline-flex;align-items:center;column-gap:11px;position:relative}.choice input{opacity:0;width:20px;height:20px}.choice-mark,.choice-outline{position:absolute;left:0;width:20px;height:20px}.choice-mark{box-sizing:border-box;border:1px solid #1a1a1a;border-radius:25%}.choice input:checked~.choice-mark{background-color:#1a1a1a}', array( 'border' => '1px solid #1a1a1a', 'border_radius' => '25%', 'box_sizing' => 'border-box', 'height' => '20px', 'width' => '20px' ), array( 'background_color' => '#1a1a1a' ) ),
+    'a later sibling holding another control is not a proxy' => array( '<label class="choice"><input type="checkbox" name="other"><span>Other</span><span class="choice-mark"><input type="text" name="other_text"></span></label>', '.choice input[type=checkbox]{opacity:0}.choice-mark{width:20px;height:20px}', null, null ),
 );
 foreach ( $proxyCases as $name => [ $fields, $css, $expected, $checked ] ) {
     $presentation = $graph($fields, $css);
@@ -223,6 +226,19 @@ foreach ( $glyphCases as $name => [ $fields, $css, $expected ] ) {
         $assert(false, $name . ': graph is valid', $error->getMessage());
     }
 }
+
+// A choice named by aria-label, with no label element, still reports its visible caption's typography.
+$unlabelled = static fn (string $caption, string $around = ''): string => '<div class="option"><input type="radio" name="length" value="half" aria-label="Half day"><span class="ring"></span><span class="caption"><div>' . $caption . '</div></span></div>' . $around;
+$captionCss = '.option input{position:absolute;width:1px;height:1px;clip:rect(1px,1px,1px,1px)}.ring{width:14px;height:14px;border:1px solid #e8a9b8;border-radius:50%}.caption{color:#223344;font-size:16px}';
+$captionStyles = static function (string $fields) use ($graph, $captionCss): array {
+    $row = array_column($graph($fields, $captionCss)['controls'] ?? array(), null, 'index')[0] ?? array();
+    return array_intersect_key($row['label']['styles'] ?? array(), array( 'color' => 1, 'font_size' => 1 ));
+};
+$styles = $captionStyles($unlabelled('Half day'));
+ksort($styles);
+$assert(array( 'color' => '#223344', 'font_size' => '16px' ) === $styles, 'an unlabelled radio reports its caption typography', json_encode($styles));
+$styles = $captionStyles($unlabelled('Half day with lunch'));
+$assert(array() === $styles, 'text that is not the option name is not its caption', json_encode($styles));
 
 // A glyph is passive standalone SVG with a size and a visible state.
 $presentation = $graph($proxyConsent, $proxyCss);

@@ -66,6 +66,43 @@ $assert(! array_key_exists('group_label', $oversized), 'an oversized group name 
 $plain = $topology(str_replace('role="radiogroup"', '', $pills('aria-label="Will you attend?"')));
 $assert(array() === $groupNode($plain), 'a wrapper without a group role carries no group label');
 
+// A fieldset is a group without an explicit role. Named by a caption outside
+// it, it reports that name whatever its choices submit as.
+$choices = static fn (string $attributes, string $type, array $names): string => '<fieldset ' . $attributes . '>' . implode('', array_map(
+    static fn (string $name): string => '<div><label><input type="' . $type . '" name="' . $name . '" value="' . $name . '">' . $name . '</label></div>',
+    $names
+)) . '</fieldset>';
+$caption = '<div><label id="days-caption" for="days">Which days?<span aria-hidden="true">*</span></label></div>';
+$days = $choices('id="days" aria-labelledby="days-caption"', 'checkbox', array( 'Monday', 'Tuesday' ));
+$fieldset = $groupNode($topology('<form>' . $caption . $days . '</form>'));
+$assert('fieldset' === ($fieldset['tag'] ?? null) && 'group' === ($fieldset['group_role'] ?? null) && 'Which days?*' === ($fieldset['group_label'] ?? null), 'a fieldset labelled from outside is a named group');
+$assert('plain_group' === ($fieldset['fieldset_semantics'] ?? null) && ! isset($fieldset['legend']), 'a fieldset named by reference is not reported as having a legend');
+$assert('Days' === ($groupNode($topology('<form>' . $choices('aria-label="Days"', 'checkbox', array( 'a', 'b' )) . '</form>'))['group_label'] ?? null), 'aria-label names a fieldset');
+$assert('radiogroup' === ($groupNode($topology('<form>' . $choices('aria-label="Size"', 'radio', array( 'size', 'size' )) . '</form>'))['group_role'] ?? null), 'a named fieldset of one radio question is a radiogroup');
+$assert(array() === $groupNode($topology('<form>' . $choices('', 'checkbox', array( 'a', 'b' )) . '</form>')), 'an unnamed fieldset stays a plain wrapper');
+$legend = str_replace('<fieldset aria-label="Ignored">', '<fieldset aria-label="Ignored"><legend>Days</legend>', $choices('aria-label="Ignored"', 'checkbox', array( 'a', 'b' )));
+$legendNode = $topology('<form>' . $legend . '</form>')['nodes'][0];
+$assert('Days' === ($legendNode['legend'] ?? null) && ! isset($legendNode['group_role']), 'a legend stays the caption of its fieldset');
+
+// Through the public transform the caption is represented by its group, and only
+// there. A heading over mixed controls is still copy of its own.
+$form = static function (string $fields, string $before = ''): array {
+    $result = (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer())->transform('<main>' . $before . '<form method="post" action="/book"><input type="text" name="visitor" aria-label="Name">' . $fields . '<textarea name="note" aria-label="Note"></textarea><button type="submit">Send</button></form></main>')->toArray();
+    foreach ( array_reverse($result['fallbacks']) as $fallback ) {
+        if ( isset($fallback['form'], $fallback['control_topology']) ) {
+            return $fallback;
+        }
+    }
+    throw new RuntimeException('No form finding');
+};
+$found = $form($caption . $days);
+$assert(! isset($found['form']['unrepresented_context']), 'the caption of a named choice fieldset is represented');
+$assert('Which days?*' === ($groupNode($found['control_topology'])['group_label'] ?? null), 'the transform publishes the fieldset name');
+$copy = $form($caption . $days, '<form method="post" action="/book"><input type="text" name="visitor" aria-label="Name">' . str_replace('Which days?', 'First copy', $caption) . $days . '<button type="submit">Send</button></form>');
+$assert('Which days?*' === ($groupNode($copy['control_topology'])['group_label'] ?? null) && ! isset($copy['form']['unrepresented_context']), 'a repeated id names the caption in the same form');
+$mixed = $form('<label id="s">Your visit</label><fieldset aria-labelledby="s"><input type="text" name="city" aria-label="City"><label><input type="checkbox" name="a">A</label><label><input type="checkbox" name="b">B</label></fieldset>');
+$assert(array( 'Your visit' ) === array_column($mixed['form']['unrepresented_context'] ?? array(), 'text'), 'the caption of a fieldset with mixed controls stays reported');
+
 // The producer contract admits the new keys and rejects a label without a role.
 $valid = true;
 try {

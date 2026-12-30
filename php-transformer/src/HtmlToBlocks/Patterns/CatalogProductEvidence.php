@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
+
 /**
  * Product identities a caller declared in its `generic/products/v1` catalog,
  * read as evidence that a link names a product the source sells.
@@ -31,13 +33,16 @@ final class CatalogProductEvidence
     }
 
     /**
-     * The transform option carrying the evidence: a list of `{slug, route}`.
+     * The transform option carrying the evidence: a list of `{slug, route}`, plus
+     * `local_route` when the source's base path is not part of captured links.
      *
      * @param array<int, array<string, mixed>> $declarations Runtime declarations.
-     * @return list<array{slug?: string, route?: string}>
+     * @param string $sourceUrl The captured site's URL, or an empty string.
+     * @return list<array{slug?: string, route?: string, local_route?: string}>
      */
-    public static function optionFromRuntimeDeclarations(array $declarations): array
+    public static function optionFromRuntimeDeclarations(array $declarations, string $sourceUrl = ''): array
     {
+        $basePath = new SourceBasePath($sourceUrl);
         $rows = array();
         foreach ($declarations as $declaration) {
             if (!is_array($declaration) || 'entity_collection' !== ($declaration['kind'] ?? null) || 'products' !== ($declaration['type'] ?? null) || 'generic/products/v1' !== ($declaration['payload']['schema'] ?? null)) continue;
@@ -48,6 +53,7 @@ final class CatalogProductEvidence
                     'slug' => is_string($entity['slug'] ?? null) ? $entity['slug'] : '',
                     'route' => is_string($route) ? $route : '',
                 ), static fn (string $value): bool => '' !== trim($value));
+                if (isset($row['route']) && $row['route'] !== ($local = $basePath->localUrl($row['route']))) $row['local_route'] = $local;
                 if (array() !== $row) $rows[] = $row;
             }
         }
@@ -65,6 +71,8 @@ final class CatalogProductEvidence
             $route = is_string($row['route'] ?? null) ? self::route($row['route']) : null;
             if (null !== $route) {
                 $routes[$route] = true;
+                $local = is_string($row['local_route'] ?? null) ? self::route($row['local_route']) : null;
+                if (null !== $local) $routes[$local] = true;
                 $routeSlugs[basename($route)] = true;
                 continue;
             }

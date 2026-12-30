@@ -19,6 +19,9 @@ HTML;
 foreach (array(
     'month archive' => array('posts/archives/2026/10', $archive, true),
     'year archive body classes' => array('2026', '<body class="archive date">' . $archive . '</body>', true),
+    'year archive' => array('2026', $archive, true),
+    'year page with one dated link' => array('2026', preg_replace('~  <article[^\n]+Post 2[^\n]+\n~', '', $archive), false),
+    'year page listing another year' => array('2025', $archive, false),
     'day archive' => array('posts/archives/2026/10/16', $archive, true),
     'trailing slug' => array('posts/archives/2026/10/story', $archive, false),
     'invalid month' => array('posts/archives/2026/13', $archive, false),
@@ -44,8 +47,11 @@ foreach (array(
     foreach (array('1', '2') as $slug) {
         $assert('post' === $pages["posts/{$slug}/index.html"]['post_type'], "{$name}: real post {$slug} remains a post");
     }
-    $expected = $native ? array(array('archive' => array('source_path' => $path, 'source_route' => '/' . $route, 'query' => array_merge(array_merge(array('year' => 2026), 'year archive body classes' === $name ? array() : array('monthnum' => 10)), 'day archive' === $name ? array('day' => 16) : array())))) : array();
-    $assert($expected === $plan['date_archives'], "{$name}: native date query retains its source route and date parts");
+    $expected = $native ? array(array('archive' => array('source_path' => $path, 'source_route' => '/' . $route, 'query' => array_merge(array_merge(array('year' => 2026), str_starts_with($name, 'year archive') ? array() : array('monthnum' => 10)), 'day archive' === $name ? array('day' => 16) : array())))) : array();
+    $declarations = $plan['date_archives'];
+    foreach ($declarations as &$declaration) unset($declaration['archive']['presentation_markup']);
+    unset($declaration);
+    $assert($expected === $declarations, "{$name}: native date query retains its source route and date parts");
     WordPressSitePlan::assertValid($plan);
     if ($native) {
         foreach (array('missing query' => null, 'wrong month' => array('year' => 2026, 'monthnum' => 11), 'string year' => array('year' => '2026', 'monthnum' => 10)) as $mutation => $query) {

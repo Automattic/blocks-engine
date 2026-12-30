@@ -7,13 +7,21 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 
 /** Conservative supplements for a sole product with an already joined purchase binding. */
 final class ProductDetailPageEvidence
 {
+    /** Elements that become a block of their own, apart from the price beside them. */
+    private const BLOCK_TEXT_TAGS = array('address', 'blockquote', 'dd', 'div', 'dl', 'dt', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ol', 'p', 'pre', 'section', 'table', 'ul');
+    /** Separates blocks in painted text; authored newlines are plain whitespace. */
+    private const BLOCK_BREAK = "\x1E";
+
     private static function imageIdentity(string $url, string $source): string
     {
         // Resolve relative paths without dropping queries (often rendition selectors).
@@ -57,6 +65,67 @@ final class ProductDetailPageEvidence
         }
         usort($groups, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
         return $groups;
+    }
+
+    /**
+     * Whether the source paints nothing for an element: `hidden`, not displayed,
+     * or clipped to a screen-reader box by its author styles.
+     *
+     * Price candidates nest (a price box, its wrappers, the purchase column)
+     * and are revisited at every enclosing scope, so each element's verdict
+     * is resolved once and only against the rules its subject could match.
+     *
+     * @param list<array<string, mixed>> $stylesheets
+     * @return \Closure(DOMElement): bool
+     */
+    private static function hiddenBoxTest(array $stylesheets): \Closure
+    {
+        $properties = array('display', 'visibility', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path');
+        $resolve = AuthorStyleRules::resolver(AuthorStyleRules::declaring($stylesheets, $properties));
+        // Holding the element keeps its wrapper, and so its identity, alive.
+        $verdicts = new \SplObjectStorage();
+        return static function (DOMElement $element) use ($properties, $resolve, $verdicts): bool {
+            if ($verdicts->offsetExists($element)) return $verdicts[$element];
+            $hidden = $element->hasAttribute('hidden');
+            if (!$hidden) {
+                $style = $resolve($element, $properties, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+                $hidden = CssValueInspector::hidesBox($style) || CssValueInspector::isVisuallyClippedBox($style);
+            }
+            $verdicts[$element] = $hidden;
+            return $hidden;
+        };
+    }
+
+    /**
+     * The text a visitor reads in an element, without descendants the source
+     * hides (a screen-reader-only label beside a price is not its suffix).
+     *
+     * @param \Closure(DOMElement): bool $hidden
+     */
+    private static function paintedText(DOMElement $element, \Closure $hidden, string $blockBreak = ''): string
+    {
+        $text = '';
+        foreach ($element->childNodes as $child) {
+            if (!$child instanceof DOMElement) {
+                if (XML_TEXT_NODE === $child->nodeType || XML_CDATA_SECTION_NODE === $child->nodeType) $text .= $child->textContent;
+                continue;
+            }
+            if (in_array(strtolower($child->tagName), array('script', 'style', 'template'), true) || $hidden($child)) continue;
+            $break = in_array(strtolower($child->tagName), self::BLOCK_TEXT_TAGS, true) ? $blockBreak : '';
+            $text .= $break . self::paintedText($child, $hidden, $blockBreak) . $break;
+        }
+        return $text;
+    }
+
+    /**
+     * The one text block that holds the amount. A neighbouring block (`<p>Excl
+     * tax</p>`) stays its own block on the page, so it is no price affix.
+     * Text with amounts in several blocks is returned whole.
+     */
+    private static function amountLine(string $text): string
+    {
+        $lines = array_values(array_filter(explode(self::BLOCK_BREAK, $text), static fn (string $line): bool => 1 === preg_match('/\d/', $line)));
+        return 1 === count($lines) ? $lines[0] : $text;
     }
 
     /** Resolve only the caption of this control's own option group. */
@@ -135,7 +204,7 @@ final class ProductDetailPageEvidence
         }
     }
 
-    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null): void
+    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null, SourceBasePath $basePath = new SourceBasePath()): void
     {
         $source = $purchase['source'] ?? $row['source_path'];
         $record = static function (string $field) use (&$diagnostics, $source, $row, $purchase): void {
@@ -195,17 +264,26 @@ final class ProductDetailPageEvidence
         if (!$owner instanceof DOMElement) return;
         if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
+        $hidden = $whole = null;
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
-                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, (string) ($row['sale_price'] ?? $row['regular_price'] ?? ''));
+                $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $whole ??= CommerceStructureRecognizer::showsWholeAmount($field->textContent, $price);
+                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
+                if (!$fact) continue;
+                // Only an affix candidate pays for the cascade: drop what the source hides.
+                $hidden ??= self::hiddenBoxTest($sourceStylesheets ? $sourceStylesheets($html, $source) : array());
+                $fact = CommerceStructureRecognizer::pricePresentation(self::amountLine(self::paintedText($field, $hidden, self::BLOCK_BREAK)), $price);
                 if ($fact) $facts[serialize($fact)] = $fact;
             }
             if (!$facts) continue;
             if (1 === count($facts)) $row['price_presentation'] = reset($facts);
             break;
         }
+        $presentation = CommerceStructureRecognizer::withWholeAmount($row['price_presentation'] ?? array(), true === $whole);
+        if ($presentation) $row['price_presentation'] = $presentation;
         $known = array_column($row['images'] ?? array(), 'src');
         if (!$known && isset($row['image'])) $known[] = $row['image'];
         if (!isset($row['images']) && isset($row['image'])) {
@@ -273,7 +351,7 @@ final class ProductDetailPageEvidence
             }
         }
         if (isset($row['category']) || array_key_exists('category', $schema)) return;
-        $route = static fn (string $url, string $path): string => SchemaProductEvidence::pageRoute($url, $path, $entryRoot);
+        $route = static fn (string $url, string $path): string => SchemaProductEvidence::pageRoute($basePath->localUrl($url), $path, $entryRoot);
         $productRoute = $pageRoutes[$source] ?? $route($row['url'], $source);
         $listingRoutes = array();
         foreach ($files as $file) {

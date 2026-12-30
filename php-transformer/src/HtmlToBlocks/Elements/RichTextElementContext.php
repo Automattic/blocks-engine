@@ -28,6 +28,8 @@ final class RichTextElementContext
      * @param Closure(string): array<int, array<string, mixed>>                                              $convertText
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                   $emptyInlineGeometryBlock
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                   $mediaBlockFromTextlessElement
+     * @param Closure(DOMElement): ?DOMElement                                                               $boxedParagraphImageMark
+     * @param (Closure(DOMElement): bool)|null                                                               $hasMeaningfulTextlessInline
      */
     public function __construct(
         private readonly Closure $authoredMarqueeBlock,
@@ -43,8 +45,15 @@ final class RichTextElementContext
         private readonly ?Closure $nativeDisclosureBlock = null,
         private readonly ?Closure $decorativeSvgBlock = null,
         private readonly ?Closure $mediaBlockFromTextlessElement = null,
-        private readonly ?Closure $shouldPreserveEmptySourceText = null
+        private readonly ?Closure $shouldPreserveEmptySourceText = null,
+        private readonly ?Closure $boxedParagraphImageMark = null,
+        private readonly ?Closure $hasMeaningfulTextlessInline = null
     ) {
+    }
+
+    public function hasMeaningfulTextlessInline(DOMElement $element): bool
+    {
+        return null !== $this->hasMeaningfulTextlessInline && ($this->hasMeaningfulTextlessInline)($element);
     }
 
     /** @return array<string, mixed>|null */
@@ -85,6 +94,15 @@ final class RichTextElementContext
     public function imageBlockFromParagraph(DOMElement $element): ?array
     {
         return ($this->imageBlockFromParagraph)($element);
+    }
+
+    /**
+     * The inline mark a paragraph wraps its sole image in that lays out its
+     * own box (a float, a block), or null.
+     */
+    public function boxedParagraphImageMark(DOMElement $element): ?DOMElement
+    {
+        return null === $this->boxedParagraphImageMark ? null : ($this->boxedParagraphImageMark)($element);
     }
 
     /**

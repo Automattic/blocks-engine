@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
@@ -36,14 +37,18 @@ final class LayoutShellLowering
      * panel's `hidden` and the trigger's `aria-expanded`. A core/group whose
      * control box publishes the source element on the front end keeps that
      * exact contract, so the surface stays core instead of a layout shell.
-     * Any other script-state wrapper keeps its layout shell.
+     * A captured dialog panel without a capture trigger (its opener was bound
+     * to a projected dialog instead) only has to stay closed, which the same
+     * control box does. A device-only modal can use the same published box
+     * without losing its role, focus target or device hooks. Other script-state
+     * wrappers keep their layout shells.
      *
      * @param list<array<string, mixed>> $innerBlocks
      * @return array<string, mixed>
      */
     public function scriptStateBlock(DOMElement $element, array $innerBlocks): array
     {
-        return $this->capturedListboxSurfaceBlock($element, $innerBlocks)
+        return $this->capturedSurfaceBlock($element, $innerBlocks)
             ?? $this->blockForElements(array( $element ), $innerBlocks, $element);
     }
 
@@ -51,11 +56,12 @@ final class LayoutShellLowering
      * @param list<array<string, mixed>> $innerBlocks
      * @return array<string, mixed>|null
      */
-    private function capturedListboxSurfaceBlock(DOMElement $element, array $innerBlocks): ?array
+    private function capturedSurfaceBlock(DOMElement $element, array $innerBlocks): ?array
     {
         $tagName = strtolower($element->tagName);
         if ( ! in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) || in_array($tagName, array( 'form', 'fieldset' ), true)
-            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL)) )
+            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL))
+                && ! $this->isUnwiredDialogPanel($element) && ! self::isDeviceOnlyModal($element) )
         ) {
             return null;
         }
@@ -75,16 +81,42 @@ final class LayoutShellLowering
         ), static fn (mixed $value): bool => '' !== $value), $innerBlocks, $element);
     }
 
+    /** Only lower a device-only modal whose attributes the published box can restore. */
+    private static function isDeviceOnlyModal(DOMElement $element): bool
+    {
+        if ('dialog' !== $element->getAttribute('role') || 'true' !== $element->getAttribute('aria-modal')
+            || '' === trim($element->getAttribute(CaptureEvidence::DEVICE_ONLY)) || !EngineMarker::deviceVisibilityIsClassCarried($element)
+            || $element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) || $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
+            return false;
+        }
+        foreach (array_keys(SourceDom::htmlAttributes($element)) as $name) {
+            if (!in_array($name, array('class', 'style', 'id', 'title', 'tabindex', 'hidden', 'role'), true)
+                && 1 !== preg_match('/^(?:aria-[a-z0-9-]+|data-(?!wp-)[a-z0-9_.:-]+)$/D', $name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A closed captured dialog panel that no capture trigger on the page opens. */
+    private function isUnwiredDialogPanel(DOMElement $element): bool
+    {
+        return $element->hasAttribute('hidden')
+            && '' !== trim($element->getAttribute(CaptureEvidence::DIALOG_PANEL))
+            && ! $this->styleResolver->hiddenState()->hasRetainedCaptureDialogTrigger($element);
+    }
+
     /**
      * Preserve a static source wrapper chain around editable inner blocks.
      *
      * @param list<DOMElement> $elements
      * @param list<array<string, mixed>> $innerBlocks
+     * @param bool $formFrame The chain frames a form's converted fields.
      * @return array<string, mixed>
      */
-    public function blockForElements(array $elements, array $innerBlocks, DOMElement $sourceElement, bool $fieldBox = false): array
+    public function blockForElements(array $elements, array $innerBlocks, DOMElement $sourceElement, bool $fieldBox = false, bool $formFrame = false): array
     {
-        $wrappers = array_map(fn (DOMElement $element): array => $this->layoutShellWrapper($element, $fieldBox), $elements);
+        $wrappers = array_map(fn (DOMElement $element): array => $this->layoutShellWrapper($element, $fieldBox, $formFrame), $elements);
         $blockName = $this->session->requireGeneratedBlockRegistry()->blockName('layout-shell');
         $this->session->requireGeneratedBlockRegistry()->register(LayoutShellBlockGenerator::class, (new LayoutShellBlockGenerator())->definition($blockName));
         $block = $this->blocks->createBlock(
@@ -104,7 +136,7 @@ final class LayoutShellLowering
                 && $elements[0]->getAttribute(CaptureEvidence::DEVICE_INLINE) === ($runtime[CaptureEvidence::DEVICE_INLINE] ?? null)
                 ? array(CaptureEvidence::DEVICE_INLINE)
                 : array();
-            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, (string) ($block['attrs']['className'] ?? ''), $restored);
+            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, $formFrame, (string) ($block['attrs']['className'] ?? ''), $restored);
             $block['attrs']['wrappers'][0]['attributes'] = $wrappers[0]['attributes'];
         }
         $opening = implode('', array_column($wrappers, 'opening'));
@@ -120,22 +152,32 @@ final class LayoutShellLowering
      * One source element as a layout-shell wrapper: its tag, its static
      * attributes and its projected class list. A field box frames a provider
      * field that renders its own label, so a source `<label>` box becomes a
-     * `div` (its tag marker class keeps label selectors matching).
+     * `div` (its tag marker class keeps label selectors matching). So does a
+     * `<p>` around a form's field blocks, which it could not hold.
      *
      * @return array{tagName: string, attributes: array<string, mixed>, opening: string, closing: string}
      */
     /**
      * @param list<string> $omit Attributes the block restores on render.
      */
-    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, string $className = '', array $omit = array()): array
+    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, bool $formFrame = false, string $className = '', array $omit = array()): array
     {
         // The tag restatement is WrapperDecision's (#7471).
-        $tagName = WrapperDecision::layoutShellWrapper($element, $fieldBox)['tagName'];
+        $tagName = WrapperDecision::layoutShellWrapper($element, $fieldBox, $formFrame)['tagName'];
         $attributes = array_diff_key(SourceDom::htmlAttributes($element), array_flip($omit));
         if ($fieldBox && 'label' === strtolower($element->tagName)) {
             unset($attributes['for']);
         }
-        $className = SourceDom::mergeClassNames($this->layoutShellClassName($element), $className);
+        // Every wrapper of the chain is a host, not only the outer one that
+        // block creation gives its selector carriers.
+        $className = SourceDom::mergeClassNames(
+            $this->layoutShellClassName($element),
+            $className,
+            ...$this->session->authorSelectorProjectionState()->attributeStateProjectionMarkers($element->getNodePath() ?? '')
+        );
+        if ( 'div' === $tagName && 'p' === strtolower($element->tagName) ) {
+            $className = SourceDom::mergeClassNames($className, FormFieldFrame::boxClass($element));
+        }
         if ( '' === $className ) {
             unset($attributes['class']);
         } else {

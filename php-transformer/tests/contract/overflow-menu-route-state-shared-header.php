@@ -116,7 +116,7 @@ foreach ($underlines as $selector) {
 // The compact menu travels with the part: its trigger opens the dialog, and
 // neither the producer's panel snapshot nor a served link's look stays behind.
 $part = (string) $headers[0]['canonical_block_markup'];
-$assert(1 === preg_match('/<!-- wp:group (\{"metadata":\{"blocksEngineDialog".*?\}) -->/', $part, $dialog), 'The header part keeps the captured dialog.');
+$assert(1 === preg_match('/<!-- wp:group (\{(?:(?!-->).)*?"blocksEngineDialog"(?:(?!-->).)*\}) -->/s', $part, $dialog), 'The header part keeps the captured dialog.');
 $dialogAttrs = json_decode($dialog[1], true);
 $assert(1 === preg_match('/<a\b[^>]*data-blocks-engine-capture-dialog-trigger[^>]*>/', $part, $trigger), 'The header part keeps the dialog trigger.');
 $assert(str_contains($trigger[0], 'aria-controls="' . $dialogAttrs['metadata']['blocksEngineDialog']['attributes']['id'] . '"'), 'The trigger controls the dialog: ' . $trigger[0]);

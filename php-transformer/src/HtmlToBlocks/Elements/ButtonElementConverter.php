@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use DOMElement;
 
 /** Converts buttons through search, image-carrier, and generic precedence. */
@@ -13,6 +14,9 @@ final class ButtonElementConverter implements ElementConverter
 {
     /** Largest used size, in CSS pixels, still read as an icon rather than content media. */
     private const ICON_SCALE_MAX_PX = 64.0;
+
+    /** Elements that hold nothing of their own, so an empty one is only a decoration hook. */
+    private const DECORATION_TAGS = array('div', 'span', 'i', 'b', 'em', 'strong', 'small');
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
@@ -79,7 +83,10 @@ final class ButtonElementConverter implements ElementConverter
         }
 
         if ( $this->hasAccessibleIconOnlyContent($element) ) {
-            return ConversionOutcome::handled($this->context->runtimeButton($element));
+            // The artwork, SVG icons and the boxes styles draw alike, is core
+            // images and boxes inside the native control, not an opaque
+            // contentParts companion.
+            return ConversionOutcome::handled($this->context->runtimeButton($element, true));
         }
 
         // Block content must not reach core/button's phrasing RichText, which
@@ -87,7 +94,16 @@ final class ButtonElementConverter implements ElementConverter
         // nor a plain group, which drops the control. Keep one real button
         // around the editable inner blocks whatever artwork sits beside the
         // label (#7952); a plain-text button still lowers to core/button below.
-        if ( '' !== trim($element->textContent) && $this->sourceElementClassifier->hasBlockLevelDescendant($element) ) {
+        if ( '' !== trim($element->textContent) && ( $this->sourceElementClassifier->hasBlockLevelDescendant($element) || $this->hasPaintedInnerBox($element) ) ) {
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) {
+                return ConversionOutcome::handled($container);
+            }
+        }
+
+        // A picture placeholder is a filled tile around one icon, with no
+        // label. The tile gives the picture its size and colour.
+        if ( '' === trim($element->textContent) && $this->hasPaintedArtworkBox($element) ) {
             $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
             if ( null !== $container ) {
                 return ConversionOutcome::handled($container);
@@ -113,6 +129,49 @@ final class ButtonElementConverter implements ElementConverter
         // Decide before pattern recognition projects author selectors onto
         // core/button's synthetic wrapper and link.
         return ConversionOutcome::handled($this->createBlock->percentageSizedFormButton($element) ?? $this->context->convertButton($element));
+    }
+
+    /**
+     * Whether a generic box inside a labelled control paints its own surface
+     * around content, such as a filled tile holding an icon above the label.
+     * core/button's phrasing label unwraps every div, and only an empty
+     * painted box can move onto the link's pseudo-elements, so that tile
+     * would vanish with its fill and size.
+     */
+    private function hasPaintedInnerBox(DOMElement $element): bool
+    {
+        $hasVisibleLabel = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement
+                ? '' !== trim($child->textContent) && ! $this->presentationResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($child)
+                : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                $hasVisibleLabel = true;
+                break;
+            }
+        }
+        if ( ! $hasVisibleLabel ) {
+            return false;
+        }
+
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a generic box inside the control paints its own surface around an inline SVG. */
+    private function hasPaintedArtworkBox(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( 0 < $box->getElementsByTagName('svg')->length && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -149,21 +208,42 @@ final class ButtonElementConverter implements ElementConverter
     }
 
     /**
-     * Whether a direct image child spans the control's whole inline size at
-     * every viewport. Only a direct child's percentage resolves against the
-     * control; an image filling a small icon wrapper is still an icon.
+     * Whether an image spans the control's whole inline size at every viewport.
+     * An image filling a small icon wrapper is still an icon.
      */
     private function hasControlFillingImage(DOMElement $element): bool
     {
-        foreach ( $element->childNodes as $image ) {
-            if ( $image instanceof DOMElement
-                && 'img' === strtolower($image->tagName)
-                && $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($image, 'width', '100%') ) {
+        foreach ( $element->getElementsByTagName('img') as $image ) {
+            if ( $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($image, 'width', '100%')
+                && ( $image->parentNode === $element || $this->isUnboundedPhoto($image, $element) ) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether an image inside wrappers of the control fills the control itself:
+     * no wrapper sets an icon-sized box, as an icon's holder does, and the image
+     * does not state an icon's own size.
+     */
+    private function isUnboundedPhoto(DOMElement $image, DOMElement $control): bool
+    {
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $intrinsic = SourceDom::attr($image, $axis);
+            if ( is_numeric($intrinsic) && self::ICON_SCALE_MAX_PX >= (float) $intrinsic ) return false;
+        }
+        for ( $wrapper = $image->parentNode; $wrapper instanceof DOMElement && $wrapper !== $control; $wrapper = $wrapper->parentNode ) {
+            $style = SourceDeclarations::parse($this->context->resolvedStyle($wrapper));
+            foreach ( array( 'width', 'max-width', 'flex', 'flex-basis' ) as $property ) {
+                $value = strtolower(trim((string) ( $style[ $property ] ?? '' )));
+                if ( in_array($value, array( '', 'auto', 'none', '100%' ), true) ) continue;
+                if ( 1 !== preg_match('/^(\d+(?:\.\d+)?)px$/', $value, $pixels) || self::ICON_SCALE_MAX_PX >= (float) $pixels[1] ) return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasFluidContentImage(DOMElement $element): bool
@@ -202,7 +282,7 @@ final class ButtonElementConverter implements ElementConverter
             // (a hamburger drawn as stacked empty <div> bars, say). They need
             // the same native host as image/SVG icons, not core/button's
             // text-only label (which WordPress suppresses when empty).
-            if ( $this->isEmptyDecoration($child) || $this->isWrappedArtwork($child) ) {
+            if ( $this->isEmptyDecoration($child) || $this->isWrappedArtwork($child) || $this->isDrawnStructure($child) ) {
                 $hasArtwork = true;
                 continue;
             }
@@ -246,7 +326,7 @@ final class ButtonElementConverter implements ElementConverter
 
     private function isEmptyDecoration(DOMElement $element): bool
     {
-        if ( ! in_array(strtolower($element->tagName), array('div', 'span', 'i', 'b', 'em', 'strong', 'small'), true)
+        if ( ! in_array(strtolower($element->tagName), self::DECORATION_TAGS, true)
             || '' !== trim($element->textContent ?? '') ) {
             return false;
         }
@@ -256,6 +336,26 @@ final class ButtonElementConverter implements ElementConverter
             }
         }
         return true;
+    }
+
+    /**
+     * Whether a textless list or paragraph is itself the drawing, such as a
+     * "more" icon whose dots are the items' `::before` boxes. Unlike a bare
+     * decoration element, this markup counts only when a style paints it.
+     */
+    private function isDrawnStructure(DOMElement $element): bool
+    {
+        if ( '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            if ( ! in_array(strtolower($node->tagName), array('ul', 'ol', 'li', 'p', ...self::DECORATION_TAGS), true)
+                || array() !== SourceDom::eventMetadata($node) ) {
+                return false;
+            }
+        }
+
+        return $this->context->isDrawnByStyles($element);
     }
 
     private function preservesUnsafeInlineHandler(DOMElement $element): bool

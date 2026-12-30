@@ -5,7 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 /**
  * One pass over a stylesheet, flattening its style rules and diagnostics into
- * the source-ordered stream CssRuleAnalyzer caches and replays.
+ * the source-ordered stream CssRuleAnalyzer caches and replays. A rule is one
+ * entry however many selectors it lists, so its declarations are held once.
  */
 final class CssStylesheetWalk
 {
@@ -13,16 +14,28 @@ final class CssStylesheetWalk
     private array $stream = array();
     /** @var array<string, int> */
     private array $layerRanks = array();
+    /** Serialized size of the stream's entries as it holds them. */
+    private int $bytes = 0;
+    private bool $holdsParsed = true;
 
-    /** @param list<string> $properties */
+    /**
+     * @param list<string> $properties
+     * @param int $maxParsedBytes Stream size past which entries stop holding parsed selectors.
+     */
     public function __construct(
         private readonly CssRuleTreeCache $ruleTrees,
         private readonly string $path,
-        private readonly string $hash,
         private readonly array $properties,
         private readonly int $maxCssBytes,
-        private readonly int $maxConditionDepth
+        private readonly int $maxConditionDepth,
+        private readonly int $maxParsedBytes = PHP_INT_MAX
     ) {
+    }
+
+    /** Serialized size of the streamed entries; see {@see $maxParsedBytes}. */
+    public function bytes(): int
+    {
+        return $this->bytes;
     }
 
     /** @return list<array<string, mixed>> */
@@ -124,26 +137,71 @@ final class CssStylesheetWalk
                 $offset = $end + 1;
                 continue;
             }
+            $parsedSelectors = array();
             foreach ( $selectors as $selector ) {
                 $selector = trim($this->normalizeSelectorComments($selector));
                 if ( '' === $selector ) {
                     continue;
                 }
                 $parsed = CssSelectorMatcher::parse($selector);
-                $blockEntries[] = count($this->stream);
-                $this->stream[] = array(
+                $parsedSelectors[] = array(
                     'selector' => $selector,
                     'parsed_selector' => $parsed,
-                    'declarations' => $declarations,
-                    'condition' => $condition,
-                    'layer' => $layer,
-                    'path' => $this->path,
-                    'hash' => $this->hash,
                     'specificity' => CssSelectorMatcher::specificity($parsed),
                 );
             }
+            if ( array() !== $parsedSelectors ) {
+                $blockEntries[] = count($this->stream);
+                $this->append(array(
+                    'selectors' => $parsedSelectors,
+                    'declarations' => $declarations,
+                    'condition' => $condition,
+                    'layer' => $layer,
+                ));
+            }
             $offset = $end + 1;
         }
+    }
+
+    /**
+     * A parsed selector takes many times its text in heap. A stream too large
+     * to cache with them holds the text alone, and its reader parses each
+     * selector as it reaches it.
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function append(array $entry): void
+    {
+        if ( ! $this->holdsParsed ) {
+            $entry = self::withoutParsedSelectors($entry);
+        }
+        $size = strlen(serialize($entry));
+        if ( $this->holdsParsed && $this->bytes + $size > $this->maxParsedBytes ) {
+            $this->holdsParsed = false;
+            $this->bytes = 0;
+            foreach ( $this->stream as $index => $earlier ) {
+                if ( isset($earlier['selectors']) ) {
+                    $this->stream[ $index ] = self::withoutParsedSelectors($earlier);
+                    $this->bytes += strlen(serialize($this->stream[ $index ]));
+                }
+            }
+            $entry = self::withoutParsedSelectors($entry);
+            $size = strlen(serialize($entry));
+        }
+        $this->bytes += $size;
+        $this->stream[] = $entry;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @return array<string, mixed>
+     */
+    private static function withoutParsedSelectors(array $entry): array
+    {
+        foreach ( $entry['selectors'] as $index => $_selector ) {
+            unset($entry['selectors'][ $index ]['parsed_selector']);
+        }
+        return $entry;
     }
 
     /** @return array{name: string, query: string}|null */

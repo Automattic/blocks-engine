@@ -1,0 +1,67 @@
+{
+    "schema": "blocks-engine-capture/captured-interactions/v3",
+    "pages": [
+        {
+            "sourceUrl": "https://example.test/",
+            "components": [
+                {
+                    "selector": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+                    "kind": "menu",
+                    "initial": "closed",
+                    "states": [
+                        {
+                            "id": "closed",
+                            "html": ""
+                        },
+                        {
+                            "id": "open",
+                            "html": "<div class=\"overlay\" id=\"overlay-0\" style=\"display: block;\"><nav class=\"menu\"><a href=\"/about\" class=\"menu-link\">About</a><a href=\"/contact\" class=\"menu-link\">Contact</a></nav></div>",
+                            "evidence": {
+                                "status": "captured",
+                                "trigger": {
+                                    "selector": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+                                    "tag": "div",
+                                    "role": "button",
+                                    "ariaHaspopup": "menu",
+                                    "ariaControls": "overlay-0",
+                                    "label": "menu",
+                                    "dataBindings": {}
+                                },
+                                "dialog": {
+                                    "selector": "#overlay-0",
+                                    "tag": "div",
+                                    "id": "overlay-0",
+                                    "role": "menu",
+                                    "ariaModal": false,
+                                    "presentation": "dropdown",
+                                    "html": "<div class=\"overlay\" id=\"overlay-0\" style=\"display: block;\"><nav class=\"menu\"><a href=\"/about\" class=\"menu-link\">About</a><a href=\"/contact\" class=\"menu-link\">Contact</a></nav></div>",
+                                    "htmlBytes": 182,
+                                    "htmlTruncated": false
+                                }
+                            }
+                        }
+                    ],
+                    "transitions": [
+                        {
+                            "from": "closed",
+                            "to": "open",
+                            "trigger": {
+                                "selector": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+                                "action": "click"
+                            }
+                        }
+                    ],
+                    "status": "captured"
+                }
+            ]
+        },
+        {
+            "sourceUrl": "https://example.test/about",
+            "components": []
+        },
+        {
+            "sourceUrl": "https://example.test/contact",
+            "components": []
+        }
+    ]
+}

@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
@@ -35,6 +37,9 @@ final class RichTextStylingHookNormalizer
         // assigning highlighted-text semantics to mechanical carriers.
         // Which hooks are unwrapped or restated is WrapperDecision's (#7471).
         foreach ($this->richTextStylingHookElements($body) as $inline) {
+            if ($this->isLeftToTagRules($inline)) {
+                continue;
+            }
             if (WrapperDecision::richTextStylingHook($inline, fn (): bool => $this->replaceRichTextStylingHookWithMark($inline))->isFold()) {
                 SourceDom::unwrapElement($inline);
             }
@@ -49,6 +54,22 @@ final class RichTextStylingHookNormalizer
             }
             $anchor->removeAttribute('style');
         }
+    }
+
+    /**
+     * Whether a bare span takes all its styling from tag rules that a media
+     * query changes. A mark would need a value that is wrong at some width,
+     * so the span stays, and `span{…}` keeps matching it.
+     */
+    private function isLeftToTagRules(DOMElement $element): bool
+    {
+        if ('span' !== strtolower($element->tagName) || $element->hasAttributes()) {
+            return false;
+        }
+        $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
+
+        return array() !== $declarations
+            && array() === $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations, true);
     }
 
     /**
@@ -74,8 +95,9 @@ final class RichTextStylingHookNormalizer
             // box value the link owns, like border or background: it cannot
             // travel to a descendant, and it must not fall off with the
             // inline style RichText strips from the anchor.
-            $paintsBox = 'box-shadow' === $property;
-            if (!$decorates && !$paintsBox && (!isset($visual[$property]) || $this->descendantInheritsLinkDeclaration($property))) {
+            // A text-shadow falls off with it too: no block style keeps one.
+            $paintsShadow = in_array($property, array( 'box-shadow', 'text-shadow' ), true);
+            if (!$decorates && !$paintsShadow && (!isset($visual[$property]) || $this->descendantInheritsLinkDeclaration($property))) {
                 continue;
             }
             unset($inline[$property]);
@@ -140,6 +162,22 @@ final class RichTextStylingHookNormalizer
         return false;
     }
 
+    /**
+     * A span that cannot move onto a `<mark>` (`aria-hidden` would be lost)
+     * owns its rule colour in its own style. Every other span gets its colour
+     * from {@see normalize()}. `$copy` is the serialization copy of `$source`.
+     */
+    public function carryKeptSpanColors(DOMElement $source, DOMElement $copy): void
+    {
+        $targets = iterator_to_array($copy->getElementsByTagName('span'));
+        foreach ( $source->getElementsByTagName('span') as $index => $span ) {
+            $target = $targets[$index] ?? null;
+            if ( $target instanceof DOMElement && ! $this->isStylingHookSpan($span) ) {
+                $this->richTextMaterializer->carryRunColor($span, $target);
+            }
+        }
+    }
+
     private function isRichTextInlineStylingHookElement(DOMElement $element): bool
     {
         $tagName = strtolower($element->tagName);
@@ -161,6 +199,11 @@ final class RichTextStylingHookNormalizer
         $hasStyling = false;
         foreach ( $element->attributes ?? array() as $attribute ) {
             $attributeName = strtolower($attribute->nodeName);
+            // A data attribute (a fitted-text script's bookkeeping) stays on
+            // the format tag and leaves its paint to the nested carrier.
+            if ( str_starts_with($attributeName, 'data-') && 'data-blocks-engine-richtext-marker' !== $attributeName ) {
+                continue;
+            }
             if ( ! in_array($attributeName, array( 'class', 'style', 'data-blocks-engine-richtext-marker' ), true) ) {
                 return false;
             }
@@ -277,6 +320,44 @@ final class RichTextStylingHookNormalizer
         return false;
     }
 
+    /**
+     * Find the attached source; the RichText fragment no longer has the
+     * ancestors that contextual selectors and custom properties depend on.
+     */
+    private function semanticSource(DOMElement $element): ?DOMElement
+    {
+        $projections = $this->session->authorSelectorProjectionState();
+        foreach ( preg_split('/\s+/', SourceDom::attr($element, 'class'), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class ) {
+            if ( 'semantic' !== EngineMarker::markerKind($class) ) {
+                continue;
+            }
+            return $projections->semanticSourceElement($class);
+        }
+
+        return null;
+    }
+
+    /** A text-only span can store its own invariant colour as a RichText format. */
+    private function semanticSpanColor(DOMElement $source): ?string
+    {
+        if ( 'span' !== strtolower($source->tagName) || 0 !== $source->childElementCount || '' === trim($source->textContent) ) {
+            return null;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $style = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($source));
+        $value = $style['color'] ?? '';
+        if ( '' === $value || CssValueInspector::isImportant($value)
+            || $this->styleResolver->hasStateStyleFamily($source, 'color')
+            || $conditional->hasConditionalStyleFamily($source, 'color')
+            || $conditional->valueReadsDynamicCustomProperty($source, $value)
+            || array() !== $conditional->authorDeclaredValuesAtAnyViewport($source, array( '-webkit-text-fill-color', 'animation', 'animation-name' )) ) {
+            return null;
+        }
+
+        $resolved = $this->styleResolver->customProperties->resolveCascaded($value, $source);
+        return null === CssColor::lightDark($resolved) && null !== CssColor::parse($resolved) ? $resolved : null;
+    }
+
     /** Inherited text styling a descendant carrier reproduces exactly. */
     private function descendantInheritsLinkDeclaration(string $property): bool
     {
@@ -293,6 +374,7 @@ final class RichTextStylingHookNormalizer
         // can win and freeze a value the first pass deliberately left to the
         // author's class rules (a responsive padding, say). Keep it as is.
         if ( $this->isMaterializedRichTextCarrier($element) ) {
+            $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($element, array_intersect_key(SourceDeclarations::inline($element), array( '--blocks-engine-richtext-marker' => true )));
             return true;
         }
 
@@ -330,7 +412,8 @@ final class RichTextStylingHookNormalizer
             // out-ranks every stylesheet rule — a base value projected here
             // would freeze the breakpoint it came from onto the mark and
             // silence the responsive class rule at every other width.
-            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations);
+            // A source mark also keeps the rules for its tag, through its marker.
+            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations, true);
         }
         if ( ! $carrierReplacesSource && ! $sourceIsLink ) {
             $declarations = $this->richTextMaterializer->withoutKeptFormatTagDeclarations($element, $declarations);
@@ -359,25 +442,52 @@ final class RichTextStylingHookNormalizer
                 $declarations = $existingDeclarations;
             }
         }
-        if ( SourceDom::hasClass($element, 'blocks-engine-role-semantic') ) {
-            // Semantic carriers answer the projected source cascade. Matching
-            // base classes on this detached fragment would freeze losing values.
+        // The first pass, which saw the page, stated all this span's paint and
+        // left the rest to rules that reach the mark by its tag class.
+        $statedCarrier = '' === $marker && 'span' === strtolower($element->tagName) && SourceDom::hasClass($element, EngineMarker::subjectTagClass('span'));
+        $semanticCarrier = SourceDom::hasClass($element, 'blocks-engine-role-semantic');
+        $semanticSource = $semanticCarrier ? $this->semanticSource($element) : null;
+        $inlineColor = null;
+        if ( $statedCarrier && ! $semanticCarrier ) {
             $declarations = $existingDeclarations;
         }
+        if ( $semanticCarrier ) {
+            // Read the attached source, never the detached fragment. Keep a
+            // span's independent paint on its own RichText colour control, not
+            // on the surrounding paragraph/group or only in projected CSS.
+            $declarations = $existingDeclarations;
+            if ( '' === $marker && ! isset($declarations['color']) && null !== $semanticSource ) {
+                $inlineColor = $this->semanticSpanColor($semanticSource);
+                if ( null !== $inlineColor ) {
+                    $declarations['color'] = $inlineColor;
+                }
+            }
+        }
+        // Declarations the carrier needs beyond the source's own inline style.
+        $carrierDeclarations = null !== $inlineColor ? array( 'color' => $inlineColor ) : array();
         if ( '' !== $marker ) {
             $declarations['--blocks-engine-richtext-marker'] = $marker;
+            $carrierDeclarations['--blocks-engine-richtext-marker'] = $marker;
         }
 
         // A `background` shorthand already sets the background color; a later
         // reset would erase the author's paint (a CSS-drawn dot or bar). The
         // same holds when a rule the replacing mark keeps matching paints it:
         // that author rule already outranks the user-agent mark background.
-        if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
+        // A source mark is a highlight: its own background and colour stay.
+        if ( ! $sourceTagWasMark && '' === $marker && ( $semanticCarrier || ! $statedCarrier ) && ! isset($declarations['background-color']) && ! isset($declarations['background'])
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
+            $carrierDeclarations['background-color'] = 'transparent';
         }
-        if ( '' === $marker && ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') && ! isset($declarations['color']) ) {
+        // When projected rules still own colour, leave them in charge. When
+        // the source simply inherited, restate that over the UA mark colour.
+        if ( ! $sourceTagWasMark && '' === $marker && ( $semanticCarrier || ! $statedCarrier ) && ! isset($declarations['color'])
+            && ( ! $semanticCarrier || ( null !== $semanticSource
+                && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($semanticSource, array( 'color', '-webkit-text-fill-color' ))
+                && ! $this->styleResolver->hasStateStyleFamily($semanticSource, 'color') ) ) ) {
             $declarations['color'] = 'inherit';
+            $carrierDeclarations['color'] = 'inherit';
         }
 
         $document = $element->ownerDocument;
@@ -387,12 +497,16 @@ final class RichTextStylingHookNormalizer
 
         $mark = $document->createElement('mark');
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
+            if ( ! $carrierReplacesSource && str_starts_with($name, 'data-') ) {
+                continue;
+            }
             $mark->setAttribute($name, $value);
         }
         $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
         if ( '' !== $style ) {
             $mark->setAttribute('style', $style);
         }
+        $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($mark, $carrierDeclarations);
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }
@@ -406,9 +520,9 @@ final class RichTextStylingHookNormalizer
         while ( null !== $element->firstChild ) {
             $mark->appendChild($element->firstChild);
         }
-        // RichText discards an empty element unless it matches a registered
-        // format, and core's inline color format is `mark.has-inline-color`.
-        if ( '' === trim($mark->textContent ?? '') && 0 === $mark->getElementsByTagName('img')->length ) {
+        // Core recognizes `mark.has-inline-color` as editable inline paint.
+        // The same format also keeps empty decoration carriers on save.
+        if ( null !== $inlineColor || ( '' === trim($mark->textContent ?? '') && 0 === $mark->getElementsByTagName('img')->length ) ) {
             $mark->setAttribute('class', SourceDom::mergeClassNames($mark->getAttribute('class'), 'has-inline-color'));
         }
 
@@ -426,6 +540,11 @@ final class RichTextStylingHookNormalizer
             $element->removeAttribute('class');
         }
         $element->removeAttribute('style');
+        if ( '' !== $marker && in_array(strtolower($element->tagName), array( 'em', 'i', 'strong', 'b' ), true) ) {
+            // The marker's rules paint the carrier. Matching the kept tag too
+            // draws a border twice and multiplies an `em` size by itself.
+            $element->removeAttribute('data-blocks-engine-richtext-marker');
+        }
         $element->appendChild($mark);
         return true;
     }
@@ -570,6 +689,14 @@ final class RichTextStylingHookNormalizer
                     || 1 === preg_match('/^(?:100(?:\.0+)?%|1(?:\.0+)?em)$/', $size) ) {
                     unset($wrapperDeclarations['font-size']);
                 }
+                // A capture that measured the host's own font adding height to
+                // each line decides it for a font family as well: the span's
+                // font stays inline, and the host keeps its strut.
+                if ( $sourceElement instanceof DOMElement && '' === SourceDom::attr($wrapper, 'class') && ! isset($wrapperDeclarations['line-height'])
+                    && ( isset($wrapperDeclarations['font-size']) || isset($wrapperDeclarations['font-family']) )
+                    && $this->session->boxTreeWrapperEvidence()->hostFontHeightensLines($sourceElement) ) {
+                    break;
+                }
                 if ( isset($wrapperDeclarations['font-size']) ) {
                     // The host's own font still sets a strut in the source
                     // line box. When the size on the host would change that
@@ -581,14 +708,31 @@ final class RichTextStylingHookNormalizer
                     }
                     $hoistedFontSizes[] = $size;
                 }
-                $hoistedDeclarations = array_merge($hoistedDeclarations, $wrapperDeclarations);
+                $painted = $this->paintedInlineBox($wrapper, $wrapperDeclarations);
+                $hoistedDeclarations = array_merge($hoistedDeclarations, array_diff_key($wrapperDeclarations, $painted));
+                if ( array() !== $painted ) {
+                    $wrapper->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($painted));
+                    $wrapper->removeAttribute('class');
+                    break;
+                }
             }
             SourceDom::unwrapElement($wrapper);
         }
 
         $this->normalize($body);
 
-        $newContent = $this->styleResolver->innerHtml($body);
+        // Edge spaces still present around the content are painted; the
+        // serializer trims them. An unwrapped span's own edge spaces are kept
+        // only when the source cascade paints them.
+        $newContent = $sourceElement instanceof DOMElement
+            ? $this->richTextMaterializer->innerHtml($sourceElement, $body, $this->styleResolver->serializedInlineStyle(...))
+            : $this->styleResolver->innerHtml($body);
+        $trimmed = trim($newContent, ' ');
+        if ( '' !== $trimmed ) {
+            $leading    = max(strspn($content, ' '), strspn($newContent, ' '));
+            $trailing   = max(strspn(strrev($content), ' '), strspn(strrev($newContent), ' '));
+            $newContent = str_repeat(' ', $leading) . $trimmed . str_repeat(' ', $trailing);
+        }
         if ( $newContent === $content && '' === $hoistedClasses && array() === $hoistedDeclarations ) {
             return $attrs;
         }
@@ -604,18 +748,55 @@ final class RichTextStylingHookNormalizer
 
         if ( array() !== $hoistedDeclarations ) {
             $mapped = $this->styleResolver->styleAttributeMapper()->map($hoistedDeclarations)['style'];
+            // Core pads a block that has a background. A host with no source
+            // element gets no padding from its source box, so state the span's.
+            if ( null === $sourceElement && isset($mapped['color']) && array() !== array_intersect_key($mapped['color'], array( 'background' => true, 'gradient' => true )) ) {
+                $mapped['spacing']['padding'] = array_merge(array_fill_keys(array( 'top', 'right', 'bottom', 'left' ), '0'), $mapped['spacing']['padding'] ?? array());
+            }
             if ( array() !== $mapped ) {
                 $existing       = ArrayField::array($attrs, 'style');
                 $attrs['style'] = array_replace_recursive($mapped, $existing);
-                // A size on the content overrides the host's size in the source
-                // cascade too, even when the host carries a reset such as 100%.
-                if ( isset($mapped['typography']['fontSize']) ) {
-                    $attrs['style']['typography']['fontSize'] = $mapped['typography']['fontSize'];
+                // A host value that defers to its parent (`font-style:
+                // inherit`) is what the span overrode in the source: on the
+                // block the span's own value must still win.
+                foreach ( $mapped as $group => $values ) {
+                    foreach ( is_array($values) ? $values : array() as $property => $value ) {
+                        $host = $existing[$group][$property] ?? null;
+                        if ( is_string($host) && in_array(strtolower(trim($host)), array( 'inherit', 'unset' ), true) ) {
+                            $attrs['style'][$group][$property] = $value;
+                        }
+                    }
+                }
+                // The host's inherited text values only reach the text through
+                // the span, so the span's own values win over them too.
+                // A line height stays the host's: it still sets the line box.
+                foreach ( array( array( 'color', 'text' ), array( 'typography', 'fontSize' ), array( 'typography', 'fontFamily' ), array( 'typography', 'fontStyle' ), array( 'typography', 'fontWeight' ), array( 'typography', 'letterSpacing' ), array( 'typography', 'textTransform' ) ) as [$group, $property] ) {
+                    if ( isset($mapped[$group][$property]) ) {
+                        $attrs['style'][$group][$property] = $mapped[$group][$property];
+                    }
                 }
             }
         }
 
         return $attrs;
+    }
+
+    /**
+     * The declarations of a painted inline span that only hold on an inline
+     * box: the background covers the text there and the full line width on a
+     * block, and the span's padding and border are drawn around that text.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function paintedInlineBox(DOMElement $wrapper, array $declarations): array
+    {
+        $paint = (string) ($declarations['background'] ?? $declarations['background-color'] ?? '');
+        if ( '' === $paint || ! CssValueInspector::backgroundPaints($paint) || ! in_array(strtolower(trim((string) ($declarations['display'] ?? 'inline'))), array( 'inline', 'inline-block' ), true) ) {
+            return array();
+        }
+
+        return array_filter($declarations, static fn (string $property): bool => 1 === preg_match('/^(?:background|padding|border|box-shadow|display$)/', $property), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -645,9 +826,9 @@ final class RichTextStylingHookNormalizer
      * wrapper paragraph: the materialized source markup, with styling hooks
      * lowered to semantic carriers inline rather than hoisted onto the host.
      */
-    public function inlineContent(DOMElement $element): string
+    public function inlineContent(DOMElement $element, bool $includeElement = false): string
     {
-        $content = $this->richTextMaterializer->content($element);
+        $content = $this->richTextMaterializer->content($element, array(), $includeElement);
         if ('' === $content) return '';
         $document = HtmlSerialization::parseFragment('<body>' . $content . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);

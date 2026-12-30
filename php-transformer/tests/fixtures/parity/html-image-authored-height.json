@@ -30,7 +30,7 @@
     {
       "path": "assets.1.content",
       "assert": "contains",
-      "value": "> a > img{display:block}"
+      "value": "> a > img{width:100%;height:360px}"
     },
     {
       "path": "assets.1.content",

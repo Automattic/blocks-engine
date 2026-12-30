@@ -36,4 +36,31 @@ $assert(1 === preg_match('/' . $item . '[^{},]*\{display:inline-flex\}/', $css, 
 $assert(1 === preg_match('/' . $item . '[^{}]*\{display:inline-block\}/', $css, $authored, PREG_OFFSET_CAPTURE) && $authored[0][1] < $row[0][1], 'The row follows the item\'s authored display rule at its cascade position.');
 $assert(0 === preg_match('/:nth-child\([12]\)[^{},]*\{display:inline-flex\}/', $css), 'Items without a toggle keep their authored display.');
 
+
+// A list item stacks its children, while the row inside it holds the label and the chevron. The item takes over that row, and
+// the toggle steps over the row's end padding to where the chevron stood.
+$itemCss = static function (string $row, string $extra = ''): string {
+    $result = (new HtmlTransformer())->transform('<!DOCTYPE html><style>ul{list-style:none;margin:0;padding:0}.row{' . $row . '}.chev{width:16px;height:16px}.sub{display:none}' . $extra . '</style>'
+        . '<header><nav><ul><li><div class="row"><a href="/">Home</a></div></li><li class="parent"><div class="row"><a href="/dogs/">Dogs</a>'
+        . '<div class="chev"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 9l6 6 6-6"/></svg></div></div>'
+        . '<ul class="sub"><li><div class="row"><a href="/kings/">Kings</a></div></li></ul></li></ul></nav></header><main><p>Body</p></main>')->toArray();
+    $css = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $result['assets'] ?? array()));
+    preg_match_all('/submenu-icon-[a-f0-9]+:not\(\.is-menu-open \*\)(>:first-child)?(>\.wp-block-navigation__submenu-icon)?\{([^}]*)\}/', $css, $rules, PREG_SET_ORDER);
+
+    return implode('|', array_map(static fn (array $rule): string => $rule[1] . '{' . $rule[3] . '}', $rules));
+};
+$spread = $itemCss('display:flex;justify-content:space-between;padding:8px 16px');
+$assert(str_contains($spread, '{display:flex;justify-content:space-between;align-items:normal;}|>:first-child{flex:1 1 0;min-width:0;}') && str_contains($spread, 'margin:8px 16px 8px -16px;'), 'A spread row keeps its toggle at the row\'s end: ' . $spread);
+$packed = $itemCss('display:flex;align-items:center;gap:6px;padding:8px 16px');
+$assert(str_contains($packed, '{display:flex;justify-content:normal;align-items:center;}') && ! str_contains($packed, ':first-child') && str_contains($packed, 'margin:8px 16px 8px -10px;'), 'A packed row keeps its toggle a gap after the label: ' . $packed);
+$assert($spread === $itemCss('display:flex;justify-content:space-between;padding:8px 16px', '.parent{display:list-item}'), 'An item that states its list-item display takes over the row too.');
+foreach ( array(
+    'a block box is no row' => array( 'padding:8px 16px', '' ),
+    'a column is no row' => array( 'display:flex;flex-direction:column', '' ),
+    'an item that is a row itself keeps its own layout' => array( 'display:flex', '.parent{display:flex}' ),
+    'a row that changes with the viewport stays with the author' => array( 'display:flex', '@media(max-width:600px){.row{padding:4px}}' ),
+) as $case => $input ) {
+    $assert(! str_contains($itemCss(...$input), '{display:flex;justify'), $case);
+}
+
 echo "navigation submenu toggle row contract passed\n";

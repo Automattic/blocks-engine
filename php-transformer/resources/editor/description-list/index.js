@@ -70,7 +70,7 @@
             document.head.appendChild( sheet );
             return function() { sheet.remove(); };
         }, [ rules ] );
-        return createElement( 'dl', { className: [ props.attributes.className, scope ].filter( Boolean ).join( ' ' ) }, children );
+        return createElement( 'dl', blockEditor.useBlockProps( { className: [ props.attributes.className, scope ].filter( Boolean ).join( ' ' ) } ), children );
     }
     function save( props ) { return createElement( RawHTML, null, markup( props.attributes ) ); }
     blocks.registerBlockType( '__BLOCK_NAME__', { attributes: attributes, supports: { html: false }, edit: edit, save: save } );

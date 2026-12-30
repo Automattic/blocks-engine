@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
@@ -45,9 +46,16 @@ final class DetailsPattern implements PatternRecognizerInterface
                 },
                 $context->presentationAttributes(...),
                 // The toggle's markup becomes the summary; its icons keep their sprite symbols.
-                static fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($toggle->cloneNode(true))),
+                fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($this->copyWithImages($toggle, $context->replacedIconImages($toggle)))),
                 $this->createBlock->createBlock(...),
-                $context->disclosureSummaryMarker(...)
+                $context->disclosureSummaryMarker(...),
+                static function (\DOMNode $sibling) use ($converter, &$fallbacks): array {
+                    return $sibling instanceof DOMElement
+                        ? array_filter(array( $converter->element($sibling, $fallbacks, true) ))
+                        : $converter->text(trim($sibling->textContent ?? ''));
+                },
+                $context->renderedWithControl(...),
+                $context->sourceElementStartsHidden(...)
             );
         }
 
@@ -193,15 +201,22 @@ final class DetailsPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @param callable(DOMElement): string $innerHtml
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param (callable(\DOMNode): array<int, array<string, mixed>>)|null $convertSibling Lowers content beside the disclosure.
+     * @param (callable(DOMElement, DOMElement, DOMElement): bool)|null $panelRendered Whether the capture painted the panel wherever it painted its toggle.
+     * @param (callable(DOMElement): bool)|null $startsHidden Whether the source keeps an element undisplayed.
      * @return array<string, mixed>|null
      */
-    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null): ?array
+    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null, ?callable $panelRendered = null, ?callable $startsHidden = null): ?array
     {
         if ( $this->hasRuntimeHeavyDescendant($element) ) {
             return null;
         }
 
         $toggles = $this->disclosureToggles($element);
+        $standIn = null === $startsHidden ? null : $this->standInToggle($toggles, $startsHidden);
+        if ( $standIn instanceof DOMElement ) {
+            $toggles = array_values(array_filter($toggles, static fn (DOMElement $candidate): bool => ! $candidate->isSameNode($standIn)));
+        }
         if ( 1 !== count($toggles) ) {
             return null;
         }
@@ -210,7 +225,13 @@ final class DetailsPattern implements PatternRecognizerInterface
 
         $summaryHtml = $innerHtml($toggle);
         if ( '' === trim(strip_tags($summaryHtml)) ) {
-            return null;
+            // The stand-in proves what an icon-only toggle opens; its own
+            // accessible name is then the summary's label.
+            $label = $standIn instanceof DOMElement ? $this->accessibleName($toggle) : '';
+            if ( '' === $label ) {
+                return null;
+            }
+            $summaryHtml .= SourceDom::visuallyHiddenLabel($label);
         }
 
         $header = $this->headerForToggle($element, $toggle);
@@ -218,7 +239,9 @@ final class DetailsPattern implements PatternRecognizerInterface
             return null;
         }
 
-        $panel = $this->disclosurePanel($element, $toggle, $header);
+        $panel = $standIn instanceof DOMElement
+            ? SourceDom::controlledPanel($standIn, $element)
+            : $this->disclosurePanel($element, $toggle, $header);
         if ( ! $panel instanceof DOMElement || $this->isNavigationLandmark($panel) ) {
             return null;
         }
@@ -231,26 +254,76 @@ final class DetailsPattern implements PatternRecognizerInterface
         }
         // A modal has a distinct focus/close contract. Native details cannot
         // replace that behavior or consume the source's runtime binding.
-        if ('dialog' === strtolower($this->trimmedAttribute($toggle, 'aria-haspopup'))
-            || 'dialog' === strtolower($panel->tagName)
-            || in_array(strtolower($this->trimmedAttribute($panel, 'role')), array('dialog', 'alertdialog'), true)
-            || 'true' === strtolower($this->trimmedAttribute($panel, 'aria-modal'))) return null;
-
-        $panelBlocks = $convertChildren($panel);
-        if ( array() === $panelBlocks ) {
+        if ( $this->opensDialog($toggle, $panel) ) {
             return null;
         }
 
+        $panelBranch = $this->headerForToggle($element, $panel);
+        if ( ! $panelBranch instanceof DOMElement || $this->hasContentBesides($panelBranch, $panel) ) {
+            return null;
+        }
+
+        $concealed = 'false' === strtolower($this->trimmedAttribute($toggle, 'aria-expanded')) ? $this->revealPanelContent($panel) : array();
+        $panelBlocks = $convertChildren($panel);
+        if ( array() === $panelBlocks ) {
+            foreach ( $concealed as list($wrapper, $style) ) {
+                $wrapper->setAttribute('style', $style);
+            }
+            return null;
+        }
+
+        // Content beside the toggle and its panel is not part of the
+        // disclosure. It stays at its source position around the details.
+        $before = array();
+        $after = array();
+        $passedHeader = false;
+        foreach ( null === $convertSibling ? array() : iterator_to_array($element->childNodes, false) as $sibling ) {
+            if ( $sibling->isSameNode($header) ) {
+                $passedHeader = true;
+            } elseif ( ! $sibling->isSameNode($panelBranch) && $this->isSiblingContent($sibling) ) {
+                if ( $passedHeader ) {
+                    array_push($after, ...$convertSibling($sibling));
+                } else {
+                    array_push($before, ...$convertSibling($sibling));
+                }
+            }
+        }
+        $hasSiblings = array() !== $before || array() !== $after;
+
         // Unlike an accordion heading, details has no separate icon slot. Keep
         // the whole trigger, with safe styling hooks on core's content carrier.
-        $marker = null !== $summaryMarker ? $summaryMarker($toggle) : '';
-        $attrs = $presentationAttributes($element);
+        $marker = null !== $summaryMarker ? $summaryMarker($toggle, $header) : '';
+        $attrs = $hasSiblings ? array() : $presentationAttributes($element);
         $attrs['summary'] = $this->summaryContentCarrier($toggle, $summaryHtml, '' !== $marker);
         if ( '' !== $marker ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
         }
+        // `aria-expanded` is what the page says; the captured box is what the
+        // reader saw. A panel that starts open under a toggle still saying
+        // "false" must not become a closed block that hides its content.
+        if ( null !== $panelRendered && $panelRendered($panel, $toggle, $element) ) {
+            $attrs['showContent'] = true;
+        }
 
-        return $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $element);
+        $details = $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $hasSiblings ? null : $element);
+
+        return $hasSiblings
+            ? $createBlock('core/group', $presentationAttributes($element), array( ...$before, $details, ...$after ), $element)
+            : $details;
+    }
+
+    /** Whether a wrapper around the panel also holds content the panel does not. */
+    private function hasContentBesides(DOMElement $wrapper, DOMElement $panel): bool
+    {
+        for ( $node = $panel; ! $node->isSameNode($wrapper) && $node->parentNode instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( $node->parentNode->childNodes as $sibling ) {
+                if ( ! $sibling->isSameNode($node) && $this->isSiblingContent($sibling) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -269,12 +342,45 @@ final class DetailsPattern implements PatternRecognizerInterface
     }
 
     /**
+     * The empty, undisplayed trigger a collapse library renders when the page
+     * supplies its own button. It names the panel; the page's button, which
+     * names none, is the control the reader sees.
+     *
+     * @param array<int, DOMElement> $toggles
+     * @param callable(DOMElement): bool $startsHidden
+     */
+    private function standInToggle(array $toggles, callable $startsHidden): ?DOMElement
+    {
+        if ( 2 !== count($toggles) ) {
+            return null;
+        }
+        foreach ( array( $toggles, array_reverse($toggles) ) as [$standIn, $control] ) {
+            if (
+                '' !== $this->trimmedAttribute($standIn, 'aria-controls')
+                && '' === $this->trimmedAttribute($control, 'aria-controls')
+                && ! $this->isSiblingContent($standIn)
+                && $startsHidden($standIn)
+                && ! $startsHidden($control)
+            ) {
+                return $standIn;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * A toggle control carries explicit disclosure semantics: an
      * `aria-expanded` state, or a button-like control that points at the region
      * it reveals via `aria-controls`.
      */
     private function isDisclosureToggle(DOMElement $element): bool
     {
+        // Its panel shows some content at rest, which a closed details would hide.
+        if ( CapturedPanelClassProjector::keepsPanelVisible($element) ) {
+            return false;
+        }
+
         if ( $element->hasAttribute('aria-expanded') ) {
             return true;
         }
@@ -291,24 +397,14 @@ final class DetailsPattern implements PatternRecognizerInterface
     }
 
     /**
-     * The collapsible region the toggle reveals: the element referenced by
-     * `aria-controls`, otherwise the toggle header's next sibling region.
+     * The collapsible region the toggle reveals: the element the toggle
+     * names, otherwise the toggle header's next sibling region.
      */
     private function disclosurePanel(DOMElement $element, DOMElement $toggle, DOMElement $header): ?DOMElement
     {
-        $controlledId = $this->trimmedAttribute($toggle, 'aria-controls');
-        if ( '' !== $controlledId ) {
-            foreach ( $element->getElementsByTagName('*') as $candidate ) {
-                if ( ! $candidate instanceof DOMElement || $candidate->getAttribute('id') !== $controlledId ) {
-                    continue;
-                }
-
-                if ( $candidate->isSameNode($header) || SourceDom::elementContains($candidate, $toggle) || SourceDom::elementContains($header, $candidate) ) {
-                    continue;
-                }
-
-                return $candidate;
-            }
+        $controlled = SourceDom::controlledPanel($toggle, $element);
+        if ( $controlled instanceof DOMElement && ! SourceDom::elementContains($header, $controlled) ) {
+            return $controlled;
         }
 
         for ( $node = $header->nextSibling; null !== $node; $node = $node->nextSibling ) {
@@ -327,7 +423,8 @@ final class DetailsPattern implements PatternRecognizerInterface
 
     /**
      * The ancestor-or-self of the toggle that is a direct child of the widget
-     * container — the clickable header whose text becomes the summary.
+     * container — the clickable header whose text becomes the summary. Also
+     * finds the direct child holding the panel.
      */
     private function headerForToggle(DOMElement $element, DOMElement $toggle): ?DOMElement
     {

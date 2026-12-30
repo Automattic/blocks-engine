@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -13,8 +14,7 @@ $fixture = <<<'HTML'
 <div class="page"><div class="card"><div class="detail"><span class="city">Makkah</span><strong class="name"><a href="/h/a/">Hotel A</a></strong></div><div class="detail"><span class="city">Madinah</span><strong class="name">Hotel B</strong></div></div></div>
 HTML;
 $style = '.name{font:600 12px/1.45 sans-serif;color:#35463f}.page .card .name{font-size:14px;font-weight:750;color:#315a0b}';
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
-if ('' === $chrome) throw new RuntimeException('Chromium is required for the typography cascade contract.');
+$chrome = HeadlessChrome::find(true);
 
 $reduction = <<<'HTML'
 <div class="track"><article class="card"><div class="content"><h3>Package</h3><div class="details"><div class="detail"><span class="city">Makkah</span><strong class="hotel-name"><a href="/h/a/">Hotel A</a></strong><span class="nights">4 nights</span></div><div class="detail"><span class="city">Madinah</span><strong class="hotel-name">Hotel B</strong><span class="nights">3 nights</span></div></div></div></article></div>
@@ -93,7 +93,7 @@ $temp = $base . '.html';
 unlink($base);
 file_put_contents($temp, '<!doctype html><body>' . implode('', array_column($frames, 'iframe')) . '</body>');
 try {
-    $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --force-device-scale-factor=1 --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --force-device-scale-factor=1 --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
 } finally {
     unlink($temp);
 }

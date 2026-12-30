@@ -49,7 +49,10 @@ __DATA_ATTRIBUTES__
         $state[] = array( 'selected' => is_bool( $initial ) ? $initial : $selected, 'defaultSelected' => $selected );
     }
     if ( $group ) $options .= '</optgroup>';
-    if ( $has_state ) $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'select', 'options' => $state ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+    if ( $has_state ) {
+        $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'select', 'options' => $state ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+        wp_enqueue_script( 'blocks-engine-select-state' );
+    }
     $html .= '>' . $options . '</select>';
 __LABEL__
     return $html;

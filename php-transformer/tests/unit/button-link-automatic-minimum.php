@@ -96,7 +96,7 @@ $assert(
     implode("\n", $wrapperRules($css))
 );
 $assert(
-    (bool) preg_match('/\.wp-block-button\)\{display:block!important;margin:0!important;min-width:0\}/', $css),
+    (bool) preg_match('/\.wp-block-button\)\{display:flex!important;flex-direction:column;margin:0!important;min-width:0\}/', $css),
     '5: the synthetic inner wrapper keeps its neutral margin reset',
     $css
 );
@@ -166,7 +166,7 @@ foreach ( array( '' => false, 'word-break:break-all;' => true ) as $authored => 
         . '<header class="hdr"><a href="/">Brand</a><div class="actions"><a class="cta" href="https://wa.me/1">Talk on WhatsApp</a></div></header>'
     ));
     $assert(
-        1 === preg_match('/:where\(\.blocks-engine-control-[a-z0-9-]+\.wp-block-button\)>\.wp-block-button__link\{word-break:normal\}/', $wordBreakCss)
+        1 === preg_match('/:where\(\.blocks-engine-control-[a-z0-9-]+\.wp-block-button\)>\.wp-block-button__link\{word-break:normal;overflow-wrap:inherit\}/', $wordBreakCss)
             && $projected === (1 === preg_match('/:not\(be-t-0\)\{[^}]*word-break:break-all/', $wordBreakCss)),
         '7: the direct-flex link resets Core break-word at Core weight while an authored word-break stays projected',
         $wordBreakCss

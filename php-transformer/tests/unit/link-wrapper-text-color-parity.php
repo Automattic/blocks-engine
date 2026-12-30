@@ -32,4 +32,28 @@ foreach (array(
         throw new RuntimeException('Propagated link paint follows the wrapper identity: ' . $css . $attrs);
     }
 }
+// The same holds for the weight: a type rule such as `a{font-weight:400}`
+// matches the rebuilt anchor directly and beats the weight its host inherits,
+// although in the source a class on the wrapper (or a box inside it) won.
+foreach (array(
+    array('a{font-weight:400}.more{font-weight:500}', 'class="more"', '<div>', true),
+    array('a{font-weight:400}.more{font:500 16px/1.5 sans-serif}', 'class="more"', '<div>', true),
+    array('a{font-weight:400}.label{font-weight:500}', '', '<div class="label">', true),
+    array('a{font-weight:600}', 'class="more"', '<div>', false),
+    array('a{font-weight:400}.more{color:#000}', 'class="more"', '<div>', false),
+) as list($css, $attrs, $open, $inherits)) {
+    $html = '<style>body{font-weight:300}' . $css . '</style><main><section><a ' . $attrs . ' href="/learn">' . $open . 'Learn more</div></a><p>Other <a href="/other">link</a></p></section></main>';
+    $result = (new HtmlTransformer())->transform($html)->toArray();
+    $support = '';
+    foreach ( $result['assets'] ?? array() as $asset ) {
+        if ( str_contains((string) ($asset['path'] ?? ''), 'engine-support-after-author') ) {
+            $support .= (string) ($asset['content'] ?? '');
+        }
+    }
+    $carried = str_contains($result['serialized_blocks'], 'blocks-engine-propagated-link-font-weight')
+        && str_contains($support, ':root :where(.blocks-engine-propagated-link-font-weight)>a{font-weight:inherit}');
+    if (!str_contains($result['serialized_blocks'], '<a href="/learn">Learn more</a>') || $inherits !== $carried) {
+        throw new RuntimeException('Propagated link weight follows the source owner of the weight: ' . $css . ' ' . $attrs . $open);
+    }
+}
 echo "Link wrapper source paint ancestry passed\n";

@@ -56,7 +56,8 @@ $captured = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html'
     array('path' => 'capture-receipt.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => array(array('url' => 'https://example.test/', 'path' => 'index.html'))))),
     array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => captured_components($evidence)))))),
 )))->toArray();
-$capturedMarkup = $captured['serialized_blocks'];
+require_once __DIR__ . '/../fixtures/published-control-boxes.php';
+$capturedMarkup = published_control_boxes($captured['serialized_blocks']);
 
 foreach (array('Toggle search', 'Open Menu') as $label) {
     if (1 !== substr_count($capturedMarkup, 'aria-label="' . $label . '"')) $failures[] = 'Captured section must retain exactly one ' . $label . ' trigger';

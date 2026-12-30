@@ -323,7 +323,9 @@ final class FormStepTrackDetector
         $ancestors = array();
         foreach ( $elements as $element ) {
             for ( $ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-                $ancestors[$ancestor->getNodePath()] = $ancestor;
+                // An element already listed brought its own ancestors along.
+                if ( isset($ancestors[spl_object_id($ancestor)]) ) break;
+                $ancestors[spl_object_id($ancestor)] = $ancestor;
             }
         }
         $ancestorIndex = $cache->subjectElementIndex(array_values($ancestors));

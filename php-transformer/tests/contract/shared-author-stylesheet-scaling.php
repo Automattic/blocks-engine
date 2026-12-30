@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ButtonElementStyles;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -102,7 +103,9 @@ $assert(array() !== ($pageMarkers[0] ?? array()) && 1 === count(array_unique(arr
 $assetsByTarget = array_column($large['plan']['assets'] ?? array(), null, 'target_path');
 $resolved = array();
 foreach ( $large['plan']['pages'] ?? array() as $planPage ) {
-    $css = '';
+    // WordPress prints the button element's Global Styles before the theme
+    // stylesheets; the shared `.cta` look lives there.
+    $css = ButtonElementStyles::css($large['plan']);
     foreach ( ThemeBootstrap::documentStylesheets($large['plan'], (string) $planPage['source_path']) as $stylesheet ) {
         $css .= "\n" . (string) ($assetsByTarget[$stylesheet['target_path']]['content'] ?? '');
     }
@@ -129,7 +132,8 @@ foreach ( $large['plan']['pages'] ?? array() as $planPage ) {
     $resolved[(string) $planPage['source_path']] = $probe;
 }
 $first = $resolved['a.html'] ?? array();
-$assert('#123456' === strtolower((string) ($first['control']['background-color'] ?? '')) && '1rem' === ($first['intro']['font-size'] ?? null), 'authored control and paragraph styles resolve on the entry page', (string) json_encode($first));
+// With the presets defined, `.intro` resolves its `medium` preset (16px).
+$assert('#123456' === strtolower((string) ($first['control']['background-color'] ?? '')) && in_array($first['intro']['font-size'] ?? null, array('1rem', '16px'), true), 'authored control and paragraph styles resolve on the entry page', (string) json_encode($first));
 $assert(1 === count(array_unique(array_map('serialize', $resolved))), 'every page resolves the same styles under its own cascade', (string) json_encode(array_slice($resolved, 0, 3)));
 
 // Context-free rules reaching page-specific content. Every page has its own
@@ -324,7 +328,7 @@ $assert(str_contains($routed['stylesheet'], $marker) && 2 === count($routed['sco
 // Real constant-arm variants, a dropped control override, and page-only
 // image bridge rules. Identical span routes must share one positive rule.
 $routeCss = 'html .sample{background-color:#123456}:root .sample{border-top-width:3px}'
-    . '@media(min-width:1px){button{padding:7px}.sample{color:red}.only{margin:9px}img{width:41px}}';
+    . '@media(min-width:200px){button{padding:7px}.sample{color:red}.only{margin:9px}img{width:41px}}';
 for ($i = 0; $i < 100; ++$i) $routeCss .= '.cascade-tail-' . $i . '{color:#123456;padding:2px;border-top-width:1px;background-color:#fff}';
 $routeBodies = array(
     '<button class="sample only">Probe</button>',
@@ -360,9 +364,9 @@ $droppedOverride = false;
 $conditionalImage = false;
 $transformer->visitStyleRules($routeText, static function (string $prelude, string $body, array $context) use (&$droppedOverride, &$conditionalImage, $classes): void {
     if (str_contains($body, 'padding:7px')) {
-        $droppedOverride = in_array('@media(min-width:1px)', $context, true);
+        $droppedOverride = in_array('@media(min-width:200px)', $context, true);
     }
-    if (str_contains($prelude, '.wp-block-image')) $conditionalImage = in_array('@media(min-width:1px)', $context, true);
+    if (str_contains($prelude, '.wp-block-image')) $conditionalImage = in_array('@media(min-width:200px)', $context, true);
 });
 $assert($droppedOverride, 'the inert dropped override retains its original conditional position');
 $assert($conditionalImage, 'page-only image rules retain their at-rule context');
@@ -566,7 +570,8 @@ $assert(!str_contains($markerText, 'blocks-engine-control-') && str_contains($ma
 $assert($markerSizes[10] < 1.2 * $markerSizes[2] && $markerSizes[10] - $markerSizes[6] < 1.2 * ($markerSizes[6] - $markerSizes[2]) + 512, 'site-wide sheet bytes stay roughly constant in the page count', json_encode($markerSizes));
 $markerProbe = static function (array $plan, array $row): array {
     $assets = array_column($plan['assets'], null, 'target_path');
-    $css = '';
+    // The shared button look may be the theme's button element.
+    $css = ButtonElementStyles::css($plan);
     foreach (ThemeBootstrap::documentStylesheets($plan, $row['source_path']) as $sheet) $css .= "\n" . ($assets[$sheet['target_path']]['content'] ?? '');
     $dom = new DOMDocument();
     @$dom->loadHTML('<html><body>' . StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($row['canonical_block_markup']) . '</body></html>');
@@ -650,7 +655,7 @@ $richList = static fn (string $marker): string => ':where(mark[style*="--blocks-
 $richPages = array('one' => array($richList($richOne) . '{color:red}'), 'two' => array($richList($richTwo) . '{color:red}'));
 $richMarkup = array('one' => '<mark style="--blocks-engine-richtext-marker:' . $richOne . ';">One</mark>', 'two' => '<span data-blocks-engine-richtext-marker="' . $richTwo . '">Two</span>');
 $privateRich = $transformer->scopeRouteVariants($richPages['one'], $richPages, array(), null, $richMarkup);
-$assert(str_contains($privateRich['stylesheet'], ':root:is('), 'variant-only private richtext excludes non-plan pages');
+$assert(str_contains($privateRich['stylesheet'], ':where(:root.be-r) '), 'variant-only private richtext excludes non-plan pages');
 $unknownRich = $transformer->scopeRouteVariants($richPages['one'], $richPages);
 $assert(str_contains($unknownRich['stylesheet'], 'be-r-'), 'missing carrier evidence never proves richtext arms inert');
 $negated = ':not(:where(.blocks-engine-control-aaaaaaaaaaaa-0)){color:red}';
@@ -757,8 +762,9 @@ foreach (array(':not(.blocks-engine-control-aaaaaaaaaaaa-0)', ':is(.blocks-engin
     $assert(str_contains($result['stylesheet'], ':root.be-r'), 'optional or quoted markers do not prove base inertness: ' . $arm);
 }
 
-// Route state is restored after compilation. Neither DOM non-matches nor
-// private marker carriers can prove these arms inert on another route.
+// Route state is restored after compilation, so DOM non-matches cannot prove
+// these arms inert on another route. A missing private marker can: no state
+// brings it back.
 $navMarkup = '<nav class="wp-block-navigation"><li class="wp-block-navigation-item"><a class="wp-block-navigation-item__content">Current</a></li></nav>';
 $navDocuments = array();
 foreach (array('kept', 'outside') as $owner) {
@@ -784,8 +790,10 @@ foreach (array('current-menu-item', 'current_page_item', 'current-menu-parent', 
 }
 $stateMarker = 'blocks-engine-control-0123456789ab-99';
 $stateRule = ':where(.' . $stateMarker . ') [aria-current="page"]{color:red}';
-$stateResult = $transformer->scopeRouteVariants(array($stateRule), array('kept' => array($stateRule), 'outside' => array('')), array(), null, array('kept' => '<div class="' . $stateMarker . '"></div>', 'outside' => $navMarkup), $navIndex);
-$assert(str_contains($stateResult['stylesheet'], 'be-r-'), 'marker shortcut cannot bypass render-time route state');
+foreach (array('without the marker' => $navMarkup, 'with the marker' => '<div class="' . $stateMarker . '">' . $navMarkup . '</div>') as $case => $outsideMarkup) {
+    $stateResult = $transformer->scopeRouteVariants(array($stateRule), array('kept' => array($stateRule), 'outside' => array('')), array(), null, array('kept' => '<div class="' . $stateMarker . '"></div>', 'outside' => $outsideMarkup), $navIndex);
+    $assert(('with the marker' === $case) === str_contains($stateResult['stylesheet'], 'be-r-'), 'a state arm is scoped away only from routes that carry its marker: ' . $case);
+}
 
 // A non-plan page has no route hook: its projection is the shared base, not
 // the union of page variants. A base arm must use exclusions even when a

@@ -15,7 +15,7 @@ $assert = static function (bool $ok, string $message): void {
 // every route gate left in it (`:root.be-rs-…`, `:root:not(.be-rs-…)`) is
 // already true on that root. Spelling each one per arm is dead weight
 // (issue #6145, theme_css_weight): the copy writes them out and still
-// matches what the shared sheet matches there.
+// matches what the source sheet matches there.
 $css = '.btn{padding:8px 16px;border-radius:4px;font-size:16px}';
 $classes = '';
 for ($i = 0; $i < 60; ++$i) {
@@ -34,7 +34,7 @@ $byTarget = array_column($plan['assets'], null, 'target_path');
 $shared = array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind'] && !empty($asset['stylesheet_instances']) && str_contains((string) ($asset['content'] ?? ''), '--sample-')));
 $assert(1 === count($shared), 'Fixture keeps one shared author sheet');
 $shared = $shared[0];
-$assert(1 === preg_match('/:root:is\(\.be-r-[0-9a-f]+\)/', $shared['content']), 'Fixture exercises route-gated arms');
+$assert(!empty($shared['stylesheet_deliveries']), 'Fixture delivers route copies of the author sheet');
 
 $armsMatching = static function (string $stylesheet, DOMElement $element): array {
     $matched = array();
@@ -69,7 +69,7 @@ foreach ($plan['pages'] as $document) {
     $dom->loadHTML('<html><body><main><p class="' . trim($classes) . '">Text</p></main></body></html>');
     foreach ($document['document_metadata']['root_attributes'] as $name => $value) $dom->documentElement->setAttribute($name, $value);
     foreach ('about/index.html' === $document['source_path'] ? array($dom->getElementsByTagName('p')->item(0), $dom->documentElement) : array($dom->documentElement) as $element) {
-        $assert($armsMatching($shared['content'], $element) === $armsMatching($loaded, $element), $document['source_path'] . ': the route matches what the shared sheet matches on ' . $element->nodeName);
+        $assert($armsMatching($css, $element) === $armsMatching($loaded, $element), $document['source_path'] . ': the route matches what the source sheet matches on ' . $element->nodeName);
     }
 }
 $assert($checked > 0 && $gated, 'Fixture delivers a route copy whose arms its root gates');

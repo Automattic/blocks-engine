@@ -50,6 +50,7 @@ $context = new FigureElementContext(
         $calls[] = 'linked';
         return str_starts_with($mode, 'linked-') ? $figure->getElementsByTagName('a')->item(0) : null;
     },
+    static fn (DOMElement $anchor): bool => false,
     static fn (DOMElement $picture, ?DOMElement $figure = null, ?DOMElement $link = null): array => array(
         'blockName' => 'core/image',
         'attrs' => array( 'source' => 'picture', 'linked' => $link instanceof DOMElement ),
@@ -122,7 +123,7 @@ $assert($emptyCaption->handled && null === $emptyCaption->block, 'empty-caption-
 
 $caption = $converter->convert($elementFrom('<figcaption>Caption <em>text</em></figcaption>'), 'figcaption', $fallbacks);
 $assert('core/paragraph' === ($caption->block['blockName'] ?? ''), 'caption-paragraph');
-$assert('caption' === ($caption->block['attrs']['className'] ?? ''), 'caption-presentation');
+$assert('caption blocks-engine-lowered-paragraph' === ($caption->block['attrs']['className'] ?? ''), 'caption-presentation');
 $assert(str_contains((string) ($caption->block['attrs']['content'] ?? ''), '<em>text</em>'), 'caption-html');
 $assert('figcaption' === ($caption->block['sourceTag'] ?? ''), 'caption-source');
 

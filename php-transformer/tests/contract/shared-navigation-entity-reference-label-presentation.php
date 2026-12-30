@@ -42,7 +42,8 @@ $assert(isset($rendered['header'], $rendered['page']), 'The header and the page 
 $css = FontPresetReads::resolve(implode("\n", array_map(static fn (array $write): string => (string) $write['payload']['data'], array_filter($plan['writes'], static fn (array $write): bool => str_ends_with($write['target_path'], '.css')))), $plan);
 $markers = static function (string $family) use ($css): array {
     preg_match_all('/[^{}]*\{[^}]*' . preg_quote($family, '/') . '[^}]*\}/', $css, $rules);
-    preg_match_all('/blocks-engine-(?:richtext|attribute)-[a-f0-9]{12}-\d+/', implode("\n", $rules[0]), $found);
+    // A data attribute test names the marker without its shared prefix.
+    preg_match_all('/(?:blocks-engine-(?:richtext|attribute)-|marker\$=")\K[a-f0-9]{12}-\d+/', implode("\n", $rules[0]), $found);
     return array_values(array_unique($found[0]));
 };
 $binds = static fn (array $markers, string $labels): bool => array() !== array_filter($markers, static fn (string $marker): bool => str_contains($labels, $marker));

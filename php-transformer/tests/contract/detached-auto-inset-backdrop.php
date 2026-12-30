@@ -4,6 +4,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellCandidateDiscovery;
 
 $compile = static function (string $insets = '', bool $anchored = true, bool $navigation = true, bool $preceding = false): array {
     $page = static function (string $title) use ($insets, $anchored, $navigation, $preceding): string {
@@ -33,6 +35,12 @@ foreach (array('top:12px', 'inset:0', 'bottom:0', 'inset-block-start:5px') as $e
 if (!preg_match('/\{top:0\}/', $context($compile('top:auto;left:auto')))) throw new RuntimeException('Explicit auto is still a static position.');
 
 if (!str_contains($context($compile('', false)), '.wp-site-blocks .bg{top:0}')) throw new RuntimeException('Class-only source backdrops must not require an authored id.');
+
+// A generated class marks every element of its kind, so it names no backdrop.
+$precedingIds = (new ReflectionMethod(ShellCandidateDiscovery::class, 'precedingStaticStartIds'));
+$markup = '<!-- wp:group --><div class="wp-block-group"><!-- wp:group {"className":"blocks-engine-source-div-abc-0 page-layer"} --><div class="wp-block-group blocks-engine-source-div-abc-0 page-layer"></div><!-- /wp:group --><!-- wp:group {"className":"blocks-engine-source-div-abc-0"} --><div class="wp-block-group blocks-engine-source-div-abc-0"></div><!-- /wp:group --></div><!-- /wp:group -->';
+$found = $precedingIds->invoke(null, new BlockMarkupIndex($markup), array(array('offset' => 0, 'inner_offset' => strlen('<!-- wp:group -->'))), strlen($markup));
+if (array('.page-layer') !== $found) throw new RuntimeException('Only an authored class identifies a preceding backdrop: ' . json_encode($found));
 
 $siblingsPlan = $compile('', true, true, true);
 $inlinePlan = $compile('', false, false);

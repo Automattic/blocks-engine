@@ -195,16 +195,16 @@ final class ExcludedGuardArms
     /**
      * @param list<array{arm:string,guards:list<array{0:string,1:string}>,compounds:list<array{type:?string,classes:list<string>,combinator:string}>}> $arms A stylesheet's arms (see {@see self::arms()}).
      * @param array<string,true> $reliable Classes only markup puts on an element (see the class summary); those a dynamic block renders are dropped here.
-     * @param string $scripts Every shipped script's text.
+     * @param callable(string):bool $scripted Whether a shipped script names a class.
      * @param callable(string):bool $generated Whether WordPress or the engine may add a class at render.
      * @return array<string,true> Trimmed arm text => true.
      */
-    public function excluded(array $arms, array $reliable, string $scripts, callable $generated): array
+    public function excluded(array $arms, array $reliable, callable $scripted, callable $generated): array
     {
         $reliable = array_diff_key($reliable, $this->unreliable);
         $excluded = array();
         foreach ($arms as $arm) {
-            if ($this->excludes($arm, $reliable, $scripts, $generated)) $excluded[$arm['arm']] = true;
+            if ($this->excludes($arm, $reliable, $scripted, $generated)) $excluded[$arm['arm']] = true;
         }
         return $excluded;
     }
@@ -212,11 +212,12 @@ final class ExcludedGuardArms
     /**
      * @param array{arm:string,guards:list<array{0:string,1:string}>,compounds:list<array{type:?string,classes:list<string>,combinator:string}>} $arm
      * @param array<string,true> $reliable
+     * @param callable(string):bool $scripted
      * @param callable(string):bool $generated
      */
-    private function excludes(array $arm, array $reliable, string $scripts, callable $generated): bool
+    private function excludes(array $arm, array $reliable, callable $scripted, callable $generated): bool
     {
-        $guards = array_values(array_filter($arm['guards'], static fn(array $guard): bool => 'style' === $guard[0] || !str_contains($scripts, $guard[1])));
+        $guards = array_values(array_filter($arm['guards'], static fn(array $guard): bool => 'style' === $guard[0] || !$scripted($guard[1])));
         if (array() === $guards) return false;
         $compounds = array();
         foreach ($arm['compounds'] as $compound) {
@@ -225,14 +226,14 @@ final class ExcludedGuardArms
             $compounds[] = array('type' => $compound['type'], 'classes' => $compound['classes'], 'child' => array() !== $compounds && '>' === $compound['combinator']);
         }
         if (array() === $compounds) return false;
-        $holds = function (DOMElement $element, array $compound) use ($reliable, $scripts, $generated): bool {
+        $holds = function (DOMElement $element, array $compound) use ($reliable, $scripted, $generated): bool {
             if (null !== $compound['type'] && strtolower($element->tagName) !== $compound['type']) return false;
             $id = spl_object_id($element);
             $classes = $this->classLists[$id] ?? $this->common?->classLists[$id] ?? array();
             foreach ($compound['classes'] as $class) {
                 if (isset($classes[$class])) continue;
                 if (isset($reliable[$class])) return false;
-                if (str_contains($scripts, $class)) continue;
+                if ($scripted($class)) continue;
                 if (!$generated($class) || (!str_contains($class, '__') && $this->wrapper($element))) continue;
                 return false;
             }

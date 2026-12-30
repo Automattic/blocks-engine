@@ -36,14 +36,15 @@ function box_tree_fixture_styles(): array
 /**
  * @param array<string, array{box?: array<int, float|int>, styles?: array<string, string>, viewports?: array<string, array{box?: array<int, float|int>, styles?: array<string, string>}>}> $nodes
  *        Per node id: a default border box `[x, y, width, height]`, style overrides, and per-viewport overrides.
+ * @param array<string, array{width: int, height: int}> $viewports The captured viewports, by name.
  * @return array{path: string, kind: string, content: string}
  */
-function box_tree_fixture_sidecar(string $sourcePath, string $html, array $nodes, string $path = ''): array
+function box_tree_fixture_sidecar(string $sourcePath, string $html, array $nodes, string $path = '', array $viewports = BOX_TREE_FIXTURE_VIEWPORTS): array
 {
     $records = array();
     foreach ($nodes as $id => $node) {
         $observations = array();
-        foreach (BOX_TREE_FIXTURE_VIEWPORTS as $viewport => $size) {
+        foreach ($viewports as $viewport => $size) {
             $override = $node['viewports'][$viewport] ?? array();
             $box = $override['box'] ?? $node['box'] ?? array(0, 0, $size['width'], 100);
             $observations[$viewport] = array(
@@ -57,7 +58,7 @@ function box_tree_fixture_sidecar(string $sourcePath, string $html, array $nodes
         'schema' => BoxTree::SCHEMA,
         'source_path' => $sourcePath,
         'source_hash' => hash('sha256', $html),
-        'viewports' => BOX_TREE_FIXTURE_VIEWPORTS,
+        'viewports' => $viewports,
         'nodes' => $records,
     );
     return array('path' => '' !== $path ? $path : 'box-tree/' . preg_replace('/\.html$/', '', $sourcePath) . '.json', 'kind' => 'json', 'content' => (string) json_encode($tree, JSON_THROW_ON_ERROR));

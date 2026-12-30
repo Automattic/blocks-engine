@@ -49,8 +49,19 @@ final class SourceStyleResolutionState
     /** @var array<int, array<string, mixed>> */
     private array $pseudoElementRules = array();
 
+    /** @var list<array{string, list<string>}>|null */
+    private ?array $generatedContentAttributeRules = null;
+
     /** @var array<int, array<string, mixed>> */
     private array $cascadedValueRules = array();
+
+    /**
+     * Interaction-state rules that read custom properties, keyed by their
+     * resting selector (state pseudo-classes removed).
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    private array $stateCustomPropertyReaderRules = array();
 
     /** @var array<string, string> */
     private array $customProperties = array();
@@ -146,7 +157,9 @@ final class SourceStyleResolutionState
         $this->revealStateRules = $analysis['reveal_state'];
         $this->imageShapeRules = $analysis['image_shape'];
         $this->pseudoElementRules = $analysis['pseudo'];
+        $this->generatedContentAttributeRules = null;
         $this->cascadedValueRules = $analysis['cascaded_values'] ?? array();
+        $this->stateCustomPropertyReaderRules = $analysis['state_custom_property_readers'] ?? array();
         $this->cascadedDeclarations = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -167,6 +180,7 @@ final class SourceStyleResolutionState
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
         $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
+        $this->generatedContentAttributeRules = null;
         $this->ruleCandidateIndexes = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -230,7 +244,9 @@ final class SourceStyleResolutionState
      * The candidate index returns a *superset* (everything sharing a tag,
      * class, id or attribute with the element) that still has to be confirmed
      * against the real selector. It stays private: every reader takes matched
-     * rules here. Each element's matches per collection are found once and
+     * rules here. A rule of a sheet the capture limits to another device than
+     * the one the element is read on does not match: the browser never applies
+     * it there. Each element's matches per collection are found once and
      * remembered with the selector match cache that decided them.
      *
      * @return list<array<string, mixed>>
@@ -246,8 +262,15 @@ final class SourceStyleResolutionState
         }
         return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
             $rules = array();
+            $reading = null;
             foreach ( $this->candidateRules($element, $collection) as $rule ) {
-                if ( $this->matches($element, (string) ( $rule['selector'] ?? '' )) ) {
+                $selector = (string) ( $rule['selector'] ?? '' );
+                $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
+                // A panel's content keeps living under the visitor's state: a
+                // value read from the captured one would be frozen into it.
+                if ( $this->matches($element, $selector)
+                    && ( array() === $sheetDevices || array() !== array_intersect($reading ??= DeviceDocumentCopies::devicesReading($element), $sheetDevices) )
+                    && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
                 }
             }
@@ -352,6 +375,7 @@ final class SourceStyleResolutionState
             'static-conditional' => array_merge($this->staticRules, $this->conditionalRules),
             'static-conditional-pseudo' => array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
             'cascaded-values' => $this->cascadedValueRules,
+            'state-custom-property-readers' => $this->stateCustomPropertyReaderRules,
             'image-shape' => $this->imageShapeRules,
             // Interaction-state rules indexed by their resting selector, each
             // carrying the property families it declares.
@@ -364,11 +388,15 @@ final class SourceStyleResolutionState
             'state-families' => array_map(static fn (array $rule): array => array(
                 'selector' => (string) ($rule['base_selector'] ?? ''),
                 'families' => array_fill_keys(array_map(static fn (int|string $property): string => ResponsivePropertyFamily::of((string) $property), array_keys($rule['declarations'] ?? array())), true),
+                'declarations' => $rule['declarations'] ?? array(),
+                'checked' => 1 === preg_match('/:checked\b/i', (string) ($rule['selector'] ?? '')),
             ), $this->navigationStateRules),
         };
+        // Every reader confirms these candidates with the matcher, or (for
+        // selectors it cannot evaluate, which stay universal) by name.
         return CssSubjectIndex::build(array_map(
             fn (array $rule): array => array_merge($rule, array('parsed_selector' => $this->parsedSelector((string) ($rule['selector'] ?? '')))), $rules
-        ));
+        ), true);
     }
 
     /**
@@ -581,6 +609,36 @@ final class SourceStyleResolutionState
     public function pseudoElementRules(): array
     {
         return $this->pseudoElementRules;
+    }
+
+    /**
+     * The `data-*` attributes this element's `::before`/`::after` generated
+     * content reads through `attr()`, in any viewport.
+     *
+     * @return list<string> Lowercase attribute names the element carries.
+     */
+    public function generatedContentDataAttributes(DOMElement $element): array
+    {
+        $names = array();
+        foreach ($this->generatedContentAttributeRules() as [$selector, $read]) {
+            $carried = array_filter($read, static fn (string $name): bool => $element->hasAttribute($name));
+            if (array() !== $carried && $this->matches($element, $selector)) $names += array_fill_keys($carried, true);
+        }
+        return array_keys($names);
+    }
+
+    /** @return list<array{string, list<string>}> Each reading rule's selector and the `data-*` names it reads. */
+    private function generatedContentAttributeRules(): array
+    {
+        if (null !== $this->generatedContentAttributeRules) return $this->generatedContentAttributeRules;
+        $rules = array();
+        foreach ($this->pseudoElementRules as $rule) {
+            $content = $rule['declarations']['content'] ?? null;
+            if (!is_string($content) || !in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+                || !preg_match_all('/\battr\(\s*(data-[a-z0-9_.-]+)/i', $content, $matches)) continue;
+            $rules[] = array((string) $rule['selector'], array_values(array_unique(array_map('strtolower', $matches[1]))));
+        }
+        return $this->generatedContentAttributeRules = $rules;
     }
 
     /** @return array<string, string> */

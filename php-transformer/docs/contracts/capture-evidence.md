@@ -70,6 +70,7 @@ Two audiences read this vocabulary:
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-document-scope` | attribute (flag) | ignored | The element is a body-equivalent document root. With `device-document` it declares a device profile. |
 | `data-blocks-engine-capture-device-document` | attribute | `[a-z][a-z0-9_-]{0,63}` | Profile id of a declared document scope. |
+| `data-blocks-engine-capture-native-losses` | attribute on the document root | JSON list of `{target, reason}` | Native scroll animations the capture could not reproduce. A report about the capture that no rule or script reads, so a device document carrying it still becomes a `core/group`. Never emitted. |
 | `data-blocks-engine-capture-device-unavailable` | attribute (flag) | ignored | Device-selection notice: capture-runtime chrome, not source content. The element and its subtree are omitted from compiled blocks regardless of visibility or selection state. |
 | `data-blocks-engine-capture-device-only` | attribute | device profile id (for example `mobile`) | Folded device-specific subtree, rather than a separate document. Its host, attributes and classes survive compilation so capture visibility CSS can select it; the buttons recognizer does not replace a marked host. For width-selected captures, a part that becomes a core block carries core-named markers as core block visibility (`metadata.blockVisibility.viewport`). When the marked device-visibility stylesheet gates on `data-blocks-engine-capture-selected-document`, all profiles instead use `blocks-engine-device-only-<profile>` (or `blocks-engine-device-hide-<profile>`) with a selected-document rule in the engine support stylesheet; absent selection defaults to desktop. Profiles other than `mobile`, `tablet` or `desktop` always use these classes. Only width-gated sibling navigation with the same links, one for `mobile` and one hidden on `mobile`, becomes one block with `overlayMenu` set to `mobile`, hidden only where both copies were. Document-selected pairs stay separate. |
 | `data-blocks-engine-capture-device-hide` | attribute | device profile id (for example `mobile`) | Subtree hidden on this device profile by capture visibility CSS; preserved on its emitted host like `device-only`. |
@@ -88,9 +89,34 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-responsive-source` | attribute | source id | Source identity of a responsive counterpart; ignored when comparing shared chrome. |
 | `data-blocks-engine-capture-width-class-` | class prefix | 12 lowercase hex digits | Width-scoped alias for a class token a source script toggles with the viewport; the capture copies every rule naming the token for the alias, so the name encodes the widths measured on its route. An alias no stylesheet names renders nothing and is removed before compilation. |
 | `data-blocks-engine-capture-device-style` | attribute on `<style>`/`<link>` | space-separated profile ids | Device profiles that activate the stylesheet. Document occurrences and their projected slices retain these keys in generated frontend links. |
+| `data-blocks-engine-capture-dialog-css` | attribute on `<style>` | `true` | Rules of the dialogs the capture opened on this page. A route without it still shares its header and footer. |
 | `data-blocks-engine-capture-source-media` | attribute on `<style>`/`<link>` | media query | The authored media condition, independent of a serialized `media` that only records the inactive document's activation. |
 | `blocks-engine-capture-width-gated` | query token on font `src` URLs | ignored | Marks a device variant of a linked stylesheet (for example a font service's mobile response). A `<style>` placed right after the default response's `<link>` gates it in with `@import url(variant) (<width condition>);` and the device's root font declarations. Which faces render belongs to the stylesheet URL, not the route, so a document the capture left without the gate receives the gate every other document links that stylesheet with, when they all agree. |
 | `data-blocks-engine-capture-compat-mode` | attribute on `<html>` | `BackCompat` | The source rendered in quirks mode. A block whose text is one sized `<font>` run takes the run's size, so its standards-mode lines keep the source's tight line boxes. |
+| `data-blocks-engine-capture-script-class` | attribute on `<html>` | class list | Classes the root only has because a startup script added them, when that script is not imported. Content that rules needing such a class hide (`.js .answer{display:none}`) stays readable, except in menus. |
+
+### Embedded documents
+
+| Name | Where | Value | Meaning |
+| --- | --- | --- | --- |
+| `data-blocks-engine-capture-embedded-document` | attribute on `<iframe>` | presence | `src` names an opaque captured document, not a page route. |
+
+Capture stores the original response bytes, including scripts, at
+`website/embedded-documents/<sha256 of the bytes>.html` (lowercase hex, up to
+10 MiB). Identical documents share one file. The frame uses
+`src="/embedded-documents/<sha256>.html"` and
+`sandbox="allow-scripts allow-forms allow-popups allow-downloads"`, retaining
+its other source attributes. Never set `allow-same-origin`. The file has no
+route in `capture-receipt.json` and is not included in page lists.
+
+The reserved directory is excluded from page intake before HTML parsing.
+Blocks Engine writes the referenced bytes unchanged to
+`assets/embedded-documents/<sha256>.txt` in the theme: a plain text file, so
+opening it runs nothing on the site's origin. The theme serves the document at
+`/?blocks-engine-document=<sha256>` as HTML with a `Content-Security-Policy:
+sandbox` header, which isolates it inside and outside the frame. The frame
+becomes a `core/embed` with a theme asset reference and no capture marker. Missing files
+and noncanonical frame paths are reported and do not produce a frame.
 
 ### Dialogs and dropdowns
 
@@ -103,10 +129,13 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-existing-panel` | attribute on an existing panel | JSON `{resting, opened}` snapshots | Preserves resting and opened `style`, `class`, and `hidden` values, and optionally resting `html`; consumers restore the resting values before static projection and after open/close replay. |
 | `data-blocks-engine-capture-resting-panel` | attribute on an existing panel | presence | Replay has exposed the resting presentation. Together with a native navigation container and its resting class snapshot, proves that Core can replace the captured controls. |
 | `data-blocks-engine-capture-dialog-trigger-state` | attribute on the trigger | JSON list of `{selector, tag, closed, opened, classTokensOnly: true}` | Relative selectors address the authored trigger's descendants (empty selector addresses the trigger). Replay only changed class tokens on open and close, preserving unrelated classes. |
+| `data-blocks-engine-capture-dialog-trigger-label` | attribute on the trigger | JSON `{closed, opened}` | The trigger's own text at rest and while its panel is open, present only when they differ. The dialog runtime shows `opened` while the panel is open and restores the resting text on every close; a label edited since the import is left as written. |
 | `data-blocks-engine-capture-dialog-ancestor-state` | attribute on the trigger | JSON list of `{selector, tag, depth, closed, opened}` | Ancestor attributes toggled with the panel. |
 | `data-blocks-engine-capture-dialog-ancestor-unverified` | attribute | reason, e.g. `ancestor-limit` | Ancestor bindings could not be verified. Carried onto the native dialog block. |
+| `data-blocks-engine-capture-dialog-anchor` | attribute on a dropdown panel | JSON `{x, y}` integers | Offset in CSS pixels of the open panel's top-left corner from its trigger's, when source script placed it there. The open dropdown is placed at that offset; the captured inline position holds only for the captured layout. |
 | `data-blocks-engine-capture-observed-placement` | attribute (flag) | ignored | The dropdown panel was observed in place; the native dialog stays there. |
 | `data-blocks-engine-capture-dropdown` | class | — | An in-place dropdown panel. |
+| `data-blocks-engine-capture-generated-close` | class | — | The close control the capture adds for a panel that has none; not a difference between headers. |
 | `data-blocks-engine-capture-dialog` | class | — | A captured dialog panel wrapper. |
 | `data-blocks-engine-capture-disclosure` | class | — | A captured `<details>` disclosure wrapper. |
 
@@ -128,6 +157,7 @@ Two audiences read this vocabulary:
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-listbox-trigger` | attribute on `<button>` | binding key | Opens a captured listbox. |
 | `data-blocks-engine-capture-listbox-panel` | attribute | binding key | The option panel; equals its trigger's key. |
+| `data-blocks-engine-capture-listbox-runtime` | attribute on `<script>` | `true` | The script that opens a captured listbox and picks from it. It drives no dialog wiring. |
 
 ### Slideshows and galleries
 
@@ -136,6 +166,7 @@ See [Captured image galleries](../captured-galleries.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
+| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start, states?}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. `states` lists the slide classes in effect at that width that mark a slide by its place in the window. The slides carry them, the stylesheet limits each to its widths, and the carousel moves them with the window. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -144,6 +175,7 @@ See [Captured image galleries](../captured-galleries.md).
 | `data-blocks-engine-capture-gallery-initial` | attribute | integer | Initial frame of a gallery list. |
 | `data-blocks-engine-capture-gallery-display` | attribute | CSS `display` keyword | Observed display of a gallery item. |
 | `data-blocks-engine-capture-gallery-direction` | attribute on `<button>` | `-1` or `1` | Previous or next control. |
+| `data-blocks-engine-capture-scroll-direction` | attribute on a control inside a menu | `-1` or `1` | The control scrolls its horizontally scrolling menu left or right. Whether it shows is live state, so the captured visibility is ignored. |
 | `data-blocks-engine-capture-gallery-index` | attribute (emitted) | integer | Source frame index the transformer carries on an emitted gallery item. |
 | `data-blocks-engine-capture-gallery-source` | attribute | selector | Binds the root to its interaction evidence. |
 | `data-blocks-engine-capture-gallery-capture-width` | attribute | integer px | Viewport width the root was captured at. |
@@ -178,8 +210,14 @@ See [Native control state](../native-control-state.md).
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-choice-group` | attribute | integer | Config key of a choice group; its transitions are in the choice runtime. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-index` | attribute | integer | Capture-internal option index; stripped from projected choice markup. |
+| `data-blocks-engine-capture-choice-scroller` | attribute | integer | On a scroll container: config key of the choice group that moves it. `configs[key].scrollChildren[index]` in the choice runtime is the zero-based element child choice `index` scrolls it to; the interaction report repeats that list as `choiceGroup.scroller.children`, which applies when an importer drops the runtime. The container's content stays native. Stripped from projected markup. |
+| `data-blocks-engine-capture-choice-effect` | attribute | JSON | On an element outside a choice group that its choices hide, show or relabel: `{group, hidden?, text?}`. `group` is the group's config key; `hidden` and `text` hold one value per choice: whether the element has the `hidden` attribute, and its text. The element's own block stays native and the theme's choice runtime replays the values. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-runtime` | attribute (flag) on `<script>` | ignored | The capture's choice-group runtime. Its `configs[key].transitions[index]` is the group's markup after selecting choice `index`. Retired when its body is the recognized runtime (below) and every marked group projects. |
 | `data-blocks-engine-capture-inert-control` | attribute on a control | `true` | Activation had no observable effect during capture. Treat as static markup, not lost behavior; stripped from output. Other values do not establish inertness. |
+| `data-blocks-engine-capture-action` | attribute on `button` | `copy-page-address`, `print`, or `play-media` | Observed button press. Copies the visitor's current page address, opens the browser's print dialog, or starts the marked media. Unknown values are ignored; the attribute never reaches output. |
+| `data-blocks-engine-capture-action-media` | attribute on a `play-media` button | nonempty media key | Identifies the media to play with sound on activation. The button and matching cover are hidden, native controls are shown, and focus moves to the player. Without a matching playable target the button lowers as usual. |
+| `data-blocks-engine-capture-media-key` | attribute on `video` or `audio` | nonempty key, unique per player in the source document and shared across device documents | Identifies the target. Only a shown device copy is played. The published block carries the binding as a wrapper class, not an attribute on the media element. |
+| `data-blocks-engine-capture-media-cover` | optional attribute on an ancestor or sibling of the button | the same media key | Identifies the cover that disappeared on activation. No cover is hidden at rest. These playback attributes are stripped after reading; source scripts are not needed. |
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
 | `data-blocks-engine-capture-native-control-runtime` | attribute (flag) on `<script>` | ignored | The capture's native control helper. |
 
@@ -200,6 +238,12 @@ non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 | `data-blocks-engine-capture-anchor-target` | attribute | fragment | On an empty placeholder: the fragment a route's link scrolls to. Inside route chrome it moves to just before the chrome landmark, so it stays with that route rather than the shared part. |
 | `data-blocks-engine-capture-viewport-entrance` | attribute | JSON object; optional `customProperties` array of CSS custom property name strings | Recorded entrance states of an element the source reveals as it scrolls into view; layout shells carrying it are labelled "Scroll reveal". Shared source-shell identity ignores this evidence and attributes matching its recorded `after` states. The emitted shared part prefers a member with observed entrance evidence and retains it for replay. Native leaf blocks carry the evidence in render metadata so their saved markup remains Gutenberg-valid. One engine-owned front-end runtime replays the capture activator's attribute poses, observer options and repeat semantics; it is not loaded in the editor. Saved markup stays in its final state without JavaScript, with reduced motion, or without IntersectionObserver. |
 | `data-blocks-engine-capture-viewport-entrances` | attribute | presence | Marks the capture's own entrance activator `<script>`. It addresses entrance evidence, not source behavior, so runtime-selector analysis excludes it. |
+| `data-blocks-engine-capture-transform-toggle` | attribute | JSON object `{"poses": [resting, activated]}` of two CSS `transform` values | An element a press turns between two resting transforms, showing content that faced away (`backface-visibility: hidden`). It and both faces stay native blocks; the evidence is restored on the rendered block root, where one engine-owned front-end runtime sets the poses inline. The runtime is not loaded in the editor. |
+| `data-blocks-engine-capture-transform-toggle-trigger` | attribute | presence | The element that is pressed: the toggled element itself or an ancestor of it. Its `role`, `tabindex` and ARIA name are restored on render. Pointer, Enter and Space turn it; links and controls inside keep their own activation. |
+| `data-blocks-engine-capture-transform-toggle-runtime` | attribute | marker on `<script>` | The capture's own toggle script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
+| `data-blocks-engine-capture-field-reveal` | attribute | JSON object `{"add": [tokens], "remove": [tokens]}` | An element around a button and a text field already in the page: the class tokens it gains and loses while a press shows that field. Restored on the rendered block root. The field is the first text field of the nearest marked element above the button. |
+| `data-blocks-engine-capture-field-reveal-trigger` | attribute | presence | The button that shows and focuses the field. It stays a native button. One engine-owned front-end runtime replays the classes until focus or a press goes elsewhere; a second press leaves the field shown. The runtime is not loaded in the editor. |
+| `data-blocks-engine-capture-field-reveal-runtime` | attribute | marker on `<script>` | The capture's own field script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
 
@@ -266,6 +310,11 @@ A capture may ship helper scripts that keep captured interactions working in
 the static page. Blocks Engine replaces them with native blocks only when it
 can prove it owns them, and a marker attribute alone never proves that. The
 body has to be the exact published script.
+
+Any other executable script on the page may drive a captured panel, so it stops
+that replacement. The capture's own device-selection, device-body,
+responsive-fragment, viewport-entrance, transform-toggle and field-reveal scripts do not, unless their body names
+the dialog wiring.
 
 **Producer requirement.** Emit each helper as one inline `<script>` that
 carries its marker attribute, with the **exact** published body as its text
@@ -385,6 +434,35 @@ observed active slides. Native details retain their authored `open` state.
 Unsupported components never materialize hidden content, even if they carry probe
 evidence. Partial nodes grant no unobserved states or complete-coverage claim.
 
+A report may hold 1,024 components, 64 per page and 16 MiB expanded. Past those
+limits the reader drops components no projector reads (unsupported ones, and
+disclosures without `evidence` whose control does not also reveal a captured
+collection), then keeps whole pages in report order. Usable components it omits are reported as
+`captured_interaction_report_limit_exceeded`. Components shared across identical
+markup count too: each reaches every matching page or none, and omissions are
+reported as `captured_interaction_shared_limit_exceeded`. Sharing never drops a
+component its own page captured. A sidecar over 16 MiB or 500 pages is rejected
+whole.
+
+#### Box trees of opened states
+
+A state may name an entry of the report's top-level `stateBoxTrees` table with
+`boxTree.ref`. The entry is a box tree whose `source_hash` or
+`scriptless_source_hash` digests the state's exact markup (`evidence.dialog.html`,
+else the state's `html`), checked before node ids are removed or URLs rebased.
+Its node ids are `state-<hash>:n<index>`. An entry with another hash, a page
+document's ids, or another entry's id prefix is no evidence, and a table of more
+than 1,024 entries is ignored. The output is then the same as without a table.
+
+Verified dialog entries let a neutral wrapper inside the projected dialog fold
+under the rules for page content. The dialog's content takes the state's ids
+only where it is the same markup, so an unnumbered replay copy qualifies and a
+changed one does not. The page's own sidecar names the viewports a proof must
+cover: opened boxes count only at a viewport of the same name and size, and one
+the state was not observed at is missing. Where the page shows part of the
+dialog at rest, the page's observations stand. Without a page sidecar, state
+trees have no effect.
+
 This is a breaking, lockstep replacement of the retired flat interaction reader.
 Refs Automattic/blocks-engine#3709. This change must ship together with
 Automattic/data-liberation-agent#1039.
@@ -393,7 +471,16 @@ Automattic/data-liberation-agent#1039.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`) | Captured non-native disclosure binding. |
+| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`), or `clipped-<n>` | Captured non-native disclosure binding. |
+
+`clipped-<n>` marks a button that expands a visible, clipped panel in place. Several
+copies share a value: its panel is the only element with the id in `aria-controls`
+within their nearest shared ancestor. It stays a native button, and the theme replays
+the class change on that panel.
+
+A captured disclosure component with `container` (`add` and `remove` class lists) opens
+a concealed panel through a class on the nearest element around the button and the panel.
+The theme replays that change and shows the panel with its observed open `display`.
 
 Its presence identifies a bounded disclosure, not
 an application-shell runtime target. A single-item native accordion additionally
@@ -413,9 +500,15 @@ script. Blocks Engine excludes it from author runtime selector evidence; an
 unmarked author script selecting the same elements remains runtime evidence.
 `data-blocks-engine-capture-device-inline` holds per-device inline styles. Native
 blocks retain this attribute through render metadata so the overlay still works.
+An entry replaces the element's whole `style` on that device; a device without an
+entry keeps it. When source headers and footers are compared across routes, an
+entry that repeats the element's own `style` therefore counts as no entry.
 `data-blocks-engine-capture-device-class` holds per-device class lists, keyed by
 device; the overlay swaps the selected device's tokens in. Native blocks retain
 it the same way, and the author rules for those tokens stay in the theme CSS.
+A form's layout graph states grid tracks and gaps that those tokens change as
+`var(--blocks-engine-device-…,<desktop value>)`; the author rule also declares
+that property for its device, so a provider box inside the source box follows it.
 
 ### Published for downstream importers
 
@@ -449,8 +542,10 @@ member HTML becomes one editable native block tree in first-observed order.
 Observed filter values select their exact recorded sets; empty/reset values
 restore the union. Search samples do not prove a server predicate: the shared
 collection filter runtime instead performs local normalized text search over
-editable captured content and supplies an explicit no-matching-captured-records
-state. This is not a promise to search uncaptured records.
+editable captured content. This is not a promise to search uncaptured records.
+Membership evidence does not record what the source shows when nothing matches,
+so no empty state is added: the list is then empty. Typed-search evidence that
+captured an empty state (`emptyHtml`) keeps it.
 
 Pagination is removed in favor of the complete captured list. Page probes
 prove membership, not stable page boundaries across filter/search states;

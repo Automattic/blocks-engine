@@ -56,8 +56,32 @@ to the post it summarizes: `asset_token` names the plan asset, `alt` is the
 source alt text, and `target_path` is that asset's declared theme write.
 Consumers attach that file and set it as the post thumbnail. The card's image
 slot is then a native `core/post-featured-image` carrying the source width,
-height, scale and class, so each post renders its own image. A card image that
-is not a plan-owned asset is not handed off.
+height, scale and class, so each post renders its own image.
+
+Lead images of one post design that differ only in width, each shown at its
+file's own pixel width, share one slot that states no width or height. It is
+marked `blocks-engine-intrinsic-featured-image`, and the theme shows each post's
+image at its attachment's width, within the author's rules. The proof is
+`design_usage.intrinsic_images`: the files a document's `<img width>` shows at
+their own width, or, for a remote image, the size WordPress puts in its file
+name (`photo-800x392.jpg`). Any other lead image keeps its explicit size, and so
+do all of them unless most of the design's lead images are proven.
+
+A single image whose source is an absolute `http(s)` URL, such as media a
+capture deferred, is handed off in a second form:
+`{ "source_url": "<exact URL>", "alt": "..." }`, without `asset_token` or
+`target_path`. The plan writes no file for it, and the image is no longer in the
+post's content: the consumer must import that URL as the post thumbnail or
+render the image itself. A post's lead image ahead of its article body uses the
+same two forms, so posts with captured and remote lead images share a template.
+Relative and `data:` URLs, and slots with more than one image, are not handed off.
+
+An article that opens with its own photo as a Group background hands that image
+off the same way, when the article is factored in place and some peer article
+does not carry the image. The template's Group keeps its native background
+settings, names no image, and is marked
+`metadata.blocksEngineFeaturedBackground`; the theme reads the viewed post's
+featured image into it on render. A post without a featured image shows none.
 
 `metadata.post_meta` is an optional map of nonempty string keys to string values.
 Consumers pass the map through native `meta_input` with the same WordPress
@@ -96,12 +120,20 @@ Each page row may add `content_decision` with schema
 `defaulted`; `provenance` identifies an explicit declaration; and bounded
 `evidence` records normalized source signals. `post_type` remains the
 consumer-facing materialization intent. Explicit frontmatter `page` and `post`
-values are declared decisions. Otherwise article semantics, publication dates,
+values are declared decisions. Next, the body classes WordPress prints on a singular
+view decide: `page` with `page-id-<digits>` is a page (`body-class:page-id` evidence)
+and `single-post` with `postid-<digits>` is a post (`body-class:postid`). Both tokens
+of a pair are required, and the entry document stays a page. A page identified this way
+keeps the publication date its metadata states, but is no evidence of a listing or a
+dated permalink structure. Otherwise article semantics, publication dates,
 and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete
 `YYYY-MM-DD` dates or ISO datetimes with an explicit `Z` or numeric offset, so
-projection never depends on the runtime clock or timezone.
+projection never depends on the runtime clock or timezone. A structured timestamp,
+declared `published` dates included, that two or more posts share to the second does
+not date a post whose own byline names a different day: that post's `html:visible-date`
+row comes first and supplies its `publication_timestamp`.
 
 Routes remain canonical source-document and link-reference paths. Page routes
 form page hierarchy and may receive synthetic parents. Post routes never create
@@ -125,7 +157,8 @@ date_archives: [{
   archive: {
     source_path: 'posts/archives/2026/10/index.html',
     source_route: '/posts/archives/2026/10',
-    query: { year: 2026, monthnum: 10 } // optional day: 16
+    query: { year: 2026, monthnum: 10 }, // optional day: 16
+    presentation_markup: '...' // optional captured block markup
   }
 }]
 ```
@@ -133,8 +166,16 @@ date_archives: [{
 The query uses integer WordPress date query variables matching the route suffix.
 Year archives omit `monthnum` and `day`; month archives omit `day`. Sources must
 be captured documents absent from materialized pages, and source paths and
-routes are unique. No captured presentation or post membership is declared:
-consumers serve the source route using WordPress's native date query.
+routes are unique. Consumers serve the source route using WordPress's native
+date query; no post membership is declared. The plan retains captured
+presentation using the taxonomy archive projection, including its static-card
+fallback when a live loop cannot reproduce the capture. Unless `date.html` is
+explicitly declared, the plan writes a template per capture (for example,
+`templates/date-2026-10.html`). The generated theme selects it in WordPress's
+date template hierarchy using the native date query, preferring the requested
+source route when several captures share the same date. Live loops inherit that
+query, including pagination. Dates without a matching capture use the native
+fallback hierarchy.
 Date-only month/day routes with at least one dated card linking to another route
 are native archives, as are documents with the existing `archive date` body
 classes. A lone article without an outward dated card remains content.
@@ -167,6 +208,15 @@ contains posts only, is unique and sorted, and is bounded to 10,000 source paths
 Link resolution, source-file aliases, same-origin restrictions and heading
 extraction are shared with taxonomy proof. Matching numbered archive captures
 can contribute reciprocal members; pagination captures remain suppressed views.
+
+A post's own byline proves its author without an archive, and such an entity has
+no `archive`. The byline names the author through a `rel="author"` link, or, when
+unlinked, prints the name that the article's JSON-LD `author` or the page's
+`<meta name="author">` gives. An unlinked byline is the first one after the post
+title and holds only a short label, the name, separators and the post's own date.
+It becomes an unlinked `core/post-author-name` with the source's text styling;
+its label and separators stay. A name the page metadata does not confirm, or one
+that derives no nicename, stays literal.
 
 Duplicate slug claims produce `wordpress_site_plan_author_archive_ambiguous_slug`;
 a post claimed by multiple proven authors produces
@@ -207,6 +257,48 @@ entity that could fail the whole plan. Link evidence counts only when it is
 root-relative or absolute on the declared source origin, so an unrelated
 external link can never corroborate local term membership.
 
+A menu of terms on a post is not a return link. A slot is a menu when it prints
+the same two or more archives of one taxonomy on every post that has it, and
+at least two of those posts also print terms of that taxonomy in a slot that
+varies from post to post. A repeated lone link to an archive such a menu names
+is part of that menu. Without such a slot the repeated links remain proof. An
+archive that a menu names, but no post is filed under, is an empty term.
+
+WordPress body classes are a second identity proof. A `/category/` or `/tag/`
+document whose body carries `archive`, the taxonomy, and `<taxonomy>-<class>`
+is that term's archive, where `<class>` is the slug through
+`sanitize_html_class()`, or the numeric term id when no class character of the
+slug survives (a slug written wholly in a non-Latin script). Identity alone
+proves the term, its name and its numbered captures, never members. Members of
+an identity-proven archive are its reciprocal members plus the posts its own
+listing enumerates across the archive and the numbered captures that carry
+the same identity, because WordPress single posts often print only their
+primary term. A listing link counts only in a structural slot (element path
+by tag and authored non-numeric id) that lists no posts on any single post, so
+menus, sidebars, recent and related posts never grant membership; across two
+or more views, a post its slot repeats on every view is a widget and does not
+count. When the proven members cannot fill a captured numbered page at the
+first page's entry count, the warning
+`wordpress_site_plan_taxonomy_archive_pagination_shortfall` names those pages,
+which WordPress will not serve.
+
+A `post_tag` whose archive was not captured is proven by posts' own
+`rel="tag"` links to a same-origin `/tag/<slug>` route. The slug comes from the
+link and the name from its text. The entity has no `archive`, its `evidence` is
+`{ membership: true, name: true }`, and its `provenance` is `link:rel-tag`
+(`metadata:content_index` when a content record declares the term). The link
+must sit in the article that holds the post's title, outside `aside`, `nav`
+and any card titled by a link to another post. Without an article element, a
+slot that lists posts and a link every post repeats are chrome. Captured
+archives and declared terms take precedence. Two names for one slug report
+`wordpress_site_plan_taxonomy_declared_term_ambiguous`.
+
+A plan carries at most 10,000 taxonomy terms. Above that it keeps terms with a
+captured archive first, then the terms with the most posts, with ties in
+taxonomy and slug order; a hierarchical category is kept only with its
+ancestors. The warning `wordpress_site_plan_taxonomy_terms_exceed_bound` counts
+the omitted terms. A content record declares at most 256 terms per post.
+
 Hierarchical routes (`/category/parent/child`, at any depth) use the leaf as
 `slug` and carry an optional `parent` string naming the immediate parent's slug
 in the same taxonomy. Top-level entities omit `parent`. The parent must itself
@@ -243,6 +335,33 @@ at import time, including archive URLs. The generated theme registers no route
 resolver, permalink filter, or rewrite rules. Future posts belong to
 WordPress's native archive query.
 
+When multiple converted tag archives have the same presentation after resolving
+captured term and listing data, the largest equivalent group shares `tag.html`.
+Archives can share only if they also have equivalent provider entities at the
+same block occurrences. One binding per shared occurrence targets the template's
+actual `source_path`, and the kept entity records the source fallback identities
+it replaces. Archives with incompatible bindings retain their own templates.
+An archive that prints no term label can share too. If no two archives are
+identical but some share a design, one of the largest such set becomes `tag.html`
+as its only listed member. The comparison first ignores per-document engine
+marker seeds and site header and footer contents. If that finds no match, it
+also ignores sampled device attributes and geometry carriers within the listing
+card, treats equivalent font preset spellings in the card as equal, and lets
+plain images with the same complete `srcset` differ in which candidate is saved
+as `src`. The representative has the set's most common header and footer, then
+the template parts most templates render. The comparison does not strip the
+representative's card attributes, including its fallback excerpt length. It
+keeps its own stylesheet context, and the other archives keep their templates.
+
+Folded archives record `archive.shared_template: 'tag'` instead of duplicating
+`presentation_markup`. The template lists its captured members and their page
+sizes in `shared_tag_archives`; those member paths are not binding targets.
+WordPress resolves other tags through the same template, with its default
+archive page size. If the shared design uses separate inherited Query Loops
+for different device layouts, the template keeps each loop and its wrappers.
+Distinct designs retain their own template; explicitly declared `tag.html`
+surfaces are never replaced.
+
 If presentation cannot become an inherited Query Loop, the term keeps its name,
 parent, membership, and pagination ownership but omits `presentation_markup` and
 its per-term template. The info diagnostic
@@ -252,6 +371,9 @@ A declared term archive marked `generated` (`declared_content.term_archive.gener
 is a stand-in listing the exporter wrote for a term the source never rendered:
 it proves the term and its route the same way, but always omits
 `presentation_markup` and its per-term template.
+A declared record names a post's tags in `terms` and its categories in `categories`;
+a `term_archive` lists a tag unless its `taxonomy` is `category`. The numbered
+captures below a declared archive's route belong to it.
 Neither projected nor fallback archive sources materialize as plan pages, and
 page ancestry skips archive sources so every nonempty `parent_source_path`
 names a materialized page.
@@ -294,7 +416,7 @@ Every asset row carries `consumers`, `destination` and `theme_write_reasons`, de
 
 `WordPressSitePlanResolver::resolve()` accepts `attachment_resolutions` (`token => {id, url}`, positive integer id, absolute http(s) URL) for `media_library` assets only. A resolved asset loses its theme write; every reference, including stylesheets, resolves to the attachment URL; and image blocks carry core attachment attributes: `id` + `url` (core/image, plus the `wp-image-<id>` class) and core/cover, `mediaId` + `mediaUrl` (core/media-text), and `style.background.backgroundImage` `{id, url, source: "file"}`. The resolved plan records the map under `resolution.attachment_resolutions`. Without attachment resolutions the output is byte-identical to theme-URL resolution.
 
-Meta rows preserve `charset`, `name`, `property`, `http_equiv`, and `content`. Link rows preserve `rel`, `type`, `media`, `integrity`, `crossorigin`, `referrerpolicy`, `as`, `fetchpriority`, and `sizes`. Script rows preserve `type`, `integrity`, `crossorigin`, `referrerpolicy`, and `fetchpriority`, plus independent booleans for `async`, `defer`, `module`, and `nomodule`. Explicitly present empty values are retained as `''` so consumers can distinguish them from absent attributes, except `crossorigin`: its empty or boolean HTML state is normalized to `anonymous`, matching browser CORS semantics. `effective_loading` records browser loading semantics: `async` wins over `defer`; non-async module scripts are `defer`; other scripts are `blocking`. Inline scripts carry `source_kind: inline` and `body_hash`, not their source body.
+Meta rows preserve `charset`, `name`, `property`, `http_equiv`, and `content`. Link rows preserve `rel`, `type`, `media`, `integrity`, `crossorigin`, `referrerpolicy`, `as`, `fetchpriority`, `sizes`, and `hreflang`. Script rows preserve `type`, `integrity`, `crossorigin`, `referrerpolicy`, and `fetchpriority`, plus independent booleans for `async`, `defer`, `module`, and `nomodule`. Explicitly present empty values are retained as `''` so consumers can distinguish them from absent attributes, except `crossorigin`: its empty or boolean HTML state is normalized to `anonymous`, matching browser CORS semantics. `effective_loading` records browser loading semantics: `async` wins over `defer`; non-async module scripts are `defer`; other scripts are `blocking`. Inline scripts carry `source_kind: inline` and `body_hash`, not their source body.
 
 URL-bearing link and external-script declarations contain either an explicit absolute or protocol-relative `url`, or an `asset_reference` token. Local artifact URLs must use `asset_reference`; undeclared local URLs are invalid. Resolver output adds `resolved_url` for each `asset_reference`. That URL is exactly the URL of a declared resolved theme-asset write. Explicit external URLs remain unchanged.
 
@@ -328,9 +450,12 @@ live in the route's template. The generic `page` template carries the frame most
 `post-content` in the gap, and the page keeps only the blocks between the header
 and the footer (`ShellExtraction::hoistInlineShellFrames`). The theme drops Core's
 post-content wrapper element for that marked block, so the rendered tree matches
-the source. A page that cannot be split safely (two references to one region, a
-`main` landmark in the frame, or a runtime binding in the frame) and every post
-keeps its references in the page content. `placement.source_paths` accounts for the participating routes.
+the source. A main landmark or page heading normally proves where the content
+starts. A page or post without either also splits when it leads, at the top
+level, with the same header opening that another route proves this way; all its
+later blocks stay content. A page that cannot be split safely (two references to one region, a
+`main` landmark in the frame, or a runtime binding in the frame) keeps its
+references in its content. `placement.source_paths` accounts for the participating routes.
 The shared part carries its authored landmark; the generated runtime unwraps
 Core's template-part transport wrapper. This preserves direct-child CSS, flex/grid
 participation, sibling order, and native disclosure containment without detached
@@ -345,10 +470,31 @@ markers or skip controls as `frame-chrome`) via an uncategorized
 and a subtree holding a template part, the content slot, a main, header,
 footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
-see each box in its original template context. Each reference stays in the
-original box position, and `unwrap_frontend` tells the generated bootstrap to
+see each box in its original template context. A template can reference the
+same part at multiple positions when it repeats the subtree outside chrome
+already shared as a larger part. An identical copy in a page's own content
+stays in that page and does not prevent templates from sharing their copies.
+Each reference stays in its original box
+position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
-original frontend structure.
+original frontend structure. A `page-shared-*` template keeps its member
+pages' captured frame, so it references the same parts.
+
+Article templates (`single`, `single-post-article-*`, `page-article-*`) that
+still differ after post factoring store the chrome they repeat byte for byte in
+`article-chrome` parts of the same kind. A generated page template can
+use the same part when the subtree is also in its captured frame. A template
+that repeats such a subtree references the part at each place. A subtree earns
+a separate part when one stored copy plus all its references uses fewer
+markup bytes than keeping every copy inline. The parts
+may hold header, footer and navigation landmarks and shell part references;
+the content slot and
+runtime-bound blocks stay in the template, whose bindings are re-anchored.
+Captured archive templates (`tag`, `tag-*`, `category-*`, `author*`, dates)
+take part too, after tag archives of one design have folded into `tag`; their
+queries always stay in the template, but the card a query repeats for each post
+can share its subtrees: it needs only the post its post template sets up. A page that holds the same markup in its
+own content keeps that copy; it does not stop the templates from sharing theirs.
 
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host
@@ -362,6 +508,52 @@ Post article chrome (one single template) and listing cards (one query loop
 template) keep one copy of repeated markup. They do so only when the kept copy
 renders the same menus as every dropped copy; otherwise the posts or the listing
 stay as captured, so no menu entity is left without a reference.
+A post that no shared design absorbs (a single document, or each copy of a
+device document) still factors when its article body is proven: its own derived
+`single-post-article-<hash>` template holds the title, date, chrome and the
+`core/post-content` slot, and `post_content` holds only the article. When that
+declines, the post keeps its captured content and the plan reports a page
+warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
+`wordpress_site_plan_post_device_chrome_retained` (device documents), whose
+`reason_code` names why.
+
+A tag row in a post's own article becomes `core/post-terms` for `post_tag`,
+whatever its classes. It may hold a short label or icon, separators and links
+to exactly the post's imported tags; prose, or a row whose links differ from
+those tags, stays as captured. The label and icon become the block's `prefix`,
+the text between links its `separator`, and the row's classes and styles its
+own. Posts with and without tags share a template, because the block renders
+nothing for a post without tags. A box around the row stays in the template
+only for posts that print it filled or empty; other posts keep a template of
+their own. The captured label wrapper and
+term links keep their authored CSS selectors, rather than relying on match
+classes the native block cannot render. The authored single also keeps the
+share trigger in the source footer layout even if its capture ID varies by post.
+Byline date formats are shared across matching captures: a single-digit day
+distinguishes `d` from `j`, while two-digit days do not vote. Conflicting
+samples retain their source format instead of forcing a site-wide preference.
+
+Lists in post chrome can share one ordered union when every member capture is
+exactly that list with its own route's items removed. The saved native item
+blocks retain their content and carry `metadata.blocksEngineOmitCurrent`; the
+generated theme suppresses matching items using the queried post's persisted
+reconciliation identity, even when its served permalink differs from the plan
+route. Items without a known post identity retain local permalink matching.
+A new post that is not in the list sees the full union. Different item content,
+unrelated omissions, or an order the captures cannot establish are not evidence
+for merging lists. Lists inside the post's own `<article>` (related posts) are
+not candidates; they stay with related-query recognition.
+
+A language switch links to the served page's own translation. Header and footer
+copies whose link differs only that way share one part when each varying target
+is its document's own `rel="alternate" hreflang` route. The part or menu keeps
+the link used by pages without a translation, and the link's block records it in
+`metadata.blocksEngineAlternateLinks` as `{hreflang, fallback}` rows. Each
+translated page records its targets in `metadata.alternate_links`
+(`hreflang => route`). The generated theme links a served page to its own
+target while the block still links to the recorded fallback; an edited URL
+renders as saved. Varying links that no document declares are not evidence for
+sharing.
 
 Synced patterns follow the same token-and-entity model. `core/tabs` admits only a
 tab list and its panels, so content a captured selectable set leaves unchanged is
@@ -394,6 +586,16 @@ identities the kept entity lists in `replaced_fallback_identities`), and the
 remaining page bindings renumber on the final page markup. Consumers apply
 bindings to synced pattern documents as they do to template parts.
 
+A derived per-post template that carries runtime bindings owns a separate
+`wordpress-site-plan/templates/<slug>.html` source path. Bindings to factored
+chrome use that path; bindings to the editable post body keep the post path.
+Each binding's occurrence and position address the markup of its owning document.
+When the authored `single` template uses chrome from a device or single-document
+capture with provider forms, it takes the source path
+`wordpress-site-plan/templates/single.html`. Each form binding in the retained
+chrome gains a corresponding placement there, so new posts render the native
+control too.
+
 Consumers persist declared entities and resolve their references to integer IDs.
 They do not rediscover menu equivalence. The plan validator checks declarations
 and reference ownership together; the resolver projects entity asset references
@@ -420,11 +622,31 @@ are first scaled to the same total (1,000,000), so every route counts the
 same: one long route in its own style cannot outweigh the shared header and
 footer and the other routes.
 
+`header_overlay` lists, per viewport, where a fixed or absolute site header ends
+(`header_bottom`) and where the page's first heading or paragraph below it
+starts (`text_top`). The templates the import generates (`404`, `index`, new
+pages, and `single` when no post was captured) take that start as the top
+padding of their content group, so the header does not cover their title: the
+position at least two captured pages share at the widest viewport, and never
+less than the header's height at any viewport. Without a shared position it is
+the header's height. Captured pages keep the space in their own content. A
+header in normal flow, a sticky one, and one whose wrapper reserves its height
+add nothing (`WordPressSitePlan\HeaderClearance`).
+
+`phone_text` is the box a page's body paragraphs span together at the narrowest
+viewport below 600px they are measured at, with the content box of the body
+(`page`) and of each named element around them (`wrappers`). The same generated
+templates take the gutter more than half of the captured pages keep there as the
+side padding of their content group. It counts from the innermost box the
+template's own frame, or else the body, already gives, so a gutter is never
+added twice (`WordPressSitePlan\PageGutter`).
+
 Clustering is deterministic:
 
-- A preset binding never changes a painted colour: a block attribute, stylesheet declaration or element style binds a colour only to a token whose value is that exact colour, so an import paints 1:1. A near shade the palette omits follows its group's representative through stylesheets instead: the rule keeps the literal, and a copy under `@supports (color:rgb(from red r g b))` right after it restates the shade relative to the representative preset (`rgb(from var(--wp--preset--color--base) calc(r - 8) calc(g - 8) calc(b - 11))`), which paints the exact source value at the default palette and moves with the representative when a site owner edits it. Block attributes never carry a derivation (WordPress's safecss strips relative colours and `color-mix()` from inline styles), so a block's text in a near shade (an inline text colour, or the colour its author class list renders) names a derived palette token instead: `<representative>-shade-<hex as letters>`, whose value is that same derivation, so the block owns its text colour through its native colour support without adding an independent colour. A near-shade background that only the block's inline style paints (no stylesheet rule paints that colour) names the same kind of derived token, so it follows a palette edit too. Other block-level near shades (class-painted backgrounds, borders) keep their exact literal; class rules in the theme stylesheet carry the derivation. Theme.json styles keep the literal too, since they have no fallback slot.
+- A preset binding never changes a painted colour: a block attribute, stylesheet declaration or element style binds a colour only to a token whose value is that exact colour, so an import paints 1:1. A near shade the palette omits follows its group's representative through stylesheets instead: the rule keeps the literal, and a copy under `@supports (color:rgb(from red r g b))` right after it restates the shade relative to the representative preset (`rgb(from var(--wp--preset--color--base) calc(r - 8) calc(g - 8) calc(b - 11))`), which paints the exact source value at the default palette and moves with the representative when a site owner edits it. Block attributes never carry a derivation (WordPress's safecss strips relative colours and `color-mix()` from inline styles), so a block's text in a near shade (an inline text colour, or the colour its author class list renders) names a derived palette token instead: `<representative>-shade-<hex as letters>`, whose value is that same derivation, so the block owns its text colour through its native colour support without adding an independent colour. A near-shade background the block carries in its own style names the same kind of derived token, so it follows a palette edit too, including when an author class also paints it: the block's inline declaration would otherwise mask the class rule's derivation. Other near shades (a background only a class paints, borders) stay with their class rules in the theme stylesheet, which carry the derivation. Theme.json styles keep the literal too, since they have no fallback slot.
 - Opaque colours within CIE76 ΔE 2.3 (one just-noticeable difference) group together for ranking.
 - Colours are ranked by prominence: the mean of their share of the document's text and background area and their share of its coloured runs (text runs and painted elements). A colour reached through an authored custom property (`color:var(--cyan)`) counts like a literal. An accent on many small elements (bullets, eyebrow labels) therefore ranks beside a grey on a few long paragraphs, though it covers far less area.
+- The palette holds at most 12 colours and the type scale 8 sizes, whatever adds to them (`DesignSystem::withinOwnerScale()`): past that, `base`, `contrast`, `primary`, `secondary` and the body size always keep their place, values that blocks or theme-wide styles use come next, and values only stylesheets paint last, each by how much of the pages they cover. Derived tints and shades only take the room plain colours leave; a block that uses one uses the colour it follows. A value without room stays the exact literal on its block or in its stylesheet. A tint or shade of a palette colour moves to `settings.custom.color`, reported as `derived_colors`; the block reads `var(--wp--custom--color--<slug>)`, so it still follows its palette colour but does not appear in the colour picker.
 - A group within ΔE 5 of a more prominent one joins it however much it is used, so a near-duplicate (`#1a1a1a` beside `#212121`, ΔE 3.5) does not compete with a distinct colour for a role. Roles (`base`, `contrast`, `primary`, `secondary`) take each group's heaviest colour, and other distinct groups take `accent-N` tokens by painted weight, heaviest first. A near shade in a group (`#ffffff` cards on a `#f7fafc` page, `#f6f8fa` sections beside a `#ffffff` card) does not get a token of its own: it keeps its exact source value, stylesheet rules derive it from its group's representative (above), and it is reported in the design-system report's `literal_colors` and `near_shades` (shade => representative). Omitted shades still reserve their `accent-N` slot, so surviving slugs are stable.
 - Font sizes within 0.5px merge. The scale keeps the 8 heaviest steps.
 - Spacing merges only identical pixel lengths and keeps 10 steps.

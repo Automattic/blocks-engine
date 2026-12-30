@@ -60,6 +60,21 @@ $assert(
 );
 $assert(str_contains($beforeAuthorCss($broken), $rule), 'the zero-margin rule ships with the line-break paragraph', $beforeAuthorCss($broken));
 
+// <dt> and <dd> have no user-agent block margins either. A list the
+// description-list companion declines (here, a link with a class) keeps its
+// terms and text descriptions as paragraphs, whose 1em margins made every row
+// of a real import 20px taller.
+$definitions = $transform('<style>.facts{display:grid;gap:16px}.facts dt{font-size:.75rem}.facts dd{margin:4px 0 0}</style><dl class="facts"><div><dt>Email</dt><dd><a class="reach" href="mailto:hello@example.com">hello@example.com</a></dd></div><div><dt>Hours</dt><dd>Weekdays only</dd></div></dl>');
+$definitionsMarkup = (string) ($definitions['serialized_blocks'] ?? '');
+foreach ( array( 'Email' => 'term', 'Hours' => 'term', 'Weekdays only' => 'text description' ) as $text => $role ) {
+    $assert(
+        (bool) preg_match('/<p class="[^"]*\b' . preg_quote($class, '/') . '\b[^"]*">' . $text . '<\/p>/', $definitionsMarkup),
+        "a definition list {$role} lowered to core/paragraph carries the lowered-paragraph marker",
+        $definitionsMarkup
+    );
+}
+$assert(str_contains($beforeAuthorCss($definitions), $rule), 'the zero-margin rule ships with the definition list paragraphs', $beforeAuthorCss($definitions));
+
 $real = $transform('<style>.lead{font-size:1.25rem}</style><div class="wrap"><p class="lead">Real paragraph.</p><h2>Heading</h2></div>');
 $realMarkup = (string) ($real['serialized_blocks'] ?? '');
 $assert(! str_contains($realMarkup, $class), 'a real <p> source keeps its UA margins and is never marked', $realMarkup);

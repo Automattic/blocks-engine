@@ -84,7 +84,7 @@ final class MetadataGridConverter
             unset($attrs['style']);
         }
 
-        return $this->blocks->createBlock('core/group', $attrs, $blocks, $element);
+        return $this->blocks->createBlock('core/group', UserAgentMarginBox::withClass($attrs, $element), $blocks, $element);
     }
 
     /** @return array<int, DOMElement> */

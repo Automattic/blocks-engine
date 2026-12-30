@@ -17,6 +17,32 @@
             : { choiceIndex: attrs.index, active: attrs.active, inactive: attrs.inactive };
     }
 
+    // An imported colour reads the author's rules first; the literal inside names it here.
+    function literalColor( color ) {
+        return [ '__STATE_COLOR__', '__RESTING_COLOR__' ].reduce( function( value, property ) {
+            var start = 'var(' + property + ', ';
+            return value.indexOf( start ) === 0 ? value.slice( start.length, -1 ) : value;
+        }, color );
+    }
+
+    function choiceColor( props, name, label ) {
+        var state = props.attributes[ name ] || {};
+        var color = ( state.style || {} ).color;
+        return {
+            label: label,
+            value: color ? literalColor( color ) : undefined,
+            onChange: function( value ) {
+                var style = Object.assign( {}, state.style );
+                delete style.color;
+                // The author's hover and focus colours keep painting over the picked one.
+                if ( value ) style.color = 'var(__STATE_COLOR__, ' + value + ')';
+                var next = {};
+                next[ name ] = Object.assign( {}, state, { style: style } );
+                props.setAttributes( next );
+            },
+        };
+    }
+
     function saveProps( attrs ) {
         var props = common( attrs );
         if ( role === 'collection-filter' ) {
@@ -41,7 +67,9 @@
             props[ 'aria-label' ] = attrs.ariaLabel || undefined;
             if ( attrs.role ) props.role = attrs.role;
             if ( Number.isInteger( attrs.tabIndex ) ) props.tabIndex = attrs.tabIndex;
-            props[ 'aria-pressed' ] = String( !! attrs.initial );
+            if ( attrs.ariaControls ) props[ 'aria-controls' ] = attrs.ariaControls;
+            var aria = state && state.expansion ? 'aria-expanded' : 'aria-pressed';
+            props[ aria ] = String( !! attrs.initial );
             props[ 'aria-selected' ] = state && state.selected || undefined;
             props[ 'data-state' ] = state && state.dataState || undefined;
             props[ 'data-wp-context' ] = JSON.stringify( context( attrs ) );
@@ -50,7 +78,7 @@
             if ( Number.isInteger( attrs.active && attrs.active.tabIndex ) || Number.isInteger( attrs.inactive && attrs.inactive.tabIndex ) ) props[ 'data-wp-bind--tabindex' ] = store + '::state.choiceTabIndex';
             props[ 'data-wp-bind--class' ] = store + '::state.choiceClass';
             props[ 'data-wp-bind--style' ] = store + '::state.choiceStyle';
-            props[ 'data-wp-bind--aria-pressed' ] = store + '::state.choicePressed';
+            props[ 'data-wp-bind--' + aria ] = store + '::state.choicePressed';
             props[ 'data-wp-bind--aria-selected' ] = store + '::state.choiceSelected';
             props[ 'data-wp-bind--data-state' ] = store + '::state.choiceDataState';
         }
@@ -136,10 +164,20 @@
                 );
             }
             if ( role === 'collection-filter-choice' ) {
-                return el( editor.RichText, Object.assign( {}, editor.useBlockProps( common( attrs ) ), {
+                var shown = saveProps( attrs );
+                var canvas = { className: shown.className, id: attrs.anchor || undefined, style: shown.style };
+                [ 'aria-pressed', 'aria-expanded', 'aria-selected', 'data-state' ].forEach( function( name ) { canvas[ name ] = shown[ name ]; } );
+                var expands = attrs.active && attrs.active.expansion;
+                inspector = el( editor.InspectorControls, null,
+                    el( editor.PanelColorSettings, { title: 'Color', colorSettings: [
+                        choiceColor( props, 'inactive', 'Text' ),
+                        choiceColor( props, 'active', expands ? 'Expanded text' : 'Selected text' ),
+                    ] } )
+                );
+                return el( element.Fragment, null, inspector, el( editor.RichText, Object.assign( {}, editor.useBlockProps( canvas ), {
                     tagName: attrs.tagName || 'button', type: ( attrs.tagName || 'button' ) === 'button' ? 'button' : undefined, role: attrs.role || undefined, tabIndex: Number.isInteger( attrs.tabIndex ) ? attrs.tabIndex : undefined, value: attrs.label, allowedFormats: [],
                     onChange: function( value ) { props.setAttributes( { label: value } ); },
-                } ) );
+                } ) ) );
             }
             if ( role === 'collection-filter-status' ) {
                 inspector = el( editor.InspectorControls, null,
@@ -179,7 +217,9 @@
             var attrs = props.attributes;
             if ( role === 'collection-filter-field' ) return el( 'input', saveProps( attrs ) );
             if ( role === 'collection-filter-choice' ) {
-                return el( editor.RichText.Content, Object.assign( saveProps( attrs ), { tagName: attrs.tagName || 'button', value: attrs.label } ) );
+                var icon = attrs.iconSvg || '';
+                var label = attrs.iconFirst ? icon + attrs.label : attrs.label + icon;
+                return el( editor.RichText.Content, Object.assign( saveProps( attrs ), { tagName: attrs.tagName || 'button', value: label } ) );
             }
             if ( role === 'collection-filter-status' ) return statusElement( attrs, false );
             var tag = role === 'collection-filter' || role === 'collection-filter-choices' ? attrs.tagName || 'div' : 'div';

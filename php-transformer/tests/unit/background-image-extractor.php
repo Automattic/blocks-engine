@@ -47,6 +47,12 @@ $assertSame(
     'The capture neutralization sentinel is not treated as a drawable image.'
 );
 
+$assertSame(
+    '',
+    $extractor->urlFromStyle('background-image:url(about:blank#source-failed)'),
+    'A sentinel whose fragment names the reason is no drawable image either.'
+);
+
 echo "background image extractor ok\n";
 
 exit(0 === $failures ? 0 : 1);

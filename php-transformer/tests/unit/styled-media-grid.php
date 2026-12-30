@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 $assert = static function (bool $condition, string $message): void {
     if ( ! $condition ) {
@@ -47,7 +48,7 @@ if ( '' !== $chrome ) {
         foreach ( array($source, '<style>' . $core . $css . '</style>' . $markup) as $page ) {
             $frame = '<!doctype html><html><body>' . $page . $probe . '</body></html>';
             file_put_contents($file, '<!doctype html><body><iframe style="border:0;width:1180px;height:900px" srcdoc="' . htmlspecialchars($frame, ENT_QUOTES) . '"></iframe></body>');
-            $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
             $boxes = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             $assert(is_array($boxes), 'Browser measured text and media boxes.');

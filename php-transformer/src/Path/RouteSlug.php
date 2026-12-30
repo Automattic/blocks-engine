@@ -23,6 +23,25 @@ final class RouteSlug
         return self::fold($segment, false);
     }
 
+    /**
+     * The slug of a name whose own slashes split its URL into segments, or null.
+     * "Ribbon 5000/Roll" at "/ribbons/ribbon-5000/roll" is "ribbon-5000-roll":
+     * the trailing segments must spell the name's slash-separated parts exactly.
+     *
+     * @param list<string> $segments Raw URL path segments.
+     */
+    public static function slashedName(array $segments, string $name): ?string
+    {
+        $parts = explode('/', $name);
+        if (count($parts) < 2 || count($segments) < count($parts)) return null;
+        $tail = array_map(rawurldecode(...), array_slice($segments, -count($parts)));
+        $spelling = static fn (string $value): string => (string) preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(self::removeAccents($value), 'UTF-8'));
+        foreach ($parts as $index => $part) {
+            if ('' === $spelling($part) || $spelling($part) !== $spelling($tail[$index])) return null;
+        }
+        return implode('-', array_map(self::segment(...), $tail));
+    }
+
     /** Convert a canonical public route into a relative path for internal identities. */
     public static function identityPath(string $path): string
     {

@@ -35,7 +35,23 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-if ('4d50fdda8ef483bcfaa752591859f957484b5ddebb6bb45b7ea0fd238df9a02d' !== $hash) {
+// The singular root fallback changes functions.php and its derived hashes only.
+// So do the compact stylesheet tables (#4550).
+// A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
+// So does the presentation donor of generated views (#9379).
+// Generated templates keep the page's 10px phone gutter (#9443).
+// Each menu owns the colour its links share, and restates what its items inherited (#9550).
+// The theme's h2 element states the look its headings render (#9573).
+// Links without a decoration rule keep the browser's underline (#9810).
+// Block style variations enqueue after Global Styles: one functions.php line (#6053).
+// Generated navigation rules no longer state what a later rule always overrides.
+// A class its compound already requires leaves the `:where()` beside it (selectors only).
+// New entries take a titled, padded column where no layout was captured (#10089).
+// Rules for the saved parts of native blocks fold in the support stylesheet.
+// A page without a path is not the front page: two functions.php conditions.
+// Delivery factors equal-specificity selector arms; blocks are unchanged.
+// Navigation selectors no emitted menu can match are not delivered; blocks are unchanged.
+if ('452d7298e3e99d17797a0d4d388dff386acc76fd45df48b7e202248339dc8b02' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

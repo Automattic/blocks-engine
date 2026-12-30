@@ -54,14 +54,7 @@ final class DocumentIdentity
                 );
                 continue;
             }
-            if ('page' === $documentKind && (self::isEmptyRedirect($document) || self::hasEmptySourceBody($document))) continue;
-            // Native term captures may contain no presentation at all. Defer
-            // their content validation until taxonomy ownership is resolved;
-            // any unproven capture still faces the final page contract.
-            if ('page' === $documentKind) {
-                $classes = DocumentRootContext::bodyClasses($document);
-                if (in_array('archive', $classes, true) && (in_array('tag', $classes, true) || in_array('category', $classes, true))) continue;
-            }
+            if ('page' === $documentKind && self::allowsEmptyPageMarkup($document)) continue;
             if ( ! is_string($document['block_markup'] ?? null) || '' === trim($document['block_markup']) ) {
                 $failures[] = array(
                     'source_path' => $document['source_path'],
@@ -140,11 +133,11 @@ final class DocumentIdentity
      * compiled body is the faithful result, not a loss, so it becomes an
      * empty-content page under the shared template. A document without a
      * declared body (an empty file or a bare fragment) still has to prove
-     * content.
+     * content. `$besideShells` reads the body without its header and footer.
      *
      * @param array<string,mixed> $document
      */
-    public static function hasEmptySourceBody(array $document): bool
+    public static function hasEmptySourceBody(array $document, bool $besideShells = false): bool
     {
         if (!empty($document['entrypoint']) || !is_string($document['html'] ?? null)) return false;
         $html = preg_replace('~<!--.*?-->~s', '', $document['html']) ?? '';
@@ -155,12 +148,22 @@ final class DocumentIdentity
         }
         $html = preg_replace('~<(head|script|style|template)\b[^>]*>.*?</\1\s*>~is', '', $html) ?? '';
         if (1 !== preg_match('~<body\b([^>]*)>(.*?)(?:</body\s*>|$)~is', $html, $match)) return false;
-        $body = $match[0];
+        $body = $besideShells ? preg_replace('~<(header|footer)\b[^>]*>.*?</\1\s*>~is', '', $match[0]) ?? $match[0] : $match[0];
         // An SVG with no drawable element (a hidden symbol store) paints nothing.
         $body = preg_replace_callback('~<svg\b[^>]*>.*?</svg\s*>~is', static fn(array $svg): string => preg_match('~<(?:path|rect|circle|ellipse|line|polyline|polygon|text|image|use|foreignObject)\b~i', $svg[0]) ? $svg[0] : '', $body) ?? $body;
         if ('' !== trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\n\r\0\x0B\u{00A0}")) return false;
         if (preg_match('~<(?:img|picture|video|audio|iframe|object|embed|canvas|svg|math|input|select|textarea|button)\b~i', $body)) return false;
         return 1 !== preg_match('~\bstyle\s*=\s*(["\'])[^"\']*\bbackground(?:-image|-color)?\s*:\s*(?!\s*(?:none|transparent|initial|unset)\s*(?:;|\1))~i', $body);
+    }
+
+    /** @param array<string,mixed> $document */
+    public static function allowsEmptyPageMarkup(array $document): bool
+    {
+        if (self::isEmptyRedirect($document) || self::hasEmptySourceBody($document)) return true;
+        // Native term captures may contain no presentation at all. Defer
+        // their content validation until taxonomy ownership is resolved.
+        $classes = DocumentRootContext::bodyClasses($document);
+        return in_array('archive', $classes, true) && (in_array('tag', $classes, true) || in_array('category', $classes, true));
     }
 
     /** @param array<string,mixed> $document */

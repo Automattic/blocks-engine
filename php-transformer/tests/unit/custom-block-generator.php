@@ -254,13 +254,16 @@ $assert(2 === ($emptyShellResult['source_reports']['editability_report']['metric
 
 $branchShell = ( new HtmlTransformer() )->transform('<div id="branch-outer" class="blocks-engine-source-div-outer-3"><div id="branch-inner" class="blocks-engine-source-div-fixture-3"><section id="branch-section" class="blocks-engine-source-section-fixture-3"><p>First branch</p><p>Second branch</p></section></div></div>')->toArray();
 $branchBlock = $branchShell['blocks'][0] ?? array();
-$assert(str_ends_with((string) ($branchBlock['blockName'] ?? ''), '/layout-shell') && array('div', 'div', 'section') === array_column($branchBlock['attrs']['wrappers'] ?? array(), 'tagName') && array('core/paragraph', 'core/paragraph') === array_column($branchBlock['innerBlocks'] ?? array(), 'blockName'), '6: layout-shell folds a branching semantic section while exposing its ordered native children');
+$branchInner = $branchBlock['innerBlocks'][0] ?? array();
+$branchSection = $branchInner['innerBlocks'][0] ?? array();
+$assert(array('core/group', 'core/group', 'core/group') === array($branchBlock['blockName'] ?? '', $branchInner['blockName'] ?? '', $branchSection['blockName'] ?? '') && 'section' === ($branchSection['attrs']['tagName'] ?? '') && array('core/paragraph', 'core/paragraph') === array_column($branchSection['innerBlocks'] ?? array(), 'blockName'), '6: a shallow branching semantic section and its containers stay native Groups with ordered native children');
 $branchMarkup = (string) ($branchShell['serialized_blocks'] ?? '');
-$assert(str_contains($branchMarkup, '<section id="branch-section"') && 2 === substr_count($branchMarkup, '<!-- wp:paragraph') && strpos($branchMarkup, 'First branch') < strpos($branchMarkup, 'Second branch'), '6: branching layout-shell serialization preserves semantic wrappers and ordered native child blocks');
+$assert(str_contains($branchMarkup, '<section id="branch-section"') && 2 === substr_count($branchMarkup, '<!-- wp:paragraph') && strpos($branchMarkup, 'First branch') < strpos($branchMarkup, 'Second branch'), '6: branching native Group serialization preserves semantic wrappers and ordered native child blocks');
 
 $twoWrapperBranch = ( new HtmlTransformer() )->transform('<div id="depth-outer" class="blocks-engine-source-div-outer-3"><section id="depth-branch" class="blocks-engine-source-section-branch-3"><p>First branch</p><p>Second branch</p></section></div>')->toArray();
 $twoWrapperBranchBlock = $twoWrapperBranch['blocks'][0] ?? array();
-$assert(str_ends_with((string) ($twoWrapperBranchBlock['blockName'] ?? ''), '/layout-shell') && array('div', 'section') === array_column($twoWrapperBranchBlock['attrs']['wrappers'] ?? array(), 'tagName') && array('core/paragraph', 'core/paragraph') === array_column($twoWrapperBranchBlock['innerBlocks'] ?? array(), 'blockName'), '6: a generic wrapper and semantic section share one shell with direct native children');
+$twoWrapperBranchSection = $twoWrapperBranchBlock['innerBlocks'][0] ?? array();
+$assert('core/group' === ($twoWrapperBranchBlock['blockName'] ?? '') && 'core/group' === ($twoWrapperBranchSection['blockName'] ?? '') && 'section' === ($twoWrapperBranchSection['attrs']['tagName'] ?? '') && array('core/paragraph', 'core/paragraph') === array_column($twoWrapperBranchSection['innerBlocks'] ?? array(), 'blockName'), '6: a generic wrapper and semantic section stay native Groups with direct native children');
 
 $importantShell = ( new HtmlTransformer() )->transform('<div class="blocks-engine-source-div-outer-3" style="color:red ! important"><div class="blocks-engine-source-div-fixture-3"><p>Priority-sensitive content</p></div></div>')->toArray();
 $assert(!str_ends_with((string) ($importantShell['blocks'][0]['blockName'] ?? ''), '/layout-shell'), '6: layout-shell does not rewrite wrapper chains carrying whitespace-variant !important declarations');

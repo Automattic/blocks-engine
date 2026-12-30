@@ -202,14 +202,14 @@ $afterFamilies = array(
     'nativeButtonStyleRules' => '>.wp-block-button__link{box-sizing:content-box;width:fit-content;max-width:100%;',
     'intrinsic native button width' => '.wp-block-buttons{width:fit-content;max-width:100%}',
     'directFlexButtonStyleRules' => '.wp-block-buttons){width:auto!important}',
-    'fullWidthButtonStyleRules' => '.wp-block-buttons){display:block!important;gap:0!important;width:100%!important}',
+    'fullWidthButtonStyleRules' => '.wp-block-buttons){display:inline-block!important;gap:0!important;width:100%!important}',
 );
 foreach ( $beforeFamilies as $family => $needle ) {
     $assert(str_contains($beforeCss, $needle), 'G3: ' . $family . ' lives in before-author engine-support');
     $assert(! str_contains($authorCss, $needle), 'G3: ' . $family . ' does not leak into author-css');
 }
 $assert(
-    str_contains($beforeCss, ':root :where(p.blocks-engine-synthetic-paragraph.has-text-color)>a{color:inherit}'),
+    str_contains($beforeCss, ':root :where(p.blocks-engine-synthetic-paragraph.has-text-color:not(.has-link-color))>a{color:inherit}'),
     'G3: a synthetic paragraph with native text colour carries that colour through its direct anchor'
 );
 $assert(

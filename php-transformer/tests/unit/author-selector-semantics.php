@@ -564,12 +564,12 @@ if ( '' !== $headerAnchorClass && preg_match('/p\.' . preg_quote($headerAnchorCl
 $assert(
     '' !== $headerAnchorClass
         && str_contains($headerAnchorRule, 'color:inherit')
-        && 1 === preg_match('/<!-- wp:paragraph (?=[^>]*"color":\{"text":"#fff"\})[^>]*' . preg_quote($headerAnchorClass, '/') . '/', $headerLockupMarkup)
+        && str_contains($headerLockupCss, 'p.' . $headerAnchorClass . ':not(.has-text-color){color:inherit!important}')
         && str_contains($headerAnchorRule, 'display:inline-flex')
         && str_contains($headerAnchorRule, 'align-items:center')
         && str_contains($headerAnchorRule, 'row-gap:.5rem')
         && str_contains($headerAnchorRule, 'column-gap:.5rem'),
-    'header synthetic anchor paragraph owns the inherited colour natively; its anchor inherits it and carries authored layout winners'
+    'header synthetic anchor paragraph passes on the header colour; its anchor inherits it and carries authored layout winners'
 );
 preg_match('/--blocks-engine-richtext-marker:([^;" ]+)/', $headerLockupMarkup, $headerRichTextMarker);
 $headerRichTextRule = '';
@@ -654,7 +654,7 @@ $assert(str_contains($plainSvgLogoCss, 'margin-right:auto') && str_contains($pla
 $iconOnlyButton = $transform('<style>.toolbar .icon-cta{width:42px;height:42px;padding:8px;border:2px solid #111;border-radius:50%;background:#f4c542}.toolbar .icon-cta:hover{background:#111}.toolbar .icon-cta:focus{outline:3px solid #d14}</style><div class="toolbar"><button class="icon-cta" aria-label="Open filters" style="width:42px;height:42px"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M9 18h6"/></svg></button></div>');
 $iconOnlyMarkup = (string) ($iconOnlyButton['serialized_blocks'] ?? '');
 $iconOnlyCss = $css($iconOnlyButton);
-$assert(str_contains($iconOnlyMarkup, 'custom/authored-button') && str_contains($iconOnlyMarkup, '<button type="submit" aria-label="Open filters"') && str_contains($iconOnlyMarkup, '<svg aria-hidden="true"') && ! str_contains($iconOnlyMarkup, '>Open filters</button>') && str_contains($iconOnlyCss, '.toolbar .icon-cta{width:42px;height:42px;padding:8px') && str_contains($iconOnlyCss, ':hover{background:#111}') && str_contains($iconOnlyCss, ':focus{outline:3px solid #d14}') && 'pass' === ($iconOnlyButton['source_reports']['wp_block_validity']['status'] ?? ''), 'direct icon-only buttons retain a native accessible name, SVG artwork, source geometry, and valid authored-button save shape');
+$assert(! str_contains($iconOnlyMarkup, '/authored-button') && str_contains($iconOnlyMarkup, '"blocksEngineControlBox":{"class":"icon-cta","aria-label":"Open filters","style":"width:42px;height:42px","type":"submit"},"blocksEngineControlTagName":"button"') && str_contains($iconOnlyMarkup, '"blocksEngineInlineSvg":{"svg":"\\u003csvg aria-hidden=\\u0022true\\u0022') && ! str_contains($iconOnlyMarkup, '>Open filters</button>') && str_contains($iconOnlyCss, '.toolbar .icon-cta{width:42px;height:42px;padding:8px') && str_contains($iconOnlyCss, ':hover{background:#111}') && str_contains($iconOnlyCss, ':focus{outline:3px solid #d14}') && 'pass' === ($iconOnlyButton['source_reports']['wp_block_validity']['status'] ?? ''), 'direct icon-only buttons are a core control box that publishes the named native button around its inline SVG image, with source geometry and valid blocks');
 
 $labeledIconButton = $transform('<style>.ins-block span{font-size:.68rem;font-weight:600}</style><button class="ins-block"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z"/></svg><span>Paragraph</span></button>');
 $labeledIconButtonMarkup = (string) ($labeledIconButton['serialized_blocks'] ?? '');
@@ -680,12 +680,12 @@ $assert(! str_contains($listInlineMarkup, '<!-- wp:html') && 2 === substr_count(
 $coexistingInlineFlows = $transform('<style>.card-grid{display:grid}.fallback-card > strong{display:block;margin:12px 0 4.8px}.maintenance-loop li{display:grid;grid-template-columns:42px 1fr}.maintenance-loop li > span{display:grid;place-items:center;width:30px;height:30px}</style><div class="card-grid"><div class="fallback-card"><strong>index.html</strong></div></div><ol class="maintenance-loop"><li><span>1</span><div>Observe</div></li></ol>');
 $coexistingInlineFlowsMarkup = (string) ($coexistingInlineFlows['serialized_blocks'] ?? '');
 $coexistingInlineFlowsCss = $css($coexistingInlineFlows);
-$assert(str_contains($coexistingInlineFlowsMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>index.html</strong></p>') && str_contains($coexistingInlineFlowsCss, '.fallback-card > p.blocks-engine-inline-layout-carrier > strong{display:block}') && str_contains($coexistingInlineFlowsMarkup, 'tagName":"ol"') && str_contains($coexistingInlineFlowsMarkup, 'blocks-engine-source-li-') && str_contains($coexistingInlineFlowsCss, ':where(.blocks-engine-semantic-') && str_contains($coexistingInlineFlowsCss, 'place-items:center;width:30px;height:30px') && ! str_contains($coexistingInlineFlowsMarkup, '<!-- wp:html') && 'pass' === ($coexistingInlineFlows['source_reports']['wp_block_validity']['status'] ?? ''), 'standalone layout carriers coexist with native structural-list decomposition and projected selector markers');
+$assert(str_contains($coexistingInlineFlowsMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>index.html</strong></p>') && str_contains($coexistingInlineFlowsCss, '.fallback-card > :where(p.blocks-engine-inline-layout-carrier) > strong{display:block}') && str_contains($coexistingInlineFlowsMarkup, 'tagName":"ol"') && str_contains($coexistingInlineFlowsMarkup, 'blocks-engine-source-li-') && str_contains($coexistingInlineFlowsCss, ':where(.blocks-engine-semantic-') && str_contains($coexistingInlineFlowsCss, 'place-items:center;width:30px;height:30px') && ! str_contains($coexistingInlineFlowsMarkup, '<!-- wp:html') && 'pass' === ($coexistingInlineFlows['source_reports']['wp_block_validity']['status'] ?? ''), 'standalone layout carriers coexist with native structural-list decomposition and projected selector markers');
 
 $groupInlineLeaves = $transform('<style>.stage-output{display:grid}.stage-output span{font-size:13px;display:inline-block;margin:2px}.stage-output strong{font-size:15px;display:block;margin:4px}</style><div class="stage-output"><span>Label</span><strong>Value</strong></div>');
 $groupInlineMarkup = (string) ($groupInlineLeaves['serialized_blocks'] ?? '');
 $groupInlineCss = $css($groupInlineLeaves);
-$assert(str_contains($groupInlineMarkup, '<div class="wp-block-group stage-output') && 1 === preg_match('/<p class="[^"]*\bblocks-engine-synthetic-paragraph\b[^"]*\bblocks-engine-semantic-[^"]*"[^>]*>Label<\/p>/', $groupInlineMarkup) && str_contains($groupInlineMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>Value</strong></p>') && preg_match('/:where\(\.blocks-engine-semantic-[^)]*\)[^{,]*\{font-size:13px;display:inline-block\}/', $groupInlineCss) === 1 && preg_match('/:where\(\.blocks-engine-semantic-[^)]*\)(?::not\([^)]+\))*:not\(\.be-c-[^)]+\)\{margin:2px\}/', $groupInlineCss) === 1 && str_contains($groupInlineCss, '.stage-output p.blocks-engine-inline-layout-carrier > strong{font-size:15px;display:block}') && preg_match('/\.stage-output p\.blocks-engine-inline-layout-carrier > strong:not\(\.be-c-[^)]+\)\{margin:4px\}/', $groupInlineCss) === 1, 'native Group inline leaves retain projected typography, display, and reset-resistant margin declarations through their valid paragraph carriers');
+$assert(str_contains($groupInlineMarkup, '<div class="wp-block-group stage-output') && 1 === preg_match('/<p class="[^"]*\bblocks-engine-synthetic-paragraph\b[^"]*\bblocks-engine-semantic-[^"]*"[^>]*>Label<\/p>/', $groupInlineMarkup) && str_contains($groupInlineMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>Value</strong></p>') && preg_match('/:where\(\.blocks-engine-semantic-[^)]*\)[^{,]*\{font-size:13px;display:inline-block\}/', $groupInlineCss) === 1 && preg_match('/:where\(\.blocks-engine-semantic-[^)]*\)(?::not\([^)]+\))*:not\(\.be-c-[^)]+\)\{margin:2px\}/', $groupInlineCss) === 1 && str_contains($groupInlineCss, '.stage-output :where(p.blocks-engine-inline-layout-carrier) > strong{font-size:15px;display:block}') && preg_match('/\.stage-output :where\(p\.blocks-engine-inline-layout-carrier\) > strong:not\(\.be-c-[^)]+\)\{margin:4px\}/', $groupInlineCss) === 1, 'native Group inline leaves retain projected typography, display, and reset-resistant margin declarations through their valid paragraph carriers');
 
 $typographyOnlyStructuralLeaves = $transform('<style>.typography-grid{display:grid}.typography-flex{display:flex}.typography-grid > strong{font-size:13px;font-weight:600;letter-spacing:.08em}.typography-flex > strong{font-size:15px;line-height:1.2}.maintenance-loop li > span{display:grid;place-items:center;width:30px;height:30px}</style><div class="typography-grid"><strong>Grid label</strong></div><div class="typography-flex"><strong>Flex label</strong></div><ol class="maintenance-loop"><li><span>1</span><div>Observe</div></li></ol><p>Ordinary <strong>prose</strong>.</p>');
 $typographyOnlyStructuralMarkup = (string) ($typographyOnlyStructuralLeaves['serialized_blocks'] ?? '');
@@ -698,8 +698,8 @@ $assert(
     && 'core/paragraph' === ($typographyOnlyStructuralBlocks[1]['innerBlocks'][0]['blockName'] ?? '')
     && str_contains($typographyOnlyStructuralMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>Grid label</strong></p>')
     && str_contains($typographyOnlyStructuralMarkup, '<p class="blocks-engine-inline-layout-carrier"><strong>Flex label</strong></p>')
-    && str_contains($typographyOnlyStructuralCss, '.typography-grid > p.blocks-engine-inline-layout-carrier > strong{font-size:13px;font-weight:600;letter-spacing:.08em}')
-    && str_contains($typographyOnlyStructuralCss, '.typography-flex > p.blocks-engine-inline-layout-carrier > strong{font-size:15px;line-height:1.2}')
+    && str_contains($typographyOnlyStructuralCss, '.typography-grid > :where(p.blocks-engine-inline-layout-carrier) > strong{font-size:13px;font-weight:600;letter-spacing:.08em}')
+    && str_contains($typographyOnlyStructuralCss, '.typography-flex > :where(p.blocks-engine-inline-layout-carrier) > strong{font-size:15px;line-height:1.2}')
     && str_contains($typographyOnlyStructuralMarkup, 'typography-grid blocks-engine-css-owned-layout')
     && str_contains($typographyOnlyStructuralMarkup, 'typography-flex blocks-engine-css-owned-layout')
     && str_contains($typographyOnlyStructuralMarkup, 'tagName":"ol"')
@@ -1114,7 +1114,7 @@ $neutralSingleGroupMarkup = (string) ($neutralSingleGroup['serialized_blocks'] ?
 $assert(1 === substr_count($neutralSingleGroupMarkup, '<!-- wp:group') && str_contains($neutralSingleGroupMarkup, 'outer content') && str_contains($css($neutralSingleGroup), '.outer .copy{color:red}'), 'neutral single-Group wrappers coalesce while retaining their descendant selector hook on the child Group');
 
 $selectorEdgeGroup = $transform('<style>.outer > .content{color:red}</style><div class="outer"><div class="content"><p>Copy</p></div></div>');
-$assert(str_contains((string) ($selectorEdgeGroup['serialized_blocks'] ?? ''), '<div class="wp-block-group outer"><!-- wp:group {"className":"content"} --><div class="wp-block-group content">') && ! str_contains((string) ($selectorEdgeGroup['serialized_blocks'] ?? ''), 'layout-shell') && str_contains($css($selectorEdgeGroup), '.outer > .content{color:red}'), 'native Group nesting retains the exact parent-child edge required by author selectors');
+$assert(1 === preg_match('~<div class="wp-block-group outer"><!-- wp:group \{"className":"content"[^>]*\} --><div class="wp-block-group [^"]*\bcontent\b~', (string) ($selectorEdgeGroup['serialized_blocks'] ?? '')) && ! str_contains((string) ($selectorEdgeGroup['serialized_blocks'] ?? ''), 'layout-shell') && str_contains($css($selectorEdgeGroup), '.outer > .content{color:red}'), 'native Group nesting retains the exact parent-child edge required by author selectors');
 
 $geometryEdgeGroup = $transform('<style>.content{margin:10px}</style><div class="outer"><div class="content"><p>Copy</p></div></div>');
 $assert(2 === substr_count((string) ($geometryEdgeGroup['serialized_blocks'] ?? ''), '<!-- wp:group') && ! str_contains((string) ($geometryEdgeGroup['serialized_blocks'] ?? ''), 'layout-shell') && str_contains($css($geometryEdgeGroup), 'margin:10px'), 'native Group nesting retains the child containing block required by author geometry');
@@ -1133,11 +1133,13 @@ $assert(str_contains((string) ($sameSourceGroupChainSelectorEdge['serialized_blo
 $semanticWrapperChain = $transform('<section class="feature"><div class="copy"><div class="rich"><h2>Editable heading</h2></div></div></section>');
 $semanticWrapperBlock = $semanticWrapperChain['blocks'][0] ?? array();
 $assert(
-    str_ends_with((string) ($semanticWrapperBlock['blockName'] ?? ''), '/layout-shell')
-    && array('section', 'div') === array_column($semanticWrapperBlock['attrs']['wrappers'] ?? array(), 'tagName')
-    && str_contains((string) ($semanticWrapperBlock['attrs']['wrappers'][1]['attributes']['class'] ?? ''), 'copy rich')
-    && array('core/heading') === array_column($semanticWrapperBlock['innerBlocks'] ?? array(), 'blockName'),
-    'a unary semantic wrapper chain becomes one labeled layout shell while retaining native editable text leaves'
+    'core/group' === ($semanticWrapperBlock['blockName'] ?? '')
+    && 'section' === ($semanticWrapperBlock['attrs']['tagName'] ?? '')
+    && 'core/group' === ($semanticWrapperBlock['innerBlocks'][0]['blockName'] ?? '')
+    && 'copy rich' === ($semanticWrapperBlock['innerBlocks'][0]['attrs']['className'] ?? '')
+    && array('core/heading') === array_column($semanticWrapperBlock['innerBlocks'][0]['innerBlocks'] ?? array(), 'blockName')
+    && ! str_contains((string) ($semanticWrapperChain['serialized_blocks'] ?? ''), 'layout-shell'),
+    'a unary semantic wrapper chain stays native Groups around native editable text leaves'
 );
 
 $siblingSemanticSections = $transform('<main><section><h2>First</h2></section><section><h2>Second</h2></section></main>');

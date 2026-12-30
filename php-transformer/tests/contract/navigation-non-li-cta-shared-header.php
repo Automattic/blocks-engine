@@ -33,9 +33,9 @@ foreach (array('div', 'li') as $tag) {
     // Core renders the wrapper as an li: its projected item identity must still
     // own the authored flex/alignment/auto-margin rule, not the inner anchor.
     $css = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'content'));
-    preg_match('/blocks-engine-navigation-item-[a-z0-9-]+/', $menu, $identity);
+    preg_match('/blocks-engine-navigation-item-[a-z0-9-]+(?=[^\n]*"label":"Book now")/', $menu, $identity);
     $assert(isset($identity[0]), $tag . ': CTA has projected item identity');
-    $selector = '\\.wp-block-navigation-item:nth-child\\(2\\)';
+    $selector = '\\.wp-block-navigation-item\\.' . $identity[0];
     $assert((bool) preg_match('/' . $selector . '[^{}]*\{[^{}]*display:flex;align-items:center/', $css), $tag . ': flex layout targets rendered CTA item');
     $assert((bool) preg_match('/' . $selector . '[^{}]*\{[^{}]*margin:0 0 0 auto/', $css), $tag . ': auto margin targets rendered CTA item');
 }

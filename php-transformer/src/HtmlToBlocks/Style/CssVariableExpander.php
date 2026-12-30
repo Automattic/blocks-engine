@@ -13,8 +13,10 @@ final class CssVariableExpander
 
     /**
      * A defined variable replaces its whole reference without evaluating the
-     * fallback. Otherwise expand the fallback, including nested functions.
-     * Missing, cyclic, oversized or malformed values remain invalid (null).
+     * fallback. Otherwise expand the fallback, including nested functions. A
+     * variable defined by a missing one (`--a:var(--missing)`) is as undefined
+     * as that one, so its reference takes the fallback too. Missing, cyclic,
+     * oversized or malformed values remain invalid (null).
      * A reference `$keep` accepts stays as written: it is a live runtime value,
      * not a cycle, and must not invalidate the rest of the value.
      *
@@ -26,11 +28,16 @@ final class CssVariableExpander
     {
         $steps = 4096;
         $memo = array();
-        return self::expandValue($value, $resolve, $depth, $keep, $active, $steps, $memo);
+        $expanded = self::expandValue($value, $resolve, $depth, $keep, $active, $steps, $memo);
+        return false === $expanded ? null : $expanded;
     }
 
-    /** @param callable(string): ?string $resolve @param (callable(string): bool)|null $keep */
-    private static function expandValue(string $value, callable $resolve, int $depth, ?callable $keep, array $active, int &$steps, array &$memo): ?string
+    /**
+     * @param callable(string): ?string $resolve
+     * @param (callable(string): bool)|null $keep
+     * @return string|false|null False when a reference is undefined; null when the value cannot be expanded.
+     */
+    private static function expandValue(string $value, callable $resolve, int $depth, ?callable $keep, array $active, int &$steps, array &$memo): string|false|null
     {
         if ( $depth > self::MAX_EXPANSION_DEPTH || strlen($value) > self::MAX_EXPANDED_BYTES ) {
             return null;
@@ -64,12 +71,14 @@ final class CssVariableExpander
                 $replacement = $memo[$depth][$name];
             } else {
                 $resolved = $resolve($name);
-                $replacement = null !== $resolved
-                    ? ($memo[$depth][$name] = self::expandValue($resolved, $resolve, $depth + 1, $keep, $active + array($name => true), $steps, $memo))
-                    : (null === $comma ? null : self::expandValue(trim(substr($arguments, $comma + 1)), $resolve, $depth + 1, $keep, $active, $steps, $memo));
+                $replacement = null === $resolved ? false : self::expandValue($resolved, $resolve, $depth + 1, $keep, $active + array($name => true), $steps, $memo);
+                $memo[$depth][$name] = $replacement;
             }
-            if ( null === $replacement ) {
-                return null;
+            if ( false === $replacement && null !== $comma ) {
+                $replacement = self::expandValue(trim(substr($arguments, $comma + 1)), $resolve, $depth + 1, $keep, $active, $steps, $memo);
+            }
+            if ( ! is_string($replacement) ) {
+                return $replacement;
             }
             $result .= substr($value, $offset, $start - $offset) . $replacement;
             if ( strlen($result) > self::MAX_EXPANDED_BYTES ) {

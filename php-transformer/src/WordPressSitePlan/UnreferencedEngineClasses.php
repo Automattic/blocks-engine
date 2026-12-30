@@ -34,6 +34,13 @@ final class UnreferencedEngineClasses
 
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 
+    /**
+     * The per-document marker a rich-text carrier's style holds, for rules
+     * that select it through `[style*="…"]`. Emitted rules also select the
+     * property alone, so an idle marker loses its value and keeps the property.
+     */
+    private const RICHTEXT_VALUE = '/(blocks-engine-richtext-marker:\s*)(blocks-engine-richtext-[a-f0-9]+-\d+)(?![A-Za-z0-9_-])/';
+
     private const HTML_ID = '/\sid="([^"]+)"/';
 
     /** Block comment attributes; WordPress escapes `--` and quotes in their JSON. */
@@ -102,12 +109,25 @@ final class UnreferencedEngineClasses
     {
         if (null === $references) return array();
         $referenced = self::referenced($references) + self::editorCanvasAnchors($markups);
-        $lists = array();
-        foreach ($markups as $markup) foreach (self::classLists($markup) as $list) $lists[] = $list;
-        $candidates = array();
-        foreach ($lists as $list) foreach (self::tokens($list['value']) as $token) {
-            if (EngineMarker::isSelectorHook($token) && !in_array(EngineMarker::markerKind($token), self::IDENTITY_KINDS, true) && 1 === preg_match(self::ENGINE_CLASS, $token) && !self::isReferenced($token, $referenced)) $candidates[$token] = true;
+        $richText = array();
+        foreach ($markups as $markup) {
+            if (preg_match_all(self::RICHTEXT_VALUE, $markup, $matches)) foreach ($matches[2] as $marker) if (!self::isReferenced($marker, $referenced)) $richText[$marker] = true;
         }
+        $lists = array();
+        $candidates = array();
+        foreach ($markups as $markup) foreach (self::classLists($markup) as $list) {
+            // Only a list carrying a removable hook participates in the
+            // fixed-point pass below. Keep no scratch row for other lists.
+            $relevant = false;
+            foreach (self::tokens($list['value']) as $token) {
+                if (isset($richText[$token])) $relevant = true;
+                if (!isset($candidates[$token]) && (!EngineMarker::isSelectorHook($token) || in_array(EngineMarker::markerKind($token), self::IDENTITY_KINDS, true) || 1 !== preg_match(self::ENGINE_CLASS, $token) || self::isReferenced($token, $referenced))) continue;
+                $candidates[$token] = true;
+                $relevant = true;
+            }
+            if ($relevant) $lists[] = $list;
+        }
+        $candidates += $richText;
         $predicates = self::predicates($references);
         do {
             $before = count($candidates);
@@ -115,7 +135,7 @@ final class UnreferencedEngineClasses
                 $tokens = self::tokens($list['value']);
                 $kept = array_values(array_filter($tokens, static fn (string $token): bool => !isset($candidates[$token])));
                 if (count($kept) === count($tokens)) continue;
-                if (('html' === $list['context'] && array() === $kept) || !self::sameMatches($predicates, $list['value'], implode(' ', $kept))) {
+                if (('comment' !== $list['context'] && array() === $kept) || !self::sameMatches($predicates, $list['value'], implode(' ', $kept))) {
                     foreach ($tokens as $token) unset($candidates[$token]);
                 }
             }
@@ -195,7 +215,7 @@ final class UnreferencedEngineClasses
     private static function units(array $plan): array
     {
         $units = array();
-        foreach (array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities') as $group) {
+        foreach (array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities', 'date_archives') as $group) {
             if (is_array($plan[$group] ?? null)) $units[$group] = array_values($plan[$group]);
         }
         return $units;
@@ -242,8 +262,9 @@ final class UnreferencedEngineClasses
     }
 
     /**
-     * Class lists in block markup: HTML `class` attributes and the `className`
-     * or wrapper `class` attributes block comments carry.
+     * Class lists in block markup: HTML `class` attributes, the `className`
+     * or wrapper `class` attributes block comments carry, and the elements a
+     * block attribute holds as HTML (a navigation link's rich label).
      *
      * @return list<array{context:string,value:string}>
      */
@@ -252,6 +273,7 @@ final class UnreferencedEngineClasses
         $lists = array();
         if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'html', 'value' => html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
         foreach (BlockCommentClasses::values($markup) as $value) $lists[] = array('context' => 'comment', 'value' => $value);
+        foreach (BlockCommentClasses::attributeHtmlValues($markup) as $value) $lists[] = array('context' => 'attribute_html', 'value' => $value);
         return $lists;
     }
 
@@ -262,7 +284,8 @@ final class UnreferencedEngineClasses
     }
 
     /**
-     * `$markup` without the `$drop` classes in its class lists. A prefix that
+     * `$markup` without the `$drop` classes in its class lists, and without
+     * the `$drop` markers in its rich-text carriers' styles. A prefix that
      * ends between tags maps to the prefix of the result.
      *
      * @param array<string,true> $drop
@@ -270,6 +293,7 @@ final class UnreferencedEngineClasses
     public static function without(string $markup, array $drop): string
     {
         if (array() === $drop) return $markup;
+        $markup = preg_replace_callback(self::RICHTEXT_VALUE, static fn (array $match): string => isset($drop[$match[2]]) ? $match[1] . '1' : $match[0], $markup) ?? $markup;
         $filter = static function (string $value) use ($drop): string {
             $tokens = self::tokens($value);
             $kept = array_values(array_filter($tokens, static fn (string $token): bool => !isset($drop[$token])));
@@ -277,7 +301,7 @@ final class UnreferencedEngineClasses
         };
         $markup = preg_replace_callback(self::HTML_CLASS, static fn (array $match): string => $match[1] . $filter($match[2]) . $match[3], $markup) ?? $markup;
         return preg_replace_callback(self::BLOCK_COMMENT, static function (array $comment) use ($filter): string {
-            $rewritten = BlockCommentClasses::rewrite($comment[0], $filter);
+            $rewritten = BlockCommentClasses::rewriteAttributeHtml(BlockCommentClasses::rewrite($comment[0], $filter), $filter);
             // An emptied className is no attribute at all.
             return (string) preg_replace(array('/,"className":null(?=[,}])/', '/(?<=\{)"className":null,?/', '/\s\{\}(?=\s+\/?-->)/'), '', $rewritten);
         }, $markup) ?? $markup;

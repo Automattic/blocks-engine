@@ -42,7 +42,7 @@ $blocks = $result['blocks'];
 $serialized = (string) $result['serialized_blocks'];
 
 $card = $blocks[0] ?? array();
-$assert('core/group' === ($card['blockName'] ?? null) && 'card-shell' === ($card['attrs']['className'] ?? null), 'A figure with a non-quote sibling stays a group carrying the figure classes.');
+$assert('core/group' === ($card['blockName'] ?? null) && 'card-shell blocks-engine-lowered-figure' === ($card['attrs']['className'] ?? null), 'A figure with a non-quote sibling stays a group carrying the figure classes.');
 
 $rating = $find($blocks, static fn (array $block): bool => 'rating-row' === ($block['attrs']['className'] ?? null));
 $assert(null !== $rating, 'The rating row survives as a block with its source class.');
@@ -64,5 +64,9 @@ $assert(! preg_match('#<(?:cite|span)\b[^>]*>(?:(?!</(?:cite|span)>).)*<p\b#s', 
 $plain = ( new HtmlTransformer() )->transform('<figure><blockquote><p>Great service.</p></blockquote><figcaption>Jane <strong>Doe</strong></figcaption></figure>')->toArray();
 $plainQuote = $plain['blocks'][0] ?? array();
 $assert('core/quote' === ($plainQuote['blockName'] ?? null) && 'Jane <strong>Doe</strong>' === ($plainQuote['attrs']['citation'] ?? null), 'A figure with only a blockquote and a phrasing caption still collapses into core/quote.');
+
+// A pullquote saves both the figure and the blockquote, so a margin on only one of them keeps the block.
+$pullquote = ( new HtmlTransformer() )->transform('<style>figure{margin:0}</style><figure class="wp-block-pullquote"><blockquote><p>Line</p><cite>Name</cite></blockquote></figure>')->toArray();
+$assert('core/pullquote' === ($pullquote['blocks'][0]['blockName'] ?? null), 'A pullquote under a figure reset stays a core/pullquote.');
 
 echo "figure-quote-mixed-children passed\n";

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
@@ -33,7 +34,8 @@ final class GalleryPattern implements PatternRecognizerInterface
             $images->figureLinkedMediaAnchor(...),
             $context->presentationAttributes(...),
             SourceDom::innerHtml(...),
-            $this->createBlock->createBlock(...)
+            $this->createBlock->createBlock(...),
+            $context
         );
 
         return null === $block ? null : new PatternRecognitionResult($block);
@@ -48,7 +50,7 @@ final class GalleryPattern implements PatternRecognizerInterface
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
      * @return array<string, mixed>|null
      */
-    public function match(DOMElement $element, callable $convertImageElement, callable $convertPictureElement, callable $figureLinkedMediaAnchor, callable $presentationAttributes, callable $innerHtml, callable $createBlock): ?array
+    public function match(DOMElement $element, callable $convertImageElement, callable $convertPictureElement, callable $figureLinkedMediaAnchor, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?PatternContext $context = null): ?array
     {
         $surface = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\InteractiveSurface::classify($element);
         if (null !== $surface && 'carousel' !== $surface['kind']) return null;
@@ -106,7 +108,7 @@ final class GalleryPattern implements PatternRecognizerInterface
                 continue;
             }
 
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $images = array_values(array_filter($images));
@@ -116,7 +118,7 @@ final class GalleryPattern implements PatternRecognizerInterface
             return null;
         }
         if ( count($images) < 2 ) {
-            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock);
+            return $this->matchImageSlideshow($element, $convertImageElement, $createBlock, $presentationAttributes, $context);
         }
 
         $attrs = $presentationAttributes($element);
@@ -125,40 +127,66 @@ final class GalleryPattern implements PatternRecognizerInterface
             $attrs['caption'] = $innerHtml($caption);
         }
 
+        if ( 'figure' !== strtolower($element->tagName) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), UserAgentMarginBox::PLAIN_GALLERY_CLASS);
+        }
+
         return $createBlock('core/gallery', array_filter($attrs, static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value)), $images, $element);
     }
 
     /**
      * @param callable(DOMElement, DOMElement|null, DOMElement|null, DOMElement|null): (array<string, mixed>|null) $convertImageElement
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @return array<string, mixed>|null
      */
-    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock): ?array
+    private function matchImageSlideshow(DOMElement $element, callable $convertImageElement, callable $createBlock, callable $presentationAttributes, ?PatternContext $context): ?array
     {
         $classifier = new SourceElementClassifier();
-        $stageImages = $classifier->imageSlideshowStageImages($element);
+        $stageImages = $classifier->imageSlideshowStageImages($element, $context?->scrollTest());
         if ( count($stageImages) < 2 ) {
             return null;
         }
 
-        $images = array();
+        $converted = array();
         foreach ( $stageImages as $stageImage ) {
             $image = $convertImageElement($stageImage, null, null, null);
             if ( ! is_array($image) || 'core/image' !== ( $image['blockName'] ?? null ) ) {
                 return null;
             }
+            $converted[] = $image['attrs'] ?? array();
+        }
+
+        $strip = $context?->scrollStrip($element, $stageImages, $converted);
+
+        $images = array();
+        foreach ( $stageImages as $index => $stageImage ) {
+            $source = $converted[$index];
+            $caption = str_replace("\n", '<br>', HtmlSerialization::text($classifier->slideshowImageCaption($stageImage)));
             $attrs = array_filter(array(
-                'url'     => (string) ( $image['attrs']['url'] ?? '' ),
-                'alt'     => (string) ( $image['attrs']['alt'] ?? '' ),
-                'id'      => $image['attrs']['id'] ?? null,
-                'caption' => HtmlSerialization::text($classifier->slideshowImageCaption($stageImage)) ?: ( $image['attrs']['caption'] ?? null ),
+                'url'     => (string) ( $source['url'] ?? '' ),
+                'alt'     => (string) ( $source['alt'] ?? '' ),
+                'id'      => $source['id'] ?? null,
+                'caption' => $caption ?: ( $source['caption'] ?? null ),
             ), static fn ($value): bool => null !== $value && '' !== $value);
             if ( '' === (string) ( $attrs['url'] ?? '' ) ) {
                 return null;
             }
-            $images[] = $createBlock('core/image', $attrs, array(), null);
+            $link = $classifier->slideshowImageLink($stageImage);
+            if ( $link instanceof DOMElement && null !== $context?->images() ) {
+                $attrs = array_merge($attrs, $context->images()->slideLinkAttributes($link, $stageImage));
+            }
+            $images[] = $createBlock('core/image', array_merge($attrs, $strip['images'][$index] ?? array()), array(), null);
         }
 
+        if ( null !== $strip ) {
+            // The slideshow's box may be placed by its own layout rules, which
+            // can also lay out its children. It stays a group around the strip.
+            $host = $presentationAttributes($element);
+            $gallery = $createBlock('core/gallery', $strip['gallery'], $images, null);
+
+            return isset($host['className']) || isset($host['anchor']) ? $createBlock('core/group', $host, array( $gallery ), $element) : $gallery;
+        }
         $layout = $classifier->imageSlideshowGalleryLayout($element);
         $layout['className'] = 'blocks-engine-slideshow-gallery';
 

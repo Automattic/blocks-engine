@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
@@ -22,6 +23,8 @@ final class PresetValues
     private array $rootVariables = array();
     /** @var array<string,array<string,true>> Values custom properties take outside the root. */
     private array $scopedVariables = array();
+    /** @var array<string,array<string,array<string,array<string,true>>>> Devices whose stylesheets set a root property, by name, value and document. */
+    private array $deviceVariables = array();
     /** @var array<string,string> Custom properties every definition, all outside the root, sets to one value. */
     private array $uniformVariables = array();
     /** @var array<string,?float> The root font size each document renders (DesignSystem::renderedRoots()). */
@@ -34,18 +37,49 @@ final class PresetValues
      * or unknown roots, so a rem value names no token.
      */
     private ?float $rootPx = null;
+    /** @var array<string,true> Documents that render text in the bare `monospace` family. */
+    private array $monospaceDocuments = array();
+    /** Whether the markup being bound may render bare `monospace` text. */
+    private bool $rendersMonospace = false;
 
     /** @param array<string,array<string,mixed>> $usageBySource */
     public function __construct(private readonly DesignSystem $system, array $usageBySource)
     {
         $this->documentRoots = DesignSystem::renderedRoots($usageBySource);
         $this->siteRootPx = $this->rootPx = array() === $this->documentRoots ? $this->system->rootPx : $this->rootOf(array_map('strval', array_keys($this->documentRoots)));
+        foreach ($usageBySource as $source => $usage) {
+            foreach ($usage['text'] ?? array() as $row) {
+                if ('monospace' === DesignSystem::familyKey((string) ($row['font_family'] ?? ''))) $this->monospaceDocuments[(string) $source] = true;
+            }
+        }
+        $this->selectMonospace(array());
     }
 
     /** @param list<string> $sources */
     public function selectRoot(array $sources = array()): void
     {
         $this->rootPx = $this->rootOf($sources);
+        $this->selectMonospace($sources);
+    }
+
+    /** @param list<string> $sources Documents rendering the markup; every document when empty. */
+    private function selectMonospace(array $sources): void
+    {
+        $this->rendersMonospace = array() !== (array() === $sources ? $this->monospaceDocuments : array_intersect_key($this->monospaceDocuments, array_flip($sources)));
+    }
+
+    /**
+     * A font size with an absolute-size keyword (`x-small`) as the pixels it
+     * renders, so it matches the preset the collector measured from it. Any
+     * other value is returned as written. Browsers size keywords from a
+     * smaller table in the bare `monospace` family, where a pixel preset
+     * would change the text, so a keyword stays as written if the documents
+     * being bound render that family.
+     */
+    public function keywordFontSize(string $value): string
+    {
+        $px = CssLength::FONT_SIZE_KEYWORDS[strtolower(self::withoutImportant($value))] ?? null;
+        return null === $px || $this->rendersMonospace ? $value : CssLength::format($px);
     }
 
     public function hasVariable(string $name): bool
@@ -53,9 +87,21 @@ final class PresetValues
         return array_key_exists($name, $this->variables);
     }
 
-    /** Finalize the variable index after visiting the source stylesheets. */
-    public function finishVariables(): void
+    /**
+     * Finalize the variable index after visiting the source stylesheets.
+     *
+     * @param array<string,array<string,true>> $devices Every captured device by document.
+     */
+    public function finishVariables(array $devices = array()): void
     {
+        // One device's stylesheets apply at a time. A root value they all
+        // set is as unconditional as one in an ordinary stylesheet.
+        foreach ($this->deviceVariables as $name => $values) {
+            if (1 !== count($values) || isset($this->rootVariables[$name])) continue;
+            $covered = reset($values);
+            foreach ($covered as $source => $named) if (array() !== array_diff_key($devices[$source] ?? array(), $named)) continue 2;
+            $this->rootVariables[$name] = array((string) array_key_first($values));
+        }
         foreach ($this->rootVariables as $name => $definitions) {
             $values = array_values(array_unique($definitions));
             if (false !== ($this->variables[$name] ?? null)) $this->variables[$name] = 1 === count($values) ? $values[0] : false;
@@ -110,7 +156,7 @@ final class PresetValues
     public function sameFont(string $a, string $b): bool
     {
         return '' !== DesignSystem::familyKey($a) && DesignSystem::familyKey($a) === DesignSystem::familyKey($b)
-            && strtolower(str_replace(array(' ', '"', "'"), '', $a)) === strtolower(str_replace(array(' ', '"', "'"), '', $b));
+            && CssFontFamily::stackKey($a) === CssFontFamily::stackKey($b);
     }
 
     public function exactFontSizeSlug(string $value): ?string
@@ -182,6 +228,18 @@ final class PresetValues
             return null;
         }
         return $slug;
+    }
+
+    /**
+     * Slug of the derived colour outside the palette
+     * (DesignSystem::derivedColorSlug()) that an observation paints at every
+     * width, or null.
+     */
+    public function derivedBindingSlug(?string $observation): ?string
+    {
+        if (null === $observation || '' === $observation || str_starts_with($observation, '!')) return null;
+        $slugs = array_unique(array_map(fn(string $value): ?string => $this->system->derivedColorSlug($this->resolve($value)), explode(';', $observation)));
+        return 1 === count($slugs) ? $slugs[0] : null;
     }
 
     /** Why a value that names no token is not bound; null when it paints nothing of its own. */
@@ -261,8 +319,30 @@ final class PresetValues
         return $value;
     }
 
-    /** @param list<string> $ancestors @param array<int,array<string,mixed>> $scopes */
-    public function indexVariables(string $prelude, string $body, array $ancestors, array $scopes): void
+    /**
+     * resolve() with the rule's own custom properties substituted first
+     * (`.x{--alpha:1;color:rgba(0,0,0,var(--alpha))}`): the rule sets them on
+     * every element it styles, so they are not root variables.
+     *
+     * @param list<array{0:string,1:string}> $declarations The rule's declarations.
+     */
+    public function resolveInRule(string $value, array $declarations): string
+    {
+        $own = array();
+        foreach ($declarations as [$name, $declared]) {
+            if (str_starts_with($name, '--') && !str_contains($declared, 'var(')) $own[$name] = trim((string) preg_replace('/!\s*important\s*$/i', '', $declared));
+        }
+        if (array() !== $own) $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,[^()]*)?\)/', static fn(array $match): string => $own[$match[1]] ?? $match[0], $value);
+        return $this->resolve($value);
+    }
+
+    /**
+     * @param list<string> $ancestors
+     * @param array<int,array<string,mixed>> $scopes
+     * @param array<string,array<string,true>>|null $devices For a device stylesheet, the devices it
+     *                                                      renders on at every width, by document.
+     */
+    public function indexVariables(string $prelude, string $body, array $ancestors, array $scopes, ?array $devices = null): void
     {
         $declarations = CssRuleAnalyzer::customProperties($body);
         if (array() === $declarations) return;
@@ -272,7 +352,11 @@ final class PresetValues
             // Only the same unconditional selector and applicability has a
             // source-order winner. Other selectors and at-rules still compete.
             if (str_contains(strtolower($value), '!important')) $this->variables[$name] = false;
-            if ($root) {
+            if ($root && null !== $devices) {
+                // Also a scoped value until finishVariables() proves coverage.
+                $this->scopedVariables[$name][$value] = true;
+                foreach ($devices as $source => $named) $this->deviceVariables[$name][$value][$source] = ($this->deviceVariables[$name][$value][$source] ?? array()) + $named;
+            } elseif ($root) {
                 $context = implode(',', $selectors) . "\n" . json_encode($scopes);
                 if (array() === $ancestors) $this->rootVariables[$name][$context] = $value;
                 else $this->rootVariables[$name][$context . "\n" . json_encode($ancestors) . "\n" . $value] = $value;
@@ -317,6 +401,8 @@ final class PresetValues
      * no `!important` and keeps the declaration where it was, so it renders
      * exactly as before until the token changes in Global Styles. Font sizes
      * use the CSS variable form in attributes too, for core's editor hook.
+     * An `!important` literal outranks every author rule, so the variable
+     * keeps the flag, as a literal value core serializes unchanged.
      *
      * @param list<array{0:string,1:string}> $declarations
      */
@@ -324,10 +410,43 @@ final class PresetValues
     {
         if ('color' === $kind && null === CssColor::parse($this->resolve($literal))) return false;
         $type = 'color' === $kind ? 'color' : $kind;
-        if (!self::replaceDeclaration($declarations, $property, $literal, 'var(--wp--preset--' . $type . '--' . $slug . ')')) return false;
+        $variable = 'var(--wp--preset--' . $type . '--' . $slug . ')';
+        $important = self::isImportant($literal);
+        if ($important) $variable .= ' !important';
+        if (!self::replaceDeclaration($declarations, $property, $literal, $variable)) return false;
         // Core's editor passes custom font sizes straight to inline CSS;
         // its internal preset syntax is only resolved by frontend serialization.
-        $group->{$key} = 'font-size' === $kind ? 'var(--wp--preset--font-size--' . $slug . ')' : 'var:preset|' . $type . '|' . $slug;
+        $group->{$key} = 'font-size' === $kind || $important ? $variable : 'var:preset|' . $type . '|' . $slug;
         return true;
+    }
+
+    /**
+     * Rewrites an inline tint or near shade the palette has no room for to
+     * its custom property (DesignSystem::derivedColorSlug()), in its cascade
+     * slot, so the block still follows the palette colour it derives from.
+     * The attribute holds the CSS variable: core's style engine resolves the
+     * `var:` syntax for presets only.
+     *
+     * @param list<array{0:string,1:string}> $declarations
+     */
+    public function inlineDerivedColor(\stdClass $group, string $key, array &$declarations, string $property, string $literal): bool
+    {
+        $slug = $this->system->derivedColorSlug(self::withoutImportant($this->resolve($literal)));
+        if (null === $slug) return false;
+        $variable = 'var(--wp--custom--color--' . $slug . ')' . (self::isImportant($literal) ? ' !important' : '');
+        if (!self::replaceDeclaration($declarations, $property, $literal, $variable)) return false;
+        $group->{$key} = $variable;
+        return true;
+    }
+
+    public static function isImportant(string $value): bool
+    {
+        return 1 === preg_match('/!\s*important\s*$/i', $value);
+    }
+
+    /** The value without a trailing `!important`: the size or colour it names. */
+    public static function withoutImportant(string $value): string
+    {
+        return trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
     }
 }

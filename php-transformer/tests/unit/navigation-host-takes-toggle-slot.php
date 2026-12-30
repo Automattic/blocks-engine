@@ -48,6 +48,34 @@ foreach ($openRules[1] as $body) {
         $failures[] = 'The source grid slot and margins must not be applied to Core\'s open button.';
     }
 }
+// A toggle floated to the right of its header row (Bootstrap's
+// `.navbar-toggle{float:right}`) keeps that edge: the host takes the float.
+$floatedHtml = <<<'HTML'
+<style>body{margin:0}.container{padding:0 15px}.logo{float:left;width:75%}.col{float:right;width:100%;position:relative}
+.toggle{position:relative;float:right;padding:9px 10px;background:transparent;border:1px solid #ccc}
+.bar{display:block;width:22px;height:2px;background:#333;margin:4px 0}.collapse{display:none}
+@media (min-width:768px){.toggle{display:none}.collapse{display:block}}</style>
+<header><div class="container"><div class="logo"><a href="/"><img src="logo.png" alt="Example Shop" width="200" height="80"></a></div>
+<div class="col"><nav class="navbar"><div class="navbar-header"><button type="button" class="toggle" data-toggle="collapse" data-target=".menu"><span class="bar"></span><span class="bar"></span><span class="bar"></span></button></div>
+<div class="menu collapse"><ul class="nav"><li><a href="/">Home</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li></ul></div></nav></div></div></header><main><h1>Welcome</h1></main>
+HTML;
+$floated = (new HtmlTransformer())->transform($floatedHtml, array())->toArray();
+$floatedCss = '';
+foreach ($floated['assets'] ?? array() as $asset) {
+    if ('css' === ($asset['kind'] ?? '')) {
+        $floatedCss .= ($asset['content'] ?? '') . "\n";
+    }
+}
+if (!preg_match('/blocks-engine-native-navigation-toggle-[a-f0-9]+/', (string) ($floated['serialized_blocks'] ?? ''), $floatedMarker)) {
+    $failures[] = 'The floated toggle must be replaced by native navigation.';
+}
+$floatedHost = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . ($floatedMarker[0] ?? 'missing');
+if (!preg_match('/@media\s*\(max-width:767px\)\s*\{\s*' . preg_quote($floatedHost, '/') . '\{[^{}]*float:right!important/', $floatedCss)) {
+    $failures[] = 'The native host must carry the toggle\'s float:right at the collapsed viewport.';
+}
+if (preg_match('/\.wp-block-navigation__responsive-container-open\s*\{[^{}]*float\s*:/', $floatedCss)) {
+    $failures[] = 'The toggle\'s float must not be applied to Core\'s open button.';
+}
 foreach ($failures as $failure) {
     fwrite(STDERR, 'FAIL: ' . $failure . PHP_EOL);
 }

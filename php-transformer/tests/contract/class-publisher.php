@@ -218,7 +218,7 @@ $assert($unsafe[ClassPublisher::MAP_KEY]['be-fold-a'] !== $unsafe[ClassPublisher
 $guard = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
 $cascadeIndex = new ReflectionMethod(ClassPublisher::class, 'cascadeIndex');
 $proves = static function (array $sheets, array $map) use ($guard, $cascadeIndex): bool {
-    $index = $cascadeIndex->invoke(null, $sheets);
+    $index = $cascadeIndex->invoke(null, $sheets, array_fill_keys(array_keys($map), 0));
     return $guard->invokeArgs(null, array(&$index, $map));
 };
 $assert(!$proves(array('.be-a.be-b{color:red}', '.source.other{color:blue}'), array('be-a' => 'x', 'be-b' => 'x')), 'A specificity-order change in another stylesheet vetoes folding.');
@@ -227,8 +227,10 @@ $assert(!$proves(array('.be-a.be-b{color:red}:unknown-thing(){color:blue}'), arr
 $assert($proves(array('.be-a .be-b{color:red}.other{color:blue}'), array('be-a' => 'x', 'be-b' => 'x')), 'Tokens in separate compounds keep their weight.');
 $foldGroups = new ReflectionMethod(ClassPublisher::class, 'folds');
 
-// The cascade proof re-reads only selectors naming a mapped token (issue #7452):
-// N fold groups over S unrelated selectors cost ~N^2 selector reads, not N*S.
+// The cascade proof re-reads only selectors naming a mapped token (issue #7452),
+// and only those naming the candidate group's tokens: accepted folds keep their
+// pairs, so N groups of two hooks over S unrelated selectors cost 2N selector
+// reads, not N*S or N^2.
 $evaluations = new ReflectionProperty(ClassPublisher::class, 'cascadeEvaluations');
 $groupCount = 20;
 $fillerCount = 2000;
@@ -244,7 +246,13 @@ for ($i = 0; $i < $groupCount; ++$i) {
 $evaluations->setValue(null, 0);
 $workFolds = $foldGroups->invoke(null, $workCarriers, $workEligible, array($workCss));
 $assert(2 * $groupCount === count($workFolds), 'Every independent group folds.');
-$assert($evaluations->getValue() <= $groupCount * ($groupCount + 1), 'Fold proof work grows with touched selectors, not groups times selectors (' . $evaluations->getValue() . ').');
+$assert($evaluations->getValue() <= 2 * $groupCount, 'Fold proof work grows with the selectors each group names, not groups times selectors or groups squared (' . $evaluations->getValue() . ').');
+// A later group is proven against the folds already accepted: alone, B's
+// compound would tie A's (0,2,0); with A folded first, the order holds.
+$assert(
+    array('be-a1' => 'be-a1', 'be-a2' => 'be-a1', 'be-b1' => 'be-b1', 'be-b2' => 'be-b1') === $foldGroups->invoke(null, array('be-a1' => array(0), 'be-a2' => array(0), 'be-b1' => array(1), 'be-b2' => array(1)), array('be-a1' => 0, 'be-a2' => 1, 'be-b1' => 2, 'be-b2' => 3), array('.be-a1.be-a2{color:red}.be-b1.be-b2.r{color:blue}')),
+    'A later fold group is proven against the accepted folds.'
+);
 $assert(array() === $foldGroups->invoke(null, array('be-a' => array(0, 1), 'be-b' => array(0)), array('be-a' => 0, 'be-b' => 1), array('.be-a{color:red}.be-b{color:blue}')), 'One extra occurrence in another document prevents folding.');
 $assert(array() === $foldGroups->invoke(null, array(), array('be-a' => 0, 'be-b' => 1), array('.be-a{color:red}.be-b{color:blue}')), 'CSS-only hooks have no equal element set to fold.');
 
@@ -298,7 +306,7 @@ $longPublished = $compile($guardArtifact + array('class_namespace' => $longNames
 $longArms = $authoredArms($stylesheets($longPublished));
 $assert(2 === count($longArms) && 1 === count($longArms[0][2]), 'The long namespace still publishes a single guard prefix.');
 $shortPrefix = $longArms[0][2][0];
-$assert(str_starts_with($shortPrefix, 'acme-') && strlen($shortPrefix) <= 17, 'Long theme slugs must not be repeated verbatim in selectors: ' . $shortPrefix);
+$assert(str_starts_with($shortPrefix, 'acm') && strlen($shortPrefix) <= 9, 'Long theme slugs must not be repeated verbatim in selectors: ' . $shortPrefix);
 $assert($stylesheets($guardPublished) === str_replace($shortPrefix, 'acme-', $stylesheets($longPublished)), 'Only the namespace changes in delivered CSS, including attribute guards.');
 $assert($content($guardPublished) === str_replace($shortPrefix, 'acme-', $content($longPublished)), 'The shortened names agree with the markup and saved block attributes.');
 

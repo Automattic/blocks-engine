@@ -9,9 +9,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 $shared = array('.paint{color:red}', '@media(min-width:1px){.paint{color:blue}}');
 $long = array();
-for ($i = 0; $i < 50; $i++) $long[] = '.shared-' . $i . '{color:red}';
+for ($i = 0; $i < 100; $i++) $long[] = '.shared-' . $i . '{color:red}';
 $cases = array(
-    '50 shared rules across 3 pages' => array($long, $long, $long),
+    '100 shared rules across 3 pages' => array($long, $long, $long),
     // Shared runs must replay after unique overrides, even when their paths repeat.
     'repeated shared runs around unique runs' => array(
         array_merge($shared, array('.paint{padding:3px}', '.paint{margin:3px}'), $shared),
@@ -35,13 +35,22 @@ $cases = array(
     ),
 );
 
+// A repeated run earns its own file only by what it saves: short runs stay in
+// their page's sheet, so sharing never trades a few bytes for a new request.
+$partsPerPage = array(
+    '100 shared rules across 3 pages' => array(1, 1, 1),
+    'repeated shared runs around unique runs' => array(1, 1),
+    'overlapping owner sets' => array(3, 2, 1),
+    'different page order' => array(1, 1, 1),
+    'unshared pages stay intact' => array(1, 1),
+);
+
 foreach ($cases as $name => $sequences) {
-    $files = $expected = $owners = array();
+    $files = $expected = array();
     foreach ($sequences as $i => $rules) {
         $page = 0 === $i ? 'index.html' : 'page-' . $i . '.html';
         $files[$page] = '<html><body><main><p>Page ' . $i . '</p></main></body></html>';
         $expected[$page] = $rules;
-        foreach ($rules as $rule) $owners[$rule][$page] = true;
     }
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
     foreach ($expected as $page => $rules) {
@@ -67,10 +76,9 @@ foreach ($cases as $name => $sequences) {
         if ('' !== ($written[$path] ?? '')) $writtenParts++;
     }
     $before = array_sum(array_map(static fn(array $rules): int => strlen(implode('', $rules)), $expected));
-    if ('unshared pages stay intact' === $name) {
-        if ($bytes !== $before) throw new RuntimeException($name . ': unshared bytes changed');
-    } elseif ($bytes >= $before) {
-        throw new RuntimeException($name . ": no byte savings: {$before} -> {$bytes}");
+    if ($bytes > $before) throw new RuntimeException($name . ": bytes grew: {$before} -> {$bytes}");
+    if ('100 shared rules across 3 pages' === $name && $bytes * 3 !== $before) {
+        throw new RuntimeException($name . ": a repeated sheet must be written once: {$before} -> {$bytes}");
     }
     $counts = array();
     foreach ($expected as $page => $rules) {
@@ -84,17 +92,13 @@ foreach ($cases as $name => $sequences) {
             $actual .= $written[$sheet['target_path']];
             $count++;
         }
-        if (implode('', $rules) !== $actual) throw new RuntimeException($name . ': ordered rule sequence changed for ' . $page);
-        $runs = 0;
-        $previous = null;
-        foreach ($rules as $rule) {
-            $set = array_keys($owners[$rule]);
-            sort($set, SORT_STRING);
-            if ($previous !== $set) $runs++;
-            $previous = $set;
-        }
-        if ($count !== $runs) throw new RuntimeException($name . ": {$page} has {$count} parts for {$runs} owner-set runs");
+        // One sheet drops an earlier copy its identical later rule overrides.
+        $effective = array_reverse(array_unique(array_reverse($rules)));
+        if (implode('', $effective) !== $actual) throw new RuntimeException($name . ': ordered rule sequence changed for ' . $page);
         $counts[] = $count;
+    }
+    if ($partsPerPage[$name] !== $counts) {
+        throw new RuntimeException($name . ': parts/page ' . implode('/', $counts) . ', expected ' . implode('/', $partsPerPage[$name]));
     }
     echo "{$name}: {$before} -> {$bytes} bytes; {$writtenParts} written parts; parts/page " . implode('/', $counts) . ".\n";
 }

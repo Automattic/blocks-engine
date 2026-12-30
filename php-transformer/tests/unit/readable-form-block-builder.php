@@ -271,24 +271,26 @@ $boxWalk = static function (array $blocks) use (&$boxWalk, &$flatBoxes, $wrapper
 $boxWalk($flat['innerBlocks'] ?? array());
 $assert(array( 'field' => array( 'lab' ), 'control' => array() ) === ($flatBoxes[0] ?? null), 'a-field-without-an-inner-control-wrapper-keeps-its-field-box');
 
-// A caption beside its control (the associated-label shape) bounds the field
-// box at the exclusive frame holding both; the control row between that
-// frame and the control is the control's own box.
+// A caption in its own row beside the control's wrapper is flow content the
+// walk paints in the field frame, so that frame is no field box around the
+// control (enclosing the control in it would paint the frame twice). The
+// control row between that frame and the control is the control's own box,
+// which the walk shells and marks itself.
 $split = $builder->build($formFrom('<form><div class="field"><div class="cap"><label for="mail">Mail</label></div><div class="wrap"><input id="mail" name="mail"></div></div></form>'));
 $splitBoxes = array();
-$splitWalk = static function (array $blocks) use (&$splitWalk, &$splitBoxes, $wrapperClasses): void {
+$splitWalk = static function (array $blocks, array $controlBox) use (&$splitWalk, &$splitBoxes, $wrapperClasses): void {
     foreach ( $blocks as $block ) {
         if ( isset($block['form_control_index']) ) {
             $splitBoxes[ $block['form_control_index'] ] = array(
                 'field' => $wrapperClasses($block['_form_field_box'] ?? array()),
-                'control' => $wrapperClasses($block['_form_control_box'] ?? array()),
+                'control' => array_merge($controlBox, $wrapperClasses($block['_form_control_box'] ?? array())),
             );
         }
-        $splitWalk($block['innerBlocks'] ?? array());
+        $splitWalk($block['innerBlocks'] ?? array(), isset($block['form_control_box']) ? $wrapperClasses($block) : $controlBox);
     }
 };
-$splitWalk($split['innerBlocks'] ?? array());
-$assert(array( 'field' => array( 'field' ), 'control' => array( 'wrap' ) ) === ($splitBoxes[0] ?? null), 'an-associated-caption-bounds-the-field-box-at-the-frame-holding-both');
+$splitWalk($split['innerBlocks'] ?? array(), array());
+$assert(array( 'field' => array(), 'control' => array( 'wrap' ) ) === ($splitBoxes[0] ?? null), 'a-caption-row-leaves-the-field-frame-to-the-walk');
 
 // https://github.com/Automattic/blocks-engine/issues/4959
 $reducedPage = <<<'HTML'

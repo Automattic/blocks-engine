@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
 $failures = 0;
@@ -40,6 +43,32 @@ foreach ( array( '[data-value]', '[DATA-VALUE="alpha beta"]', '[DaTa-VaLuE~=beta
 }
 $result = $match('[\\44 ATA-VALUE="alpha beta"]', $byId('one'));
 $assert($result['supported'] && $result['matches'], 'decodes and normalizes escaped HTML attribute names');
+
+$byId('target')->setAttribute('class', 'final final blocks-engine-editor-anchor-one');
+$indexedElements = iterator_to_array($dom->getElementsByTagName('*'));
+$candidateIndex = new CssElementCandidateIndex($indexedElements);
+foreach (array('P', '#one', '.outer > .item.a', '.outer > :is(.final,.a)', ':is(.final,*)', ':not(.item)', '[data-value]', '.item:hover', '.absent') as $selector) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+foreach (array(
+    ':where(p[data-value*=beta])' => array('one'),
+    ':is(span.final)' => array('target'),
+    ':where(p[data-value*=beta],input[type=text])' => array('one', 'control'),
+    ':is(:where(.final, #one), section > p):not(.unused)' => array('one', 'two', 'target'),
+    ':is(.final, [data-language-missing], *)' => array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $indexedElements),
+) as $selector => $expected) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $candidates = $candidateIndex->candidates($parsed);
+    $assert($expected === array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $candidates), "candidate buckets for {$selector}");
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+$byId('target')->setAttribute('class', 'final');
+
+$xml = new DOMDocument();
+$xml->loadXML('<!DOCTYPE item [<!ATTLIST item status CDATA "ready">]><item/>');
+$xmlIndex = new CssElementCandidateIndex($xml->getElementsByTagName('*'));
+$assert(array($xml->documentElement) === $xmlIndex->matching(CssSelectorMatcher::parse('[status=ready]')), 'attribute buckets do not hide DTD defaults');
 
 $result = $match('div section > p + p', $byId('two'));
 $assert($result['supported'] && $result['matches'], 'matches adjacent sibling through a comment');
@@ -249,8 +278,10 @@ $assert(! $identityCache->matches($identitySecond, '.first', CssSelectorMatcher:
 $identitySelectors = array_column($identityCache->styleRuleCandidates($identitySecond, 'identity', $identityIndex), 'selector');
 $assert(array( '.second' ) === $identitySelectors, 'candidate-rule cache does not alias a distinct element with a recycled wrapper ID');
 
+$candidateBound = 64;
+$boundedCandidateCache = new CssSelectorMatchCache(null, $candidateBound);
 $largeUniversalRules = array();
-for ( $index = 0; $index < intdiv(CssSelectorMatchCache::MAX_CANDIDATE_RULES, 2); ++$index ) {
+for ( $index = 0; $index < intdiv($candidateBound, 2); ++$index ) {
     $largeUniversalRules[] = array( 'order' => $index, 'rule' => array( 'selector' => '*' ) );
 }
 $largeCandidateIndex = array(
@@ -260,24 +291,36 @@ $largeCandidateIndex = array(
     'tags' => array(),
     'total' => count($largeUniversalRules),
 );
-$candidateCache->styleRuleCandidates($byId('one'), 'large', $largeCandidateIndex);
-$candidateCache->styleRuleCandidates($byId('two'), 'large', $largeCandidateIndex);
-$candidateCache->styleRuleCandidates($byId('target'), 'large', $largeCandidateIndex);
-$assert(CssSelectorMatchCache::MAX_CANDIDATE_RULES === $candidateCache->candidateRulesRetained, 'candidate cache retains rule references up to the bound after pressure');
+$boundedCandidateCache->styleRuleCandidates($byId('one'), 'large', $largeCandidateIndex);
+$boundedCandidateCache->styleRuleCandidates($byId('two'), 'large', $largeCandidateIndex);
+$boundedCandidateCache->styleRuleCandidates($byId('target'), 'large', $largeCandidateIndex);
+$assert($candidateBound === $boundedCandidateCache->candidateRulesRetained, 'candidate cache retains rule references up to the bound after pressure');
 $oversizedUniversalRules = array();
-for ( $index = 0; $index <= CssSelectorMatchCache::MAX_CANDIDATE_RULES; ++$index ) {
+for ( $index = 0; $index <= $candidateBound; ++$index ) {
     $oversizedUniversalRules[] = array( 'order' => $index, 'rule' => array( 'selector' => '*' ) );
 }
-$candidateCache->styleRuleCandidates($byId('control'), 'oversized', array(
+$boundedCandidateCache->styleRuleCandidates($byId('control'), 'oversized', array(
     'universal' => $oversizedUniversalRules,
     'ids' => array(),
     'classes' => array(),
     'tags' => array(),
     'total' => count($oversizedUniversalRules),
 ));
-$assert(CssSelectorMatchCache::MAX_CANDIDATE_RULES === $candidateCache->candidateRulesRetained, 'a single oversized candidate list is returned without retention');
-$candidateCache->clear();
-$assert(0 === $candidateCache->candidateRulesRetained, 'clearing the immutable revision cache resets retained candidate accounting');
+$assert($candidateBound === $boundedCandidateCache->candidateRulesRetained, 'a single oversized candidate list is returned without retention');
+$boundedCandidateCache->clear();
+$assert(0 === $boundedCandidateCache->candidateRulesRetained, 'clearing the immutable revision cache resets retained candidate accounting');
+
+// Candidates come back in cascade order whether or not entries carry a
+// sequence, and an entry filed under two of the element's keys comes back once.
+$orderElement = $byId('one');
+$orderElement->setAttribute('class', 'z a');
+$ordered = static fn (array $z, array $a): array => array_column(CssSubjectIndex::entries($orderElement, array(
+    'universal' => array(), 'ids' => array(), 'classes' => array('z' => $z, 'a' => $a), 'tags' => array(), 'attributes' => array(), 'total' => 0,
+)), 'rule');
+$entry = static fn (string $rule, int $order, ?int $sequence = null): array => array('order' => $order, 'rule' => $rule) + (null === $sequence ? array() : array('sequence' => $sequence));
+$assert(array('first', 'second', 'third') === $ordered(array($entry('third', 9), $entry('first', 1)), array($entry('second', 2), $entry('first', 1))), 'candidates without a sequence are ordered by position and listed once');
+$assert(array('first', 'second', 'third') === $ordered(array($entry('second', 1, 7), $entry('third', 2, 3)), array($entry('first', 1, 6), $entry('second', 1, 7))), 'a sequence orders candidates that share a position');
+$assert(array('first', 'second', 'third') === $ordered(array($entry('third', 5), $entry('second', 4, 9)), array($entry('first', 4, 1))), 'candidates that mix both forms keep the full order');
 
 // Eviction is bound behaviour, not bound arithmetic, so it is proven at a
 // small capacity rather than by filling the production bound. The bound is in
@@ -429,6 +472,46 @@ $neutralNative = CssSelectorMatcher::parse(':root :where(.space-y-8>:not(:last-c
 $assert($neutralNative['supported'], 'a complex neutral native path can carry external specificity shims');
 $assert(21 === CssSelectorMatcher::specificity($neutralNative), 'only the native scope and external class/type shims contribute weight');
 $assert(CssSelectorMatcher::matches($spacingItem('first'), $neutralNative)['matches'] && !CssSelectorMatcher::matches($spacingItem('last'), $neutralNative)['matches'], 'external specificity shims preserve the wrapped source relationship');
+
+// What the compounds left of the subject require of the elements they stand
+// for, when the selector reads nothing else beside its subject.
+$requirements = static fn (string $selector): ?array => CssSelectorMatcher::relativeRequirements(CssSelectorMatcher::parse($selector));
+$assert(array() === $requirements('p.a:not(.b):first-child'), 'a lone compound requires nothing of another element');
+$assert(array(array(array('.a'), array('[data-x="1"]'), array('<div')), array(array('#b', '.' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass('b')))) === $requirements('DIV.a[data-x="1"] > #b .c'), 'each compound left of the subject lists its type, id, classes and attributes');
+$assert(array(array(array('.a', '.b'))) === $requirements(':is(.a, .b) .c'), 'a compound matching any of a list requires a token of one of them');
+$assert(array(array(array('[data-x="1"]', '[data-x="b"]'))) === $requirements(':where([data-x="1"], [data-x="B"]) .c'), 'an exact attribute value is required in lower case');
+$assert(array(array(array('[data-x'))) === $requirements(':is([data-x], [data-x^="b"]) .c'), 'alternatives reading one attribute otherwise require it once');
+$assert(array(array(array('[class'))) === $requirements('[class="a b"] .c'), 'a whole class list requires the attribute alone');
+$assert(array(array(array('<div'), array('.a', '.b'))) === $requirements('div:is(.a.d, .b) .c'), 'a list adds to what its compound requires');
+$assert(array(array()) === $requirements(':is(.a, :first-child) .c'), 'a list one alternative of which requires nothing requires nothing');
+$assert(array(array()) === $requirements(':is(.a, :not(.b)) .c'), 'a negated token is not a required one');
+$assert(array(array(array('.a'))) === $requirements('.a:nth-child(2) + .c:empty'), 'sibling position and emptiness are the element\'s own');
+foreach ( array('.a:has(.b) .c', '.a .c:has(.b)', '.a .c:not(.b .c)', '.a :is(.b > .c, .d)', '.a::before .c') as $relational ) {
+    $assert(null === $requirements($relational), $relational . ' reads elements its compounds do not name');
+}
+
+// What a selector targets once every negation is removed.
+foreach ( array(
+    'empty selector' => array('', ''),
+    'no negation' => array('.a > .b:hover', '.a > .b:hover'),
+    'only a negation' => array(':not(.a)', ''),
+    'text on both sides' => array('.a:not(.b) > .c', '.a > .c'),
+    'empty negation' => array('.a:not().b', '.a.b'),
+    'nested parentheses' => array('.a:not(:is(.b, :nth-child(2n + 1))) .c', '.a .c'),
+    'nested negation' => array('.a:not(.b:not(.c)).d', '.a.d'),
+    'mixed case keeps surrounding case' => array('.Aa:NOT(.B):nOt(.C) .Dd', '.Aa .Dd'),
+    'adjacent negations' => array('.a:not(.b):not(.c).d', '.a.d'),
+    'negation inside another function' => array(':is(.a:not(.b), .c)', ':is(.a, .c)'),
+    'unclosed negation' => array('.a:not(.b > .c', '.a'),
+    'unclosed nested parenthesis' => array('.a:not(:is(.b) .c', '.a'),
+    'negation opened at the end' => array('.a:not(', '.a'),
+    'name without a parenthesis' => array('.a:not .b:not', '.a:not .b:not'),
+    'unmatched closing parentheses' => array('.a):not(.b)).c', '.a)).c'),
+    'removal joins a new negation' => array(':no:not(.a)t(.b)', ':not(.b)'),
+    'multibyte text' => array('.é:not(.ü).ñ', '.é.ñ'),
+) as $case => list($selector, $expected) ) {
+    $assert($expected === CssSelectorCompoundInspector::positiveSelector($selector), "positive selector: {$case}");
+}
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "CssSelectorMatcher unit tests: {$failures} failed, {$passes} passed\n");

@@ -160,16 +160,17 @@ $sourceSelectorResult = (new HtmlTransformer(analysisCache: $sourceSelectorCache
 // An element's matching rules per collection are remembered, so a repeated
 // request for the same element and collection reaches neither the candidate
 // list nor the element-selector results again.
-$assert(6 === $sourceSelectorCache->sourceSelectorMatchExecutions && 1 === $sourceSelectorCache->sourceSelectorMatchHits, 'Indexed general style resolution executes six matcher calls and reuses one repeated element-selector result.');
+$assert(3 === $sourceSelectorCache->sourceSelectorMatchExecutions && 1 === $sourceSelectorCache->sourceSelectorMatchHits, 'Indexed general style resolution executes three matcher calls and reuses one repeated element-selector result.');
 // Candidate lists are keyed by each element's selector signature, which
 // reads its cached class tokens once more per element, the html root included
 // (Automattic/blocks-engine#3102).
-$assert(6 === $sourceSelectorCache->sourceSelectorClassTokenBuilds && 17 === $sourceSelectorCache->sourceSelectorClassTokenHits && 14 === $sourceSelectorCache->sourceSelectorAttributeReads, 'General style resolution reuses immutable class and common-attribute inputs.');
-$assert(4 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 8 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
+$assert(5 === $sourceSelectorCache->sourceSelectorClassTokenBuilds && 13 === $sourceSelectorCache->sourceSelectorClassTokenHits && 11 === $sourceSelectorCache->sourceSelectorAttributeReads, 'General style resolution reuses immutable class and common-attribute inputs.');
+// Each group reads its cached position once more for the editor layer marks.
+$assert(3 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 9 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
 // Repeat lookups for an element and collection (the grid parent's static
 // rules, the root's conditional rules) are answered by the matched-rule memo,
 // so they never reach the candidate cache.
-$assert(1 === ($sourceSelectorResult['metrics']['selector_match_cache_hits'] ?? null) && 6 === ($sourceSelectorResult['metrics']['selector_match_cache_misses'] ?? null) && 0 === ($sourceSelectorResult['metrics']['selector_match_cache_evictions'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_peak_entries'] ?? null) && 0 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_hits'] ?? null) && 11 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_misses'] ?? null), 'Transform metrics expose selector and candidate-cache hit, miss, eviction, and peak counters without changing canonical blocks.');
+$assert(1 === ($sourceSelectorResult['metrics']['selector_match_cache_hits'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_misses'] ?? null) && 0 === ($sourceSelectorResult['metrics']['selector_match_cache_evictions'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_peak_entries'] ?? null) && 0 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_hits'] ?? null) && 10 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_misses'] ?? null), 'Transform metrics expose selector and candidate-cache hit, miss, eviction, and peak counters without changing canonical blocks.');
 
 $candidateCache = new HtmlTransformerAnalysisCache();
 $noiseRules = array();
@@ -180,6 +181,21 @@ $candidateHtml = '<style>' . implode('', array_merge($noiseRules, array( '.targe
 $candidateResult = (new HtmlTransformer(analysisCache: $candidateCache))->transform($candidateHtml)->toArray();
 $assert('blue' === ($candidateResult['blocks'][0]['attrs']['style']['color']['text'] ?? ''), 'Rightmost class candidates preserve duplicate matching-key cascade order.');
 $assert(2 === $candidateCache->sourceStyleCandidateRuleChecks && 4 === $candidateCache->sourceStyleCandidateRulesSkipped, 'Indexed collection checks two relevant rule candidates, and the rules whose classes are absent from the source never enter the index.');
+
+// A generated sheet can scope every rule by container. A rule whose container is
+// not above an element is answered without matching it, so compiling 40 scoped
+// rows takes a few matches per row, not one per rule and row.
+$scopedHtml = '<main>';
+$scopedCss = '';
+for ($index = 0; $index < 40; ++$index) {
+    $scopedHtml .= '<section id="shelf-' . $index . '" class="row-' . $index . '"><p class="loaf">Loaf ' . $index . '</p></section>';
+    $scopedCss .= '.row-' . $index . ' p{margin-top:' . $index . 'px}#shelf-' . $index . ' > p{padding-left:' . $index . 'px}';
+}
+$scopedCache = new HtmlTransformerAnalysisCache();
+$scopedMarkup = (string) (new HtmlTransformer(analysisCache: $scopedCache))->transform($scopedHtml . '</main>', array('static_css' => $scopedCss))->toArray()['serialized_blocks'];
+$assert(40 === substr_count($scopedMarkup, 'Loaf '), 'All container-scoped rows survive compilation.');
+$executions = $scopedCache->sourceSelectorMatchExecutions;
+$assert($executions <= 400, "Rules scoped to another container are not matched against 40 rows (got {$executions}).");
 
 $hiddenStateCache = new HtmlTransformerAnalysisCache();
 $hiddenStateNoise = array();
@@ -192,7 +208,21 @@ $hiddenStateResult = (new HtmlTransformer(analysisCache: $hiddenStateCache))->tr
 )->toArray();
 $hiddenStateFindings = $hiddenStateResult['source_reports']['html']['frozen_hidden_state'] ?? array();
 $assert(array() !== $hiddenStateFindings && in_array('opacity:0', $hiddenStateFindings[0]['declarations'] ?? array(), true), 'Indexed hidden-state collection preserves canonical frozen-state findings.');
-$assert(5 === $hiddenStateCache->sourceStyleCandidateRulesSkipped && 1 === $hiddenStateCache->sourceSelectorMatchExecutions, 'Hidden-state collection skips irrelevant rightmost-selector candidates, and rules whose classes are absent from the source never enter the index.');
+$assert(6 === $hiddenStateCache->sourceStyleCandidateRulesSkipped && 1 === $hiddenStateCache->sourceSelectorMatchExecutions, 'Hidden-state collection skips irrelevant rightmost-selector candidates, and rules whose classes are absent from the source never enter the index.');
+
+// A generated sheet can key many elements with a shared class and distinct
+// attribute values. Compiling it must not match every rule against every card.
+$keyedHtml = '<main>';
+$keyedCss = '';
+for ($index = 0; $index < 40; ++$index) {
+    $keyedHtml .= '<section class="card" data-key="item-' . $index . '">Card ' . $index . '</section>';
+    $keyedCss .= '.card[data-key="item-' . $index . '"]{color:' . (0 === $index % 2 ? 'blue' : 'red') . '}';
+}
+$keyedResult = (new HtmlTransformer())->transform($keyedHtml . '</main>', array('static_css' => $keyedCss))->toArray();
+$keyedMarkup = (string) $keyedResult['serialized_blocks'];
+$assert(40 === substr_count($keyedMarkup, '>Card '), 'All attribute-keyed cards survive compilation.');
+$reads = $keyedResult['metrics']['selector_match_cache_hits'] + $keyedResult['metrics']['selector_match_cache_misses'];
+$assert($reads <= 240, "Exact attribute values bound selector reads for 40 cards (got {$reads}).");
 
 // Equal-signature elements exercise repeated resolution, without requiring
 // thousands of DOM nodes: those nodes all shared the same cache key anyway.
@@ -216,8 +246,9 @@ $assert(
     && 2 === ($pressureMetrics['selector_match_cache_peak_entries'] ?? null)
     && $pressureElementCount + 2 === $pressureCache->sourceStructuralDeclarationBuilds
     // Media gallery lowering no longer resolves a subtree without an image
-    // (#6789), so one repeated pass per paragraph is gone.
-    && $pressureElementCount + 7 === $pressureCache->sourceStructuralDeclarationHits,
+    // (#6789), so one repeated pass per paragraph is gone. The group reads
+    // its cached position once more for the editor layer marks.
+    && $pressureElementCount + 8 === $pressureCache->sourceStructuralDeclarationHits,
     'Read-only conversion retains selector and structural declaration results across repeated passes.'
 );
 $assert(

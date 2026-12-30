@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 $source = (string) file_get_contents(dirname(__DIR__) . '/fixtures/conditional-flex-button-bar.html');
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toArray();
@@ -43,7 +44,7 @@ if ('' !== $chrome) {
             $page = preg_replace('~src="assets/materialized-svg/[^"]+"~', 'src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2218%22 height=%2218%22/%3E"', $page) ?? $page;
             $frame = '<!doctype html><html><body>' . $page . $probe . '</body></html>';
             file_put_contents($file, '<!doctype html><body><iframe style="border:0;width:390px;height:900px" srcdoc="' . htmlspecialchars($frame, ENT_QUOTES) . '"></iframe></body>');
-            $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-widths="([^"]+)"/', (string) $output, $match);
             $widths[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         }

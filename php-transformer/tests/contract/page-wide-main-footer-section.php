@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 // Page chrome inside a page-wide <main>: the <main> wraps the page header,
 // the route content and the footer, as some site builders export it. That
@@ -35,8 +36,10 @@ $sectionFooter = $plan(static fn(string $title): string => $hero($title) . '<sec
 $assert(array('footer', 'header') === $areas($sectionFooter), 'A page-final section#footer inside a page-wide main extracts header and footer parts.');
 $footerPart = current(array_filter($sectionFooter['template_parts'], static fn(array $part): bool => 'footer' === $part['area']));
 $assert(str_contains((string) ($footerPart['canonical_block_markup'] ?? ''), '© Brand'), 'The footer part owns the shared footer copy.');
+$templates = ThemeTemplates::rendered($sectionFooter);
 foreach ($contents($sectionFooter) as $source => $markup) {
-    $assert(str_contains($markup, '"slug":"header"') && str_contains($markup, '"slug":"footer"'), "{$source} references both shared parts.");
+    $template = $templates['index.html' === $source ? 'front-page' : 'page'];
+    $assert(!str_contains($markup, 'wp:template-part') && 1 === substr_count($template, '"slug":"header"') && 1 === substr_count($template, '"slug":"footer"') && 1 === substr_count($template, '<main'), "{$source} gets the page-wide main and both shared parts from its template.");
     $assert(!str_contains($markup, '© Brand') && !str_contains($markup, '<nav'), "{$source} keeps no footer or header copy in page content.");
     $assert(str_contains($markup, 'body.</p>'), "{$source} keeps its route content.");
 }

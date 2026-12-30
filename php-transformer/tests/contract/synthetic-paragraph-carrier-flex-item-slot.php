@@ -47,6 +47,14 @@ foreach (array('issue' => $html, 'grid' => $html, 'unrelated carrier' => str_rep
             }
         }
     });
+    // The carrier paragraph's link colour control owns the link's colour,
+    // as the literal or as the palette preset holding it.
+    $palette = array();
+    foreach ($result['source_reports']['wordpress_site_plan']['writes'] ?? array() as $write) {
+        if ('theme.json' === ($write['target_path'] ?? '')) $palette = array_column(json_decode($write['payload']['data'], true)['settings']['color']['palette'] ?? array(), 'color', 'slug');
+    }
+    if (str_contains($carrier->getAttribute('class'), 'has-link-color') && preg_match('/"link":\{"color":\{"text":"(?:#123456|var:preset\|color\|([a-z0-9-]+))"\}\}/', $markup, $link)
+        && (!isset($link[1]) || '#123456' === strtolower((string) ($palette[$link[1]] ?? '')))) $bound['color:#123456'] = true;
     foreach (array('flex:none', 'color:#123456', 'font-weight:900', 'order:2', 'grid-column:2') as $declaration) {
         $assert(isset($bound[$declaration]), "$case: $declaration binds its emitted owner");
     }

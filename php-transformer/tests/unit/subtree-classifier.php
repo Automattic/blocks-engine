@@ -232,6 +232,22 @@ $assert(
     json_encode($r->signals()['repeatable_children'])
 );
 
+// The phone and desktop copies of one captured section are never shown
+// together, so they are not repetition. A list captured that way still is.
+$card = '<div class="card"><img src="a.jpg"><h3>One</h3><p>First.</p></div>';
+foreach (array( 1 => $card, 3 => str_repeat($card, 3) ) as $items => $markup) {
+    $copies = '';
+    foreach (array( 'only', 'hide' ) as $marker) {
+        $copies .= str_replace('<div class="card"', '<div class="card" data-blocks-engine-capture-device-' . $marker . '="mobile"', $markup);
+    }
+    $r = $classifier->classify($element('<div class="feed">' . $copies . '</div>'), new ClassificationContext('.card { padding: 8px; }', ''));
+    $assert(
+        $r->signals()['repeatable_children'] === $items,
+        '11: device copies count once, for ' . $items . ' item(s)',
+        json_encode($r->signals()['repeatable_children'])
+    );
+}
+
 // Headings at different levels are not peers.
 $mixedHeadings = $element(
     '<div class="stack">'

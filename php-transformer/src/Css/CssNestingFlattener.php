@@ -113,7 +113,7 @@ final class CssNestingFlattener
                 continue;
             }
             $prelude = substr($css, $start, $boundary - $start);
-            if ( self::isCustomPropertyBlock($prelude) ) {
+            if ( CssRuleTree::isCustomPropertyPrelude($prelude) ) {
                 continue;
             }
             $atRule = self::atRuleName($prelude);
@@ -150,7 +150,7 @@ final class CssNestingFlattener
                 continue;
             }
             $prelude = substr($css, $start, $boundary - $start);
-            if ( self::isCustomPropertyBlock($prelude) ) {
+            if ( CssRuleTree::isCustomPropertyPrelude($prelude) ) {
                 continue;
             }
             $atRule = self::atRuleName($prelude);
@@ -215,7 +215,7 @@ final class CssNestingFlattener
                 continue;
             }
             $prelude = substr($css, $start, $boundary - $start);
-            if ( self::isCustomPropertyBlock($prelude) ) {
+            if ( CssRuleTree::isCustomPropertyPrelude($prelude) ) {
                 continue;
             }
             $output .= self::declarationRule($selector, substr($css, $offset, $start - $offset));
@@ -255,7 +255,7 @@ final class CssNestingFlattener
     {
         $css = $this->tree->source;
         foreach ( $this->tree->rules($scope) as $rule ) {
-            if ( '{' === $css[$rule['boundary']] && ! self::isCustomPropertyBlock(substr($css, $rule['start'], $rule['boundary'] - $rule['start'])) ) {
+            if ( '{' === $css[$rule['boundary']] && ! CssRuleTree::isCustomPropertyPrelude(substr($css, $rule['start'], $rule['boundary'] - $rule['start'])) ) {
                 return true;
             }
         }
@@ -343,10 +343,5 @@ final class CssNestingFlattener
             return null;
         }
         return preg_match('/^@([a-z-]+)/i', $prelude, $match) ? strtolower($match[1]) : '';
-    }
-
-    private static function isCustomPropertyBlock(string $prelude): bool
-    {
-        return 1 === preg_match('/^(?:\s|\/\*.*?\*\/)*--[^\s:]+\s*:/s', $prelude);
     }
 }

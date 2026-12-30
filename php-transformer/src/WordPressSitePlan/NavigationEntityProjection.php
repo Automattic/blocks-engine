@@ -17,14 +17,31 @@ final class NavigationEntityProjection
     /** Reference metadata: each item's own presentation, in document order. */
     public const ITEMS_KEY = 'blocksEngineNavigationItems';
 
+    /** Entity item metadata: the place of the item's recorded presentation in those lists. */
+    public const ITEM_KEY = 'blocksEngineNavigationItem';
+
     private const ITEM_PATTERN = '/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*(\/)?-->/s';
 
-    /** @return array{pages:array,parts:array,menus:array} */
-    public static function project(array $pages, array $parts, array $menus, array $declarations = array(), array $records = array()): array
+    /**
+     * Shell frames are template chrome hoisted out of the pages before this
+     * runs, and route templates already hold a post's chrome around its
+     * content: their navigation is factored like that of parts and pages.
+     *
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,string> $templates Template markup by slug.
+     * @return array{pages:array,parts:array,menus:array,frames:array,templates:array<string,string>}
+     */
+    public static function project(array $pages, array $parts, array $menus, array $declarations = array(), array $records = array(), array $frames = array(), array $templates = array()): array
     {
         $clusters = array();
         $protected = self::bindingRanges($declarations, $records);
-        foreach (array('part' => $parts, 'page' => $pages) as $kind => $documents) {
+        $frameDocuments = array();
+        foreach ($frames as $slug => $frame) foreach (array('opening', 'closing') as $edge) {
+            $frameDocuments[] = array('source_path' => 'wordpress-site-plan/templates/' . $slug . '.html', 'canonical_block_markup' => $frame[$edge], 'slug' => $slug, 'edge' => $edge);
+        }
+        $templateDocuments = array();
+        foreach ($templates as $slug => $markup) $templateDocuments[$slug] = array('source_path' => 'wordpress-site-plan/templates/' . $slug . '.html', 'canonical_block_markup' => $markup);
+        foreach (array('part' => $parts, 'page' => $pages, 'frame' => $frameDocuments, 'template' => $templateDocuments) as $kind => $documents) {
             foreach ($documents as $index => $document) {
                 $source = (string) ($document['source_path'] ?? '');
                 $markup = (string) ($document['canonical_block_markup'] ?? '');
@@ -46,7 +63,7 @@ final class NavigationEntityProjection
                 }
             }
         }
-        if (array() === $clusters) return array('pages' => $pages, 'parts' => $parts, 'menus' => $menus);
+        if (array() === $clusters) return array('pages' => $pages, 'parts' => $parts, 'menus' => $menus, 'frames' => $frames, 'templates' => $templates);
 
         $folded = self::foldSubsets($clusters);
         $entities = array();
@@ -56,6 +73,8 @@ final class NavigationEntityProjection
             usort($occurrences, static fn(array $left, array $right): int =>
                 ('header' === $left['area'] ? 0 : 1) <=> ('header' === $right['area'] ? 0 : 1)
                 ?: ('part' === $left['kind'] ? 0 : 1) <=> ('part' === $right['kind'] ? 0 : 1)
+                // Chrome renders on every route, so its copy keeps the recorded translation links.
+                ?: str_contains($right['inner'], AlternateLanguageLinks::LINKS_KEY) <=> str_contains($left['inner'], AlternateLanguageLinks::LINKS_KEY)
                 ?: strcmp($left['source_path'], $right['source_path'])
                 ?: $left['block']['offset'] <=> $right['block']['offset']);
             $canonical = $occurrences[0];
@@ -71,6 +90,10 @@ final class NavigationEntityProjection
             $unfolded = self::itemPresentation($markup);
             if (isset($folded[$contentIdentity])) $markup = self::withPreferredSubsetItems($markup, $canonical, $folded[$contentIdentity]);
             $replacedItems = $markup !== self::sharedItemClasses($occurrences);
+            $references = array_merge($occurrences, $folded[$contentIdentity] ?? array());
+            $typography = array_map(static fn(array $occurrence): array => self::entityTypography($occurrence, $canonical), $references);
+            $markup = self::withSharedTypography($markup, $typography);
+            $sharedTypography = self::itemTypography($markup);
             $entities[] = array(
                 'kind' => 'menu', 'source_path' => $canonical['source_path'],
                 'target_slug' => $slug, 'title' => $title,
@@ -79,27 +102,43 @@ final class NavigationEntityProjection
                 'token' => $token, 'reconciliation_identity' => $identity,
             );
             $shared = self::itemPresentation($markup);
-            foreach (array_merge($occurrences, $folded[$contentIdentity] ?? array()) as $occurrence) {
+            $sharedSections = self::currentSections($markup);
+            $recorded = false;
+            foreach ($references as $reference => $occurrence) {
                 $attrs = $occurrence['block']['attrs'];
                 $attrs['ref'] = WordPressSitePlan::NAVIGATION_TOKEN_PREFIX . $token . '}}';
                 // The entity holds one copy of each item's presentation. A
                 // reference whose items present differently renders its own.
                 $own = self::itemPresentation($occurrence['inner']);
-                if ($own !== $shared || isset($occurrence['folded'])) {
-                    $own = self::withCapturedCurrentState($own, $occurrence['captured_inner']);
+                $ownTypography = array_filter(array_map(static fn(?array $item, ?array $common): array => array_diff_key($item ?? array(), $common ?? array()), $typography[$reference], $sharedTypography));
+                // One placement can paint a submenu's parent on the pages the
+                // submenu holds (a phone menu) where another leaves it at rest.
+                $ownSections = self::currentSections($occurrence['inner']);
+                if (isset($occurrence['folded'])) $ownSections = self::subsetPresentation($ownSections, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
+                $ownSections = array_filter($ownSections, static fn(array $item, int $position): bool => isset($item['section']) && $item !== ($sharedSections[$position] ?? null), ARRAY_FILTER_USE_BOTH);
+                if ($own !== $shared || isset($occurrence['folded']) || array() !== $ownTypography || array() !== $ownSections) {
+                    $own = self::withCapturedCurrentState($own, $occurrence['captured_inner'], 'page' === $occurrence['kind']);
                     if (isset($occurrence['folded'])) $own = self::subsetPresentation($own, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
                     elseif ($replacedItems) $own = self::withUnfoldedEntityState($own, $unfolded);
-                    $attrs['metadata'][self::ITEMS_KEY] = self::withEntityLabels($own, $occurrence['inner'], $markup);
+                    $own = self::withEntityLabels($own, $occurrence['inner'], $markup);
+                    foreach ($ownTypography as $position => $item) $own[$position]['typography'] = $item;
+                    foreach ($ownSections as $position => $item) $own[$position] += $item;
+                    $attrs['metadata'][self::ITEMS_KEY] = $own;
+                    $recorded = true;
                 }
                 $replacements[$occurrence['kind']][$occurrence['index']][] = array(
                     'offset' => $occurrence['block']['offset'], 'length' => $occurrence['block']['length'],
                     'markup' => '<!-- wp:navigation ' . BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR) . ' /-->',
                 );
             }
+            if ($recorded) $entities[array_key_last($entities)]['block_markup'] = self::withItemPlaces($markup);
         }
         self::replaceOccurrences($pages, $replacements['page'] ?? array());
         self::replaceOccurrences($parts, $replacements['part'] ?? array());
-        return array('pages' => $pages, 'parts' => $parts, 'menus' => $entities);
+        self::replaceOccurrences($frameDocuments, $replacements['frame'] ?? array());
+        self::replaceOccurrences($templateDocuments, $replacements['template'] ?? array());
+        foreach ($frameDocuments as $document) $frames[$document['slug']][$document['edge']] = $document['canonical_block_markup'];
+        return array('pages' => $pages, 'parts' => $parts, 'menus' => $entities, 'frames' => $frames, 'templates' => array_map(static fn(array $document): string => $document['canonical_block_markup'], $templateDocuments));
     }
 
     /**
@@ -402,6 +441,58 @@ final class NavigationEntityProjection
         }, $occurrences[0]['inner']) ?? $occurrences[0]['inner'];
     }
 
+    /** @return list<array<string,mixed>> Each item's own typography support values, in document order. */
+    private static function itemTypography(string $markup): array
+    {
+        preg_match_all(self::ITEM_PATTERN, $markup, $matches);
+        return array_map(static function (string $json): array {
+            $typography = (json_decode($json, true) ?: array())['style']['typography'] ?? null;
+            return is_array($typography) ? $typography : array();
+        }, $matches[1]);
+    }
+
+    /**
+     * An occurrence's item typography by entity position. A folded menu says
+     * nothing about the wider menu's extra items, which it omits.
+     *
+     * @return list<array<string,mixed>|null>
+     */
+    private static function entityTypography(array $occurrence, array $canonical): array
+    {
+        $own = self::itemTypography($occurrence['inner']);
+        if (!isset($occurrence['folded'])) return $own;
+        $aligned = self::subsetPresentation(
+            array_map(static fn(array $item): array => array('typography' => $item), $own),
+            self::contentItems($occurrence['inner']),
+            self::contentItems($canonical['inner'])
+        );
+        return array_map(static fn(array $item): ?array => $item['typography'] ?? null, $aligned);
+    }
+
+    /**
+     * The shared entity states only the typography all its references agree
+     * on: an item's inline value would otherwise restyle every other menu
+     * that lists the same links. Each reference records the rest of its own.
+     *
+     * @param list<list<array<string,mixed>|null>> $references
+     */
+    private static function withSharedTypography(string $markup, array $references): string
+    {
+        $position = 0;
+        return preg_replace_callback(self::ITEM_PATTERN, static function (array $match) use ($references, &$position): string {
+            $stated = array_filter(array_column($references, $position++), 'is_array');
+            $attrs = json_decode($match[1], true);
+            if (!is_array($attrs) || !is_array($attrs['style']['typography'] ?? null)) return $match[0];
+            $common = array_filter($attrs['style']['typography'], static fn(mixed $value, string $name): bool =>
+                array() === array_filter($stated, static fn(array $own): bool => ($own[$name] ?? null) !== $value), ARRAY_FILTER_USE_BOTH);
+            if ($common === $attrs['style']['typography']) return $match[0];
+            $attrs['style']['typography'] = $common;
+            if (array() === $common) unset($attrs['style']['typography']);
+            if (array() === $attrs['style']) unset($attrs['style']);
+            return str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]);
+        }, $markup) ?? $markup;
+    }
+
     /**
      * Item classes and anchor presentation, in document order: the order
      * NavigationReferenceItemsRuntime visits the entity's rendered items.
@@ -424,6 +515,42 @@ final class NavigationEntityProjection
     }
 
     /**
+     * Whether each item is current while its submenu holds the served page.
+     *
+     * @return list<array{section: bool}>
+     */
+    private static function currentSections(string $markup): array
+    {
+        preg_match_all(self::ITEM_PATTERN, $markup, $matches);
+        return array_map(static fn(string $json): array => array('section' => !empty((json_decode($json, true) ?: array())['metadata']['blocksEngineCurrentSection'])), $matches[1]);
+    }
+
+    /**
+     * Name each entity item's place in the recorded lists, and its submenu
+     * depth, on the item itself. The owner edits the entity, not the
+     * references: an item keeps its place when it is renamed or moved, or when
+     * other items are added or removed.
+     */
+    private static function withItemPlaces(string $markup): string
+    {
+        $position = 0;
+        $depth = 0;
+        $pattern = substr(self::ITEM_PATTERN, 0, -2) . '|<!--\s*\/wp:navigation-submenu\s*-->/s';
+        return preg_replace_callback($pattern, static function (array $match) use (&$position, &$depth): string {
+            if (!isset($match[1])) {
+                --$depth;
+                return $match[0];
+            }
+            $place = array('position' => $position++, 'depth' => $depth);
+            if (!isset($match[2]) && str_contains(substr($match[0], 0, 32), 'wp:navigation-submenu')) ++$depth;
+            $attrs = json_decode($match[1], true);
+            if (!is_array($attrs) || !is_array($attrs['metadata'] ?? array())) return $match[0];
+            $attrs['metadata'][self::ITEM_KEY] = $place;
+            return str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]);
+        }, $markup) ?? $markup;
+    }
+
+    /**
      * Mark the items that were the served route where the reference was
      * captured. An item's captured presentation holds the state it was
      * captured in: a part's items all rest, a page's current item is
@@ -431,17 +558,23 @@ final class NavigationEntityProjection
      * runtime keeps the entity's presentation for it, whose state the
      * navigation's own current and resting rules restore.
      *
+     * A page's own reference is only ever served on the page it was captured
+     * on, so its current items render as recorded even where the served URL
+     * is not theirs: the parent of the submenu that holds the page.
+     *
      * @param list<array<string,mixed>> $presentation
      * @return list<array<string,mixed>>
      */
-    private static function withCapturedCurrentState(array $presentation, string $captured): array
+    private static function withCapturedCurrentState(array $presentation, string $captured, bool $ownPage): array
     {
         preg_match_all(self::ITEM_PATTERN, $captured, $matches);
         if (count($matches[1]) !== count($presentation)) return $presentation;
         foreach ($matches[1] as $position => $json) {
             $attrs = json_decode($json, true);
             $classes = preg_split('/\s+/', trim((string) (is_array($attrs) ? ($attrs['className'] ?? '') : ''))) ?: array();
-            if (in_array('blocks-engine-current-navigation-item', $classes, true)) $presentation[$position]['current'] = true;
+            if (!in_array('blocks-engine-current-navigation-item', $classes, true)) continue;
+            $presentation[$position]['current'] = true;
+            if ($ownPage) $presentation[$position]['entity'] = true;
         }
         return $presentation;
     }

@@ -52,7 +52,7 @@ try {
           device: link.getAttribute('data-blocks-engine-capture-device-style'),
           sourceMedia: link.getAttribute('data-blocks-engine-capture-source-media'),
           media: link.media,
-        })), { device: keys, sourceMedia: 'all', media: 'not all' }, 'inert slice retains the capture selection contract');
+        })), { device: keys, sourceMedia: 'all', media: device === 'desktop' ? 'all' : 'not all' }, 'the default device slice loads and other slices stay inert, retaining the capture selection contract');
       }
     }
     const ordinary = page.locator('link[href$="/base.css"]');

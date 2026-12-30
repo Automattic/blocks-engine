@@ -29,7 +29,7 @@ preg_match('/<figure[^>]*class="[^"]*(blocks-engine-semantic-[^" ]+)/', $markup,
 $assert(isset($linkMarker[1]) && str_contains($css, ':where(.' . $linkMarker[1] . ')') && str_contains($css, ':hover{opacity:.8}'), 'ID-qualified link hover styling follows the retained anchor through semantic CSS projection');
 $assert(1 === preg_match('/@media\(min-width:800px\)\{[^{}]*' . preg_quote(':where(.' . ($linkMarker[1] ?? 'missing') . ')', '/') . '/', $css), 'conditional ID-qualified link styling retains its media condition');
 $assert(isset($imageMarker[1]) && preg_match('/' . preg_quote(':where(.' . $imageMarker[1] . ')', '/') . '[^{]*\{border-radius:12px\}/', $css), 'descendant image styling follows the generated figure instead of the removed source ancestry');
-$assert(isset($imageMarker[1]) && str_contains($css, ':where(.' . $imageMarker[1] . ').wp-block-image > a > img'), 'the native image bridge still reaches the image inside its link');
+$assert(isset($imageMarker[1]) && 1 === preg_match('/' . preg_quote(':where(.' . $imageMarker[1] . ').wp-block-image', '/') . '\S* > a > img[^{]*\{border-radius:12px\}/', $css), 'the native image bridge still reaches the image inside its link');
 
 $collision = $transform('<figure id="frame"><a id="thumbnail" href="/print"><img src="print.jpg" alt="Print"></a></figure>');
 $outer = $collision['blocks'][0];

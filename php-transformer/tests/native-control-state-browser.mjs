@@ -187,11 +187,13 @@ async function editorProof(page,postId,cli){
     const changed=await page.evaluate(()=>{
         const flat=blocks=>blocks.flatMap(block=>[block,...flat(block.innerBlocks||[])]);
         const nodes=flat(wp.data.select('core/block-editor').getBlocks());
+        // An edit function calls hooks, so it only runs inside a React render.
+        const editTree=(definition,props)=>{let tree;const root=wp.element.createRoot(document.createElement('div'));wp.element.flushSync(()=>root.render(wp.element.createElement(()=>{tree=definition.edit(props);return null;})));root.unmount();return tree;};
         for(const id of ['on','text','textarea','select']){
             const block=nodes.find(block=>block.attributes.id===id);if(!block)throw new Error('Missing editor control '+id);
             const definition=wp.blocks.getBlockType(block.name);if(!definition?.edit||!definition?.save)throw new Error('Unregistered control');
             const attrs={...block.attributes};
-            const type=definition.edit({attributes:attrs,setAttributes:next=>Object.assign(attrs,next)});
+            const type=editTree(definition,{attributes:attrs,setAttributes:next=>Object.assign(attrs,next)});
             const find=node=>{if(!node||typeof node!=='object')return null;if(node.props?.onChange&&node.props?.label===(id==='select'?'Options':id==='on'?'Default checked':'Default value'))return node;for(const child of [].concat(node.props?.children||[])){const hit=find(child);if(hit)return hit;}return null;};
             const field=find(type);if(!field)throw new Error('Missing actual editor callback '+id);
             field.props.onChange(id==='on'?true:id==='select'?'a|Alpha\nb|Beta|selected':'Edited café 🐴');
@@ -199,7 +201,7 @@ async function editorProof(page,postId,cli){
         }
         // Radio edits go through the real store so same-owner peers are cleared by the registered editor.
         const radio=nodes.find(block=>block.attributes.id==='radio-a');
-        const radioType=wp.blocks.getBlockType(radio.name).edit({clientId:radio.clientId,name:radio.name,attributes:radio.attributes,setAttributes:next=>wp.data.dispatch('core/block-editor').updateBlockAttributes(radio.clientId,next)});
+        const radioType=editTree(wp.blocks.getBlockType(radio.name),{clientId:radio.clientId,name:radio.name,attributes:radio.attributes,setAttributes:next=>wp.data.dispatch('core/block-editor').updateBlockAttributes(radio.clientId,next)});
         const findToggle=node=>{if(!node||typeof node!=='object')return null;if(node.props?.onChange&&node.props?.label==='Default checked')return node;for(const child of [].concat(node.props?.children||[])){const hit=findToggle(child);if(hit)return hit;}return null;};
         findToggle(radioType).props.onChange(true);
         return flat(wp.data.select('core/block-editor').getBlocks()).filter(block=>['on','text','textarea','select','radio-a','radio-b','other-radio'].includes(block.attributes.id)).map(block=>({name:block.name,attrs:block.attributes}));

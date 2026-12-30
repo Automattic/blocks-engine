@@ -16,8 +16,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\MotionSequenc
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LiveClockBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssStylesheetChunker;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentity;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 final class ArtifactCompiler
 {
@@ -167,6 +169,8 @@ final class ArtifactCompiler
             'runtime_script_metadata'  => $this->assets->runtimeScriptMetadataForSource($html, $sourcePath, $normalized['files']),
             'runtime_dom_selectors'    => $runtimeDomSelectors,
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
+            'runtime_motion_names'     => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $normalized['files']),
+            'runtime_custom_properties' => $this->runtimeSelectors->runtimeCustomProperties($html, $sourcePath, $normalized['files']),
             'runtime_canvas_selectors' => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $normalized['files']),
         );
     }
@@ -200,9 +204,10 @@ final class ArtifactCompiler
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
         $normalized['source_css_bytes'] = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
         $this->pages->layoutGeometryProof = ArrayField::array($normalized, 'layout_geometry_proof');
-        $projection = (new CaptureProjection())->project($normalized['files']);
+        $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)));
         $normalized['files'] = $projection['files'];
         $this->pages->repeatedSubtrees = RepeatedSubtrees::selectors($normalized['files']);
+        $this->pages->sharedPageFrame = ArtifactPageCompiler::sharedPageFrame($normalized['files']);
         $this->pages->chromeJournals = new MemoryChromeJournalStore();
         return $this->finalizeArtifact($artifact, array(
             'normalized' => $normalized,
@@ -222,8 +227,32 @@ final class ArtifactCompiler
     private function finalizeArtifact(array $artifact, array $reduction, ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null): TransformerResult
     {
         $timer ??= new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.artifact_assembly');
-        $timer->start('compose.artifact_assembly');
         $startedAt = hrtime(true);
+        $inline = !empty($reduction['inline_compilation']);
+        [$envelope, $runtimeParity] = $this->assembleArtifact($artifact, $reduction, $timer, $startedAt);
+        // Assembly owns projected source documents, selector evidence and other
+        // scratch data. None of those locals belong on top of site-plan composition.
+        return $timer->result((new WordPressSitePlanComposer())->compose(
+            $envelope,
+            array(
+                // Process counters are not part of the canonical reports.
+                'html_document_transform_count' => $this->pages->htmlDocumentTransformCount,
+                'normalization_count' => $inline ? 1 : 0,
+                'analysis_count' => $inline ? 1 : 0,
+                'terminal_reduction_count' => 1,
+            ),
+            $startedAt,
+            $runtimeParity,
+            $timer
+        ));
+    }
+
+    /** @return array{TransformerResult, \Closure(): array} */
+    private function assembleArtifact(array $artifact, array $reduction, \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer, int $startedAt): array
+    {
+        $timer->start('compose.artifact_assembly');
+        $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         $normalized = $reduction['normalized'];
         $routeIdentities = array();
         foreach ($normalized['files'] as $file) {
@@ -235,7 +264,7 @@ final class ArtifactCompiler
         $this->stylesheets->routeSets = array();
         $capturedDialogs = is_array($reduction['captured_dialogs'] ?? null) ? $reduction['captured_dialogs'] : array('diagnostics' => array(), 'projected_count' => 0);
         $entry = ArtifactInput::entryFile($normalized['files'], $normalized['entrypoints']);
-        $documents = is_array($reduction['source_documents'] ?? null) ? $reduction['source_documents'] : SourceDocuments::compile($normalized);
+        $documents = is_array($reduction['source_documents'] ?? null) ? $reduction['source_documents'] : SourceDocuments::compile($normalized, $this->pages->destinationBlockSupports);
         $diagnostics = array_merge($this->reports->operatorFacingNormalizationDiagnostics($normalized['diagnostics']), $capturedDialogs['diagnostics'], $documents['diagnostics'], $this->assets->svgAssetDiagnostics($normalized['files']));
 
         if ( null === $entry && array() === $documents['documents'] ) {
@@ -308,7 +337,7 @@ final class ArtifactCompiler
         $runtimeDeclarationDiagnostics = array();
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
-        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']));
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']), $allFallbacks, $this->pages->sourceUrl);
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to
@@ -328,10 +357,13 @@ final class ArtifactCompiler
         $parts = array_merge($this->reports->compiledSiteTemplateParts($normalized['files']), $entryBlocks['shell_artifacts'], $inlineShellCompilation['artifacts']);
         foreach ($compiledHtmlDocuments as $document) $parts = array_merge($parts, $document['shell_artifacts'] ?? array());
         // Pages sharing chrome each carry an identical copy of the same part;
-        // one copy is the same selector evidence, and every route appends this.
+        // one copy is the same selector evidence.
         foreach (array_unique(array_map(static fn (array $part): string => (string) ($part['block_markup'] ?? ''), $parts)) as $partMarkup) $sharedMarkup .= "\n" . $partMarkup;
-        foreach ($pageMarkup as &$markup) $markup .= "\n" . $sharedMarkup;
-        unset($markup);
+        // Every route may render these parts, so they are evidence for each of
+        // them. They stay one text beside the pages' own: a copy per route
+        // grows with routes times parts.
+        $markupEvidence = array_values($pageMarkup);
+        $markupEvidence[0] .= "\n" . $sharedMarkup;
         // Keep source bytes intact through compilation: provenance, orphan
         // assets and cross-route factoring all depend on the authored inventory.
         // Only prune the published projections after that factoring is complete.
@@ -361,18 +393,18 @@ final class ArtifactCompiler
         if (null !== $rootInlineAsset) $generatedAssets[] = $rootInlineAsset;
         $presentationalHintAsset = $this->stylesheets->documentPresentationalHintAsset($normalized['files']);
         if (null !== $presentationalHintAsset) $generatedAssets[] = $presentationalHintAsset;
-        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $pageMarkup);
+        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $markupEvidence);
         if (null !== $projectedAdminBarAsset) {
             $generatedAssets[] = $projectedAdminBarAsset;
         }
         $assets = ArtifactAssets::orderedAssets($generatedAssets, $manifestAssets, $wordpressCompatAssets);
-        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $pageMarkup) . "\n" . $sharedMarkup);
+        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $markupEvidence));
         $assets = $this->assets->deduplicateVisualAssets($assets);
         $assets = $this->assets->coalesceStylesheetAssets($assets);
         // Both pruners read the same consumer evidence; build it once.
         // Staged transport compiles one route at a time; use the whole site's
         // evidence so a definition consumed on another route survives.
-        $consumerEvidence = array_merge($this->stylesheets->siteSelectorEvidence ?? $this->stylesheets->selectorEvidence($authoredFiles), array_values($pageMarkup));
+        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), $markupEvidence);
         $definitionPruner = new \Automattic\BlocksEngine\PhpTransformer\Css\UnusedDefinitionPruner(
             array_values(array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')))),
             $consumerEvidence
@@ -388,6 +420,8 @@ final class ArtifactCompiler
             $consumerEvidence
         );
         unset($consumerEvidence);
+        // The last reader is done; release the per-file evidence as well.
+        $this->stylesheets->resetSiteSelectorPruner();
         foreach ($assets as &$asset) {
             if ('css' !== ($asset['kind'] ?? '') || !is_string($asset['content'] ?? null)) continue;
             $content = $propertyPruner->prune($asset['content']);
@@ -497,12 +531,12 @@ final class ArtifactCompiler
             'block_count'           => $this->countBlocks($entryBlocks['blocks']),
             'fallback_count'        => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::countableFallbackCount($allFallbacks),
             'diagnostic_count'      => count($diagnostics),
-            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
+            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1e6,
             'output_bytes'          => strlen($serializedBlocks),
         );
         $sourceReports['conversion_report'] = ConversionReportProjection::fromResultParts('artifact', $entryBlocks['blocks'], $allFallbacks, $sourceReports, $assets, $provenance, $metrics);
 
-        return $timer->result(( new WordPressSitePlanComposer() )->compose(
+        return array(
             new TransformerResult(
                 status: ArtifactDiagnostics::status($diagnostics),
                 components: $components,
@@ -517,18 +551,14 @@ final class ArtifactCompiler
                 provenance: $provenance,
                 metrics: $metrics
             ),
-            array(
-                // These counters describe process work and intentionally remain
-                // out of canonical reports and WordPress site-plan equality.
-                'html_document_transform_count' => $this->pages->htmlDocumentTransformCount,
-                'normalization_count' => !empty($reduction['inline_compilation']) ? 1 : 0,
-                'analysis_count' => !empty($reduction['inline_compilation']) ? 1 : 0,
-                'terminal_reduction_count' => 1,
-            ),
-            $startedAt,
-            fn(): array => ( new RuntimeDependencyParityReport($this->runtimeScriptEvidenceAnalyzer) )->fromArtifact($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks),
-            $timer
-        ));
+            $this->runtimeParity($normalized['files'], $html, $serializedBlocks, $entryPath, $entryBlocks['runtime_islands'], $referenceReports['asset_references'], $entryBlocks['interaction_candidates'], $entryBlocks['superseded_selectors'], $allGeneratedBlocks)
+        );
+    }
+
+    /** Capture only the evidence the deferred parity report actually reads. */
+    private function runtimeParity(array $files, string $html, string $markup, string $entryPath, array $islands, array $references, array $interactions, array $selectors, array $generated): \Closure
+    {
+        return fn(): array => (new RuntimeDependencyParityReport($this->runtimeScriptEvidenceAnalyzer))->fromArtifact($files, $html, $markup, $entryPath, $islands, $references, $interactions, $selectors, $generated);
     }
 
     /**

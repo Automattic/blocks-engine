@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -31,7 +32,7 @@ final class FormCompositionPlanner
      */
     public function compose(DOMElement $form, array &$fallbacks): ?array
     {
-        $slot = $this->controlSlotElement($form);
+        $slot = $this->controlSlotElement($form) ?? ( $this->isListingForm($form) ? $form : null );
         if ( null === $slot ) {
             return null;
         }
@@ -54,6 +55,43 @@ final class FormCompositionPlanner
             'block' => $block,
             'slot'  => $slotBlock,
         );
+    }
+
+    /**
+     * A form around a product listing scatters its controls: filter choices
+     * beside the cards, a quantity in each card. No subtree holds just the
+     * controls, yet preserving the form as raw HTML would take the products
+     * with it. A field of the form's own keeps the form with its provider.
+     */
+    private function isListingForm(DOMElement $form): bool
+    {
+        $commerce = new CommerceStructureRecognizer();
+        $cards = array();
+        foreach ( SourceDom::subtreeElements($form) as $element ) {
+            if ( $element->isSameNode($form) || ! $commerce->isProductGridContainer($element) ) {
+                continue;
+            }
+            foreach ( $element->childNodes as $child ) {
+                if ( $child instanceof DOMElement && null !== $commerce->productCardData($child) ) {
+                    $cards[] = $child;
+                }
+            }
+        }
+        if ( array() === $cards ) {
+            return false;
+        }
+        foreach ( FormControlClassifier::controlElements($form) as $control ) {
+            if ( ! FormControlClassifier::isDataEntryControl($control)
+                || 'select' === strtolower($control->tagName)
+                || in_array(FormControlClassifier::controlType($control), array( 'checkbox', 'radio' ), true)
+                || array_filter($cards, fn (DOMElement $card): bool => $this->elementContains($card, $control))
+            ) {
+                continue;
+            }
+            return false;
+        }
+
+        return true;
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<string, mixed>|null */

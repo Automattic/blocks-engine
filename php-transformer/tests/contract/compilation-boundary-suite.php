@@ -38,27 +38,27 @@ $assert(
         && isset($boundaryArtifact['source_reports']['wordpress_site_plan']),
     'artifact compilation consumes the producer output to retain generated companions and a canonical block site plan'
 );
-$semanticShellArtifact = (new ArtifactCompiler())->compile(array(
+$semanticRegionArtifact = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
     'files' => array(
         'index.html' => '<!doctype html><html><body><main><section id="feature" class="feature"><div class="copy"><div class="rich"><h2>Editable heading</h2><img src="hero.jpg" alt="Hero"><nav><a href="/">Home</a></nav><form method="get" action="/"><label>Search <input type="search" name="s"></label><button type="submit">Send</button></form></div></div></section></main></body></html>',
         'hero.jpg' => 'image',
     ),
 ))->toArray();
-$semanticShellPageMarkup = (string) ($semanticShellArtifact['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'] ?? '');
+$semanticRegionPageMarkup = (string) ($semanticRegionArtifact['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'] ?? '');
 $assert(
-    'success' === ($semanticShellArtifact['status'] ?? '')
-        && 2 === substr_count($semanticShellPageMarkup, 'wp:custom/layout-shell')
-        && 0 === substr_count($semanticShellPageMarkup, 'wp:group')
-        && str_contains($semanticShellPageMarkup, '"tagName":"section"')
-        && str_contains($semanticShellPageMarkup, '"tagName":"div"')
-        && str_contains($semanticShellPageMarkup, 'Editable heading')
-        && str_contains($semanticShellPageMarkup, 'alt="Hero"')
-        && str_contains($semanticShellPageMarkup, '{{wordpress-site-plan:navigation:' . $semanticShellArtifact['source_reports']['wordpress_site_plan']['menus'][0]['token'] . '}}')
-        && str_contains($semanticShellArtifact['source_reports']['wordpress_site_plan']['menus'][0]['block_markup'], '"label":"Home"')
-        && str_contains($semanticShellPageMarkup, '"label":"Search"')
-        && str_contains($semanticShellPageMarkup, '"buttonText":"Send"'),
-    'artifact page serialization folds unary semantic wrappers into one layout shell while retaining native heading, image, navigation, and form blocks'
+    'success' === ($semanticRegionArtifact['status'] ?? '')
+        && ! str_contains($semanticRegionPageMarkup, 'layout-shell')
+        && 2 === substr_count($semanticRegionPageMarkup, '<!-- wp:group')
+        && str_contains($semanticRegionPageMarkup, '"tagName":"section"')
+        && str_contains($semanticRegionPageMarkup, '<div class="wp-block-group copy rich">')
+        && str_contains($semanticRegionPageMarkup, 'Editable heading')
+        && str_contains($semanticRegionPageMarkup, 'alt="Hero"')
+        && str_contains($semanticRegionPageMarkup, '{{wordpress-site-plan:navigation:' . $semanticRegionArtifact['source_reports']['wordpress_site_plan']['menus'][0]['token'] . '}}')
+        && str_contains($semanticRegionArtifact['source_reports']['wordpress_site_plan']['menus'][0]['block_markup'], '"label":"Home"')
+        && str_contains($semanticRegionPageMarkup, '"label":"Search"')
+        && str_contains($semanticRegionPageMarkup, '"buttonText":"Send"'),
+    'artifact page serialization keeps unary semantic wrappers as native Groups around native heading, image, navigation, and form blocks'
 );
 $assert(
     array(

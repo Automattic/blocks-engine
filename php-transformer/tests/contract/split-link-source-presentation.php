@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // Issue #7425: the wrapper keeps its identity, but its synthesized inner
@@ -14,8 +15,7 @@ $html = <<<'HTML'
 </a>
 HTML;
 $css = 'a{color:#1e4397}.product-link:not(.button){color:inherit}';
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
-if ('' === $chrome) throw new RuntimeException('Chromium is required for the split link presentation contract.');
+$chrome = HeadlessChrome::find(true);
 
 // Also exercise the existing undecorated-link projection alongside inheritance.
 foreach (array('', '.product-link:not(.button){text-decoration:none}') as $decoration) {
@@ -41,7 +41,7 @@ foreach (array('', '.product-link:not(.button){text-decoration:none}') as $decor
         unlink($base);
         try {
             file_put_contents($temp, '<!doctype html><html class="' . htmlspecialchars($classes, ENT_QUOTES) . '"><head><style>body{color:white}' . $styles . '</style></head><body>' . $body . '<script>document.body.dataset.paint=JSON.stringify([...document.querySelectorAll("a[href]")].map(a=>{const s=getComputedStyle(a);return [s.color,s.textDecorationLine]}));</script></body></html>');
-            $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+            $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
             preg_match('/data-paint="([^"]*)"/', $output, $match);
             $values[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         } finally {

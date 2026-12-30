@@ -114,8 +114,8 @@ $assert(
     $unlistedMarkup
 );
 $assert(
-    ! isset($unlistedNavigations[0]['attrs']['customTextColor']) && str_contains(implode("\n", array_column($unlistedBrand['assets'] ?? array(), 'content')), 'color:#DDE3EB'),
-    'unlisted brand class: the colour every remaining link shares remains in projected navigation CSS',
+    '#DDE3EB' === ($unlistedNavigations[0]['attrs']['customTextColor'] ?? null) && str_contains(implode("\n", array_column($unlistedBrand['assets'] ?? array(), 'content')), 'color:#DDE3EB'),
+    'unlisted brand class: the navigation owns the colour every remaining link shares',
     json_encode($unlistedNavigations[0]['attrs'] ?? array())
 );
 
@@ -227,8 +227,8 @@ $assert(
     (string) ($bareLinkOutsideList['serialized_blocks'] ?? '')
 );
 $assert(
-    ! isset($bareLinkNavigations[0]['attrs']['customTextColor']) && str_contains(implode("\n", array_column($bareLinkOutsideList['assets'] ?? array(), 'content')), 'color:#DDE3EB'),
-    'bare link outside the list: the shared link colour remains in projected navigation CSS',
+    '#DDE3EB' === ($bareLinkNavigations[0]['attrs']['customTextColor'] ?? null) && str_contains(implode("\n", array_column($bareLinkOutsideList['assets'] ?? array(), 'content')), 'color:#DDE3EB'),
+    'bare link outside the list: the navigation owns the shared link colour',
     json_encode($bareLinkNavigations[0]['attrs'] ?? array())
 );
 

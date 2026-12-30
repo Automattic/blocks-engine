@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopolog
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormLayoutGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormStepTrackDetector;
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /**
@@ -24,6 +25,10 @@ final class RuntimeEntityCollector
     private array $productRoutes = array();
     /** @var array<string,list<string>> */
     private array $pageProducts = array();
+    /** @var array<string,true> */
+    private array $catalogActionKeys = array();
+    /** @var array<string,array<string,true>> */
+    private array $routeActionKeys = array();
     /** @var array<string,string> */
     private array $detailPages = array();
     /** @var array<string,mixed> */
@@ -36,8 +41,10 @@ final class RuntimeEntityCollector
     private array $compiledPages = array();
     /** @var array<string,array<string,mixed>> */
     private array $products = array();
-    /** @var array<string,list<string>> */
+    /** @var array<string,array<string,list<string>>> Linked page => listing page => its cards' products. */
     private array $cardPageProducts = array();
+    /** @var array<string,true> Pages whose only heading is the product of the one card linking to them. */
+    private array $cardDetailPages = array();
     /** @var array<string,array<string,mixed>> */
     private array $forms = array();
     /** @var array<string,array<string,mixed>> */
@@ -62,14 +69,15 @@ final class RuntimeEntityCollector
         private readonly string $entryPath,
         \Closure $sourceHasPurchaseAffordance,
         public array $diagnostics,
-        private readonly ?\Closure $sourceStylesheets = null
+        private readonly ?\Closure $sourceStylesheets = null,
+        private readonly SourceBasePath $basePath = new SourceBasePath()
     ) {
         $this->slug = SchemaProductEvidence::productSlug(...);
         $this->price = SchemaProductEvidence::productPrice(...);
         $entryRoot = dirname($entryPath);
         $this->entryRoot = $entryRoot;
         $this->schemaProducts = $sourceHasPurchaseAffordance()
-            ? SchemaProductEvidence::rows($files, $this->slug, $this->price, $this->diagnostics, $this->productRoutes, $this->pageProducts, $this->detailPages, '.' === $entryRoot ? '' : $entryRoot, $this->pageEvidence)
+            ? SchemaProductEvidence::rows($files, $this->slug, $this->price, $this->diagnostics, $this->productRoutes, $this->pageProducts, $this->detailPages, '.' === $entryRoot ? '' : $entryRoot, $this->pageEvidence, $this->basePath)
             : array();
         // Match the plan's page route, including explicit routes and entry roots.
         foreach ($files as $file) {
@@ -98,6 +106,7 @@ final class RuntimeEntityCollector
      */
     public function collections(array $fallbacks): array
     {
+        $fallbacks = self::withoutCardCaptions($fallbacks);
         foreach ( $fallbacks as $fallback ) {
             if ( ! is_array($fallback) ) continue;
             $code = (string) ($fallback['diagnostic_code'] ?? $fallback['kind'] ?? '');
@@ -120,8 +129,10 @@ final class RuntimeEntityCollector
             }
         }
         $this->inheritCardPageProducts();
+        $fallbacks = $this->withoutUnprovenCardProducts($fallbacks);
         $this->claimPurchaseForms($fallbacks);
         $this->mergeSchemaProducts();
+        $this->claimCardDetailPages();
         $this->releaseShopOwnedForms();
         foreach ($this->products as $productSlug => &$product) {
             $product['id'] = 'product:' . hash('sha256', (string) $productSlug);
@@ -153,6 +164,48 @@ final class RuntimeEntityCollector
             array('capability' => 'shop', 'type' => 'order_lookups', 'aliases' => array('order_lookup', 'order_lookups'), 'entities' => array_values($this->orderLookups), 'schema' => 'generic/order-lookups/v1'),
             array('capability' => 'form', 'type' => 'forms', 'aliases' => array('form', 'forms'), 'entities' => array_values($this->forms), 'schema' => 'generic/forms/v1'),
         );
+    }
+
+    /**
+     * A grid of one product cannot tell its card's caption ("Excl. tax") from
+     * the product's description, so it follows what the site's other grids
+     * show on every card: such a text stays in the card template and out of
+     * the product.
+     *
+     * @param array<int,mixed> $fallbacks
+     * @return array<int,mixed>
+     */
+    private static function withoutCardCaptions(array $fallbacks): array
+    {
+        $isGrid = static fn (mixed $fallback): bool => is_array($fallback) && 'html_product_grid_fallback' === ($fallback['diagnostic_code'] ?? $fallback['kind'] ?? null);
+        $captions = array();
+        foreach ( array_filter($fallbacks, $isGrid) as $fallback ) {
+            $captions += array_fill_keys(ArrayField::array($fallback, 'card_captions'), true);
+        }
+        if ( array() === $captions ) return $fallbacks;
+
+        foreach ( $fallbacks as $index => $fallback ) {
+            if ( ! $isGrid($fallback) ) continue;
+            $products = array_filter(ArrayField::array($fallback, 'products'), 'is_array');
+            $texts = array_unique(array_map(static fn (array $product): string => ArrayField::string($product, 'description'), $products));
+            if ( 1 !== count($texts) || ! isset($captions[reset($texts)]) ) continue;
+            $removed = array();
+            foreach ( $fallback['item_template']['slots'] ?? array() as $slot ) {
+                if ( 'description' === $slot['role'] ) $removed[$slot['id']] = true;
+            }
+            foreach ( array_keys($products) as $productIndex ) {
+                unset($fallback['products'][$productIndex]['description']);
+                if ( isset($fallback['products'][$productIndex]['template_slots']) ) {
+                    $fallback['products'][$productIndex]['template_slots'] = array_diff_key($fallback['products'][$productIndex]['template_slots'], $removed);
+                }
+            }
+            if ( array() !== $removed ) {
+                $fallback['item_template']['slots'] = array_values(array_filter($fallback['item_template']['slots'], static fn (array $slot): bool => ! isset($removed[$slot['id']])));
+            }
+            $fallbacks[$index] = $fallback;
+        }
+
+        return $fallbacks;
     }
 
     /** @param array<string,mixed> $fallback */
@@ -211,7 +264,7 @@ final class RuntimeEntityCollector
         foreach ( ArrayField::array($fallback, 'products') as $product ) {
             if ( ! is_array($product) ) continue;
             if (is_string($product['url'] ?? null)) {
-                $route = SchemaProductEvidence::urlRoute($product['url'], $sourcePath);
+                $route = ltrim(SchemaProductEvidence::pageRoute($this->basePath->localUrl($product['url']), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot), '/');
                 if (isset($this->productRoutes[$route])) $product['slug'] = $this->productRoutes[$route];
             }
             if ( is_array($product['template_slots'] ?? null) && is_scalar($product['name'] ?? null) && '' !== trim((string) $product['name']) ) {
@@ -230,16 +283,23 @@ final class RuntimeEntityCollector
             // Count card claims before product identity merging: two cards
             // pointing at one page are not unique page ownership evidence.
             if (is_string($product['url'] ?? null)) {
-                $urlPath = parse_url(html_entity_decode($product['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8'), PHP_URL_PATH);
+                $urlPath = parse_url($this->basePath->localUrl(html_entity_decode($product['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8')), PHP_URL_PATH);
                 if (is_string($urlPath) && '' !== $urlPath) {
                     $target = SchemaProductEvidence::pageRoute(rawurldecode($urlPath), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot);
+                    if ( ! empty($product['purchase_action_key']) ) {
+                        $this->catalogActionKeys[$product['purchase_action_key']] = true;
+                        $pages = $this->compiledPages[$target] ?? array();
+                        $route = 1 === count($pages) ? $this->pageRoutes[$pages[0]] : $target;
+                        $this->routeActionKeys[$route][$product['purchase_action_key']] = true;
+                    }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
-                        $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
+                        $this->cardPageProducts[$this->compiledPages[$target][0]][$sourcePath][] = $productSlug;
                     }
                 }
             }
             $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : ('' === $regularPrice ? array() : array('regular_price' => $regularPrice)));
             if (isset($product['price_presentation'])) $row['price_presentation'] = $product['price_presentation'];
+            if (is_string($product['currency'] ?? null)) $row['currency'] = $product['currency'];
             if (is_string($product['url'] ?? null)) $row['url'] = $product['url'];
             $salePrice = ($this->price)($product['sale_price'] ?? null); if ( '' !== $salePrice ) $row['sale_price'] = $salePrice;
             if ( is_scalar($product['description'] ?? null) && '' !== trim((string) $product['description']) ) $row['description'] = (string) $product['description'];
@@ -439,8 +499,61 @@ final class RuntimeEntityCollector
         // otherwise unclaimed compiled pages may inherit a unique card product.
         // Ownership includes every contributing schema page, not only the
         // chosen canonical row's source path after identity/language merging.
-        foreach ($this->cardPageProducts as $path => $claims) {
+        foreach (array_keys($this->cardPageProducts) as $path) {
+            $claims = $this->cardClaims($path);
             if (empty($this->pageProducts[$path]) && 1 === count($claims)) $this->pageProducts[$path] = $claims;
+        }
+    }
+
+    /**
+     * The products whose cards link to a page. Every page that lists the same
+     * product repeats its claim; two cards on one page stay two claims.
+     *
+     * @return list<string>
+     */
+    private function cardClaims(string $path): array
+    {
+        $listings = array_values($this->cardPageProducts[$path] ?? array());
+        $claims = array_merge(...$listings);
+        return array() === $listings || max(array_map('count', $listings)) > 1 ? $claims : array_values(array_unique($claims));
+    }
+
+    /**
+     * Drop purchase findings that needed a product card and did not get one: a
+     * price and a button alone can also be a paywall. The page's only heading
+     * must be the product of the one card that links to the page.
+     *
+     * @param array<int,mixed> $fallbacks
+     * @return array<int,mixed>
+     */
+    public function withoutUnprovenCardProducts(array $fallbacks): array
+    {
+        return array_values(array_filter($fallbacks, function (mixed $fallback): bool {
+            $heading = is_array($fallback) ? ($fallback['_requires_card_product'] ?? null) : null;
+            if (!is_string($heading)) return true;
+            $sourcePath = $fallback['source'] ?? $this->entryPath;
+            $claims = $this->cardClaims($sourcePath);
+            if (1 !== count($claims) || $claims !== ($this->pageProducts[$sourcePath] ?? null)) return false;
+            $name = trim(preg_replace('/\s+/u', ' ', (string) ($this->products[$claims[0]]['name'] ?? '')) ?? '');
+            if ('' === $name || mb_strtolower($name) !== mb_strtolower($heading)) return false;
+            $this->cardDetailPages[$sourcePath] = true;
+            return true;
+        }));
+    }
+
+    /** A product whose purchase placement is on its proven detail page claims that page. */
+    private function claimCardDetailPages(): void
+    {
+        foreach (array_keys($this->cardDetailPages) as $sourcePath) {
+            $productSlug = $this->pageProducts[$sourcePath][0];
+            $product = $this->products[$productSlug] ?? null;
+            if (null === $product || isset($product['whole_page_candidate']) || $sourcePath === $this->entryPath || !isset($this->pageRoutes[$sourcePath])) continue;
+            foreach ($product['bindings'] ?? array() as $binding) {
+                if ('commerce_add_to_cart_form' !== ($binding['role'] ?? null) || $sourcePath !== ($binding['source_path'] ?? null)) continue;
+                $this->products[$productSlug]['source_path'] = $sourcePath;
+                $this->products[$productSlug]['whole_page_candidate'] = 'blocks-engine/whole-page-candidate/v1';
+                break;
+            }
         }
     }
 
@@ -466,6 +579,7 @@ final class RuntimeEntityCollector
             if ( 'commerce_add_to_cart' !== ($fallback['form_intent'] ?? '') && ! $formlessPurchase ) continue;
             $sourcePath = $fallback['source'] ?? $this->entryPath;
             if ( 1 !== count($this->pageProducts[$sourcePath] ?? array()) ) continue;
+            if ( isset($fallback['purchase_action_key']) && ! $this->ownsPurchaseAction($sourcePath, $fallback['purchase_action_key'], $fallback['purchase_action_heading'] ?? null) ) continue;
             $selector = $fallback['selector'] ?? '';
             foreach ( $cardSelectors[$sourcePath] ?? array() as $cardSelector ) {
                 if ( $selector === $cardSelector || str_starts_with($selector, $cardSelector . ' > ') ) continue 2;
@@ -499,7 +613,7 @@ final class RuntimeEntityCollector
                 }
             }
             if (isset($this->detailPages[$sourcePath]) && $this->detailPages[$sourcePath] === ($this->pageRoutes[$sourcePath] ?? null)) {
-                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics, $this->sourceStylesheets);
+                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics, $this->sourceStylesheets, $this->basePath);
             }
             unset($purchaseProduct);
             // A purchase form belongs to shop, not a competing form provider.
@@ -519,6 +633,28 @@ final class RuntimeEntityCollector
                 }
             }
         }
+    }
+
+    private function ownsPurchaseAction(string $path, string $key, ?string $heading): bool
+    {
+        $route = $this->pageRoutes[$path] ?? '';
+        $keys = $this->routeActionKeys[$route] ?? array();
+        // An established action can carry a flag or opaque value, but a
+        // catalog that identifies this page must agree with the button.
+        if ( null === $heading ) return ! $keys || isset($keys[$key]);
+
+        $schema = $this->pageEvidence[$path] ?? array();
+        if ( $schema && ($this->detailPages[$path] ?? null) !== $route ) return false;
+        if ( $keys || isset($this->catalogActionKeys[$key]) ) return 1 === count($keys) && isset($keys[$key]);
+
+        $slug = $this->pageProducts[$path][0];
+        $product = $this->schemaProducts[$slug] ?? array();
+        $name = ($this->slug)($product['name'] ?? '');
+        if ( empty($schema['url']) && ('' === $name || ($this->slug)($heading) !== $name) ) return false;
+        foreach ( array($product['sku'] ?? '', $slug, $name) as $identity ) {
+            if ( '' !== $identity && hash('sha256', $identity) === $key ) return true;
+        }
+        return false;
     }
 
     private function mergeSchemaProducts(): void
@@ -564,6 +700,11 @@ final class RuntimeEntityCollector
             // Every placement of a listing control claims its form, including
             // a repeated control declared once on the listing.
             $owned = $this->listingControlSelectors[$form['source_path']] ?? array();
+            // A form around a declared grid cannot be a provider region of its
+            // own: replacing it would replace the grid. Fields inside the grid
+            // (a card's quantity) belong to the products.
+            $enclosedGrids = $this->gridSelectorsWithin($form);
+            array_push($owned, ...$enclosedGrids);
             $unclaimed = array_filter($form['controls'] ?? array(), static function (array $control) use ($owned): bool {
                 $selector = $control['selector'] ?? '';
                 foreach ( $owned as $owner ) {
@@ -571,7 +712,12 @@ final class RuntimeEntityCollector
                 }
                 return ! in_array($control['type'] ?? '', array('submit', 'button', 'reset'), true);
             });
-            if ( array() !== $owned && array() === $unclaimed ) unset($this->forms[$key]);
+            if ( array() !== $owned && array() === $unclaimed ) {
+                unset($this->forms[$key]);
+            } elseif ( array() !== $enclosedGrids ) {
+                $this->diagnostics[] = $this->declinedFormDeclarationDiagnostic($form, $form['source_path'], $form['selector'], 'form_encloses_product_grid', 'it encloses a product grid that a shop provider replaces');
+                unset($this->forms[$key]);
+            }
         }
         // A form the checkout view region owns is part of the client-side
         // checkout rendering, not an independent form-provider surface: the
@@ -585,6 +731,19 @@ final class RuntimeEntityCollector
                 if ( '' !== $selector && ( $selector === $checkout['selector'] || str_starts_with($selector, $checkout['selector'] . ' > ') ) ) unset($this->forms[$key]);
             }
         }
+    }
+
+    /**
+     * @param array<string,mixed> $form
+     * @return list<string> Selectors of the declared product grids inside the form.
+     */
+    private function gridSelectorsWithin(array $form): array
+    {
+        $within = array();
+        foreach ( $this->productGrids as $grid ) {
+            if ( $grid['source_path'] === $form['source_path'] && '' !== $form['selector'] && str_starts_with($grid['selector'], $form['selector'] . ' > ') ) $within[] = $grid['selector'];
+        }
+        return $within;
     }
 
     /**

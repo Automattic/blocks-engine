@@ -44,4 +44,23 @@ foreach ($cases as $label => $html) {
         $assert(str_contains($markup, 'Hero') && str_contains($markup, 'Book copy'), "$label: page sections must remain");
     }
 }
+// A page-wide main between the bar and the footer moves into the templates of
+// captured pages. Chrome around it is still stored once, in the shared parts:
+// a template for new pages, which has no such main, must not keep a copy.
+$page = '<title>Studio North</title><div id="root" class="shell"><div class="bar"><p>Free delivery this week</p></div><header class="site-header"><a href="/">Studio North</a><nav><a href="#about">About</a><a href="#top">Top</a></nav></header>'
+    . '<main id="top"><section class="hero"><h1>Hero</h1></section><section id="about"><p>About copy</p></section></main>'
+    . '<div class="footer-band"><footer><p>© 2026 Studio North</p></footer><p>Open every weekday</p></div></div>';
+foreach (array('one page' => array('index.html'), 'several pages' => array('index.html', 'about/index.html')) as $label => $paths) {
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array_fill_keys($paths, $page)))->toWordPressSitePlanView()['wordpress_site_plan'];
+    $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+    $assert(str_contains($templates['front-page'] ?? $templates['page'], '<main id="top"'), "$label: the captured main must be in the template that renders the front page");
+    $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'area');
+    foreach (array('header' => 'Free delivery', 'footer' => 'Open every weekday') as $area => $text) {
+        $assert(1 === substr_count($parts[$area] ?? '', $text), "$label: the $area part must hold '$text' once");
+        foreach ($templates as $slug => $markup) {
+            $assert(1 === substr_count($markup, '"area":"' . $area . '"'), "$label: template $slug must place the $area part once");
+            $assert(!str_contains($markup, $text), "$label: template $slug must not hold its own copy of '$text'");
+        }
+    }
+}
 fwrite(STDOUT, "Announcement bar header shell tests passed\n");

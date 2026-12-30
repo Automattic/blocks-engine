@@ -12,9 +12,11 @@ use DOMElement;
 /** Owns canvas, script, and template conversion and runtime evidence. */
 final class RuntimeResourceElementConverter implements ElementConverter
 {
+    /** @param \Closure(DOMElement): ConversionOutcome $inertCanvas */
     public function __construct(
         private readonly HtmlTransformerSession $session,
-        private readonly SourceBlockCreator $createBlock
+        private readonly SourceBlockCreator $createBlock,
+        private readonly \Closure $inertCanvas
     ) {
     }
 
@@ -32,6 +34,10 @@ final class RuntimeResourceElementConverter implements ElementConverter
     /** @return array<string, mixed>|null */
     private function convertCanvas(DOMElement $element): ?array
     {
+        $inert = ($this->inertCanvas)($element);
+        if ($inert->handled) {
+            return $inert->block;
+        }
         $session = $this->session;
         $emitter = $session->fallbackEmitter();
         if ($emitter->isRuntimeCanvasTarget($element)) {

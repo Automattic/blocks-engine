@@ -1,0 +1,90 @@
+@font-face{font-family:"Bagel Fat One";src:url(fonts/bagel-fat-one.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Reddit Sans";src:url(fonts/reddit-sans.woff2) format("woff2");font-weight:200 900;font-display:swap}
+:root{
+  --pink:#FFB3C7; --green:#0E6B45; --dough:#FFF3D3; --plum:#2E1126;
+  --display:"Bagel Fat One",system-ui,sans-serif; --gutter:clamp(1.25rem,5vw,5rem);
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{font:400 1.125rem/1.5 "Reddit Sans",system-ui,sans-serif;color:var(--plum);background:var(--pink)}
+img{display:block;max-width:100%;height:auto}
+ul,ol{list-style:none;padding:0}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:2px}
+h1,h2,h3,.logo,.next-place{font-family:var(--display);font-weight:400;line-height:1;text-wrap:balance}
+h2{font-size:clamp(2.5rem,6vw,5rem)}
+:focus-visible{outline:3px solid currentColor;outline-offset:4px;border-radius:4px}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:1rem;top:1rem;z-index:9;background:var(--dough);padding:.75rem 1rem}
+.button{display:inline-block;background:var(--plum);color:var(--dough);font-weight:700;text-decoration:none;padding:.85rem 1.5rem;border-radius:99px}
+.button:hover{background:var(--green)}
+.price{font-weight:700;font-variant-numeric:tabular-nums}
+
+.hero{position:relative;overflow:hidden;min-height:min(100svh,58rem);display:flex;flex-direction:column;padding:0 var(--gutter)}
+.bar{position:relative;z-index:1;display:flex;align-items:center;gap:clamp(1.25rem,3vw,2.5rem);padding:1.5rem 0}
+.logo{font-size:2.25rem;text-decoration:none;color:#C42A0E}
+.bar nav{display:flex;gap:clamp(1rem,2.5vw,2rem);font-weight:600}
+.bar nav a{text-decoration:none;padding:.6rem 0}
+.bar nav a:hover{text-decoration:underline;text-decoration-thickness:2px}
+.hero-text{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:3rem;width:min(50%,46rem);padding:clamp(1.5rem,5vh,4rem) 0 clamp(2.5rem,7vh,4.5rem)}
+h1{font-size:clamp(3.25rem,7.2vw,7.5rem);line-height:.94}
+.next-when{font-weight:600;font-size:1.25rem}
+.next-place{font-size:clamp(1.75rem,3vw,2.75rem);margin:.25rem 0 1.25rem}
+.pan{position:absolute;width:min(66vw,72rem);max-width:none;left:54%;top:50%;transform:translateY(-50%)}
+
+.menu{background:var(--green);color:var(--dough);padding:clamp(4rem,9vw,8rem) var(--gutter)}
+.menu-head{display:grid;grid-template-columns:1.4fr 1fr;gap:1.5rem 4rem;align-items:end}
+.menu-head p{font-size:1.25rem;max-width:34ch}
+.dumplings{display:grid;grid-template-columns:repeat(6,1fr);gap:clamp(2.5rem,5vw,4.5rem) clamp(1.5rem,4vw,4rem);margin-top:clamp(2rem,5vw,4rem)}
+.dumplings li{grid-column:span 2}
+.dumplings li:nth-child(-n+2){grid-column:span 3}
+.dumplings img{width:100%;max-width:34rem;margin:0 auto .75rem}
+.line{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
+.dumplings h3{font-size:clamp(1.6rem,2.3vw,2.25rem)}
+.dumplings .price{font-size:1.35rem}
+.dumplings p{margin-top:.5rem;max-width:38ch}
+.extras{display:grid;grid-template-columns:1fr 1fr;gap:2.5rem clamp(2rem,6vw,6rem);margin-top:clamp(3.5rem,7vw,6rem)}
+.extras h3{font-size:1.75rem;margin-bottom:.75rem}
+.extras li{display:flex;justify-content:space-between;gap:1rem;padding:.7rem 0;border-top:2px solid #3d8a68;font-size:1.2rem}
+.allergy{grid-column:1/-1}
+
+.where{padding:clamp(4rem,9vw,8rem) var(--gutter) 0;overflow:hidden}
+.where-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:1rem 3rem}
+.where-head h2{max-width:12ch}
+.where-head p{font-size:1.25rem;font-weight:600}
+.stops{margin-top:clamp(2rem,5vw,3.5rem)}
+.stops li{display:grid;grid-template-columns:minmax(9rem,1.1fr) 2.2fr 1.4fr 6rem;gap:.25rem 2rem;align-items:center;padding:1.1rem 0;border-top:2px solid var(--plum)}
+.stops h3{font-size:clamp(1.5rem,2.4vw,2.25rem)}
+.place strong{display:block;font-size:1.25rem;line-height:1.3}
+.hours{font-weight:600}
+.stops li>a{justify-self:end}
+.stops a{font-weight:700;padding:.6rem 0}
+.stops a:hover{color:var(--green)}
+.stops .today{background:var(--plum);color:var(--dough);margin:0 -1.5rem;padding:1.6rem 1.5rem;border-radius:1.25rem;border-top:0}
+.today+li{border-top-color:transparent}
+.today a:hover{color:var(--pink)}
+.truck{width:min(62rem,100%);margin:clamp(3rem,7vw,6rem) 0 -4px auto}
+
+footer{background:var(--plum);color:var(--dough);padding:clamp(3.5rem,7vw,6rem) var(--gutter);display:grid;grid-template-columns:1.4fr 1fr;gap:2rem 4rem;align-items:end}
+footer h2{max-width:12ch}
+footer p{font-size:1.2rem;max-width:36ch;margin-bottom:1.5rem}
+footer .button{background:var(--pink);color:var(--plum)}
+footer .button:hover{background:var(--dough)}
+
+@media (max-width:760px){
+  .hero{min-height:0}
+  .bar{justify-content:space-between;padding:1rem 0}
+  .bar nav{font-size:1rem}
+  .hero-text{width:100%;gap:2rem;padding:1.25rem 0 2rem}
+  .pan{position:static;transform:none;width:135vw;margin:0 0 -48vw -8vw}
+  .menu-head,.extras,footer{grid-template-columns:1fr}
+  .dumplings{grid-template-columns:1fr}
+  .dumplings li,.dumplings li:nth-child(-n+2){grid-column:auto}
+  .dumplings img{width:80%}
+  .stops li{grid-template-columns:1fr auto;align-items:start}
+  .stops h3,.place{grid-column:1/-1}
+  .hours,.stops li>a{justify-self:end}
+.stops a{padding:.5rem 0}
+  .stops .today{margin:0 -.75rem;padding:1.25rem .75rem}
+  .truck{width:118%;max-width:none;margin-left:-4%}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

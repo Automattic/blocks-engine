@@ -21,8 +21,10 @@ foreach ($result['assets'] as $asset) {
     (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$seen, $positions): void {
         if (!str_contains($body, 'padding-right:0') || !str_contains($selector, 'wp-block-navigation')) return;
         foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array() as $single) {
+            // The source address of the same rule may share the list.
+            if (!str_contains($single, 'wp-block-navigation')) continue;
             foreach ($positions as $position) {
-                if (str_contains($single, '.wp-block-navigation-item:' . $position . ' > .wp-block-navigation-item__content')) {
+                if (str_contains(preg_replace('/\s*>\s*/', '>', $single) ?? '', '.wp-block-navigation-item:' . $position . '>.wp-block-navigation-item__content')) {
                     $seen[$position] = true;
                     continue 2;
                 }

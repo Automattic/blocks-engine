@@ -8,6 +8,9 @@ use DOMElement;
 
 final class TabsPattern implements PatternRecognizerInterface
 {
+    /** Group showing the blocks after its core/tabs between the tab buttons and the panels. */
+    public const CONTENT_BETWEEN_CLASS = 'blocks-engine-tabs-content-between';
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
@@ -31,13 +34,20 @@ final class TabsPattern implements PatternRecognizerInterface
             ? $this->ariaControls($tabList)
             : $this->radioControls($element);
         $panels = $this->panelElements($element);
+        $panelHost = null;
+        $panelHosts = array();
+        if ( $tabList instanceof DOMElement && array() === $panels ) {
+            $panelHosts = $this->panelHostElements($element, $tabList);
+            $panelHost = $panelHosts[0] ?? null;
+            $panels = array() === $panelHosts ? array() : $this->panelElements($panelHosts[count($panelHosts) - 1]);
+        }
         $allowPositionalPairing = $tabList instanceof DOMElement
             && ($this->hasTabIdentity($element) || $this->hasTabIdentity($tabList));
         if ( count($controls) < 2 || count($controls) !== count($panels) ) {
             return null;
         }
-        $siblings = $this->unconsumedSiblings($element, $tabList, $panels);
-        if ( null === $siblings ) {
+        $siblings = $this->unconsumedSiblings($element, $tabList, $panelHost instanceof DOMElement ? array( $panelHost ) : $panels);
+        if ( null === $siblings || ( array() !== $siblings['between'] && $context->mayLayOutChildren($element) ) ) {
             return null;
         }
 
@@ -62,6 +72,9 @@ final class TabsPattern implements PatternRecognizerInterface
         if ( null === $activeIndex ) {
             return null;
         }
+        foreach ( $controls as $index => $control ) {
+            $labels[$index]['label'] = $this->labelHtml($control['element'], $context);
+        }
 
         $fallbacks = array();
         $panelBlocks = array();
@@ -70,8 +83,27 @@ final class TabsPattern implements PatternRecognizerInterface
             if ( array() === $children ) {
                 return null;
             }
+            $panelPresentation = $context->presentationAttributes($panel);
+            // A source gap only spaces grid or flex items. On a tab panel left
+            // in core's flow layout, blockGap would become child margins added
+            // to the gap the source panel class still gives its grid.
+            if ( in_array((string) ( $panelPresentation['layout']['type'] ?? 'default' ), array( 'default', 'constrained' ), true) ) {
+                unset($panelPresentation['style']['spacing']['blockGap']);
+                if ( empty($panelPresentation['style']['spacing']) ) {
+                    unset($panelPresentation['style']['spacing']);
+                }
+                if ( empty($panelPresentation['style']) ) {
+                    unset($panelPresentation['style']);
+                }
+            }
+            // The tabs block shows and hides its panels itself, so a panel the
+            // source rests hidden by a class carries the shown panel's display.
+            $shownClass = $index === $activeIndex ? '' : $context->tabPanelShownClass($panel, $panels[$activeIndex]);
+            if ( '' !== $shownClass ) {
+                $panelPresentation['className'] = trim((string) ( $panelPresentation['className'] ?? '' ) . ' ' . $shownClass);
+            }
             $panelBlocks[] = $this->createBlock->createBlock('core/tab-panel', array_filter(array_merge(
-                $context->presentationAttributes($panel),
+                $panelPresentation,
                 array(
                     'anchor' => $this->trimmedAttribute($panel, 'id'),
                     'label' => $labels[$index]['label'],
@@ -80,22 +112,40 @@ final class TabsPattern implements PatternRecognizerInterface
         }
 
         $tabListSource = $tabList ?? $element;
-        $tabListPresentation = $tabList instanceof DOMElement ? $context->presentationAttributes($tabList) : array();
-        unset($tabListPresentation['anchor']);
-        $tabListAttributes = array_merge($tabListPresentation, array( 'tabs' => $labels ));
+        $tabListAttributes = array( 'tabs' => $labels );
+        if ( $tabList instanceof DOMElement ) {
+            $tabListPresentation = $context->presentationAttributes($tabList);
+            unset($tabListPresentation['anchor']);
+            // core/tab-list saves bare buttons, so the source tab classes match
+            // nothing; their look travels on the tab list.
+            $tabListPresentation = $context->withTabTriggerLook($tabListPresentation, array_column($controls, 'element'), $activeIndex, $tabList);
+            $tabListAttributes = array_merge($tabListPresentation, $tabListAttributes);
+        }
         $ariaLabel = $this->trimmedAttribute($tabListSource, 'aria-label');
         if ( '' !== $ariaLabel ) {
             $tabListAttributes['ariaLabel'] = $ariaLabel;
         }
 
-        $wrapped = array() !== $siblings['leading'] || array() !== $siblings['trailing'];
+        // Wrappers around nothing but the panels become one core/tab-panels,
+        // the innermost's own look winning where two of them set the same.
+        $panelsAttributes = array();
+        foreach ( $panelHosts as $host ) {
+            $hostAttributes = array_diff_key($context->presentationAttributes($host), array( 'layout' => true, 'anchor' => true ));
+            $classes = SourceDom::mergeClassNames((string) ( $panelsAttributes['className'] ?? '' ), (string) ( $hostAttributes['className'] ?? '' ));
+            $panelsAttributes = array_replace_recursive($panelsAttributes, $hostAttributes);
+            if ( '' !== $classes ) {
+                $panelsAttributes['className'] = $classes;
+            }
+        }
+
+        $wrapped = array() !== array_merge(...array_values($siblings));
         $tabsAttributes = $wrapped ? array() : $context->presentationAttributes($element);
         if ( null !== $activeIndex && 0 !== $activeIndex ) {
             $tabsAttributes['activeTabIndex'] = $activeIndex;
         }
         $tabs = $this->createBlock->createBlock('core/tabs', $tabsAttributes, array(
             $this->createBlock->createBlock('core/tab-list', $tabListAttributes, array(), $tabListSource),
-            $this->createBlock->createBlock('core/tab-panels', array(), $panelBlocks),
+            $this->createBlock->createBlock('core/tab-panels', $panelsAttributes, $panelBlocks, array() === $panelHosts ? null : $panelHosts[count($panelHosts) - 1]),
         ), $wrapped ? null : $element);
         if ( ! $wrapped ) {
             return new PatternRecognitionResult($tabs, $fallbacks);
@@ -107,7 +157,17 @@ final class TabsPattern implements PatternRecognizerInterface
         foreach ( $siblings['leading'] as $sibling ) {
             $blocks[] = $converter->element($sibling, $fallbacks, true);
         }
-        $blocks[] = $tabs;
+        $between = array();
+        foreach ( $siblings['between'] as $sibling ) {
+            $between[] = $converter->element($sibling, $fallbacks, true);
+        }
+        $between = array_values(array_filter($between));
+        // The editor resets a core/tabs that holds anything but its list and
+        // panels, so what sits between them follows the block and is only
+        // shown between them.
+        $blocks[] = array() === $between
+            ? $tabs
+            : $this->createBlock->createBlock('core/group', array( 'className' => self::CONTENT_BETWEEN_CLASS ), array( $tabs, ...$between ));
         foreach ( $siblings['trailing'] as $sibling ) {
             $blocks[] = $converter->element($sibling, $fallbacks, true);
         }
@@ -120,37 +180,89 @@ final class TabsPattern implements PatternRecognizerInterface
 
     /**
      * Direct children the tabs do not consume. core/tabs renders its list
-     * before its panels, so only siblings before or after both keep their
-     * order; one between them declines the pattern.
+     * before its panels, so a sibling between the two can be shown there; one
+     * among the panels, or below them and above the list, declines the
+     * pattern, and so does another set of tabs between the two.
      *
      * @param list<DOMElement> $panels
-     * @return array{leading: list<DOMElement>, trailing: list<DOMElement>}|null
+     * @return array{leading: list<DOMElement>, between: list<DOMElement>, trailing: list<DOMElement>}|null
      */
     private function unconsumedSiblings(DOMElement $element, ?DOMElement $tabList, array $panels): ?array
     {
-        $siblings = array( 'leading' => array(), 'trailing' => array() );
+        $siblings = array( 'leading' => array(), 'between' => array(), 'trailing' => array() );
         if ( ! $tabList instanceof DOMElement ) {
             return $siblings;
         }
-        $consumed = false;
+        $previous = null;
         $pending = array();
         foreach ( $this->directChildElements($element) as $child ) {
-            if ( $child->isSameNode($tabList) || in_array($child, $panels, true) ) {
-                if ( $consumed && array() !== $pending ) {
-                    return null;
-                }
-                $consumed = true;
+            if ( ! $child->isSameNode($tabList) && ! in_array($child, $panels, true) ) {
+                $pending[] = $child;
                 continue;
             }
-            if ( $consumed ) {
-                $pending[] = $child;
-            } else {
-                $siblings['leading'][] = $child;
+            if ( null === $previous ) {
+                $siblings['leading'] = $pending;
+            } elseif ( array() !== $pending ) {
+                if ( ! $previous->isSameNode($tabList) || array() !== array_filter($pending, $this->holdsTabs(...)) ) {
+                    return null;
+                }
+                $siblings['between'] = $pending;
             }
+            $previous = $child;
+            $pending = array();
         }
         $siblings['trailing'] = $pending;
 
         return $siblings;
+    }
+
+    private function holdsTabs(DOMElement $element): bool
+    {
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            if ( in_array(strtolower($this->trimmedAttribute($node, 'role')), array( 'tablist', 'tab', 'tabpanel' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The one box beside the tablist that holds the panels, when the source
+     * groups them, and the boxes inside it down to the one whose children they
+     * are. Every child of that one must be a declared panel, so nothing in it
+     * is lost when it becomes core/tab-panels.
+     *
+     * @return list<DOMElement> Outermost first; empty when there is no such box or more than one.
+     */
+    private function panelHostElements(DOMElement $element, DOMElement $tabList): array
+    {
+        $found = array();
+        foreach ( $this->directChildElements($element) as $child ) {
+            if ( $child->isSameNode($tabList) ) {
+                continue;
+            }
+            $hosts = array( $child );
+            $children = $this->directChildElements($child);
+            while ( 1 === count($children) && 'tabpanel' !== strtolower($this->trimmedAttribute($children[0], 'role')) && ! SourceDom::hasDirectText($hosts[count($hosts) - 1]) ) {
+                $hosts[] = $children[0];
+                $children = $this->directChildElements($children[0]);
+            }
+            foreach ( $children as $candidate ) {
+                if ( 'tabpanel' !== strtolower($this->trimmedAttribute($candidate, 'role')) ) {
+                    continue 2;
+                }
+            }
+            if ( array() === $children ) {
+                continue;
+            }
+            if ( array() !== $found ) {
+                return array();
+            }
+            $found = $hosts;
+        }
+
+        return $found;
     }
 
     private function tabListElement(DOMElement $element): ?DOMElement
@@ -164,7 +276,7 @@ final class TabsPattern implements PatternRecognizerInterface
         return null;
     }
 
-    /** @return list<array{label: string, target: string, active: bool}> */
+    /** @return list<array{label: string, target: string, active: bool, element: DOMElement}> */
     private function ariaControls(DOMElement $tabList): array
     {
         $controls = array();
@@ -174,6 +286,7 @@ final class TabsPattern implements PatternRecognizerInterface
                     'label' => $this->labelHtml($candidate),
                     'target' => $this->trimmedAttribute($candidate, 'aria-controls') ?: $this->trimmedAttribute($candidate, 'data-tab'),
                     'active' => 'true' === strtolower($this->trimmedAttribute($candidate, 'aria-selected')),
+                    'element' => $candidate,
                 );
             }
         }
@@ -181,7 +294,7 @@ final class TabsPattern implements PatternRecognizerInterface
         return $controls;
     }
 
-    /** @return list<array{label: string, target: string, active: bool}> */
+    /** @return list<array{label: string, target: string, active: bool, element: DOMElement}> */
     private function radioControls(DOMElement $element): array
     {
         if ( ! SourceDom::hasClass($element, 'tabs') && ! $element->hasAttribute('data-tabs') ) {
@@ -209,6 +322,7 @@ final class TabsPattern implements PatternRecognizerInterface
                 'label' => $this->labelHtml($labelsById[$id]),
                 'target' => '' !== $target ? $target : '.' . $id,
                 'active' => $child->hasAttribute('checked'),
+                'element' => $labelsById[$id],
             );
         }
 
@@ -230,13 +344,44 @@ final class TabsPattern implements PatternRecognizerInterface
         return $panels;
     }
 
-    private function labelHtml(DOMElement $element): string
+    /** With a context, an inline SVG icon is kept as the image object RichText holds; without, only text and markup. */
+    private function labelHtml(DOMElement $element, ?PatternContext $context = null): string
     {
-        $html = SourceDom::innerHtml($element);
+        $html = SourceDom::innerHtml($this->phrasingLabel($element));
+        $html = $context?->buttonContext()?->materializeSvgImages($element, $html) ?? $html;
         $html = preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html;
         $html = preg_replace('/<([a-z][a-z0-9]*)\b[^>]*\baria-hidden\s*=\s*(["\'])?true\2[^>]*>.*?<\/\1>/is', '', $html) ?? $html;
 
         return trim($html);
+    }
+
+    /**
+     * The label without block boxes that hold all of it: core saves the label
+     * inside a button, which takes phrasing content only. A box with a class
+     * becomes a span, since the author may colour each label through it.
+     */
+    private function phrasingLabel(DOMElement $element): DOMElement
+    {
+        $children = $this->directChildElements($element);
+        if ( 1 !== count($children) || 1 !== preg_match('/^(?:div|p|h[1-6])$/', strtolower($children[0]->tagName)) ) {
+            return $element;
+        }
+        $inner = $this->phrasingLabel($children[0]);
+        $class = $this->trimmedAttribute($children[0], 'class');
+        $label = $element->cloneNode(false);
+        $inline = '' === $class ? $label : $element->ownerDocument?->createElement('span');
+        if ( ! $label instanceof DOMElement || ! $inline instanceof DOMElement ) {
+            return $element;
+        }
+        foreach ( $inner->childNodes as $child ) {
+            $inline->appendChild($child->cloneNode(true));
+        }
+        if ( '' !== $class ) {
+            $inline->setAttribute('class', $class);
+            $label->appendChild($inline);
+        }
+
+        return $label;
     }
 
     private function controlMatchesPanel(string $target, DOMElement $panel, bool $allowPositionalPairing): bool

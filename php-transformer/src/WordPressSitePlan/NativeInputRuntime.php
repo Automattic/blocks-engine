@@ -22,7 +22,7 @@ add_filter( 'render_block_core/search', static function ( string $content, array
     $label = ! empty( $block['attrs']['showLabel'] ) ? (string) ( $block['attrs']['label'] ?? '' ) : '';
     $names = array( 'className' => 'class', 'ariaLabel' => 'aria-label', 'minLength' => 'minlength', 'maxLength' => 'maxlength', 'inputMode' => 'inputmode' );
     $html = '<input';
-    foreach ( array( 'type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'minLength', 'maxLength', 'pattern', 'autocomplete', 'inputMode' ) as $key ) {
+    foreach ( array( 'type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'size', 'minLength', 'maxLength', 'pattern', 'autocomplete', 'inputMode' ) as $key ) {
         $value = (string) ( $attrs[ $key ] ?? '' );
         if ( '' !== $value || ( 'value' === $key && ! empty( $attrs['valueDeclared'] ) ) ) $html .= ' ' . ( $names[ $key ] ?? $key ) . '="' . esc_attr( $value ) . '"';
     }

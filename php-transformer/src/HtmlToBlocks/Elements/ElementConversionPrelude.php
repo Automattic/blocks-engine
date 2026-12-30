@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MathPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
@@ -22,6 +23,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Closure;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 /**
@@ -145,11 +147,14 @@ final class ElementConversionPrelude implements ElementConverter
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/' . $type, $attrs, array(), $element));
         }
-        if (WordPressCommentForm::isReplyHeading($element)) return ConversionOutcome::handled(null);
+        if (WordPressCommentForm::isReplyTitle($element)) return ConversionOutcome::handled(null);
         if (WordPressCommentForm::matches($element)) {
             // This is a dynamic destination-site primitive. Source post IDs,
             // nonces, and form values must never become block attributes.
-            $form = $this->createBlock->createBlock('core/post-comments-form');
+            $title = WordPressCommentForm::replyTitle($element);
+            $form = $this->createBlock->createBlock('core/post-comments-form', null === $title ? array() : array('metadata' => array(RenderMetadataVocabulary::COMMENT_REPLY_TITLE => $title)));
+            $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
+            if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 if (WordPressComments::hasClass($ancestor, 'wp-block-comments')) return ConversionOutcome::handled($form);
             }
@@ -355,25 +360,7 @@ final class ElementConversionPrelude implements ElementConverter
             return false;
         }
 
-        $type = strtolower(trim($button->getAttribute('type')));
-        if ( ! in_array($type, array( '', 'button' ), true) ) {
-            return true;
-        }
-        if ( '' === $type && SourceDom::hasAncestorTag($button, array( 'form' )) ) {
-            return true;
-        }
-
-        foreach ( array( 'disabled', 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor', 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ) as $attribute ) {
-            if ( 'true' === $button->getAttribute(CaptureEvidence::INERT_CONTROL)
-                && in_array($attribute, array( 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ), true) ) {
-                continue;
-            }
-            if ( $button->hasAttribute($attribute) ) {
-                return true;
-            }
-        }
-
-        return false;
+        return FormControlClassifier::hasWrappedButtonAction($button) || FormControlClassifier::hasUnportedButtonBehavior($button);
     }
 
     private function authorLayoutLeafSupportsRichText(DOMElement $element): bool

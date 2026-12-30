@@ -15,11 +15,12 @@ __CONTROL_HELPERS__
     function edit(props){
         var attrs=props.attributes;
         function valueEdit(value){props.setAttributes({value:value,initialValue:value});}
-        var textarea=createElement('textarea',Object.assign({id:attrs.id||undefined,name:attrs.name||undefined,form:attrs.form||undefined,value:initialValue(attrs),placeholder:attrs.placeholder||undefined,
+        var textareaProps=Object.assign({id:attrs.id||undefined,name:attrs.name||undefined,form:attrs.form||undefined,value:initialValue(attrs),placeholder:attrs.placeholder||undefined,
             'aria-label':attrs.ariaLabel||undefined,className:attrs.className||undefined,style:styleObject(attrs.style),rows:attrs.rows||undefined,cols:attrs.cols||undefined,maxLength:attrs.maxLength||undefined,
-            required:attrs.required,disabled:attrs.disabled,readOnly:attrs.readOnly,ref:function(node){if(node){node.defaultValue=attrs.value||'';node.value=initialValue(attrs);}},onChange:function(event){valueEdit(event.target.value);}},safeData(attrs)));
+            required:attrs.required,disabled:attrs.disabled,readOnly:attrs.readOnly,ref:function(node){if(node){node.defaultValue=attrs.value||'';node.value=initialValue(attrs);}},onChange:function(event){valueEdit(event.target.value);}},safeData(attrs));
+        var blockProps=blockEditor.useBlockProps(attrs.label?{className:attrs.labelClassName||undefined,style:styleObject(attrs.labelStyle)}:textareaProps);
         var labelContent=attrs.labelMarkup?createElement(RichText,{tagName:'span',value:attrs.labelMarkup,allowedFormats:['core/bold','core/italic','core/strikethrough','core/underline'],onChange:function(labelMarkup){props.setAttributes( { labelMarkup: labelMarkup } );}}):attrs.label;
-        var field=attrs.label?createElement('label',{className:attrs.labelClassName||undefined,style:styleObject(attrs.labelStyle)},labelContent,textarea):textarea;
+        var field=attrs.label?createElement('label',blockProps,labelContent,createElement('textarea',textareaProps)):createElement('textarea',blockProps);
         return createElement(element.Fragment,null,createElement(InspectorControls,null,createElement(components.PanelBody,{title:'Field settings'},
             createElement(components.TextControl,{label:'Label',value:attrs.label||'',onChange:function(label){props.setAttributes( { label: label } );}}),
             createElement(components.TextControl,{label:'Field name',value:attrs.name||'',onChange:function(name){props.setAttributes({name:name});}}),

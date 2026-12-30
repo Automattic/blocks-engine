@@ -28,18 +28,23 @@ $cases = array(
     'box: srcset and hidden sibling' => array(true, array(true, false), true),
     'picture source selection' => array(true, array(true), false, true),
     'capture variant duplicates' => array(true, array(true, true), false, false, true),
+    'device-scoped capture variants' => array(true, array(true, true), false, false, true, true),
 );
 foreach ($cases as $label => $case) {
     [$wrapped, $responsive, $hidden] = $case;
     $picture = $case[3] ?? false;
     $capture = $case[4] ?? false;
-    $carrier = $capture;
+    $deviceScoped = $case[5] ?? false;
+    $carrier = $capture && !$deviceScoped;
     $images = '';
     foreach ($responsive as $i => $hasSrcset) {
         $images .= $image(0 === $i ? 'a' : 'b', $hasSrcset, $hidden && 1 === $i);
     }
     if ($capture) {
         $images = str_replace(array('class="image-a"', 'class="image-b"'), array('id="photo"', 'id="photo--data-blocks-engine-capture-mobile"'), $images);
+    }
+    if ($deviceScoped) {
+        $images = str_replace(array('id="photo"', 'id="photo--'), array('data-blocks-engine-capture-device-hide="mobile" id="photo"', 'data-blocks-engine-capture-device-only="mobile" id="photo--'), $images);
     }
     if ($picture) {
         $images = '<picture><source media="(max-width:600px)" srcset="https://example.com/mobile.jpg">' . $images . '</picture>';
@@ -57,6 +62,10 @@ foreach ($cases as $label => $case) {
     }
     if ($wrapped && count($responsive) > 1 && in_array(true, $responsive, true)) {
         $assert(1 === preg_match('~<!-- wp:group [^\n]*"w"~', $serialized), "$label: native image box");
+    }
+    if ($deviceScoped) {
+        preg_match_all('~<!-- wp:image .*?"blockVisibility":\{"viewport":(\{[^}]*\})~', $serialized, $visibility);
+        $assert(array('{"mobile":false}', '{"tablet":false,"desktop":false}') === $visibility[1], "$label: each image keeps its device");
     }
     $rendered = preg_replace_callback('~<!-- wp:image (\{.*?\}) -->(.*?)<!-- /wp:image -->~s', static function (array $match): string {
         return ($GLOBALS['imageSelectionRenderer'])($match[2], array('attrs' => json_decode($match[1], true)));

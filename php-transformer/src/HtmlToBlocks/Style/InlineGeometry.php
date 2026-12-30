@@ -74,6 +74,8 @@ final class InlineGeometry
             'align-items',
             'justify-content',
             'gap',
+            'row-gap',
+            'column-gap',
             'grid-gap',
         );
     }
@@ -332,7 +334,7 @@ final class InlineGeometry
      * save native background colour support can opt out of carrying fully
      * mapped solid colours, avoiding an important rule that defeats editing.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
         $declarations = ($this->cssDeclarations)(SourceDom::attr($element, 'style'));
         $inlineBackground = (string) ($declarations['background'] ?? $declarations['background-image'] ?? $declarations['background-color'] ?? '');
@@ -365,7 +367,7 @@ final class InlineGeometry
             $forced[] = 'opacity';
         }
 
-        return $this->className($element, $excludedProperties, $forced);
+        return $this->className($element, $excludedProperties, $forced, preserveForcedPriority: $preserveCascade);
     }
 
     /**
@@ -408,7 +410,8 @@ final class InlineGeometry
         bool $carrierOwnsInlineGeometry = false,
         bool $imageLeaf = false,
         bool $buttonLinkShadow = false,
-        array $declarationOverrides = array()
+        array $declarationOverrides = array(),
+        bool $preserveForcedPriority = false
     ): string {
         $declarations = $carrierOwnsInlineGeometry
             ? $this->mediaTextInlineCascadeDeclarations(SourceDom::attr($element, 'style'))
@@ -416,16 +419,6 @@ final class InlineGeometry
         // A caller that re-expresses a captured value (a viewport-fluid
         // offset in place of its capture-width pixels) replaces it here.
         $declarations = array_merge($declarations, array_intersect_key($declarationOverrides, $declarations));
-        // Entrance startup saves the transition shorthand, overwrites it with
-        // none, then restores/removes it. Isolated longhands are cleared by
-        // that reset; a persistent CSS carrier would incorrectly survive it.
-        $entrance = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
-        if (is_array($entrance) && isset($entrance['attributes'], $entrance['threshold'])
-            && ! isset($entrance['cssAnimations']) && ! isset($declarations['transition'])) {
-            foreach (array_keys($declarations) as $property) {
-                if (str_starts_with($property, 'transition-')) unset($declarations[$property]);
-            }
-        }
         $declarations = ($this->stripFrozenHiddenState)($element, $declarations);
         if (in_array('opacity', $forcedProperties, true)) {
             $inlineDeclarations = ($this->cssDeclarations)(SourceDom::attr($element, 'style'));
@@ -444,7 +437,7 @@ final class InlineGeometry
             if ( ! in_array($inlineDisplay, array( 'flex', 'inline-flex' ), true) ) {
                 $properties = array_values(array_diff(
                     $properties,
-                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap' )
+                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap' )
                 ));
             }
         } else {
@@ -470,6 +463,11 @@ final class InlineGeometry
         // hidden layer renders over the content it alternates with.
         if ('hidden' === CssValueInspector::declared($declarations, 'visibility')) {
             $properties[] = 'visibility';
+        }
+        // A video's controls work only while it takes the pointer, which a
+        // wrapper's `pointer-events:none` would otherwise deny it.
+        if ('video' === strtolower($element->tagName)) {
+            $properties[] = 'pointer-events';
         }
         $opacity = CssValueInspector::declared($declarations, 'opacity');
         if (is_numeric($opacity) && 0.0 === (float) $opacity) {
@@ -498,7 +496,12 @@ final class InlineGeometry
             if (in_array($property, $excludedProperties, true)) {
                 continue;
             }
-            $rawValue = trim((string) ($declarations[$property] ?? ($forcedDeclarations[$property] ?? '')));
+            // A forced declaration stands in only for its own forced property.
+            // Mapper-synthesized values (blockGap serialized as `gap`) must not
+            // invent a declaration the source never made: a `gap` would
+            // overwrite the axis a lone row-gap/column-gap leaves at normal.
+            $fallback = in_array($property, $forcedProperties, true) ? ($forcedDeclarations[$property] ?? '') : '';
+            $rawValue = trim((string) ($declarations[$property] ?? $fallback));
             $value = isset($unsupportedProperties[$property])
                 ? CssValueInspector::carriableDeclarationValue($rawValue)
                 : trim(preg_replace('/\s*!\s*important\s*$/i', '', $rawValue) ?? $rawValue);
@@ -515,7 +518,11 @@ final class InlineGeometry
             if ('grid-template-columns' === $property) {
                 $value = $this->containerSafeGridTemplateColumns($value);
             }
-            if ('' !== $value && ! preg_match('~[{}<>;]|/\*~', $value)) {
+            // A `;` inside a url() or string (`url("data:image/png;base64,…")`)
+            // does not end the declaration; only a top-level one does.
+            if ('' !== $value && ! preg_match('~[{}<>]|/\*~', $value)
+                && array( trim($value) ) === CssValueSplitter::splitTopLevel($value, array( ';' ))
+            ) {
                 $geometry[$property] = $value;
             }
         }
@@ -558,9 +565,10 @@ final class InlineGeometry
             if ( ! CssValueInspector::isImportant($inlineTextAlign) ) {
                 $overrideDeclarations['text-align'] = 'justify';
             }
-        } elseif ( array() !== $geometry ) {
+        } elseif ( array() !== $geometry || 'figure' === strtolower($element->tagName) ) {
             // Other alignments only ride an existing container carrier. Minting
             // one just for alignment would promote bare wrappers to core/group.
+            // A figure keeps its own box in every block it lowers to.
             foreach (($this->inlineInheritedTextAlignDeclaration)($element, $declarations, $excludedProperties) as $property => $value) {
                 $geometry[$property] = $value;
                 $overrideDeclarations[$property] = $value;
@@ -609,6 +617,7 @@ final class InlineGeometry
                 if ( is_string($deviceStyle) ) $deviceProperties += SourceDeclarations::parse($deviceStyle);
             }
         }
+        $droppedOn = $this->devicesDroppingInline($geometry, $declarations, is_array($deviceStyles) ? $deviceStyles : array());
         if (array() === $geometry) {
             return '';
         }
@@ -624,6 +633,14 @@ final class InlineGeometry
             // the background that would cover a wrapper-owned inset shadow.
             if ( $buttonLinkShadow && 'box-shadow' === $property ) {
                 $linkShadowDeclarations[] = $property . ':' . $value . ' !important';
+                continue;
+            }
+            // A conditional stylesheet can override normal inline paint with
+            // !important. Do not promote the inline background above it.
+            if ( $preserveForcedPriority && isset($forcedPropertyLookup[$property])
+                && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')) ) {
+                $normalPriorityDeclarations[] = $property . ':' . $value;
+                array_push($normalPriorityOverrides, ...('background' === $property ? $forcedProperties : array($property)));
                 continue;
             }
             if ( ('iframe' === strtolower($element->tagName) && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')))
@@ -649,6 +666,7 @@ final class InlineGeometry
         }
         $signature = implode(';', array_merge($normalPriorityDeclarations, $importantDeclarations, $linkShadowDeclarations));
         if ( array() !== $linkShadowDeclarations ) $signature .= "\nbutton-link-shadow";
+        if ( array() !== $droppedOn ) $signature .= "\ndropped-on:" . json_encode($droppedOn, JSON_THROW_ON_ERROR);
         $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($element) . "\n" . $signature . ($imageLeaf ? "\nimage-leaf" : ''));
         $importantCompound = '.' . $className;
         $boostedImportantDeclarations = array();
@@ -671,21 +689,24 @@ final class InlineGeometry
             }
         }
         $rules = array();
-        if ( array() !== $normalPriorityDeclarations ) {
-            $carrier = ':root ' . $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides);
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors(':root .wp-block-image' . $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides)) : $carrier;
-            $rules[] = $selector . '{' . implode(';', $normalPriorityDeclarations) . '}';
+        foreach ( $this->declarationsByDroppingDevices($normalPriorityDeclarations, $droppedOn) as [$declared, $devices] ) {
+            $root = ':root' . ( array() === $devices ? '' : ':where(' . $this->unselectedDevices($devices) . ')' );
+            $compound = $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides);
+            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($root . ' .wp-block-image' . $compound) : $root . ' ' . $compound;
+            $rules[] = $selector . '{' . implode(';', $declared) . '}';
         }
-        if ( array() !== $importantDeclarations ) {
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors('.wp-block-image.' . $className) : '.' . $className;
-            $rules[] = $selector . '{' . implode(';', $importantDeclarations) . '}';
+        foreach ( array(
+            array( $importantDeclarations, '.' . $className ),
+            array( $boostedImportantDeclarations, $importantCompound ),
+        ) as [$tier, $compound] ) {
+            foreach ( $this->declarationsByDroppingDevices($tier, $droppedOn) as [$declared, $devices] ) {
+                $scope = $this->unselectedDeviceScope($devices);
+                $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($scope . '.wp-block-image' . $compound) : $scope . $compound;
+                $rules[] = $selector . '{' . implode(';', $declared) . '}';
+            }
         }
-        if ( array() !== $boostedImportantDeclarations ) {
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors('.wp-block-image' . $importantCompound) : $importantCompound;
-            $rules[] = $selector . '{' . implode(';', $boostedImportantDeclarations) . '}';
-        }
-        if ( array() !== $linkShadowDeclarations ) {
-            $rules[] = '.' . $className . '>.wp-block-button__link{' . implode(';', $linkShadowDeclarations) . '}';
+        foreach ( $this->declarationsByDroppingDevices($linkShadowDeclarations, $droppedOn) as [$declared, $devices] ) {
+            $rules[] = $this->unselectedDeviceScope($devices) . '.' . $className . '>.wp-block-button__link{' . implode(';', $declared) . '}';
         }
         if ('video' === strtolower($element->tagName) && isset($geometry['object-fit'], $geometry['width'], $geometry['height'])) {
             // core/video places the source box carrier on a new figure. Its
@@ -718,6 +739,61 @@ final class InlineGeometry
         $this->session->layoutGeometryState()->registerRule($className, implode("\n", $rules));
 
         return $className;
+    }
+
+    /**
+     * Devices whose captured inline style no longer declares a carried property.
+     *
+     * The device runtime replaces the inline style, which removes a declaration
+     * the device lacks. A class rule outlives that, so it has to stop matching.
+     *
+     * @param array<string, string> $geometry
+     * @param array<string, string> $declarations
+     * @param array<mixed> $deviceStyles
+     * @return array<string, list<string>>
+     */
+    private function devicesDroppingInline(array $geometry, array $declarations, array $deviceStyles): array
+    {
+        $dropped = array();
+        foreach ( $deviceStyles as $device => $style ) {
+            if ( ! is_string($style) || 1 !== preg_match('/^[a-z][a-z0-9_-]{0,63}$/', (string) $device) ) continue;
+            foreach ( array_diff_key(array_intersect_key($geometry, $declarations), SourceDeclarations::parse($style)) as $property => $_value ) {
+                $dropped[ $property ][] = (string) $device;
+            }
+        }
+
+        return $dropped;
+    }
+
+    /**
+     * @param list<string> $declarations
+     * @param array<string, list<string>> $droppedOn
+     * @return list<array{0: list<string>, 1: list<string>}>
+     */
+    private function declarationsByDroppingDevices(array $declarations, array $droppedOn): array
+    {
+        $groups = array();
+        foreach ( $declarations as $declaration ) {
+            $devices = $droppedOn[ substr($declaration, 0, (int) strpos($declaration, ':')) ] ?? array();
+            $key = implode(' ', $devices);
+            $groups[ $key ] ??= array( array(), $devices );
+            $groups[ $key ][0][] = $declaration;
+        }
+
+        return array_values($groups);
+    }
+
+    /** @param list<string> $devices */
+    private function unselectedDevices(array $devices): string
+    {
+        return implode('', array_map(static fn (string $device): string => ':not([' . CaptureEvidence::SELECTED_DOCUMENT . '="' . $device . '"])', $devices));
+    }
+
+    /** @param list<string> $devices */
+    private function unselectedDeviceScope(array $devices): string
+    {
+        // Zero specificity: the carrier keeps its place in the cascade.
+        return array() === $devices ? '' : ':where(:root' . $this->unselectedDevices($devices) . ') ';
     }
 
     /**
@@ -804,6 +880,13 @@ final class InlineGeometry
             return '.' . $className;
         }
         [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($element, $overrides);
+        // Author margin rules are published up to two class tiers above their
+        // source weight, to beat Core's flow resets (marginShimmedSelectors()).
+        $margins = array_values(array_filter($overrides, static fn (string $property): bool => str_starts_with($property, 'margin')));
+        $margin = array() === $margins ? array( 0, 0, 0 ) : ($this->authorNormalDeclarationSpecificity)($element, $margins);
+        if ( array( 0, 0, 0 ) !== $margin ) {
+            $classes = max($classes, $margin[1] + 2);
+        }
         // `:root` contributes one class-level unit, so a single carrier class
         // already beats any rule with fewer than two.
         if ( 0 < $ids ) {
@@ -1332,7 +1415,7 @@ final class InlineGeometry
     private function isNormalFlowViewportWidthGeometry(DOMElement $element, array $geometry): bool
     {
         $width = strtolower(trim((string) preg_replace('/\s+/', '', (string) ($geometry['width'] ?? ''))));
-        if ( '100vw' !== $width ) {
+        if ( '100vw' !== $width || $this->isCappedToContainer($element) ) {
             return false;
         }
 
@@ -1343,6 +1426,14 @@ final class InlineGeometry
         )));
 
         return '' === $position || 'static' === $position;
+    }
+
+    /** A percentage max-width keeps a `100vw` box inside its container. */
+    private function isCappedToContainer(DOMElement $element): bool
+    {
+        $maxWidth = CssValueInspector::declared(($this->structuralPresentationDeclarations)($element), 'max-width');
+
+        return 1 === preg_match('/^(\d+|\d*\.\d+)%$/', $maxWidth, $match) && 100.0 >= (float) $match[1];
     }
 
     private function hasOwnStyleHook(DOMElement $element): bool

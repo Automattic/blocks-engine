@@ -24,4 +24,11 @@ $assert(ChromeIdentity::markup($header('n-12', $same)) === ChromeIdentity::marku
 // An authored class that differs still tells two headers apart.
 $assert(ChromeIdentity::markup($header('n-12', $same)) !== ChromeIdentity::markup(str_replace('menu-item', 'menu-link', $header('n-12', $same))), 'Authored classes remain chrome identity.');
 
+// A menu button's `nav` is a wrapper of a layout shell on one route and its own
+// group, with the default List View name, on another.
+$shell = '<!-- wp:custom/layout-shell {"wrappers":[{"tagName":"nav","attributes":{"class":"wp-block-group opener"}}]} --><nav class="wp-block-group opener"><!-- wp:paragraph --><p>Menu</p><!-- /wp:paragraph --></nav><!-- /wp:custom/layout-shell -->';
+$group = static fn(string $name): string => '<!-- wp:group {"tagName":"nav","className":"opener","metadata":{"name":"' . $name . '"}} --><nav class="wp-block-group opener"><!-- wp:paragraph --><p>Menu</p><!-- /wp:paragraph --></nav><!-- /wp:group -->';
+$assert(ChromeIdentity::markup($shell) === ChromeIdentity::markup($group('Navigation')), 'The default name of a landmark is not chrome identity.');
+$assert(ChromeIdentity::markup($shell) !== ChromeIdentity::markup($group('Shop links')), 'A name of its own remains chrome identity.');
+
 echo "chrome identity capture evidence: ok\n";

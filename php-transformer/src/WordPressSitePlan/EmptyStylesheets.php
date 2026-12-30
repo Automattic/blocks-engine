@@ -29,7 +29,8 @@ final class EmptyStylesheets
      */
     public static function describingWrites(array $assets, array $writes): array
     {
-        $written = self::writtenText($writes);
+        $stylesheets = array_fill_keys(array_column(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'target_path'), true);
+        $written = self::writtenText($writes, $stylesheets);
         foreach ($assets as &$asset) {
             if ('css' !== ($asset['kind'] ?? null) || isset($asset['payload_reference']) || self::isEmpty($asset)) continue;
             $text = $written[$asset['target_path'] ?? ''] ?? null;
@@ -104,7 +105,7 @@ final class EmptyStylesheets
     public static function countWrites(array $assets, array $writes): int
     {
         $stylesheets = array_fill_keys(array_column(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'target_path'), true);
-        return count(array_filter(self::writtenText($writes), static fn(string $text, int|string $target): bool => isset($stylesheets[(string) $target]) && '' === trim($text), ARRAY_FILTER_USE_BOTH));
+        return count(array_filter(self::writtenText($writes, $stylesheets), static fn(string $text): bool => '' === trim($text)));
     }
 
     /** @param array<int,array<string,mixed>> $assets @return array<int,array<string,mixed>> */
@@ -147,7 +148,7 @@ final class EmptyStylesheets
         unset($asset);
         foreach ($owners as $owner) {
             $target = $owner['stylesheet_parts'][0] ?? null;
-            if (isset($byTarget[$target])) $assets[$byTarget[$target]]['stylesheet_replays'][] = $owner;
+            if (null !== $target && isset($byTarget[$target])) $assets[$byTarget[$target]]['stylesheet_replays'][] = $owner;
             else $assets[] = $owner;
         }
         return $assets;
@@ -174,17 +175,37 @@ final class EmptyStylesheets
         return isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($delivering['source:' . ($asset['source_path'] ?? '')]) || isset($delivering['target:' . ($asset['target_path'] ?? '')]);
     }
 
-    /** @param array<int,array<string,mixed>> $writes @return array<string,string> Decoded text of each theme asset write, by target. */
-    private static function writtenText(array $writes): array
+    /** @param array<int,array<string,mixed>> $writes @param array<string,true> $targets @return array<string,string> Decoded stylesheet writes, by target. */
+    private static function writtenText(array $writes, array $targets): array
     {
         $text = array();
         foreach ($writes as $write) {
-            if ('theme_asset' !== ($write['kind'] ?? null) || !is_string($write['target_path'] ?? null) || !is_string($write['payload']['data'] ?? null)) continue;
-            $encoding = $write['payload']['encoding'] ?? null;
-            $data = 'base64' === $encoding ? base64_decode($write['payload']['data'], true) : ('utf8' === $encoding ? $write['payload']['data'] : false);
-            if (is_string($data)) $text[$write['target_path']] = $data;
+            if (!isset($targets[$write['target_path'] ?? ''])) continue;
+            $data = self::writeText($write);
+            if (null !== $data) $text[$write['target_path']] = $data;
         }
         return $text;
+    }
+
+    /** @param array<string,mixed> $write */
+    private static function writeText(array $write): ?string
+    {
+        if ('theme_asset' !== ($write['kind'] ?? null) || !is_string($write['payload']['data'] ?? null)) return null;
+        $data = $write['payload']['data'];
+        $text = match ($write['payload']['encoding'] ?? null) {
+            'base64' => base64_decode($data, true),
+            'utf8' => $data,
+            default => false,
+        };
+        return false === $text ? null : $text;
+    }
+
+    /** @param array<string,int> $counts */
+    private static function countReferences(string $text, array &$counts): void
+    {
+        if (!str_contains($text, WordPressSitePlan::TOKEN_PREFIX)) return;
+        foreach ($counts as $reference => &$count) $count += substr_count($text, $reference);
+        unset($count);
     }
 
     /**
@@ -228,9 +249,31 @@ final class EmptyStylesheets
         }
         // Writing resolves a sheet's source URLs to tokens: its written bytes
         // name every sheet it imports.
-        $written = self::writtenText($writes);
-        $haystack = $consumers . "\n" . json_encode($documentSets, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . implode("\n", array_map(static fn(array $asset): string => $written[$asset['target_path'] ?? ''] ?? (is_string($asset['content'] ?? null) ? $asset['content'] : ''), $assets));
-        $candidates = array_filter($candidates, static fn(string $reference): bool => substr_count($haystack, $reference) === $links[$reference]);
+        // Count each input separately. A complete token cannot cross a JSON
+        // document boundary or the newline between assets. In particular, do
+        // not assemble a second copy of all written asset bytes to scan them.
+        $counts = array_fill_keys(array_keys($links), 0);
+        self::countReferences($consumers, $counts);
+        foreach ($documentSets as $documents) foreach ($documents as $document) {
+            $encoded = json_encode($document, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            if (false === $encoded) return $unchanged;
+            self::countReferences($encoded, $counts);
+            unset($encoded);
+        }
+        $byTarget = array();
+        foreach ($writes as $write) {
+            if ('theme_asset' === ($write['kind'] ?? null) && is_string($write['target_path'] ?? null)) $byTarget[$write['target_path']][] = $write;
+        }
+        foreach ($assets as $asset) {
+            $text = null;
+            foreach (array_reverse($byTarget[$asset['target_path'] ?? ''] ?? array()) as $write) {
+                $text = self::writeText($write);
+                if (null !== $text) break;
+            }
+            self::countReferences($text ?? (is_string($asset['content'] ?? null) ? $asset['content'] : ''), $counts);
+            unset($text);
+        }
+        $candidates = array_filter($candidates, static fn(string $reference): bool => $counts[$reference] === $links[$reference]);
         if (array() === $candidates) return $unchanged;
 
         $delivery = static function (array $kept) use ($pages, $rootDocuments): array {

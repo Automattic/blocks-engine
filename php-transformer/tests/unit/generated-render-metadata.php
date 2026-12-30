@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 function add_filter(string $hook, callable|string $callback, int $priority = 10, int $args = 1): void { $GLOBALS['filters'][$hook][] = $callback; }
 function add_action(string $hook, callable $callback): void {}
+function wp_enqueue_script(string $handle): void {}
 function remove_action(string $hook, string $callback, int $priority = 10): void {}
 function esc_attr(string $value): string { return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function safecss_filter_attr(string $value): string { return 'unsafe' === $value ? '' : $value; }

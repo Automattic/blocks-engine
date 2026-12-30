@@ -45,7 +45,7 @@ $script = 'let settings;'
     . 'const createElement = (type, props, ...children) => ({ type, props: props || {}, children });'
     . 'const InnerBlocks = () => null; InnerBlocks.Content = () => null; InnerBlocks.ButtonBlockAppender = () => null;'
     . 'const InspectorControls = () => null;'
-    . 'globalThis.window = { wp: { blocks: { registerBlockType: (name, value) => { settings = value; } }, blockEditor: { InnerBlocks, InspectorControls }, element: { createElement, Fragment: () => null }, components: {} } };'
+    . 'globalThis.window = { wp: { blocks: { registerBlockType: (name, value) => { settings = value; } }, blockEditor: { useBlockProps: (props) => props, InnerBlocks, InspectorControls }, element: { createElement, Fragment: () => null }, components: {} } };'
     . $editorScript
     . ';const attributes = ' . json_encode((object) $carousel['attrs'], JSON_THROW_ON_ERROR) . ';'
     . 'for (const [name, schema] of Object.entries(settings.attributes || {})) if (!(name in attributes) && "default" in schema) attributes[name] = schema.default;'

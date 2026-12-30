@@ -43,11 +43,13 @@ $assert(11 === count($tables['proof_backed_coalescing']), 'proof-backed-guard-co
 $assert(7 === count($tables['inherited_text_coalescing']), 'inherited-text-guard-count', (string) count($tables['inherited_text_coalescing']));
 // #7505: the restated wrapper fold names every refusal; the proof's
 // failures are guards of their own so they count on a histogram.
-$assert(28 === count($tables['restated_wrapper_fold']), 'restated-fold-guard-count', (string) count($tables['restated_wrapper_fold']));
+$assert(29 === count($tables['restated_wrapper_fold']), 'restated-fold-guard-count', (string) count($tables['restated_wrapper_fold']));
 $assert('fold' === WrapperDisposition::fold(WrapperDecision::RESTATED_WRAPPER_FOLD, WrapperDecision::STAGE_RESTATEMENT)->kind, 'restated-fold-disposition');
 $detailed = WrapperDisposition::preserve('geometry_not_neutral', WrapperDecision::STAGE_GEOMETRY)->withDetail('paint:background-color');
 $assert('geometry_not_neutral' === $detailed->reason && 'paint:background-color' === $detailed->detail && WrapperDecision::STAGE_GEOMETRY === $detailed->stage, 'refusal-detail');
-$assert(30 === count($tables['neutral_child_absorption']), 'neutral-child-guard-count', (string) count($tables['neutral_child_absorption']));
+// The surviving box keeps the wrapper's own id and data attributes: only a
+// data attribute that rules pick elements out by refuses.
+$assert(29 === count($tables['neutral_child_absorption']), 'neutral-child-guard-count', (string) count($tables['neutral_child_absorption']));
 $assert(27 === count($tables['padding_shell_absorption']), 'padding-shell-guard-count', (string) count($tables['padding_shell_absorption']));
 foreach ( $tables as $table => $guards ) {
     $assert(array() === array_diff(array_unique(array_values($guards)), WrapperDecision::STAGES), $table . '-guards-belong-to-known-stages');
@@ -93,10 +95,6 @@ $assert(null !== $d && $d->isDrop() && 'inert_out_of_flow_empty_element' === $d-
 $spacer = WrapperDisposition::preserve('block_identity_or_box', WrapperDecision::STAGE_IDENTITY);
 $assert($spacer === WrapperDecision::authorLayoutEmptyChild(static fn (): bool => false, static fn (): WrapperDisposition => $spacer), 'empty-child-spacer');
 $assert(null === WrapperDecision::authorLayoutEmptyChild(static fn (): bool => false, static fn (): WrapperDisposition => WrapperDisposition::drop('has_rendered_text')), 'empty-child-continues');
-
-// Inherited-text values guard.
-$assert(! WrapperDecision::inheritedTextValues(array())->isCoalesce(), 'inherited-text-empty');
-$assert(WrapperDecision::inheritedTextValues(array('color' => 'red'))->isCoalesce(), 'inherited-text-restated');
 
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");

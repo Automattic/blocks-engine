@@ -69,9 +69,8 @@ $assert($panel instanceof DOMElement && 'servicesBtn' === $panel->getAttribute('
 $assert($panel instanceof DOMElement && $panel->parentNode instanceof DOMElement && SourceDom::hasClass($panel->parentNode, 'menus'), 'the adopted panel stays a child of its source parent', $markup);
 $assert(0 === count(array_filter(iterator_to_array($document->getElementsByTagName('*')), static fn(DOMElement $node): bool => $node->hasAttribute('data-blocks-engine-resting') && 'servicesPanel' !== $node->getAttribute('id'))), 'no resting wrapper element is added around the panel', $markup);
 
-// The site's frontend Group filter renders the adopted shell as the panel
-// itself: the shell's own element is dropped and its bindings join the
-// panel's opening tag.
+// The panel's own Group holds the dialog bindings, and the site's frontend
+// Group filter adds them to the panel's opening tag.
 $filters = array();
 function add_filter(string $name, callable $callback, int $priority, int $args): void
 {
@@ -85,10 +84,17 @@ function esc_attr(string $value): string
 }
 eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . CapturedDialogRuntime::bootstrap());
 $shell = null;
-if (1 === preg_match('/<!-- wp:group (\{"metadata":\{"blocksEngineDialog":\{"adopt":true.*?\}) -->/', $markup, $match)) $shell = json_decode($match[1], true);
-$assert(is_array($shell) && !isset($shell['anchor']) && !isset($shell['className']), 'the adopted shell holds neither the panel anchor nor its classes', $markup);
-$rendered = is_array($shell) ? $filters['render_block_core/group']('<div class="wp-block-group"><div id="servicesPanel" class="wp-block-group panel"><ul><li>Cuts</li></ul></div></div>', array('attrs' => $shell)) : '';
-$assert(1 === preg_match('/^<div id="servicesPanel" class="wp-block-group panel" data-blocks-engine-presentation="dropdown" data-blocks-engine-placement="in-place" data-blocks-engine-triggers="servicesBtn" data-blocks-engine-resting="authored" data-blocks-engine-resting-state="[^"]+"><ul><li>Cuts<\/li><\/ul><\/div>$/', $rendered), 'the frontend renders the panel as the dialog, with no element around it', $rendered);
+if (1 === preg_match('/<!-- wp:group (\{(?:(?!-->).)*?"blocksEngineDialog":\{"adopt":true(?:(?!-->).)*\}) -->/s', $markup, $match)) $shell = json_decode($match[1], true);
+$assert(is_array($shell) && 'servicesPanel' === ($shell['anchor'] ?? null) && str_contains((string) ($shell['className'] ?? ''), 'panel'), 'the panel Group itself is the dialog', $markup);
+$published = '/^<div id="servicesPanel" class="wp-block-group panel" data-blocks-engine-presentation="dropdown" data-blocks-engine-placement="in-place" data-blocks-engine-triggers="servicesBtn" data-blocks-engine-resting="authored" data-blocks-engine-resting-state="[^"]+"><ul><li>Cuts<\/li><\/ul><\/div>$/';
+$panelMarkup = '<div id="servicesPanel" class="wp-block-group panel"><ul><li>Cuts</li></ul></div>';
+$rendered = is_array($shell) ? $filters['render_block_core/group']($panelMarkup, array('attrs' => $shell)) : '';
+$assert(1 === preg_match($published, $rendered), 'the frontend renders the panel as the dialog, with no element around it', $rendered);
+// A panel that is no Group (core/navigation, say) keeps a shell Group around
+// it, whose own element the filter drops.
+unset($shell['metadata']['blocksEngineDialog']['self']);
+$rendered = is_array($shell) ? $filters['render_block_core/group']('<div class="wp-block-group">' . $panelMarkup . '</div>', array('attrs' => $shell)) : '';
+$assert(1 === preg_match($published, $rendered), 'the frontend drops the shell element around a panel that is no Group', $rendered);
 
 // The emitted rule declaring `opacity:<value>` that reaches the panel.
 $reaches = static function (DOMElement $panel, string $value) use ($css): bool {

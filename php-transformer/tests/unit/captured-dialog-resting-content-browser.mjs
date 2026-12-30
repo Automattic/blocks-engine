@@ -35,11 +35,14 @@ try {
     assert.equal(await opened.isVisible(), false);
     assert.equal(await panel.getAttribute('style'), null);
     assert.equal(await panel.getAttribute('class').then(value => value.split(/\s+/).includes('hidden')), true);
-    // The resting class hides the whole panel. Reveal it to inspect the
-    // selected content independently of the source's closed presentation.
-    await panel.evaluate(node => node.classList.remove('hidden'));
+    // The resting class, and the rendered-trigger rest, hide the whole panel.
+    // Reveal it to inspect the selected content independently of the
+    // source's closed presentation.
+    assert.equal(await panel.getAttribute('data-blocks-engine-trigger-rendered'), '');
+    await panel.evaluate(node => { node.classList.remove('hidden'); node.removeAttribute('data-blocks-engine-trigger-rendered'); });
     assert.equal(await closed.isVisible(), true);
     assert.equal(await opened.isVisible(), false);
+    await panel.evaluate(node => node.setAttribute('data-blocks-engine-trigger-rendered', ''));
   }
 } finally {
   await browser.close();

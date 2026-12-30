@@ -32,7 +32,7 @@ $assert(0 === $result['metrics']['fallback_count'], 'mixed panels lower entirely
 $assert(2 === substr_count($savedMarkup, '"blocksEngineDialog"'), 'one existing captured dropdown block per source scope');
 $assert(!str_contains(json_encode($result['assets']), 'function triggers()'), 'known generated helper is retired after all scoped controls bind');
 $assert(str_contains($markup, 'data-blocks-engine-placement="in-place"') && str_contains($markup, 'data-blocks-engine-capture-dialog-ancestor-unverified="ancestor-limit"'), 'source placement and unverified ancestor evidence remain explicit');
-$assert(str_contains($savedMarkup, '<!-- wp:separator') && str_contains($savedMarkup, 'Ordinary action') && str_contains($savedMarkup, 'Social') && str_contains($savedMarkup, '<svg'), 'mixed separators, action, social artwork and opener artwork survive');
+$assert(str_contains($savedMarkup, '<!-- wp:separator') && str_contains($savedMarkup, 'Ordinary action') && str_contains($savedMarkup, 'Social') && str_contains($savedMarkup, '"blocksEngineInlineSvg":{"svg":"\u003csvg') && str_contains($savedMarkup, 'stroke=\u0022currentColor'), 'mixed separators, action, social artwork and opener artwork survive');
 libxml_use_internal_errors(true);
 $dom = new DOMDocument();
 $dom->loadHTML('<body>' . $markup . '</body>');
@@ -61,9 +61,33 @@ foreach (array(
     $projected = $projector->project($files($negative));
     $assert(0 === $projected['projected_count'] && str_contains($projected['files'][0]['content'], 'function triggers()'), 'unknown/competing runtime, non-control, ambiguous endpoint and native JS controls are not falsely adopted');
 }
+// The capture's own document scripts select a device, resolve fragments and
+// replay entrances. They do not drive panels, so the panels are still adopted;
+// a script that only borrows such a marker to drive them still prevents it.
+$captureScripts = '';
+foreach (array('device-selection', 'device-body', 'responsive-fragments', 'viewport-entrances') as $marker) {
+    $captureScripts .= '<script data-blocks-engine-capture-' . $marker . '="">document.documentElement.classList.add("ready");</script>';
+}
+$projected = $projector->project($files(str_replace('</head>', $captureScripts . '</head>', $html)));
+$assert(2 === $projected['projected_count'] && !str_contains($projected['files'][0]['content'], 'function triggers()'), "the capture's own document scripts do not prevent native adoption");
+$driver = '<script data-blocks-engine-capture-device-body="">document.querySelector("[data-blocks-engine-capture-dialog-trigger]").click();</script>';
+$assert(0 === $projector->project($files(str_replace('</head>', $driver . '</head>', $html)))['projected_count'], 'a marked script that drives the panels prevents native adoption');
+
 $ambiguousScope = str_replace('<div id="mobile-menu-panel"', '<div id="mobile-menu-panel"></div><div id="mobile-menu-panel"', $html);
 $partial = $projector->project($files($ambiguousScope));
 $assert(1 === $partial['projected_count'], 'An ambiguous mobile endpoint does not veto the independent desktop scope.');
+
+// A listing page has one menu per card, and two controls can open one shared
+// menu that the capture saw in two states. Every menu keeps its opener.
+$snapshot = htmlspecialchars(json_encode(array('resting' => array('style' => null, 'class' => 'share', 'hidden' => true), 'opened' => array('style' => 'display: block', 'class' => 'share'))), ENT_QUOTES);
+$cards = '';
+foreach (array('shared', 'shared', ...range(1, 38)) as $index => $name) {
+    $key = 'card-' . $name;
+    $cards .= '<div><button aria-label="Share" data-blocks-engine-capture-dialog-trigger="' . $key . '" aria-controls="' . $key . '" aria-expanded="false" aria-haspopup="true" data-blocks-engine-capture-dialog-panel-state="' . htmlspecialchars(json_encode(array('html' => '<li>Copy ' . $index . '</li>')), ENT_QUOTES) . '"></button>'
+        . (0 === $index ? '' : '<ul id="' . $key . '" class="share data-blocks-engine-capture-dropdown" role="menu" hidden data-blocks-engine-capture-existing-panel="' . $snapshot . '" data-blocks-engine-capture-dialog-panel="' . $key . '"><li>Copy</li></ul>') . '</div>';
+}
+$projected = $projector->project($files(preg_replace('~<main>~', '<main>' . $cards, $html, 1)));
+$assert(41 === $projected['projected_count'], 'a scope with forty card openers keeps every menu, projected ' . $projected['projected_count']);
 
 $duplicateCopies = str_replace(array('desktop-menu-panel', 'mobile-menu-panel'), 'shared-menu-panel', $html);
 $duplicateResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $files($duplicateCopies)))->toArray();

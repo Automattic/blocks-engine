@@ -4,8 +4,9 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 /**
- * Drops declarations a later declaration of the same property in the same
- * style rule always overrides.
+ * Drops declarations a later declaration of the same property always
+ * overrides, in the same style rule or in a later rule that applies wherever
+ * the earlier one does.
  *
  * Source stylesheets restate a property inside one block (a framework's
  * default `font-size:48px` before the theme's own value), and preset
@@ -20,10 +21,16 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * - it is a custom property, which accepts any value;
  * - its value references `var()`, which defers validation to computed-value
  *   time (an invalid substitution yields `unset`, never the earlier value);
+ * - its value is long-settled grammar ({@see BaselineCssValue});
  * - or its value is the earlier value itself.
  * Importance decides first: a later normal declaration never shadows an
  * earlier `!important` one. Blocks with comments, nested rules, or names
  * that are not plain properties (IE `*zoom` hacks) are left as written.
+ *
+ * A source that restyles itself (a theme layered over a theme, successive
+ * `:root` palettes) restates whole selectors the same way. Selector arms are
+ * compared as text, so both rules weigh the same on every element
+ * ({@see CssStylesheetTransformer::withoutOverriddenDeclarations()}).
  */
 final class ShadowedDeclarationPruner
 {
@@ -31,10 +38,8 @@ final class ShadowedDeclarationPruner
 
     public static function prune(string $css): string
     {
-        if ( ! str_contains($css, ';') ) {
-            return $css;
-        }
-        return (new CssStylesheetTransformer())->transformStyleRules($css, static fn (string $prelude, string $body): string => $prelude . '{' . self::withoutShadowedDeclarations($body) . '}');
+        $transformer = new CssStylesheetTransformer();
+        return $transformer->withoutOverriddenDeclarations($transformer->transformStyleRules($css, static fn (string $prelude, string $body): string => $prelude . '{' . self::withoutShadowedDeclarations($body) . '}'));
     }
 
     /** The declaration block without declarations a later one always overrides. */
@@ -44,20 +49,7 @@ final class ShadowedDeclarationPruner
             return $body;
         }
         $declarations = CssValueSplitter::splitTopLevel($body, array( ';' ));
-        $parsed = array();
-        foreach ( $declarations as $index => $declaration ) {
-            if ( ! preg_match('/^(--[^\s:]+|-?[a-zA-Z][a-zA-Z0-9-]*)\s*:(.*)$/s', $declaration, $match) ) {
-                $parsed[ $index ] = null;
-                continue;
-            }
-            $value = trim($match[2]);
-            $important = 1 === preg_match(self::IMPORTANT, $value);
-            $parsed[ $index ] = array(
-                'property'  => str_starts_with($match[1], '--') ? $match[1] : strtolower($match[1]),
-                'value'     => trim((string) preg_replace(self::IMPORTANT, '', $value)),
-                'important' => $important,
-            );
-        }
+        $parsed = array_map(self::parsed(...), $declarations);
         $kept = array();
         $dropped = false;
         foreach ( $declarations as $index => $declaration ) {
@@ -85,12 +77,41 @@ final class ShadowedDeclarationPruner
             if ( $earlier['important'] && ! $candidate['important'] ) {
                 continue;
             }
-            if ( str_starts_with($candidate['property'], '--')
-                || 1 === preg_match('/(?<![\w-])var\(/i', (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'/s', '""', $candidate['value']))
-                || $candidate['value'] === $earlier['value'] ) {
+            if ( $candidate['value'] === $earlier['value'] || self::alwaysAccepted($candidate) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether no browser that supports the property drops the declaration.
+     *
+     * @param array{property: string, value: string, important: bool} $declaration
+     */
+    public static function alwaysAccepted(array $declaration): bool
+    {
+        return str_starts_with($declaration['property'], '--')
+            || 1 === preg_match('/(?<![\w-])var\(/i', (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'/s', '""', $declaration['value']))
+            || BaselineCssValue::accepts($declaration['property'], $declaration['value']);
+    }
+
+    /**
+     * One declaration's property, value and importance, or null for text that
+     * is not a plain declaration.
+     *
+     * @return array{property: string, value: string, important: bool}|null
+     */
+    public static function parsed(string $declaration): ?array
+    {
+        if ( ! preg_match('/^\s*(--[^\s:]+|-?[a-zA-Z][a-zA-Z0-9-]*)\s*:(.*)$/s', $declaration, $match) ) {
+            return null;
+        }
+        $value = trim($match[2]);
+        return array(
+            'property'  => str_starts_with($match[1], '--') ? $match[1] : strtolower($match[1]),
+            'value'     => trim((string) preg_replace(self::IMPORTANT, '', $value)),
+            'important' => 1 === preg_match(self::IMPORTANT, $value),
+        );
     }
 }

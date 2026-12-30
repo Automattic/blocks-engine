@@ -22,8 +22,8 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     ++$failures;
     fwrite(STDERR, 'FAIL: ' . $message . ('' !== $detail ? ' - ' . $detail : '') . PHP_EOL);
 };
-$titles = static function (array $files): array {
-    $result = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => $files ))->toArray();
+$titles = static function (array $files, string $entry = 'index.html'): array {
+    $result = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => $entry, 'files' => $files ))->toArray();
     return array_column($result['source_reports']['wordpress_site_plan']['pages'] ?? array(), 'title', 'source_path');
 };
 $page = static fn (string $title, string $h1): string => '<!doctype html><html><head><title>' . $title . '</title></head><body><main><h1>' . $h1 . '</h1><p>Body</p></main></body></html>';
@@ -258,6 +258,48 @@ foreach ( array('Example Studio - Pricing Plans', 'Pricing Plans | Example Studi
 }
 $named = $titles(array('index.html' => $headless('Example Studio'), 'services/pricing/index.html' => $headless('Other Brand - Pricing Plans')));
 $assert('Other Brand - Pricing Plans' === ($named['services/pricing/index.html'] ?? null), 'a leading segment other than the site name stays', json_encode($named));
+
+// Routes titled like the front page carry only the site name, so the site's
+// own menu names them ahead of a marketing heading. A route no menu links to
+// keeps its heading, and a section link does not name the route.
+$menu = static fn (string $title, string $h1): string => str_replace('<main>', '<header><nav><a href="/">Home</a><a href="/contact/#map">Find us</a><a href="/contact/">Contact</a><a href="gallery/">Gallery &amp; Press</a><a href="/caf%C3%A9/">Our Café</a></nav></header><main>', $page($title, $h1));
+foreach ( array('', 'website/') as $root ) {
+    $named = $titles(array(
+        $root . 'index.html' => $menu('Example Studio', 'Welcome'),
+        $root . 'contact/index.html' => $menu('Example Studio', 'Get in touch'),
+        $root . 'gallery/index.html' => $page('Example Studio', 'Our best work'),
+        $root . 'caf%C3%A9/index.html' => $page('Example Studio', 'Fresh coffee'),
+        $root . 'thanks/index.html' => $page('Example Studio', 'Message sent'),
+    ), $root . 'index.html');
+    foreach ( array('contact/index.html' => 'Contact', 'gallery/index.html' => 'Gallery & Press', 'caf%C3%A9/index.html' => 'Our Café', 'thanks/index.html' => 'Message sent') as $path => $expected ) {
+        $assert($expected === ($named[$root . $path] ?? null), "site-name title $root$path", json_encode($named, JSON_UNESCAPED_UNICODE));
+    }
+}
+
+// Routes that share one title keep the page part of it when the site's links
+// call the route that, or when the route has no heading of its own. A heading
+// in the sidebar is not the route's own.
+$albumPage = static fn (string $title, string $main): string => '<!doctype html><html><head><title>' . $title . ' - www.example.com</title></head><body>'
+    . '<div class="top"><ul><li><a href="/index.html">Home</a></li><li><a href="/album.html">Garden Pictures</a></li><li><a href="/about.html">About</a></li></ul></div>'
+    . '<div class="row"><div class="span9">' . $main . '</div><div class="span3"><div class="sidebar"><h4>Follow us</h4></div></div></div></body></html>';
+$named = $titles(array(
+    'index.html' => $albumPage('Home', '<h3>Welcome</h3>'),
+    'home.html' => $albumPage('Home', '<p>Copy of the front page.</p>'),
+    'about.html' => $albumPage('About', '<p>Body.</p>'),
+    'album.html' => $albumPage('Garden Pictures', '<h3>A long line that describes the pictures below.</h3><a href="/album_1.html"><img src="1.jpg" alt=""></a>'),
+    'album_1.html' => $albumPage('Garden Pictures', '<img src="1.jpg" alt="">'),
+    'album_2.html' => $albumPage('Garden Pictures', '<img src="2.jpg" alt="">'),
+    'album_3.html' => $albumPage('Garden Pictures', '<h2>Roses in June</h2><img src="3.jpg" alt="">'),
+));
+foreach ( array(
+    'album.html' => 'Garden Pictures',
+    'album_1.html' => 'Garden Pictures',
+    'album_2.html' => 'Garden Pictures',
+    'album_3.html' => 'Roses in June',
+    'home.html' => 'Home',
+) as $path => $expected ) {
+    $assert($expected === ($named[$path] ?? null), "shared title with a site name $path", json_encode($named));
+}
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "document title page names: {$failures} failed, {$passes} passed\n");

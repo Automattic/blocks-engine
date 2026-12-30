@@ -134,6 +134,11 @@ $formVariants = array(
         $form + array('source_contract_losses' => array('unsupported_selector:.b:focus')),
         true,
     ),
+    'unsupported rule properties do not split form entities' => array(
+        $form + array('presentation_graph' => array('unsupported_rules' => array(array('selector' => '.a:hover', 'properties' => array('color'))))),
+        $form + array('presentation_graph' => array('unsupported_rules' => array(array('selector' => '.a:hover', 'properties' => array('background'))))),
+        true,
+    ),
     'different controls split form entities' => array(
         $form,
         array('controls' => array(array('type' => 'text', 'label' => 'Name'))) + $form,
@@ -205,7 +210,7 @@ $cases['positioned ancestor backdrop transfer'] = array(
         $assert('shared_shell' === ($headerPart['placement']['kind'] ?? null) && !empty($headerPart['ancestor_context']['preceded']), '1a: the fixture hoists a preceded header into a shared part: ' . json_encode($headerPart['placement'] ?? null));
         $assert(array('site', 'site--data-blocks-engine-capture-mobile') === ($headerPart['ancestor_context']['backdrop_ids'] ?? null), '1b: the header records the ancestors that held its backdrop, in every viewport variant: ' . json_encode($headerPart['ancestor_context'] ?? null));
         $assert(str_contains($backed['css'], ':where(.wp-site-blocks){position:relative}'), '1c: the template root becomes the backdrop containing block: ' . $backed['css']);
-        $assert(str_contains($backed['css'], '.wp-site-blocks #site,.wp-site-blocks #site--data-blocks-engine-capture-mobile{position:static}'), '1d: the backdrop wrappers give up their containing-block role on the front end only: ' . $backed['css']);
+        $assert(str_contains($backed['css'], '.wp-site-blocks :is(#site,#site--data-blocks-engine-capture-mobile){position:static}'), '1d: the backdrop wrappers give up their containing-block role on the front end only: ' . $backed['css']);
         $assert(!preg_match('/#root(?:--data-blocks-engine-capture-mobile)?[,{]/', $backed['css']), '1e: an ancestor that holds only chrome and content keeps its positioning: ' . $backed['css']);
         $assert(str_contains($backed['css'], ':where(#site-header){z-index:1}'), '1f: the #2550 header root lift still holds: ' . $backed['css']);
         $assert(1 === preg_match('/:where\([^)]*#site-header[,)][^{]*\{position:relative\}/', $backed['css']) && 1 === preg_match('/:where\([^)]*#site-footer[,)][^{]*\{position:relative\}/', $backed['css']) && str_contains($backed['css'], '#site-header--data-blocks-engine-capture-mobile'), '1g: header and footer roots stay positioned above the backdrop: ' . $backed['css']);

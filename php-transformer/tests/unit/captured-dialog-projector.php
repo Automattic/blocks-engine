@@ -148,6 +148,14 @@ $sharedTrigger = static fn(string $label): string => '<button type="button" aria
 $sharedBody = $sharedTrigger('First') . $sharedTrigger('Second') . $wiredPanel('shared', '<div><p>Shared content</p></div>');
 $sharedStates = array($state(array('selector' => 'body > button:nth-of-type(1)', 'tag' => 'button', 'label' => 'First', 'ariaHaspopup' => 'dialog', 'dataBindings' => array())));
 
+// One source popup opened by several buttons: the capture saves a copy per button under its own key,
+// beside the device document's content. An inert import has removed the runtime that opened them.
+$repeatedPanels = array('popup' => 'any', 'popup-2' => 'any', 'popup-3' => 'other');
+$repeatedHtml = '<html><body><div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="desktop"><main>'
+    . implode('', array_map(static fn(string $key): string => '<div><button type="button" data-blocks-engine-capture-disclosure-label="Sign up" data-blocks-engine-capture-dialog-trigger="' . $key . '" aria-controls="' . $key . '" aria-haspopup="dialog">Sign up</button></div>', array_keys($repeatedPanels))) . '</main>'
+    . implode('', array_map(static fn(string $key, string $product): string => $wiredPanel($key, '<div><form><input type="hidden" name="product" value="' . $product . '"><input name="email" aria-label="Email"></form><div role="button" data-blocks-engine-capture-dialog-close="' . $key . '">Back</div></div>'), array_keys($repeatedPanels), $repeatedPanels))
+    . '</div></body></html>';
+
 $scopeHtml = '<html><body><div class="data-blocks-engine-capture-desktop-document">' . $sharedBody . '</div><div class="data-blocks-engine-capture-mobile-document">' . $sharedBody . '</div></body></html>';
 
 $dialogParent = static function (string $markup): string {
@@ -297,6 +305,9 @@ $cases = array(
         $assert(array() === $codes($projection), 'no unmatched-trigger diagnostics are raised for wired triggers', implode(',', $codes($projection)));
         $assert(array() === array_values(array_filter($projection['files'], static fn (array $file): bool => 'website/index.inline-5.js' === ($file['path'] ?? ''))), 'the extracted wiring script is omitted');
     }),
+    array('wired panel carrying another device\'s layout', array_map(static fn(array $row): array => array_replace($row, array('content' => str_replace('Record details', 'Record details' . str_repeat(' more', 14000), $row['content']))), $wiredRows), array(), static function (array $projection, array $files) use ($assert): void {
+        $assert(2 === substr_count((string) ($projection['files'][0]['content'] ?? ''), '<dialog'), 'a panel over 64 KB still becomes a native dialog');
+    }),
     array('altered runtime with wired panels', $captureFiles(array('https://example.test/' => $alteredWiredHtml), array('https://example.test/' => $wiredStates)), array(), static function (array $projection, array $files) use ($assert): void {
         $assert(0 === ($projection['projected_count'] ?? -1) && $files[0]['content'] === ($projection['files'][0]['content'] ?? null) && array() === ($projection['native_runtime_replacements'] ?? array()), 'wired panels driven by an unrecognized disclosure body stay with that runtime');
     }),
@@ -304,6 +315,19 @@ $cases = array(
         $sharedMarkup = (string) $projection['files'][0]['content'];
         preg_match('/data-blocks-engine-triggers="([^"]+)"/', $sharedMarkup, $sharedIds);
         $assert(1 === substr_count($sharedMarkup, '<dialog') && 2 === count(explode(' ', $sharedIds[1] ?? '')), 'all controls sharing one wired panel bind to one native dialog');
+    }),
+    array('repeated panels', $captureFiles(array('https://example.test/' => $repeatedHtml), array('https://example.test/' => array($state(array('selector' => 'main > div:nth-of-type(1) > button', 'tag' => 'button', 'label' => 'Sign up', 'ariaHaspopup' => 'dialog', 'dataBindings' => array()))))), array(), static function (array $projection, array $files) use ($assert): void {
+        $dom = new DOMDocument();
+        @$dom->loadHTML((string) $projection['files'][0]['content']);
+        $opened = array();
+        foreach ($dom->getElementsByTagName('button') as $button) {
+            foreach ($dom->getElementsByTagName('dialog') as $dialog) {
+                if ($button->getAttribute('aria-controls') === $dialog->getAttribute('id') && in_array($button->getAttribute('id'), explode(' ', $dialog->getAttribute('data-blocks-engine-triggers')), true)) $opened[] = $dialog->getElementsByTagName('input')->item(0)?->getAttribute('value');
+            }
+        }
+        $assert(2 === $dom->getElementsByTagName('dialog')->length, 'copies of one panel become one dialog, and a panel that submits something else stays its own', (string) $projection['files'][0]['content']);
+        $assert(!str_contains((string) $projection['files'][0]['content'], 'data-blocks-engine-add-close'), 'a panel whose own control closed it gets no second close button');
+        $assert(array('any', 'any', 'other') === $opened, 'each button opens the dialog that submits what its own panel did', json_encode($opened));
     }),
     array('shared panel in responsive scopes', $captureFiles(array('https://example.test/' => $scopeHtml), array('https://example.test/' => $sharedStates)), array(), static function (array $projection, array $files) use ($assert): void {
         $scopedMarkup = (string) $projection['files'][0]['content'];

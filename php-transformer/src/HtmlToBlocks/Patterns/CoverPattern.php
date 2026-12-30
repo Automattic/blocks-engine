@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -36,20 +37,40 @@ final class CoverPattern implements PatternRecognizerInterface
     use PatternGateHelpersTrait;
 
     public const CONSUMED_BACKGROUND_CLASS = 'blocks-engine-cover-consumed-background';
+    /** A hero painted by its inline style: only the padding its author declared applies. */
+    public const SOURCE_PADDING_CLASS = 'blocks-engine-cover-source-padding';
     /** A column hero: the inner container and wrapper group fill it to project main-axis alignment. */
     public const FILL_CLASS = 'blocks-engine-cover-fill';
     /** A flex/grid hero with an authored gap: the wrapper group lays out its children with that gap. */
     public const GAP_CLASS = 'blocks-engine-cover-gap';
+    /** The group a flex/grid hero lays its children out in: the engine's own box, not a source child. */
+    public const LAYOUT_CLASS = 'blocks-engine-cover-layout';
     /**
      * Prefix of the class carrying a source child's stacking order onto the
      * inner container (`blocks-engine-cover-stack-<z-index>`).
      */
     public const STACK_CLASS_PREFIX = 'blocks-engine-cover-stack-';
     /**
-     * A hero the source sizes by aspect-ratio or height with no min-height of
-     * its own: core's default cover min-height must not floor it.
+     * A hero with no min-height of its own, whether its content, an
+     * aspect-ratio or a height sizes it: core's default cover min-height must
+     * not floor it.
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
+    /**
+     * A hero in block flow that its content alone sizes: core's flex box would
+     * hold the margins of its first and last child, which collapse through it.
+     */
+    public const BLOCK_FLOW_CLASS = 'blocks-engine-cover-block-flow';
+    /**
+     * A hero that declares no colour of its own at any viewport inherits its
+     * text colour: core's default white cover text must not replace it.
+     */
+    public const INHERIT_COLOR_CLASS = 'blocks-engine-cover-inherit-color';
+    /**
+     * A hero whose source generates a ::before/::after box: its background
+     * media (image, video, overlay) must paint beneath that generated content.
+     */
+    public const UNDER_GENERATED_CONTENT_CLASS = 'blocks-engine-cover-under-generated-content';
 
     private CoverStyleResolver $styleResolver;
     private BackgroundImageExtractor $backgroundImageExtractor;
@@ -82,7 +103,8 @@ final class CoverPattern implements PatternRecognizerInterface
             $this->createBlock->createBlock(...),
             $media->hasConditionalMinHeight(...),
             $media->presentationDeclarations(...),
-            $media->isSizedWithoutMinHeight(...)
+            $media->isSizedWithoutMinHeight(...),
+            $media->paintDeclarations(...)
         );
 
         return null === $block ? null : new PatternRecognitionResult($block, $fallbacks);
@@ -96,9 +118,10 @@ final class CoverPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, string> $htmlAttributes
      * @param callable(string): string $resolveAssetUrl
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
-     * @param (callable(DOMElement): bool)|null $hasConditionalMinHeight
+     * @param (callable(DOMElement, string=): bool)|null $hasConditionalMinHeight
      * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
      * @param (callable(DOMElement): bool)|null $isSizedWithoutMinHeight
+     * @param (callable(DOMElement): array<string, string>)|null $paintDeclarations
      * @return array<string, mixed>|null
      */
     public function match(
@@ -112,7 +135,8 @@ final class CoverPattern implements PatternRecognizerInterface
         callable $createBlock,
         ?callable $hasConditionalMinHeight = null,
         ?callable $presentationDeclarations = null,
-        ?callable $isSizedWithoutMinHeight = null
+        ?callable $isSizedWithoutMinHeight = null,
+        ?callable $paintDeclarations = null
     ): ?array {
         try {
             $style = $mergedPresentationStyle($element);
@@ -125,7 +149,7 @@ final class CoverPattern implements PatternRecognizerInterface
             if ( null !== $this->styleRejectionGate($style, $backgroundUrl) ) {
                 return null;
             }
-            if ( null !== $this->columnsRejectionGate($element, $style) ) {
+            if ( null !== $this->columnsRejectionGate($element, $style, $presentationDeclarations) ) {
                 return null;
             }
         } catch ( Throwable ) {
@@ -137,6 +161,18 @@ final class CoverPattern implements PatternRecognizerInterface
             $children = $convertChildren($element, $localFallbacks, true);
         } catch ( Throwable ) {
             return null;
+        }
+
+        // An empty full-bleed first child that only tints the photo is the
+        // cover's own overlay: inside the inner container it would tint just
+        // the content box, so it becomes the cover's dim instead. A hero that
+        // paints its own overlay keeps the layer: the cover has one overlay.
+        $overlayLayer = $this->heroPaintsOverlay($style) ? null : $this->overlayLayer($element, $paintDeclarations, $hasConditionalMinHeight);
+        // One block per source child ties the first block to the layer.
+        if ( null !== $overlayLayer && count($children) === SourceDom::childElementCount($element) && $this->isEmptyGroup($children[0] ?? null) ) {
+            array_shift($children);
+        } else {
+            $overlayLayer = null;
         }
 
         if ( null !== $this->navigationRejectionGate($children) ) {
@@ -179,11 +215,10 @@ final class CoverPattern implements PatternRecognizerInterface
         // classes the wrapper keeps, so it must stop painting under the cover
         // image; an inline background is dropped with the inline style.
         $inlineDeclarations = $this->styleResolver->declarations(SourceDom::attr($element, 'style'));
-        if ( ! isset($inlineDeclarations['background']) && ! isset($inlineDeclarations['background-image']) ) {
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONSUMED_BACKGROUND_CLASS);
-        }
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' '
+            . (isset($inlineDeclarations['background']) || isset($inlineDeclarations['background-image']) ? self::SOURCE_PADDING_CLASS : self::CONSUMED_BACKGROUND_CLASS));
         $this->removeConsumedDimensions($attrs);
-        $declarations = $this->styleResolver->declarations($style);
+        $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display = CssValueInspector::declared($declarations, 'display');
         $ownsLayout = in_array($display, array( 'flex', 'grid' ), true);
         // A block-level hero whose sole child fills it (height:100%) and is
@@ -224,7 +259,7 @@ final class CoverPattern implements PatternRecognizerInterface
             // Flex items retain UA/authored margins rather than Core's layout
             // resets, just like a plain source stack. Keep the default gap at
             // zero; an authored gap is inherited below.
-            $groupAttrs = AuthorLayoutOwnership::withCssOwnedFlow(array('layout' => $layout));
+            $groupAttrs = AuthorLayoutOwnership::withCssOwnedFlow(array('className' => self::LAYOUT_CLASS, 'layout' => $layout));
             $children = array($createBlock('core/group', $groupAttrs, $children, null));
             // The stacked children are laid out by the wrapper group inside
             // the inner container, not by the cover wrapper that keeps the
@@ -277,6 +312,9 @@ final class CoverPattern implements PatternRecognizerInterface
         } catch ( Throwable ) {
             // Keep no-overlay defaults.
         }
+        if ( null !== $overlayLayer ) {
+            $dim = $overlayLayer;
+        }
         $attrs['dimRatio'] = (int) ($dim['dimRatio'] ?? 0);
 
         $overlayColor = (string) ($dim['customOverlayColor'] ?? '');
@@ -305,14 +343,15 @@ final class CoverPattern implements PatternRecognizerInterface
             );
             $styleSupport['spacing'] = $spacing;
             $attrs['style'] = $styleSupport;
-        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element)) ) {
-            // A conditional rule varying min-height stays in the author
-            // stylesheet: an inline minHeight would freeze the base value.
+        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element, empty($minHeight['definite']) ? 'min-height' : 'height')) ) {
+            // A conditional rule varying the source min-height (or the fixed
+            // height it came from) stays in the author stylesheet: an inline
+            // minHeight would freeze the base value.
             $attrs['minHeight'] = $minHeight['minHeight'];
             $attrs['minHeightUnit'] = $minHeight['minHeightUnit'];
         }
-        // The authored aspect-ratio/height keeps sizing the hero from the
-        // source stylesheet only once core's default min-height is neutralized.
+        // Core's default min-height would replace the size the source content
+        // or stylesheet gives a hero that declares none.
         if ( ! isset($attrs['minHeight']) && null !== $isSizedWithoutMinHeight && $isSizedWithoutMinHeight($element) ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::SOURCE_SIZED_CLASS);
         }
@@ -383,9 +422,12 @@ final class CoverPattern implements PatternRecognizerInterface
         return null;
     }
 
-    private function columnsRejectionGate(DOMElement $element, string $style): ?string
+    /**
+     * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
+     */
+    private function columnsRejectionGate(DOMElement $element, string $style, ?callable $presentationDeclarations = null): ?string
     {
-        $declarations = $this->styleResolver->declarations($style);
+        $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display      = CssValueInspector::declared($declarations, 'display');
         if ( in_array($display, array( 'grid', 'flex' ), true) ) {
             foreach ( array( 'align-items', 'justify-content' ) as $property ) {
@@ -410,6 +452,39 @@ final class CoverPattern implements PatternRecognizerInterface
             return 'columns_layout';
         }
         return null;
+    }
+
+    /**
+     * The cover's declarations with its layout properties computed: a
+     * `display:var(--display)` style token decides whether the hero lays out
+     * its children as a flex/grid box just as a literal value does.
+     *
+     * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
+     * @return array<string, string>
+     */
+    private function layoutDeclarations(DOMElement $element, string $style, ?callable $presentationDeclarations): array
+    {
+        $declarations = $this->styleResolver->declarations($style);
+        if ( null === $presentationDeclarations ) {
+            return $declarations;
+        }
+        $resolved = null;
+        foreach ( array( 'display', 'flex-direction', 'align-items', 'justify-content' ) as $property ) {
+            if ( ! str_contains((string) ($declarations[$property] ?? ''), 'var(') ) {
+                continue;
+            }
+            try {
+                $resolved ??= $presentationDeclarations($element);
+            } catch ( Throwable ) {
+                return $declarations;
+            }
+            $value = (string) ($resolved[$property] ?? '');
+            if ( '' !== $value && ! str_contains($value, 'var(') ) {
+                $declarations[$property] = $value;
+            }
+        }
+
+        return $declarations;
     }
 
     /**
@@ -505,6 +580,115 @@ final class CoverPattern implements PatternRecognizerInterface
         }
 
         return $order;
+    }
+
+    /**
+     * The tint of a hero's overlay layer: its first child, empty, stretched
+     * over the positioned hero (`position:absolute; inset:0`) with a
+     * background colour as its only paint, made translucent by `opacity` or
+     * the colour's alpha, and painted under every later sibling (each one
+     * positioned, so it stacks above the layer). Null for any other child: a
+     * child with content, a partial or offset layer, an image or gradient
+     * layer, a layer that varies by breakpoint, or one with other effects.
+     *
+     * @param (callable(DOMElement): array<string, string>)|null $declarationsOf
+     * @param (callable(DOMElement, string=): bool)|null $isConditional
+     * @return array{dimRatio:int, customOverlayColor:string}|null
+     */
+    private function overlayLayer(DOMElement $element, ?callable $declarationsOf, ?callable $isConditional): ?array
+    {
+        if ( null === $declarationsOf ) {
+            return null;
+        }
+        $layer = null;
+        $later = array();
+        foreach ( $element->childNodes as $node ) {
+            if ( $node instanceof DOMElement ) {
+                if ( null === $layer ) {
+                    $layer = $node;
+                } else {
+                    $later[] = $node;
+                }
+            } elseif ( XML_TEXT_NODE === $node->nodeType && '' !== trim((string) $node->textContent) ) {
+                return null;
+            }
+        }
+        if ( null === $layer || array() === $later || 0 !== SourceDom::childElementCount($layer) || '' !== trim($layer->textContent) ) {
+            return null;
+        }
+        try {
+            if ( in_array(CssValueInspector::declared($declarationsOf($element), 'position'), array( '', 'static' ), true) ) {
+                return null;
+            }
+            foreach ( $later as $sibling ) {
+                if ( in_array(CssValueInspector::declared($declarationsOf($sibling), 'position'), array( '', 'static' ), true) ) {
+                    return null;
+                }
+            }
+            $declarations = $declarationsOf($layer);
+            foreach ( array( 'display', 'visibility', 'position', 'opacity', 'background-color', 'background-image' ) as $property ) {
+                if ( null !== $isConditional && $isConditional($layer, $property) ) {
+                    return null;
+                }
+            }
+        } catch ( Throwable ) {
+            return null;
+        }
+        if ( ! CssValueInspector::coversContainingBlock($declarations)
+            || CssValueInspector::hidesBox($declarations)
+            || ! in_array(CssValueInspector::declared($declarations, 'z-index'), array( '', 'auto', '0' ), true)
+            || ! in_array(CssValueInspector::declared($declarations, 'background-image'), array( '', 'none' ), true) ) {
+            return null;
+        }
+        $neutral = array( '', 'none', 'normal', '0', '0px' );
+        foreach ( array( 'box-shadow', 'filter', 'backdrop-filter', 'mix-blend-mode', 'transform', 'clip-path', 'mask', 'mask-image', 'border-radius' ) as $property ) {
+            if ( ! in_array(CssValueInspector::declared($declarations, $property), $neutral, true) ) {
+                return null;
+            }
+        }
+        foreach ( $declarations as $property => $value ) {
+            if ( 1 !== preg_match('/^border(?:-(?:top|right|bottom|left))?(?:-width)?$/', (string) $property) ) {
+                continue;
+            }
+            foreach ( CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::comparable((string) $value)) as $token ) {
+                if ( CssValueInspector::isBorderWidthToken($token) && ! CssValueInspector::isZeroLength($token) || in_array($token, array( 'thin', 'medium', 'thick' ), true) ) {
+                    return null;
+                }
+            }
+        }
+        $color = CssColor::parse(CssValueInspector::declared($declarations, 'background-color'));
+        $opacity = CssValueInspector::declared($declarations, 'opacity');
+        if ( null === $color || 1 !== preg_match('/^(\d*\.?\d+)(%?)$/', '' === $opacity ? '1' : $opacity, $match) ) {
+            return null;
+        }
+        $dimRatio = (int) round($color[3] * min(1.0, (float) $match[1] / ('%' === $match[2] ? 100 : 1)) * 100);
+        if ( $dimRatio <= 0 || $dimRatio >= 100 ) {
+            return null;
+        }
+
+        return array(
+            'dimRatio'           => $dimRatio,
+            'customOverlayColor' => sprintf('#%02x%02x%02x', (int) round($color[0]), (int) round($color[1]), (int) round($color[2])),
+        );
+    }
+
+    /** Whether the hero's own background already carries an overlay layer. */
+    private function heroPaintsOverlay(string $style): bool
+    {
+        try {
+            return 0 !== (int) ($this->styleResolver->dimFromStyle($style)['dimRatio'] ?? 0)
+                || '' !== $this->styleResolver->overlayGradientFromStyle($style);
+        } catch ( Throwable ) {
+            return true;
+        }
+    }
+
+    /**
+     * @param mixed $block
+     */
+    private function isEmptyGroup($block): bool
+    {
+        return is_array($block) && 'core/group' === ($block['blockName'] ?? null) && array() === ($block['innerBlocks'] ?? array());
     }
 
     private function positionToken(string $value, string $start, string $end): string

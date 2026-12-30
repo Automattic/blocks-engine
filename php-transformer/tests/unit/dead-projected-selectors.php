@@ -112,6 +112,21 @@ $liveRichtext = $reporter->evaluate(
 );
 $assert(array() === $liveRichtext->findings, 'a richtext marker present in markup is not reported');
 
+// Engine evidence is a substring, even inside serialized block attributes.
+$sourceTagMarker = 'blocks-engine-source-span-8ed8be17a645-5';
+foreach ( array(
+    array($liveProjected, '<!-- wp:html {"value":"prefix' . $liveMarker . '12-tail"} -->'),
+    array('.' . $sourceTagMarker, '<div data-value="' . $sourceTagMarker . '-8ed8be17a645-99"></div>'),
+    array('.blocks-engine-css-owned-layout:not(.' . $deadMarker . ')', '<div class="prefix-blocks-engine-css-owned-layout-suffix"></div>'),
+) as [$projection, $markup] ) {
+    $result = $reporter->evaluate(
+        array(array('authored' => '#h-9', 'projected' => $projection, 'scope' => 'index.html')),
+        array('index.html' => $markup),
+        $sourceHaystacks
+    );
+    $assert(array() === $result->findings, 'marker indexing preserves textual evidence and shared authored class/id token semantics');
+}
+
 $keptClass = $reporter->evaluate(
     array(
         array(

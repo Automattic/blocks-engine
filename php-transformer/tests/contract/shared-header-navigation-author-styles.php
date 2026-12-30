@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\NavigationInstanceDiagnostics;
@@ -32,14 +33,14 @@ $assert(1 === preg_match('/[^{}]*' . preg_quote($host[0], '/') . '[^{}]*wp-block
 // Core's rendered host/item shape, using only generated assets (not source CSS).
 preg_match('/blocks-engine-navigation-anchor-[a-f0-9]{12}-[0-9]+/', implode('', array_column($plan['menus'], 'block_markup')), $anchor);
 $html = '<html><head><style>' . $css . '</style></head><body><nav class="wp-block-navigation ' . $host[0] . '"><ul class="wp-block-navigation__container"><li class="wp-block-navigation-item ' . ($anchor[0] ?? '') . '"><a class="wp-block-navigation-item__content">Home</a></li></ul></nav>';
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $temp = tempnam(sys_get_temp_dir(), 'shared-header-nav-');
     $file = $temp . '.html';
     unlink($temp);
     file_put_contents($file, $html . '<script>const s=getComputedStyle(document.querySelector("a"));document.body.dataset.link=JSON.stringify([s.display,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft]);</script></body></html>');
     try {
-        $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-link="([^"]+)"/', (string) $output, $computed);
         $actual = json_decode(html_entity_decode($computed[1] ?? '', ENT_QUOTES), true);
         $assert(array('flex', '20px', '20px', '20px', '20px') === $actual, 'Rendered shared link retains its author box: ' . json_encode($actual));

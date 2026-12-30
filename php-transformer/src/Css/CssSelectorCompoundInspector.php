@@ -126,6 +126,17 @@ final class CssSelectorCompoundInspector
     }
 
     /**
+     * Whether the compound itself names a position among its siblings.
+     *
+     * @param array<string, mixed>|null $compound
+     */
+    public static function readsPosition(?array $compound): bool
+    {
+        return !empty($compound['first_child']) || !empty($compound['last_child'])
+            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type']);
+    }
+
+    /**
      * Live class conditions left after binding a source compound to a marker.
      * Complex predicates cannot safely move to a generated carrier.
      *
@@ -140,8 +151,7 @@ final class CssSelectorCompoundInspector
      */
     public static function markerClassConditions(array $compound, bool $classOnly = false): ?string
     {
-        $positional = !empty($compound['first_child']) || !empty($compound['last_child'])
-            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type']);
+        $positional = self::readsPosition($compound);
         if (!empty($compound['has']) || !empty($compound['resting_state_negations']) || !empty($compound['root'])
             || ($classOnly && ($positional || !empty($compound['type']) || self::hasLiveAttributePredicate($compound) || !empty($compound['empty'])))) {
             return null;
@@ -172,22 +182,20 @@ final class CssSelectorCompoundInspector
     /** The selector with every `:not(...)` removed: what it targets, not what it excludes. */
     public static function positiveSelector(string $selector): string
     {
-        $positive = '';
-        $depth = 0;
+        $lower = strtolower($selector);
         $length = strlen($selector);
-        for ($i = 0; $i < $length; ++$i) {
-            if (0 === $depth && 0 === strncasecmp(substr($selector, $i, 5), ':not(', 5)) {
-                $depth = 1;
-                $i += 4;
-                continue;
+        $positive = '';
+        $start = 0;
+        while (false !== ($not = strpos($lower, ':not(', $start))) {
+            $positive .= substr($selector, $start, $not - $start);
+            $start = $not + 5;
+            for ($depth = 1; $depth > 0; ++$start) {
+                $start += strcspn($selector, '()', $start);
+                // An unclosed negation swallows the rest of the selector.
+                if ($start >= $length) return $positive;
+                $depth += '(' === $selector[$start] ? 1 : -1;
             }
-            if ($depth > 0) {
-                if ('(' === $selector[$i]) ++$depth;
-                elseif (')' === $selector[$i]) --$depth;
-                continue;
-            }
-            $positive .= $selector[$i];
         }
-        return $positive;
+        return $positive . substr($selector, $start);
     }
 }

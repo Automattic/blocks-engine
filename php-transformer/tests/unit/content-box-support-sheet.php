@@ -134,6 +134,12 @@ $cases = array(
         'after' => array( '/\.blocks-engine-source-class-[a-f0-9]+-0 ?\{ ?box-sizing:content-box ?\}/' ),
         'not_after' => array( '/(?:^|\}) ?\.wp-block-x ?\{ ?box-sizing/' ),
     ),
+    // Core's group reset is one class, so a tag-only restatement would lose to it.
+    'a tag selector restates above the group reset, in authored order' => array(
+        'sheets' => static fn (): array => $compile('<!doctype html><html><head><style>section{max-width:500px;padding:20px}@media (max-width:600px){.flush{box-sizing:border-box}}</style></head><body><main><h1>T</h1><section class="flush"><p>A</p><p>B</p></section></main></body></html>'),
+        'after' => array( '/section:not\(\.be-c-0\) ?\{ ?box-sizing:content-box ?\}.*\.flush:not\(\.be-c-0\) ?\{ ?box-sizing:border-box/' ),
+        'not_author' => array( '/content-box/' ),
+    ),
     'a stylesheet asset keeps its media around the restatement' => array(
         'sheets' => static fn (): array => $compile('<!doctype html><html><head><style media="screen and (min-width: 600px)">.box{width:600px;padding:20px}</style></head><body>' . $box . '</body></html>'),
         'after' => array( '/@media screen and \(min-width: 600px\) ?\{ ?\.box ?\{ ?box-sizing:content-box ?\} ?\}/' ),

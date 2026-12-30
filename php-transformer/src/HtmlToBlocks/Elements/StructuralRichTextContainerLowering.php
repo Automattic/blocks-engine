@@ -3,10 +3,14 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -59,6 +63,9 @@ final class StructuralRichTextContainerLowering
                             $children[$index] = $this->blocks->createBlock('core/heading', array(
                                 'content' => $children[$index]['attrs']['content'],
                                 'level' => $attrs['level'] ?? 2,
+                                // The wrapper takes the author's rules for this
+                                // tag; matching them here too would double them.
+                                'className' => SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS,
                                 // The decorated wrapper keeps the source heading's
                                 // classes, so its typography is the source's. The
                                 // inner heading inherits all of it instead of adding
@@ -78,6 +85,11 @@ final class StructuralRichTextContainerLowering
                     $containerAttrs = $attrs;
                     unset($containerAttrs['content'], $containerAttrs['level']);
                     $containerAttrs = $this->styleResolver->headingContainerAttributes($sourceElement, $containerAttrs);
+                    // The group stands in for the heading in the author's type rules.
+                    $containerAttrs['className'] = SourceDom::mergeClassNames(
+                        (string) ($containerAttrs['className'] ?? ''),
+                        EngineMarker::subjectTagClass($sourceElement->tagName)
+                    );
                 }
                 return $this->blocks->createBlock('core/group', $containerAttrs, $children, $sourceElement, $logicalSourceElement);
             }
@@ -112,8 +124,7 @@ final class StructuralRichTextContainerLowering
             return null;
         }
         // Some paragraph routes carry their RichText only in innerHTML.
-        $content = (string) ($child['attrs']['content']
-            ?? (preg_match('/^\s*<p\b[^>]*>(.*)<\/p>\s*$/is', (string) ($child['innerHTML'] ?? ''), $match) ? $match[1] : ''));
+        $content = (string) BlockFactory::paragraphContent($child);
         $normalizeText = static fn (string $text): string => trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
         if ( $this->richTextMaterializer->hasStructuralHtml($content)
             || $normalizeText(html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8')) !== $normalizeText((string) $sourceElement->textContent)

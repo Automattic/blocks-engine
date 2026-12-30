@@ -2,7 +2,9 @@
 
 A plain `img` `srcset` outside `<picture>` describes one image at several
 resolutions. When its rendered width is known, it lowers to native `core/image`
-so the photo stays editable Media Library content. A descriptorless candidate
+so the photo stays editable Media Library content. A definite, non-percentage
+author height with an `auto` width also makes it known: the width follows the
+height and the image's aspect ratio. A descriptorless candidate
 is the 1x candidate. A density (`x`) family whose `src` is its 1x candidate (or
 that has no 1x candidate, so `src` becomes it) renders every density at the
 src's own size, so it lowers without a known width. `sizes` without `srcset`
@@ -10,10 +12,30 @@ selects nothing, so that image lowers like any plain `img`. Mixed or unparseable
 families and other families whose rendered width is unknown keep the existing `responsive-media` block and
 `blocks-engine/responsive-media/v1` renderer. In that last case the intrinsic
 size depends on the chosen candidate's descriptor (a `w` family renders at its
-`sizes` slot, which the src-derived dimensions core adds would override). Art
-direction in a raster `<picture>` now lowers natively too: ordered sources
+`sizes` slot, which the src-derived dimensions core adds would override).
+For a plain width-descriptor family with different resources, complete
+box-tree width observations can supply that otherwise unknown width. The
+editable block restates the measured widths through a responsive CSS carrier
+and leaves candidate generation to WordPress. It uses a captured `currentSrc`
+when it identifies a candidate. Without that evidence, it keeps `src` if it
+belongs to the family and no known candidate ratio contradicts it. Otherwise
+it uses the largest candidate from a uniform-ratio family, or the largest
+candidate matching the observed box ratio when the ratios differ. Missing
+viewport or rendition evidence can leave the original `responsive-media`
+fallback in place. This exception does not apply to `<picture>` source
+selection. If the fallback and all width candidates resolve to one captured
+file but candidates have distinct queries, the native image replays the
+candidates instead of using observed widths. The queries stay on the resolved
+asset URL so the browser can distinguish candidates without additional files.
+
+Capture copies of one image, each tagged with the device it belongs to
+(`device-only` / `device-hide`), lower to one native image per copy that carries
+its own device visibility. Copies known only by the capture's variant id keep the
+`responsive-media` block, because nothing on either image says when it shows.
+
+Art direction in a raster or SVG `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
-measurements. Explicit source types must match the fallback raster type;
+measurements. Explicit source types must match the fallback image type;
 format negotiation and custom-element hosts keep the companion boundary to
 avoid changing their existing fallback/host behavior.
 
@@ -38,15 +60,19 @@ the first fetch fixes the image's density.
 - The producer retains the source family, order, descriptors (including absent
   descriptors), `sizes`, authored dimensions, presentation, and URL identity in
   the responsive-media content attribute or the `core/image` selection
-  metadata. Existing source sanitization applies.
+  metadata, except when observed widths replace candidate-derived sizing as
+  described above. Existing source sanitization applies.
 - Artifact asset analysis and plan canonicalization bind each URL through the
   existing asset reference/token mechanism. Fallback attachment metadata alone
   does not replace the family's independent source references.
 - The consumer binds each authored raster candidate to its exact captured bytes,
   including the candidates in `core/image` selection metadata, and rebinds the
   selection's `src` together with the image.
-  Its shared `SrcsetParser` distinguishes separator commas from URL commas;
-  source-selection descriptors cannot be applied to a promoted larger rendition.
+  Its shared `SrcsetParser` distinguishes separator commas from URL commas.
+  When intake maps a local width family with distinct queries to its own bare
+  file path, the parser keeps the candidate queries so attachment binding does
+  not collapse browser selection. Source-selection descriptors cannot be applied
+  to a promoted larger rendition.
   Core's original-image URL carries the authored bytes when upload processing
   replaces attachment "full" with a scaled image.
 - The consumer's existing `wp-image-{id}` editor control owns replacement. A new

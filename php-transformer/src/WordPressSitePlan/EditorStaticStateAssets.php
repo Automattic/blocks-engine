@@ -8,6 +8,13 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 /** Share resources, not cascade positions: each original enqueue replays its ordered parts. */
 final class EditorStaticStateAssets
 {
+    /**
+     * Repeated bytes a shared run must remove to earn its own file. Every
+     * extracted run is one more request in the editor canvas and also splits
+     * the page's own rules around it.
+     */
+    private const MIN_SHARED_SAVING_BYTES = 2048;
+
     /** @param list<array<string,mixed>> $assets @return list<array<string,mixed>> */
     public static function share(array $assets, AssetReferenceCanonicalizer $references): array
     {
@@ -41,15 +48,11 @@ final class EditorStaticStateAssets
             sort($pages, SORT_STRING);
             $ownerSets[$text] = $pages;
         }
-        $resources = array();
+        $runs = $occurrences = array();
         foreach ($units as $index => $texts) {
-            $shared = false;
-            foreach ($texts as $text) if (count($owners[$text] ?? array()) > 1) $shared = true;
-            if (!$shared) continue;
-            $asset = $assets[$index];
             $parts = array();
             foreach ($texts as $text) {
-                $set = $ownerSets[$text];
+                $set = $ownerSets[$text] ?? array();
                 $last = count($parts) - 1;
                 if ($last >= 0 && $parts[$last]['owners'] === $set) {
                     $parts[$last]['text'] .= $text;
@@ -57,10 +60,31 @@ final class EditorStaticStateAssets
                     $parts[] = array('text' => $text, 'owners' => $set);
                 }
             }
+            $runs[$index] = $parts;
+            foreach ($parts as $part) $occurrences[$part['text']] = ($occurrences[$part['text']] ?? 0) + 1;
+        }
+        $resources = array();
+        foreach ($runs as $index => $candidates) {
+            $asset = $assets[$index];
+            $parts = array();
+            $shared = false;
+            foreach ($candidates as $part) {
+                $repeats = count($part['owners']) > 1 ? $occurrences[$part['text']] - 1 : 0;
+                // A sheet that is one shared run replaces a file instead of adding one.
+                $extract = $repeats > 0 && (1 === count($candidates) || $repeats * strlen($part['text']) >= self::MIN_SHARED_SAVING_BYTES);
+                $last = count($parts) - 1;
+                if (!$extract && $last >= 0 && !$parts[$last]['shared']) {
+                    $parts[$last]['text'] .= $part['text'];
+                } else {
+                    $parts[] = array('text' => $part['text'], 'shared' => $extract);
+                }
+                $shared = $shared || $extract;
+            }
+            if (!$shared) continue;
             $paths = array();
             foreach ($parts as $part) {
                 $text = $part['text'];
-                $prefix = count($part['owners']) > 1 ? 'shared-' : 'page-' . substr(hash('sha256', $asset['source_path']), 0, 16) . '-';
+                $prefix = $part['shared'] ? 'shared-' : 'page-' . substr(hash('sha256', $asset['source_path']), 0, 16) . '-';
                 $path = 'assets/css/editor-static-state-' . $prefix . hash('sha256', $text) . '.css';
                 $paths[] = $path;
                 if (isset($resources[$path])) {

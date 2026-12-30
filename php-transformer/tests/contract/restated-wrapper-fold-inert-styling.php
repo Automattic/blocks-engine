@@ -7,8 +7,9 @@ declare(strict_types=1);
  * - An inline style that only restates custom properties the nearest
  *   ancestor stating them already set to the same text is inert, so long
  *   as nothing between redefines the property or a property its value
- *   reads. A different value, or a rule redefining a read property, keeps
- *   the wrapper.
+ *   reads. A different value, or a wrapper rule redefining a read
+ *   property, is not inert; it moves onto the child on the wrapper's
+ *   carrier (restated-wrapper-fold.php).
  * - A `data-*` attribute that author CSS compares only with values the
  *   wrapper does not carry is unread, so a selector that cannot be
  *   projected (inside `:has()`) does not keep the wrapper. A comparison
@@ -55,8 +56,12 @@ $nodes = array('m' => array('box' => $box), 'o' => array('box' => $box), 'w' => 
 $css = '.col .inner{padding:1px}.inner{color:var(--tone)}';
 $restated = $compile($provided('--tone:var(--base);--edge:2px'), $css, $nodes);
 rwfis_assert($folded($restated), 'a wrapper restating its provider\'s custom properties should fold: ' . $restated);
-rwfis_assert($wrapperKept($compile($provided('--tone:red'), $css, $nodes)), 'a wrapper stating a different custom property value should be kept');
-rwfis_assert($wrapperKept($compile($provided('--tone:var(--base)'), $css . '.col{--base:blue}', $nodes)), 'a wrapper whose rule redefines a property its restated value reads should be kept');
+// A different value is not inert, but it reaches the child on the carrier
+// the child takes with the wrapper's classes (restated-wrapper-fold.php).
+rwfis_assert(1 === preg_match('/\bcol be-inline-geometry-[a-f0-9]+ inner\b/', $compile($provided('--tone:red'), $css, $nodes)), 'a wrapper stating a different custom property value should fold its carrier onto the child');
+// A wrapper rule redefining a property the restated value reads makes it
+// not inert, but the rule and the carrier both move onto the child.
+rwfis_assert(1 === preg_match('/\bcol be-inline-geometry-[a-f0-9]+ inner\b/', $compile($provided('--tone:var(--base)'), $css . '.col{--base:blue}', $nodes)), 'a wrapper whose rule redefines a property its restated value reads should fold with its carrier');
 rwfis_assert($wrapperKept($compile($provided('--tone:var(--base);color:red'), $css, $nodes)), 'a wrapper style with an ordinary declaration should be kept');
 
 // 2. A data attribute author CSS compares only with other values.

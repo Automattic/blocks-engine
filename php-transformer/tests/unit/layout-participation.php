@@ -103,7 +103,7 @@ $assert(
     '8: retainedWrapperBoxDeclarations() is the single source EngineSupportCss projects for a positioned control\'s retained box'
 );
 $assert(
-    'display:block;word-break:normal' === LayoutParticipation::retainedWrapperLinkDeclarations(),
+    'display:block;word-break:normal;overflow-wrap:inherit' === LayoutParticipation::retainedWrapperLinkDeclarations(),
     '9: retainedWrapperLinkDeclarations() is the single source EngineSupportCss projects for the link inside a retained box'
 );
 $assert(
@@ -171,6 +171,26 @@ foreach ( array( 'float:left', 'float:right', 'position:absolute', 'position:fix
         ! str_contains((string) $result['serialized_blocks'], $neutralButton . '-display-inline-flex'),
         'blockified or full-line controls retain their carrier: ' . $exception,
         (string) $result['serialized_blocks']
+    );
+}
+
+// Margins collapse between blocks but never around a box on a line, so a
+// full-width control's carrier is on a line exactly when the control is.
+foreach ( array(
+    'inline-flex link'   => array( '<a class="btn" href="/go">Go</a>', 'display:inline-flex', 'inline-block' ),
+    'inline-block link'  => array( '<a class="btn" href="/go">Go</a>', 'display:inline-block', 'inline-block' ),
+    'button'             => array( '<button class="btn" type="button">Go</button>', 'color:#111', 'inline-block' ),
+    'flex link'          => array( '<a class="btn" href="/go">Go</a>', 'display:flex', 'block' ),
+    'floated inline-flex link' => array( '<a class="btn" href="/go">Go</a>', 'display:inline-flex;float:left', 'block' ),
+) as $name => list( $control, $declarations, $carrier ) ) {
+    $result = ( new HtmlTransformer() )->transform(
+        '<style>p{margin:0 0 15px}.btn{width:100%;margin-top:15px;padding:8px;background:#ddd;' . $declarations . '}</style>'
+        . '<main><p>One hour each week.</p>' . $control . '</main>'
+    )->toArray();
+    $assert(
+        str_contains($cssOf($result), '.wp-block-buttons){display:' . $carrier . '!important;gap:0!important;width:100%!important}'),
+        'the carrier of a full-width ' . $name . ' is ' . $carrier,
+        $cssOf($result)
     );
 }
 

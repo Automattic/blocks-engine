@@ -119,6 +119,10 @@ $rules = static function (string $css): array {
 $toggleMarker = static function (string $blocks): string {
     return preg_match('/blocks-engine-native-navigation-toggle-[0-9a-f]+/', $blocks, $match) ? $match[0] : '';
 };
+// While a dropped-down panel is open, its close button stands in for the
+// opener and the panel itself is placed; the resting button is not.
+$isOpenPanel = static fn (string $selector): bool => str_contains($selector, ':has(.is-menu-open)')
+    || 1 === preg_match('/\.is-menu-open\S* \.wp-block-navigation__responsive-container-(?:close|content)$/', $selector);
 $declares = static fn (string $body, string $declaration): bool => str_contains(str_replace(' ', '', $body), $declaration);
 // Any upper-bounded width query: the marker's own `max-width` block, or the
 // range block the source-breakpoint fix emits between core's 600px and it.
@@ -134,7 +138,7 @@ $hostRules = array();
 $openRules = array();
 $otherMarkerRules = array();
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '.' . $marker) ) {
@@ -213,7 +217,7 @@ $marker = $toggleMarker($blocks);
 $assert('' !== $marker, 'flow toggle: the navigation carries a toggle marker', $blocks);
 $hostRelative = false;
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') ) {
@@ -239,7 +243,7 @@ $marker = $toggleMarker($blocks);
 $assert(str_contains($blocks, '"overlayMenu":"mobile"') && '' !== $marker, 'separate containing block: the fixture is still a dropped toggle', $blocks);
 $hostRelative = false;
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') ) {
@@ -377,6 +381,34 @@ $assert($drawerFixed, $case . ': native opener retains viewport edge placement a
 $assert($drawerEmpty, $case . ': collapsed host adds no layout row', $drawerOutput);
 $assert(str_contains($drawerOutput, '{transform:none!important;translate:none!important;will-change:auto!important}'), $case . ': drawer transform reset survives', $drawerOutput);
 }
+
+// --- A toggle outside the menu it opens: the menu's offset places it in its own panel, not the burger. ---
+
+$panelPage = '<header id="head" class="grid"><a id="logo" href="/">Brand</a>'
+    . '<div id="burger" role="button" aria-haspopup="dialog" aria-label="Open the menu" tabindex="0"><div class="frame"><div class="bars"><span class="bar first"></span><span class="bar middle"></span><span class="bar last"></span></div></div></div>'
+    . '<div id="panel" role="dialog" aria-modal="true" tabindex="-1"><div class="grid"><nav id="menu" aria-label="Site"><ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li></ul></nav></div></div></header>';
+$panelCss = '.grid{display:grid;grid-template-columns:100%}#head{position:relative;min-height:90px}'
+    . '#logo{grid-area:1/1/2/2}#burger{position:relative;left:274px;margin:24px 0 40px;grid-area:1/1/2/2;justify-self:start;align-self:start;width:26px;height:26px;cursor:pointer}'
+    . '.frame{display:flex;align-items:center;justify-content:center;width:100%;height:100%}'
+    . '.bars{position:relative;width:22px;height:20px;margin:auto}.bar{position:absolute;left:0;width:100%;height:2px;background-color:#04f}'
+    . '.first{top:0}.middle{margin:auto;top:0;bottom:0}.last{bottom:0}'
+    . '#panel{position:fixed;inset:0;display:none;background:#fff}#menu{position:relative;left:66px;margin:12px 0 0;grid-area:2/1/3/2;width:188px}';
+[ $panelBlocks, $panelOut ] = $transform($panelCss, $panelPage);
+$openerLefts = array();
+foreach ( $rules($panelOut) as [ , $selector, $body ] ) {
+    if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') && preg_match('/(?:^|;)left:([^;!]+)/', $body, $left) ) {
+        $openerLefts[] = $left[1];
+    }
+}
+$assert(array( '274px' ) === $openerLefts, 'separate panel: the open button keeps the source toggle offset', implode(' / ', $openerLefts) . $panelBlocks . $panelOut);
+preg_match_all('/rect x=\\\\u00220px\\\\u0022 y=\\\\u0022([\d.]+)px/', $panelBlocks, $bars);
+$assert(array( '0', '9', '18' ) === $bars[1], 'separate panel: a bar centred by auto margins stays in the middle', implode(',', $bars[1]));
+
+// A real burger: absolute, centred by its line, nudged up by a negative
+// margin. It takes no room in the row, so neither may its margin.
+[, $nudgedCss] = $transform(str_replace('margin:0;', 'margin-top:-8px;', $placedToggleCss), $header($toggle . $nav));
+preg_match_all('/([^{}]*blocks-engine-native-navigation-toggle-[0-9a-f]+)(>\.wp-block-navigation__responsive-container-open)?\{([^{}]*margin-top:-8px[^{}]*)\}/', $nudgedCss, $nudged);
+$assert(array( '>.wp-block-navigation__responsive-container-open' ) === array_values(array_unique($nudged[2])), 'only the open button carries the margin of an absolutely placed toggle', json_encode($nudged[2]) ?: '');
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "navigation open button source placement FAILED: {$passes} passed, {$failures} failed\n");

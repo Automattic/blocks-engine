@@ -146,7 +146,9 @@ $assert(str_contains($capturedBody, '>Services</p>'), 'the panel label renders i
 $assert(! str_contains($capturedBody, 'hidden=""') && ! str_contains($capturedBody, '"hidden":true') && ! str_contains($capturedBody, 'data-blocks-engine-capture-dialog-panel'), 'the opener-triggered panel is not left hidden inside the dialog', $capturedBody);
 $assert(! preg_match('/"overlayMenu":"(?:mobile|always)"/', $capturedBody) && ! str_contains($capturedBody, 'blocks-engine-native-responsive-navigation'), 'no responsive overlay navigation hides links inside the dialog', $capturedBody);
 $capturedClosers = (array) ($capturedAttrs['closerIds'] ?? array());
-$assert(1 === preg_match('/<button\b[^>]*\bid="([^"]+)"[^>]*aria-label="Close the menu"[^>]*>\s*<svg/', $capturedBody, $closeButton) && in_array($closeButton[1] ?? '', $capturedClosers, true), 'the icon-only hide control renders inside the dialog with its accessible name and bound closer id', $capturedBody);
+// The icon-only closer is a core control box that publishes as the native
+// button, carrying its accessible name and bound closer id, around its SVG.
+$assert(1 === preg_match('/"blocksEngineControlBox":\{[^}]*"aria-label":"Close the menu","id":"([^"]+)"[^}]*\},"blocksEngineControlTagName":"button"\}\} -->(?:(?!<!-- \/wp:group).)*blocksEngineInlineSvg/s', $capturedBody, $closeButton) && in_array($closeButton[1] ?? '', $capturedClosers, true), 'the icon-only hide control renders inside the dialog with its accessible name and bound closer id', $capturedBody);
 $assert(1 === count((array) ($capturedAttrs['triggerIds'] ?? array())) && str_contains($captured, '"anchor":"' . ($capturedAttrs['triggerIds'][0] ?? '-') . '"'), 'the popover opener still opens the dialog', $captured);
 
 // A toggle wired to a list inside the dialog does not turn that list into a

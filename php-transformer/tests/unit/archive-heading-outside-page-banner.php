@@ -44,7 +44,9 @@ $assert(array() === $bannerOnly['entities'], 'The site title never names an arch
 $nav = '<nav><a href="/blog">Blog</a><a href="/news">News</a></nav>';
 $listingPage = static fn(string $route, string $entry): array => array('source_path' => ltrim($route, '/') . '/index.html', 'post_type' => 'page', 'route' => array('path' => $route), 'canonical_block_markup' => $nav . '<main><h1 class="blog-title"><a href="' . $route . '/' . $entry . '">' . ucfirst($entry) . ' post</a></h1></main>');
 $entryPost = static fn(string $route, string $entry): array => array('source_path' => ltrim($route, '/') . '/' . $entry . '/index.html', 'post_type' => 'post', 'route' => array('path' => $route . '/' . $entry), 'canonical_block_markup' => '<h1>' . ucfirst($entry) . ' post</h1>');
-$sections = TaxonomyProjection::sections(array($listingPage('/blog', 'first'), $entryPost('/blog', 'first'), $listingPage('/news', 'second'), $entryPost('/news', 'second')), array());
+// Date archives share the entity list but have no term membership.
+$dateArchive = array('kind' => 'date', 'archive' => array('source_path' => '2024/index.html', 'source_route' => '/2024'));
+$sections = TaxonomyProjection::sections(array($listingPage('/blog', 'first'), $entryPost('/blog', 'first'), $listingPage('/news', 'second'), $entryPost('/news', 'second')), array($dateArchive));
 $assert('Blog' === ($sections['/blog']['name'] ?? null) && 'News' === ($sections['/news']['name'] ?? null), 'A linked entry title never names its listing section: ' . json_encode(array_map(static fn(array $section): string => $section['name'], $sections)));
 
 // Authors share the archive pipeline but have no taxonomy hierarchy.

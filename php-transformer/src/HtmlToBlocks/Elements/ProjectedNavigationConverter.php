@@ -3,22 +3,32 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DropdownNavigationPanel;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OffsetNavigationPanel;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationListPadding;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Closure;
 use DOMElement;
 
@@ -33,7 +43,8 @@ final class ProjectedNavigationConverter implements ElementConverter
         private readonly PatternTreeConverter $tree,
         private readonly SourceBlockCreator $createBlock,
         private readonly RuntimeDomTargets $runtimeDomTargets,
-        private readonly Closure $svgMarkup
+        private readonly Closure $svgMarkup,
+        private readonly Closure $withDeviceVisibility
     ) {
     }
 
@@ -82,6 +93,8 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $block = $block['innerBlocks'][0];
             }
             if ( null !== $block ) {
+                // The panel may sit elsewhere in the page; the overlay opens here.
+                OverlayContainingBlocks::release($this->session, $this->styleResolver, $element);
                 $nativeClassNames = 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation';
                 if ( $this->navigationToggleSuppressor->isImplicitDialogNavigationControl($element) ) {
                     $nativeClassNames .= ' blocks-engine-projected-dialog-navigation';
@@ -124,6 +137,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // An inferred, unbound glyph retains the existing duplicate
                 // reconciliation against its visible in-flow menu instead.
                 if ( ! $element->hasAttribute('aria-controls') ) {
+                    $block['attrs'] = ($this->withDeviceVisibility)($block['attrs'], $element);
                     return ConversionOutcome::handled($block);
                 }
                 $replacement = $this->createBlock->createBlock(
@@ -137,6 +151,8 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // identity. Attribute selectors and transforms describe the
                 // superseded button, never an ancestor of Core's fixed sheet.
                 $replacement['attrs']['className'] = $block['attrs']['className'];
+                // The devices that show the control are the ones that show its slot.
+                $replacement['attrs'] = ($this->withDeviceVisibility)($replacement['attrs'], $element);
                 return ConversionOutcome::handled($replacement);
             }
         }
@@ -167,6 +183,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( null === $block || 'core/navigation' !== ($block['blockName'] ?? '') ) {
                 return ConversionOutcome::unhandled();
             }
+            OverlayContainingBlocks::release($this->session, $this->styleResolver, $control);
             $block['attrs']['className'] = SourceDom::mergeClassNames(
                 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation',
                 (string) ($block['attrs']['className'] ?? ''),
@@ -220,7 +237,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 break;
             }
         }
-        $anchor = $navigation->getElementsByTagName('a')->item(0);
+        $anchor = $this->restingAnchor($navigation);
         $color = $anchor instanceof DOMElement
             ? $this->portableCollapsedPaint($anchor, (string) ($this->styleResolver->cascade->collapsedViewportDeclarations($anchor, array('color'))['color'] ?? ''))
             : '';
@@ -237,6 +254,26 @@ final class ProjectedNavigationConverter implements ElementConverter
         );
 
         return $marker;
+    }
+
+    /**
+     * The first link that does not name the served page. The current link's
+     * color is route state: reading it would give the overlay, and the shared
+     * header around it, a different marker on that route.
+     */
+    private function restingAnchor(DOMElement $navigation): ?DOMElement
+    {
+        $first = null;
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $first ??= $anchor;
+            if ( ! ArtifactPath::targetsDocument($anchor->getAttribute('href'), $this->session->sourcePath())
+                && ! $anchor->hasAttribute('aria-current')
+                && ! MenuVocabulary::containsCurrentStateToken($anchor->getAttribute('class')) ) {
+                return $anchor;
+            }
+        }
+
+        return $first;
     }
 
     /**
@@ -341,7 +378,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         $isJumpMenu = 'select' === strtolower($toggle->tagName);
         $sourceDeclarations = $this->styleResolver->resolvedPresentationDeclarations($toggle);
         $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
-        $source = $isJumpMenu ? null : $presentation->source($toggle);
+        $always = $this->alwaysCollapsed($navigation, $toggle);
+        $source = $isJumpMenu ? null : $presentation->source($toggle, $always);
+        $mixed = isset($source['label']);
         $declarations = array();
         $hasUsableWidth = false;
         $hasUsableHeight = false;
@@ -400,9 +439,15 @@ final class ProjectedNavigationConverter implements ElementConverter
             $declarations = array_values(array_filter($declarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'color:')));
             $declarations[] = 'color:' . $glyphColor . '!important';
         }
+        // An icon-font glyph is generated text on a child the opener does not
+        // keep, so Core's own icon would stand in for it.
+        $fontGlyph = $isJumpMenu || null !== $source ? array() : $this->sourceFontGlyph($toggle);
         // A toggle carried by its own padding, border and an icon child keeps
         // that intrinsic box; the touch-target floor is for boxes with none.
-        $hasIntrinsicBox = ! $isJumpMenu && $this->nativeNavigationToggleHasIntrinsicBox($toggle);
+        // So does a word inside its own padding.
+        $isWord = ! $isJumpMenu && null === $source && $this->navigationToggleSuppressor->showsWord($toggle);
+        $hasIntrinsicBox = ! $isJumpMenu && ( $this->nativeNavigationToggleHasIntrinsicBox($toggle)
+            || ( $isWord && array() !== array_filter(array_intersect_key($sourceDeclarations, array( 'padding' => true, 'padding-top' => true, 'padding-bottom' => true )), CssValueInspector::isNonZero(...)) ) );
         if ($hasIntrinsicBox && null === $source) {
             foreach ($toggle->getElementsByTagName('*') as $child) {
                 $box = $this->nativeNavigationToggleChildBox($child);
@@ -423,10 +468,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             return '';
         }
 
-        $always = 'always' === ($this->session->navigationProjectionState()->model($navigation)?->projectedOverlayModes[$toggle->getNodePath()] ?? 'mobile');
         $display = strtolower(CssValueInspector::withoutImportant(trim((string) ($sourceDeclarations['display'] ?? ''))));
         $extra = '';
-        $openDeclarations = $declarations;
+        $openDeclarations = $mixed ? array() : $declarations;
         // A toggle the source places absolutely at the collapsed viewport
         // hands that placement to Core's open button, which renders in its
         // stead; the host then has to stop being the button's containing
@@ -440,10 +484,17 @@ final class ProjectedNavigationConverter implements ElementConverter
             && ! $this->navigationToggleSuppressor->isHashAnchorMenuProjection($toggle)
             && ( $always || ( '' !== $absentAbove && ! $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle) instanceof DOMElement ) )
             && $this->hasNavigationHeader($navigation);
-        // Making the host static also cancels its own relative offsets. Carry
-        // those on the leaf, in the same rule as any source-toggle placement.
+        // The host's own relative offsets are cancelled. They moved a toggle
+        // inside the menu, so the leaf carries them, in the same rule as any
+        // source-toggle placement. A toggle outside the menu never moved with
+        // it: that offset places the list in its panel, and the leaf keeps
+        // the toggle's own instead.
         $openPlacement = $placement;
-        if ( $bindsPanel || array() !== $placement ) {
+        if ( ! SourceDom::elementContains($navigation, $toggle) ) {
+            if ( array() === $placement ) {
+                $openPlacement = $this->relativeTogglePlacement($toggle);
+            }
+        } elseif ( $bindsPanel || array() !== $placement ) {
             $hostPlacement = $this->portableCollapsedPlacement($navigation, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
             if ( 'relative' === strtolower($hostPlacement['position'] ?? '') && $this->hasPlacementOffset($hostPlacement) ) {
                 $openPlacement = array_replace($hostPlacement, $placement);
@@ -452,7 +503,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         foreach ( $openPlacement as $property => $value ) {
             $openDeclarations[] = $property . ':' . $value . '!important';
         }
-        if ( $always ) {
+        if ( $always && !$mixed ) {
             if ( 'table-cell' === $display && ! $hasUsableHeight ) {
                 $openDeclarations[] = 'min-height:60px!important';
             }
@@ -479,22 +530,50 @@ final class ProjectedNavigationConverter implements ElementConverter
         // A projected menu replaces the toggle as a grid/flex item, not only
         // as a DOM occurrence. Carry its authored row slot on the host; putting
         // this on Core's leaf opener would place it inside the nav instead.
-        // Its collapsed margins also belong to that outer item box.
+        // Its collapsed margins and float also belong to that outer item box.
         $slotDeclarations = array();
-        foreach ( $this->styleResolver->authorViewport->collapsed($toggle, array('grid-area', 'grid-column', 'grid-row', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end', 'order', 'align-self', 'justify-self', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left')) as $property => $value ) {
+        foreach ( $this->styleResolver->authorViewport->collapsed($toggle, array('grid-area', 'grid-column', 'grid-row', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end', 'order', 'align-self', 'justify-self', 'float', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left')) as $property => $value ) {
             $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant(trim($value)), $toggle);
             if ( '' !== $value && ! preg_match('/[{}<>;]|var\(/i', $value) ) {
                 $slotDeclarations[] = $property . ':' . $value . '!important';
             }
         }
+        if ( array() !== $placement ) {
+            // An absolutely placed toggle has no box in the row. Its margins
+            // move only the open button, which carries them already.
+            $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! preg_match('/^(?:margin|float)/', $declaration)));
+        }
         $wrapperSlot = $always ? null : $this->nativeNavigationToggleWrapperSlot($toggle, $navigation);
         if ( null !== $wrapperSlot ) {
             $slotDeclarations = array_merge($slotDeclarations, $wrapperSlot['host']);
         }
+        // A navigation projected into the toggle's own slot is in place already.
+        $rowOrder = $always || null !== $wrapperSlot || $this->navigationToggleSuppressor->isMirrorControl($toggle)
+            || $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle) instanceof DOMElement
+            ? null : (new NavigationToggleRowOrder($this->styleResolver, $this->navigationToggleSuppressor))->resolve($toggle, $navigation);
+        if ( null !== $rowOrder ) {
+            $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'order:')));
+        }
         $buttonPresentation = 'button' === strtolower($toggle->tagName)
-            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color'))
+            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color',
+                // Core's word takes the menu's type, not the button's.
+                ...( $isWord ? array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform') : array() )))
             : array();
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . $extra . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove )), 0, 12);
+        // The control's own word is the opener's label, in the author's type.
+        $labelType = ! $always && ! $isJumpMenu && null === $source && NavigationOpenerPresentation::isTextOnly($toggle)
+            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, NavigationOpenerPresentation::LABEL_TYPE)
+            : null;
+        $offsetPanel = $this->offsetPanel($navigation);
+        $offsetPanelPaint = $offsetClose = '';
+        if ( null !== $offsetPanel ) {
+            $offsetPanelPaint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
+            $offsetPanelPaint = '' !== $offsetPanelPaint ? $offsetPanelPaint : ( $this->opaqueSurfaceBehind($navigation) ?: '#fff' );
+            $offsetClose = $this->offsetPanelCloseCss($toggle, $source, $fontGlyph);
+            if ( $offsetPanel instanceof DropdownNavigationPanel ) {
+                $offsetClose .= $this->dropdownFrameCss($offsetPanel, $navigation, $slotDeclarations);
+            }
+        }
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -516,6 +595,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             // from the host keeps the rule independent of where the header
             // sits in each page, so shared chrome stays identical.
             $hostRule .= $host . '~:last-child{margin-inline-start:auto!important}';
+        }
+        if ( null !== $rowOrder ) {
+            $hostRule .= NavigationToggleRowOrder::css($host, $rowOrder);
         }
         // Core repeats source list classes on its inner container. Neither
         // that list nor the replacement toggle host is the source drawer:
@@ -539,8 +621,17 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( ! preg_match('/(?:flex|grid)$/', $display) ) {
                 $extraRules .= $open . '{align-items:center!important;justify-content:center!important}';
             }
-            $extraRules .= $presentation->css($open, $buttonPresentation, $toggle);
+            if (!$mixed) $extraRules .= $presentation->css($open, $buttonPresentation, $toggle);
         }
+        if ( null !== $labelType ) {
+            $open = $host . '>.wp-block-navigation__responsive-container-open';
+            if ( 'button' === strtolower($toggle->tagName) ) {
+                $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
+            }
+            $extraRules .= $presentation->css($open, $labelType, $toggle);
+        }
+        // The opener's own box, without the artwork inside it.
+        $openerBoxRules = $openRule . $extraRules;
         if (null !== $source) {
             $open = $host . '>.wp-block-navigation__responsive-container-open';
             // Native defaults supply a different box; intrinsic source SVG
@@ -552,22 +643,66 @@ final class ProjectedNavigationConverter implements ElementConverter
             if (isset($source['text']) && 'button' === strtolower($toggle->tagName)) {
                 $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
             }
-            $extraRules .= $presentation->css($open, $source['button'], $toggle);
-            $extraRules .= $presentation->css($open . '>svg', $source['icon'], $presentation->icon($toggle) ?? $toggle);
+            $extraRules .= $presentation->css($open, $source['button'], $toggle, resolved: $mixed);
+            if ($mixed && $always) {
+                // The host takes the opener's place, so a percentage size on the
+                // opener is a share of the source parent, not of the menu list.
+                $fills = array_map(static fn (array $styles): array => array_map(
+                    static fn (): string => '100%',
+                    array_filter(array_intersect_key($styles, array('width' => true, 'height' => true)), static fn (string $size): bool => str_ends_with(trim($size), '%'))
+                ), $source['button']);
+                $extraRules .= $presentation->css($host, array_filter($fills), $toggle, resolved: true);
+            }
+            $openerBoxRules = $openRule . $extraRules;
+            $iconSource = $mixed ? $toggle : ($presentation->icon($toggle) ?? $toggle);
+            $extraRules .= $presentation->css($open . '>svg', $source['icon'], $iconSource, resolved: $mixed);
+            if (isset($source['labelStyle'])) {
+                $extraRules .= $presentation->css($open . '>.' . NavigationOpenerPresentation::LABEL_CLASS, $source['labelStyle'], $toggle, resolved: true);
+            }
         }
-        if (null !== $source && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
+        if ( null !== $offsetPanel ) {
+            $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+            $close = $openPanel . ' .wp-block-navigation__responsive-container-close';
+            $content = $openPanel . ' .wp-block-navigation__responsive-container-content';
+            // The close button repeats the opener's box in the opener's own
+            // flex line, so it covers the hidden opener wherever that sits.
+            $dropdown = $offsetPanel instanceof DropdownNavigationPanel;
+            $extraRules .= $this->passivePanelFrameCss($host, $openPanel, $dropdown || array() !== $placement)
+                . $openPanel . ',' . $openPanel . ' .wp-block-navigation__responsive-close,' . $openPanel . ' .wp-block-navigation__responsive-dialog{display:flex!important;flex-direction:row!important;justify-content:inherit!important;align-items:inherit!important;width:100%!important;max-width:none!important;margin:0!important;overflow:visible!important}'
+                . str_replace($host . '>.wp-block-navigation__responsive-container-open', $close, $openerBoxRules)
+                . $close . '{' . ( array() === ( $dropdown ? $openPlacement : $placement ) ? 'position:relative!important;inset:auto!important;' : '' ) . 'display:flex!important;flex-shrink:0!important;z-index:' . $offsetPanel->closeLevel() . '!important}'
+                . str_replace(array( '%s', '%h' ), array( $close, $host ), $offsetClose)
+                . $offsetPanel->css($content, $offsetPanelPaint);
+            if ( SourceDom::elementContains($navigation, $offsetPanel->element) ) {
+                // Core repeats the panel's classes, and so its closed box, on the list.
+                // The boxes between the panel and the links still inset them.
+                $padding = array( 'padding:0!important' );
+                foreach ( $this->navigationStyles->collapsedPanelChain($navigation) as $box ) {
+                    if ( ! $box->isSameNode($offsetPanel->element) && SourceDom::elementContains($offsetPanel->element, $box) ) {
+                        $padding = NavigationListPadding::within($padding, $this->session, $this->styleResolver, $box, $this->styleResolver->isRightToLeft($box), false);
+                    }
+                }
+                $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;' . implode(';', $padding) . ';visibility:visible!important;opacity:1!important;overflow:visible!important}';
+            }
+        } elseif ( null !== $labelType && 'button' === strtolower($toggle->tagName) ) {
+            // The same control closes the source menu, so Core's own close
+            // button repeats it. Its colour is only known to show on its own
+            // background; without one the panel's colour stays.
+            $surface = $this->styleResolver->authorViewport->collapsed($toggle, array('background', 'background-color'));
+            $ownsSurface = CssColor::opaque($this->portableCollapsedPaint($toggle, $this->backgroundColorLayer($toggle, (string) ($surface['background-color'] ?? $surface['background'] ?? ''))));
+            $closeStyles = array_map(static fn (array $values): array => $ownsSurface ? $values : array_diff_key($values, array('color' => true)), $labelType);
+            $close = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) .wp-block-navigation__responsive-container-close';
+            $extraRules .= $close . '{font:revert!important;letter-spacing:normal!important;padding:1px 6px!important}'
+                . $presentation->css($close, $buttonPresentation, $toggle)
+                . $presentation->css($close, $closeStyles, $toggle);
+        } elseif (null !== $source && !$mixed && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
             $paint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
             if ('' !== $paint) {
                 $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
                 // The passive panel is below the retained header row. Keep Core's
                 // close icon in the replacement host, the source burger's slot.
-                // Core's open animation transform and flex-item z-index would make
-                // the container the fixed panel's containing block and lift it over
-                // the header row, so the container stays a plain, static box.
-                $extraRules .= $host . '{position:relative!important}'
-                    . $host . ':has(.is-menu-open) .wp-block-navigation__responsive-container-open{visibility:hidden!important}'
-                    . $openPanel . '{position:static!important;background:transparent!important;padding:0!important;transform:none!important;animation:none!important;z-index:auto!important}'
-                    . $openPanel . ' .wp-block-navigation__responsive-dialog{position:static!important}'
+                $extraRules .= ( array() === $placement ? $host . '{position:relative!important}' : '' )
+                    . $this->passivePanelFrameCss($host, $openPanel, true)
                     . $openPanel . ' .wp-block-navigation__responsive-container-content{position:fixed!important;inset:0!important;box-sizing:border-box!important;background:' . $paint . '!important;z-index:-1!important}'
                     . $openPanel . ' .wp-block-navigation__responsive-container-close{position:absolute!important;inset:0!important;display:flex!important;align-items:center!important;justify-content:center!important;' . implode(';', $declarations) . '}'
                     . $openPanel . ' .wp-block-navigation__responsive-container-close{box-sizing:content-box!important;width:' . $source['icon']['']['width'] . '!important;height:' . $source['icon']['']['height'] . '!important;padding:1px 6px!important;border:0!important;background:transparent!important}'
@@ -581,6 +716,14 @@ final class ProjectedNavigationConverter implements ElementConverter
             $afterBody = substr($extra, strpos($extra, 'AFTER:') + 6);
             $extraRules .= $host . '>.wp-block-navigation__responsive-container-open::after{' . $afterBody . '}';
         }
+        if ( array() !== $fontGlyph ) {
+            $open = $host . '>.wp-block-navigation__responsive-container-open';
+            $extraRules .= $open . ' svg{display:none!important}' . $open . '::before{';
+            foreach ( $fontGlyph as $property => $value ) {
+                $extraRules .= $property . ':' . $value . '!important;';
+            }
+            $extraRules = rtrim($extraRules, ';') . '}';
+        }
         if ( $always ) {
             // The generic list repair exposes closed containers above Core's
             // 600px switch. This occurrence owns an always-overlay control, so
@@ -589,15 +732,15 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( $this->navigationToggleSuppressor->isHashAnchorMenuProjection($toggle) ) {
                 $extraRules .= $this->nativeNavigationToggleDropdownCss($host, $navigation);
                 $extraRules .= $this->nativeNavigationToggleOpenControlCss($host);
-            } elseif ( $bindsPanel ) {
+            } elseif ( $bindsPanel && null === $offsetPanel ) {
                 $extraRules .= $this->nativeNavigationBoundPanelCss($host, $navigation);
             }
         }
         // A superseded burger uses Core's viewport overlay, not the source
         // dropdown's header-bound geometry. Other mobile-only drawers retain
         // their existing panel projection within the collapsed range.
-        $drawerRules = ! $always && $bindsPanel ? $this->nativeNavigationBoundPanelCss($host, $navigation) : '';
-        $drawerRules .= $this->nativeNavigationDrawerCss($host, $navigation, $toggle);
+        $drawerRules = ! $always && $bindsPanel && null === $offsetPanel ? $this->nativeNavigationBoundPanelCss($host, $navigation) : '';
+        $drawerRules .= null === $offsetPanel ? $this->nativeNavigationDrawerCss($host, $navigation, $toggle) : '';
         $panelRule = $this->collapsePanelVisibilityRule($host, $navigation, $always);
         if ( $always ) {
             $rule = $hostRule . $openRule . $extraRules . $panelRule;
@@ -605,7 +748,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $rule = '@media(max-width:' . ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}';
         } else {
             $rule = '@media(max-width:' . $collapseBoundary . '){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}'
-                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary);
+                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary, !$mixed);
         }
         if ( '' !== $absentAbove ) {
             $rule .= '@media(min-width:' . $absentAbove . '){' . $host . '{display:none!important}}';
@@ -614,16 +757,255 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $marker;
     }
 
+    private function alwaysCollapsed(DOMElement $navigation, DOMElement $toggle): bool
+    {
+        return 'always' === ($this->session->navigationProjectionState()->model($navigation)?->projectedOverlayModes[$toggle->getNodePath()] ?? 'mobile');
+    }
+
+    /** The source panel this menu opens below its header, when it is one. */
+    private function offsetPanel(DOMElement $navigation): OffsetNavigationPanel|DropdownNavigationPanel|null
+    {
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
+        // An always-collapsed menu also opens at desktop widths, where these
+        // phone declarations do not describe its panel. A mirror control
+        // lays out its panel's links itself.
+        if ( ! $toggle instanceof DOMElement || $this->alwaysCollapsed($navigation, $toggle) || 'select' === strtolower($toggle->tagName)
+            || $this->navigationToggleSuppressor->isMirrorControl($toggle) ) {
+            return null;
+        }
+
+        return OffsetNavigationPanel::resolve($this->styleResolver, $toggle, $navigation, self::openStateClasses(...))
+            ?? DropdownNavigationPanel::resolve($this->styleResolver, $toggle, $navigation, self::openStateClasses(...));
+    }
+
+    /**
+     * Keep the header row in place and usable while the menu is open. Core's
+     * open animation leaves a transform, and its z-index a stacking context,
+     * either of which would tie the fixed panel to this container.
+     */
+    private function passivePanelFrameCss(string $host, string $openPanel, bool $inPlace): string
+    {
+        return $host . ':has(.is-menu-open) .wp-block-navigation__responsive-container-open{visibility:hidden!important}'
+            . $openPanel . '{position:' . ( $inPlace ? 'static' : 'absolute' ) . '!important;' . ( $inPlace ? '' : 'inset:0!important;' ) . 'background:transparent!important;padding:0!important;transform:none!important;animation:none!important;z-index:auto!important}'
+            . $openPanel . ' .wp-block-navigation__responsive-dialog{position:static!important}';
+    }
+
+    /**
+     * Place a dropped-down panel against the source's own header. Its offsets
+     * and percentages count from the box around the menu, so neither this host
+     * nor Core's wrappers may stand between the two while the menu is open.
+     *
+     * `%s` stands for the close button and `%h` for the host.
+     *
+     * @param list<string> $slotDeclarations
+     */
+    private function dropdownFrameCss(DropdownNavigationPanel $panel, DOMElement $navigation, array $slotDeclarations): string
+    {
+        // Core repeats the host's classes on its inner list, which holds no panel.
+        $openHost = '%h:has(.is-menu-open)';
+        $openPanel = '%h .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+        // The close button takes the opener's place in the row. The opener
+        // stays focusable: Core hands focus back to it before the menu closes.
+        $css = $openHost . '>.wp-block-navigation__responsive-container-open{position:absolute!important;visibility:visible!important;opacity:0!important;pointer-events:none!important}'
+            // The page still scrolls behind a panel that covers part of it.
+            . 'html.has-modal-open:has(' . $openPanel . '){overflow:visible!important}';
+        if ( $panel->element->isSameNode($navigation) && ( new NavigationRowLayout($this->session, $this->styleResolver) )->hasFullLinks($navigation, $panel->state) ) {
+            $css .= $openPanel . ' .wp-block-navigation__responsive-container-content>.wp-block-navigation__container>.wp-block-navigation-item{align-self:stretch!important;align-items:stretch!important}';
+        }
+        if ( $panel->inFlow ) {
+            return $css . $openHost . ',' . $openPanel . ',' . $openPanel . ' .wp-block-navigation__responsive-close,' . $openPanel . ' .wp-block-navigation__responsive-dialog{display:contents!important}'
+                . ( array() === $slotDeclarations ? '' : '%s{' . implode(';', $slotDeclarations) . '}' );
+        }
+        $container = $this->collapsedContainingBlock($panel->element);
+
+        return $css . ( $container instanceof DOMElement && SourceDom::elementContains($navigation, $container) ? '' : $openHost . '{position:static!important}' );
+    }
+
+    /**
+     * Core's close icon in a colour that shows where the source button sits,
+     * at the size of the source's own icon. `%s` stands for the close button.
+     *
+     * @param array{icon:array<string,array<string,string>>}|null $source
+     * @param array<string, string> $fontGlyph
+     */
+    private function offsetPanelCloseCss(DOMElement $toggle, ?array $source, array $fontGlyph): string
+    {
+        $icon = $source['icon'][''] ?? array();
+        $own = $this->styleResolver->authorViewport->collapsed($toggle, array('background', 'background-color'));
+        $own = $this->portableCollapsedPaint($toggle, $this->backgroundColorLayer($toggle, (string) ($own['background-color'] ?? $own['background'] ?? '')));
+        $own = '' !== $own && CssColor::opaque($own) ? $own : '';
+        // WCAG asks 3:1 of a control's icon.
+        $shows = static fn (string $color, string $surface): bool => 3.0 <= (float) CssColor::contrastRatio($color, $surface);
+        $behind = $own ?: $this->opaqueSurfaceBehind($toggle);
+        // The source's icon shows where it is drawn, which can be over a
+        // picture or another section. Only the button's own fill can tell
+        // that its colour was misread.
+        $drawn = array_values(array_filter(
+            $this->drawnToggleColors($toggle, $source, $fontGlyph),
+            static fn (string $color): bool => CssColor::opaque($color) && ( '' === $own || $shows($color, $own) )
+        ));
+        // A drawing in several colours can start with a shape that only backs
+        // the others, in the colour of the box behind it.
+        $visible = '' === $behind ? array() : array_values(array_filter($drawn, static fn (string $color): bool => $shows($color, $behind)));
+        $color = $visible[0] ?? $drawn[0] ?? '';
+        if ( '' === $color ) {
+            $surface = $behind ?: '#fff';
+            foreach ( array( $icon['fill'] ?? '', $icon['stroke'] ?? '', $this->collapsedInheritedValue($toggle, 'color'), '#000', '#fff' ) as $color ) {
+                if ( $shows($color, $surface) ) {
+                    break;
+                }
+            }
+        }
+        $css = '%s{color:' . $color . '!important}';
+        $width = $icon['width'] ?? $fontGlyph['font-size'] ?? '';
+        $height = $icon['height'] ?? $width;
+        if ( null !== CssLength::toPx($width) && null !== CssLength::toPx($height) ) {
+            $css .= '%s svg{width:' . $width . '!important;height:' . $height . '!important}';
+        }
+
+        return $css;
+    }
+
+    /**
+     * The colours the source draws a menu button's icon or word in, as far as
+     * they can be read: a glyph, a drawing, bars, then text.
+     *
+     * @param array{icon:array<string,array<string,string>>}|null $source
+     * @param array<string, string> $fontGlyph
+     * @return list<string>
+     */
+    private function drawnToggleColors(DOMElement $toggle, ?array $source, array $fontGlyph): array
+    {
+        // A button takes the page's text colour only when told to.
+        $textColor = fn (DOMElement $part): string => 'button' === strtolower($toggle->tagName)
+            && '' === ( $this->styleResolver->authorViewport->collapsed($toggle, array('color'))['color'] ?? '' )
+            && $this->collapsedInheritedValue($part, 'color') === $this->collapsedInheritedValue($toggle, 'color')
+            ? '' : $this->collapsedInheritedValue($part, 'color');
+        $colors = array( $fontGlyph['color'] ?? '', $this->sourceGlyphColor($toggle) );
+        foreach ( $toggle->getElementsByTagName('svg') as $svg ) {
+            foreach ( SourceDom::subtreeElements($svg) as $shape ) {
+                // What a drawing only refers to is not drawn there.
+                for ( $box = $shape; $box instanceof DOMElement && ! $box->isSameNode($svg); $box = $box->parentNode ) {
+                    if ( in_array(strtolower($box->tagName), array( 'defs', 'clippath', 'mask' ), true) ) {
+                        continue 2;
+                    }
+                }
+                $stated = $this->styleResolver->authorViewport->collapsed($shape, array('fill', 'stroke'));
+                foreach ( array( 'fill', 'stroke' ) as $property ) {
+                    $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant((string) ( $stated[$property] ?? $shape->getAttribute($property) )), $shape);
+                    $colors[] = 'currentcolor' === strtolower(trim($value)) ? $textColor($shape) : trim($value);
+                }
+            }
+        }
+        foreach ( $toggle->getElementsByTagName('*') as $bar ) {
+            if ( 0 !== $bar->childElementCount || '' !== trim($bar->textContent ?? '') ) {
+                continue;
+            }
+            $paint = $this->styleResolver->authorViewport->collapsed($bar, array('background', 'background-color'));
+            $paint = (string) ($paint['background-color'] ?? $paint['background'] ?? '');
+            $colors[] = str_contains(strtolower($this->styleResolver->customProperties->resolve($paint, $bar)), 'currentcolor')
+                ? $textColor($bar) : $this->portableCollapsedPaint($bar, $this->backgroundColorLayer($bar, $paint));
+        }
+        if ( isset($source['text']) || $this->navigationToggleSuppressor->showsWord($toggle) ) {
+            $colors[] = $textColor($toggle);
+        }
+
+        return $colors;
+    }
+
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
     public function withSourceOpener(array $attrs, DOMElement $navigation): array
     {
         $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if (!$toggle instanceof DOMElement) return $attrs;
-        $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle);
-        if (null !== $source) $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = isset($source['text'])
-            ? array('text' => $source['text']) : array('svg' => $source['artwork']);
-        // A text-only opener is Core's text opener ("Menu"/"Close"), not its icon.
-        elseif (NavigationOpenerPresentation::isTextOnly($toggle)) $attrs['hasIcon'] = false;
+        $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle, $this->alwaysCollapsed($navigation, $toggle));
+        if (null !== $source) {
+            $metadata = isset($source['text']) ? array('text' => $source['text']) : array('svg' => $source['artwork']);
+            if ('' !== ($source['label'] ?? '')) {
+                $metadata['label'] = $source['label'];
+                $metadata['labelBeforeIcon'] = $source['labelBeforeIcon'] ?? false;
+            }
+            $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = $metadata;
+        } elseif (NavigationOpenerPresentation::isTextOnly($toggle)) {
+            // A text-only opener has no icon. Core's own word for it is "Menu",
+            // and "Close" for the button that closes it.
+            $attrs['hasIcon'] = false;
+            $label = (new NavigationOpenerPresentation($this->styleResolver))->textLabel($toggle);
+            if (! in_array($label, array('', 'Menu'), true)) {
+                $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = array('label' => $label);
+            }
+        }
+        return $attrs;
+    }
+
+    /**
+     * Keep the links the source leaves in its collapsed bar there, beside the
+     * open button, and the ones it hides reachable in the overlay.
+     *
+     * @param array<string, mixed> $attrs
+     * @param array<int, array<string, mixed>> $links One per anchor.
+     * @param list<DOMElement> $anchors
+     * @return array{0: array<string, mixed>, 1: array<int, array<string, mixed>>}
+     */
+    public function withRestingItems(array $attrs, array $links, array $anchors, DOMElement $navigation): array
+    {
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
+        $resting = $toggle instanceof DOMElement ? (new NavigationRestingItems($this->styleResolver))->resolve($navigation, $toggle, $anchors) : null;
+        if ( null === $resting ) {
+            return array( $attrs, $links );
+        }
+        $below = $this->sourceCollapseBoundary($this->session->navigationProjectionState()->currentCollapseBreakpoint($navigation));
+        $below = '' === $below ? ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px' : $below;
+        $hasResting = in_array(true, $resting, true);
+        $marker = 'blocks-engine-navigation-resting-items-' . substr(hash('sha256', $below . ( $hasResting ? ';resting' : '' )), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, NavigationRestingItems::css($marker, $below, $hasResting));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+        foreach ( array_keys(array_filter($resting)) as $index ) {
+            $links[$index]['attrs']['className'] = trim(($links[$index]['attrs']['className'] ?? '') . ' ' . NavigationRestingItems::ITEM_CLASS);
+        }
+
+        return array( $attrs, $links );
+    }
+
+    /**
+     * Record the controls that scroll a menu sideways, so the theme can render
+     * them inside the native menu. Only a complete pair is carried.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array<string,mixed>
+     */
+    public function withScrollControls(array $attrs, DOMElement $navigation): array
+    {
+        $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
+        $host = '.wp-block-navigation>.blocks-engine-navigation-scroll-control';
+        $artwork = array();
+        $rules = array();
+        foreach ($navigation->getElementsByTagName('*') as $control) {
+            $name = array('-1' => 'back', '1' => 'forward')[SourceDom::attr($control, CaptureEvidence::SCROLL_DIRECTION)] ?? null;
+            if (null === $name || isset($artwork[$name])) continue;
+            $source = $presentation->source($control);
+            if (null === $source || '' === $source['artwork'] || isset($source['label'])) return $attrs;
+            $artwork[$name] = $source['artwork'];
+            $rules[] = array('.is-' . $name . '>button', $source['button'], $control);
+            $rules[] = array('.is-' . $name . '>button>svg', $source['icon'], $control);
+        }
+        if (2 !== count($artwork)) return $attrs;
+        ksort($artwork);
+        $css = static function (string $scope) use ($rules, $presentation, $host): string {
+            // A zero-width sticky holder stays at the visible edge of the row
+            // it scrolls with, and lets the control hang over the links.
+            $css = $scope . $host . '{position:sticky;z-index:2;display:flex;flex:none;align-self:stretch;width:0;direction:ltr}'
+                . $scope . $host . '[hidden]{display:none}'
+                . $scope . $host . '.is-back{left:0}'
+                . $scope . $host . '.is-forward{right:0;justify-content:flex-end}'
+                . $scope . $host . '>button{flex:none;display:flex;align-items:center;margin:0;border:0;border-radius:0;cursor:pointer}';
+            foreach ($rules as [$selector, $declarations, $control]) $css .= $presentation->css($scope . $host . $selector, $declarations, $control);
+            return $css;
+        };
+        $marker = 'blocks-engine-navigation-scroll-controls-' . substr(hash('sha256', $css('')), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $css('.' . $marker));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+        $attrs['metadata']['blocksEngineNavigationScrollControls'] = $artwork;
         return $attrs;
     }
 
@@ -637,8 +1019,11 @@ final class ProjectedNavigationConverter implements ElementConverter
     {
         $attrs = array();
         $panels = $this->navigationStyles->overlayPanelBoxes($navigation);
+        $state = $this->openMenuState($navigation);
+        $sheet = $this->openMenuSheet($navigation, $state);
+        if ( null !== $sheet ) array_unshift($panels, $sheet);
         foreach ( $panels as $panel ) {
-            $values = $this->styleResolver->authorViewport->collapsed($panel, array('background', 'background-color', 'color', 'text-align', 'align-items', 'flex-direction'), self::openStateClasses($panel));
+            $values = $this->openPanelDeclarations($panel, array('background', 'background-color', 'color', 'text-align', 'align-items', 'flex-direction'), $state);
             $background = '';
             foreach ( $values as $property => $value ) {
                 if ( in_array($property, array('background', 'background-color'), true) ) {
@@ -647,9 +1032,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                     $paint = $this->portableCollapsedPaint($panel, $value);
                     if ( '' !== $paint ) $attrs['customOverlayTextColor'] = $paint;
                 } else {
-                    if ( 'flex-direction' === $property || ('align-items' === $property && ! str_starts_with(CssValueInspector::withoutImportant($values['flex-direction'] ?? ''), 'column')) ) continue;
-                    $value = CssValueInspector::withoutImportant($value);
-                    $justify = match (trim($value)) {
+                    $justify = match ($this->overlayAlignmentKeyword($property, $values)) {
                         'end', 'right', 'flex-end' => 'right',
                         'center' => 'center',
                         'start', 'left', 'flex-start' => 'left',
@@ -661,21 +1044,112 @@ final class ProjectedNavigationConverter implements ElementConverter
             $paint = $this->portableCollapsedPaint($panel, $this->backgroundColorLayer($panel, $background));
             if ( '' !== $paint ) $attrs['customOverlayBackgroundColor'] = $paint;
         }
+        if ( ! isset($attrs['customOverlayTextColor']) && $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
+            $color = $this->sharedLabelColor($navigation);
+            if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
+        }
+        if ( ! isset($attrs['customOverlayTextColor']) && isset($attrs['customOverlayBackgroundColor']) ) {
+            // Core paints an opened menu's text black when the block states no
+            // colour, and links that inherit theirs would turn black with it.
+            $color = $this->inheritedLabelColor($navigation, $attrs['customOverlayBackgroundColor'], $state);
+            if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
+        }
         if ( isset($attrs['customOverlayTextColor']) && ! isset($attrs['customOverlayBackgroundColor']) ) {
             // The source text was painted for the surface behind the menu,
             // not for Core's white overlay: open the panel on that surface.
-            $surface = $this->opaqueSurfaceBehind($navigation);
+            $surface = $this->opaqueSurfaceBehind($navigation, $state);
             if ( '' !== $surface ) $attrs['customOverlayBackgroundColor'] = $surface;
         }
 
         return $attrs;
     }
 
-    /** The nearest opaque background colour painted by an ancestor of the menu. */
-    private function opaqueSurfaceBehind(DOMElement $navigation): string
+    /**
+     * The one colour every link label in the menu is painted, read from the
+     * innermost wrapper that states it. The sheet's own text colour applies to
+     * nothing the visitor sees when the labels state theirs further in.
+     */
+    private function sharedLabelColor(DOMElement $navigation): string
+    {
+        $shared = '';
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $color = '';
+            for ( $node = $anchor; $node instanceof DOMElement; $node = $only ) {
+                $value = $this->styleResolver->authorViewport->collapsed($node, array('color'))['color'] ?? '';
+                $color = $this->portableCollapsedPaint($node, (string) $value) ?: $color;
+                $only = 1 === $node->childElementCount ? $node->firstElementChild : null;
+            }
+            if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) {
+                return '';
+            }
+            $shared = $color;
+        }
+
+        return $shared;
+    }
+
+    /**
+     * The one colour the menu's links take from around it (`a{color:inherit}`),
+     * or empty. A link that states its own keeps that; when all of them do, the
+     * menu's surroundings colour its Close button if it shows better in that
+     * than in Core's black.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function inheritedLabelColor(DOMElement $navigation, string $background, ?array $state): string
+    {
+        $shared = '';
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $value = $this->openColor($anchor, $state);
+            // Without a colour of its own a link has the browser's, not its parent's.
+            if ( '' === $value ) return '';
+            if ( ! self::takesParentColor($value) ) continue;
+            $color = $this->surroundingColor($anchor, $state);
+            if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) return '';
+            $shared = $color;
+        }
+
+        if ( '' !== $shared ) return $shared;
+        $color = $this->surroundingColor($navigation, $state);
+
+        return '' !== $color && CssColor::contrastRatio($color, $background) > CssColor::contrastRatio('#000', $background) ? $color : '';
+    }
+
+    /**
+     * The colour an element without one of its own has while the menu is open, or empty.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function surroundingColor(DOMElement $element, ?array $state): string
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $value = $this->openColor($node, $state);
+            if ( '' !== $value && ! self::takesParentColor($value) ) return $this->portableCollapsedPaint($node, $value);
+        }
+
+        return '';
+    }
+
+    /** @param array{0: DOMElement, 1: list<string>}|null $state */
+    private function openColor(DOMElement $element, ?array $state): string
+    {
+        return $this->openPanelDeclarations($element, array('color'), $state)['color'] ?? '';
+    }
+
+    private static function takesParentColor(string $value): bool
+    {
+        return in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true);
+    }
+
+    /**
+     * The nearest opaque background colour an ancestor paints behind the open menu.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function opaqueSurfaceBehind(DOMElement $navigation, ?array $state = null): string
     {
         for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $values = $this->styleResolver->authorViewport->collapsed($node, array('background', 'background-color'));
+            $values = $this->openPanelDeclarations($node, array('background', 'background-color'), $state);
             $paint = $this->portableCollapsedPaint($node, $this->backgroundColorLayer($node, (string) ($values['background-color'] ?? $values['background'] ?? '')));
             if ( '' !== $paint && CssColor::opaque($paint) ) return $paint;
         }
@@ -702,6 +1176,79 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $classes;
     }
 
+    /**
+     * The state script puts the source in to open this menu, or null when the
+     * menu shows without a class or no class is known to show it.
+     *
+     * @return array{0: DOMElement, 1: list<string>}|null
+     */
+    private function openMenuState(DOMElement $navigation): ?array
+    {
+        foreach ( $this->navigationStyles->collapsedPanelChain($navigation) as $box ) {
+            $state = $this->styleResolver->authorViewport->openingState($box);
+            if ( null !== $state ) return $state;
+        }
+
+        return null;
+    }
+
+    /**
+     * The header that becomes the opened menu's sheet: script opens it, and it
+     * then covers the screen (`header.open{position:fixed;inset:0}`).
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function openMenuSheet(DOMElement $navigation, ?array $state): ?DOMElement
+    {
+        if ( null === $state || 'body' === strtolower($state[0]->tagName) || ! SourceDom::elementContains($state[0], $navigation) ) return null;
+        $position = $this->openPanelDeclarations($state[0], array('position'), $state)['position'] ?? '';
+
+        return 'fixed' === strtolower(CssValueInspector::withoutImportant($position)) ? $state[0] : null;
+    }
+
+    /**
+     * What a box of the menu states on phones once the menu is open.
+     *
+     * @param list<string> $properties
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     * @return array<string, string>
+     */
+    private function openPanelDeclarations(DOMElement $box, array $properties, ?array $state): array
+    {
+        $own = self::openStateClasses($box);
+        if ( array() !== $own || null === $state ) return $this->styleResolver->authorViewport->collapsed($box, $properties, $own);
+
+        return $this->styleResolver->authorViewport->atViewport($box, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $state[1], stateElement: $state[0]);
+    }
+
+    /**
+     * The type and colour every link takes on only once the menu is open.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     * @return list<string>
+     */
+    private function openLinkDeclarations(DOMElement $navigation, ?array $state): array
+    {
+        if ( null === $state ) return array();
+        $properties = array('color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'text-decoration');
+        $shared = null;
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $opened = array_diff_assoc($this->openPanelDeclarations($anchor, $properties, $state), $this->styleResolver->authorViewport->collapsed($anchor, $properties));
+            foreach ( $opened as $property => $value ) {
+                $opened[$property] = $this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $anchor, StyleResolver::MOBILE_REFERENCE_WIDTH);
+            }
+            $shared = null === $shared ? $opened : array_intersect_assoc($shared, $opened);
+        }
+        $declarations = array();
+        foreach ( $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($shared ?? array()) as $property => $value ) {
+            if ( '' !== trim($value) && ! preg_match('/[{}<>;]|var\(|url\(/i', $value) ) $declarations[] = $property . ':' . $value . '!important';
+        }
+
+        return $declarations;
+    }
+
+    private const PADDING = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+
     /** Carry panel paint and content-box repairs onto Core's default open overlay. */
     public function responsiveNavigationOverlayMarker(DOMElement $navigation): string
     {
@@ -709,15 +1256,24 @@ final class ProjectedNavigationConverter implements ElementConverter
         $background = $attrs['customOverlayBackgroundColor'] ?? '';
         $color = $attrs['customOverlayTextColor'] ?? '';
         $listPadding = array();
+        $state = $this->openMenuState($navigation);
+        $linkDeclarations = $this->openLinkDeclarations($navigation, $state);
         $chain = $this->navigationStyles->collapsedPanelChain($navigation);
-        foreach ($chain[0]->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) ? array() : $this->styleResolver->cascade->collapsedViewportDeclarations($chain[0], array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left')) as $property => $value) {
+        // An offset panel insets the whole list itself.
+        foreach ($chain[0]->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || true === $this->offsetPanel($navigation)?->element->isSameNode($chain[0]) ? array() : ( null === $state ? $this->styleResolver->cascade->collapsedViewportDeclarations($chain[0], self::PADDING) : $this->openPanelDeclarations($chain[0], self::PADDING, $state) ) as $property => $value) {
             $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $chain[0]);
             if ('' !== trim($value) && !preg_match('/[{}<>;]|var\(|url\(/i', $value)) {
                 $listPadding[] = $property . ':' . $value . '!important';
             }
         }
-        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
-        if ( '' === $background && '' === $color && array() === $listPadding ) {
+        $replacesPanelGutter = array() !== $listPadding && ! $chain[0]->isSameNode($navigation);
+        $list = $chain[count($chain) - 1];
+        if ( ! $list->isSameNode($chain[0]) && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) ) {
+            // The toggle's host reset also lands on the list, which repeats the host's classes.
+            $listPadding = NavigationListPadding::within($listPadding, $this->session, $this->styleResolver, $list, $this->styleResolver->isRightToLeft($list), 'always' === $this->session->navigationProjectionState()->currentOverlayMode($navigation));
+        }
+        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
+        if ( '' === $background && '' === $color && array() === $listPadding && array() === $linkDeclarations ) {
             return $alignmentMarker;
         }
 
@@ -728,7 +1284,12 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( '' !== $color ) {
             $declarations[] = 'color:' . $color . '!important';
         }
-        $marker = 'blocks-engine-navigation-overlay-' . substr(hash('sha256', implode(';', $declarations) . "\0" . implode(';', $listPadding)), 0, 12);
+        $sheet = $this->openMenuSheet($navigation, $state);
+        foreach ( null === $sheet ? array() : $this->openPanelDeclarations($sheet, self::PADDING, $state) as $property => $value ) {
+            $value = $this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $sheet, StyleResolver::MOBILE_REFERENCE_WIDTH);
+            if ( '' !== trim($value) && ! preg_match('/[{}<>;]|var\(|url\(/i', $value) ) $declarations[] = $property . ':' . $value . '!important';
+        }
+        $marker = 'blocks-engine-navigation-overlay-' . substr(hash('sha256', implode(';', $declarations) . "\0" . implode(';', $listPadding) . ( array() === $linkDeclarations ? '' : "\0" . implode(';', $linkDeclarations) )), 0, 12);
         // A custom overlay template part styles itself; Core marks that
         // container `disable-default-overlay`, and this must not reach it.
         $open = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
@@ -739,15 +1300,104 @@ final class ProjectedNavigationConverter implements ElementConverter
             // this list owns the source content box again, including room for
             // scaled icons and nested item wrappers.
             $rule .= $open . ' .wp-block-navigation__container{' . implode(';', $listPadding) . '}';
-            if ( ! $chain[0]->isSameNode($navigation) ) {
+            if ( $replacesPanelGutter ) {
                 // The discarded panel gutter replaces Core's inline sheet
                 // gutter, rather than adding a second inset around the list.
                 $rule .= $open . '{padding-inline:0!important}';
             }
         }
+        if ( array() !== $linkDeclarations ) {
+            $rule .= $open . ' .wp-block-navigation-item__content{' . implode(';', $linkDeclarations) . '}';
+        }
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return trim($marker . ' ' . $alignmentMarker);
+    }
+
+    /**
+     * Show core's submenu toggle inside the open overlay, painted like the
+     * source's own, and keep a submenu closed until its toggle opens it.
+     *
+     * Everything hangs off `aria-expanded`, which core's script owns: where
+     * core still reports every overlay submenu as expanded, all links show.
+     */
+    public function overlaySubmenuToggleMarker(DOMElement $toggle): string
+    {
+        $toggles = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLES_CLASS;
+        $host = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $toggles;
+        $open = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+        $button = '.wp-block-navigation__submenu-icon.wp-block-navigation-submenu__toggle';
+        $submenu = '.wp-block-navigation__submenu-container';
+        // Only core's rendered toggle: the editor draws an inert span instead.
+        $item = $open . ' .wp-block-navigation-item.has-child:has(>' . $button . ')';
+        $resting = $host . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ' .wp-block-navigation-item:not(.is-menu-open *)';
+        // Rows span the panel, so toggles line up at its inline end.
+        $rule = $open . ' .wp-block-navigation__container:has(' . $button . '){align-self:stretch!important;align-items:stretch!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '>:not(' . $button . ',' . $submenu . '){grid-column:1!important;align-self:center!important}'
+            . $item . '>' . $submenu . '{grid-column:1/-1!important;align-self:stretch!important}'
+            . $item . '>' . $button . '{display:inline-flex!important;position:static!important;grid-column:2!important;grid-row:1!important;align-self:center!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;min-width:0!important;margin:0!important;padding:0!important;cursor:pointer;transform:none!important}'
+            . $item . '>' . $button . '>svg{width:12px!important;height:12px!important;margin:0!important}'
+            . $item . '>' . $button . '[aria-expanded="false"]~' . $submenu . '{display:none!important}'
+            . $resting . '>.wp-block-navigation__submenu-icon{display:none!important}'
+            // With its icon on, core leaves keyboard opening to the toggle.
+            // Where the source shows none, focus opens the submenu again.
+            . '.wp-block-navigation:where(.' . $toggles . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ') .wp-block-navigation-item:where(:not(.is-menu-open *)):focus-within>' . $submenu . '{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}';
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($toggles, $rule);
+
+        $paint = implode(';', $this->overlaySubmenuTogglePaint($toggle));
+        $marker = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX . substr(hash('sha256', $paint), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, str_replace($host, $host . '.' . $marker, $item) . '>' . $button . '{' . $paint . '}');
+
+        return $toggles . ' ' . $marker;
+    }
+
+    /** @return list<string> The source toggle's box and paint at the collapsed viewport, plain where the source states none. */
+    private function overlaySubmenuTogglePaint(DOMElement $toggle): array
+    {
+        $values = $this->portableCollapsedPlacement($toggle, array( 'width', 'height', 'min-width', 'min-height', 'border-radius', 'background', 'background-color' ));
+        $paint = array();
+        foreach ( array( 'width', 'height' ) as $dimension ) {
+            $size = '';
+            foreach ( array( $dimension, 'min-' . $dimension ) as $property ) {
+                if ( '' === $size && 1 === preg_match('/^(?:[0-9]*\.)?[0-9]+(?:px|r?em)$/D', $values[$property] ?? '') && ! CssValueInspector::isZeroLength($values[$property]) ) $size = $values[$property];
+            }
+            $paint[] = $dimension . ':' . ( '' === $size ? '44px' : $size ) . '!important';
+        }
+        // Whichever background property the cascade let win comes last.
+        $background = '';
+        foreach ( $values as $property => $value ) {
+            if ( str_starts_with($property, 'background') ) $background = $this->backgroundColorLayer($toggle, $value);
+        }
+        $background = $this->portableCollapsedPaint($toggle, $background);
+        $paint[] = 'background:' . ( '' === $background ? 'transparent' : $background ) . '!important';
+        $paint[] = 'border-radius:' . ( $values['border-radius'] ?? '0' ) . '!important';
+        $color = $this->overlaySubmenuToggleColor($toggle);
+        $paint[] = 'color:' . ( '' === $color ? 'inherit' : $color ) . '!important';
+
+        return $paint;
+    }
+
+    /** The colour that draws the source toggle's glyph: its SVG, a caret made of borders, or its text. */
+    private function overlaySubmenuToggleColor(DOMElement $toggle): string
+    {
+        $color = $this->sourceGlyphColor($toggle);
+        if ( '' !== $color ) return $color;
+        foreach ( array_merge(array( $toggle ), iterator_to_array($toggle->getElementsByTagName('*'), false)) as $node ) {
+            foreach ( $node->isSameNode($toggle) ? array( 'before', 'after' ) : array( '', 'before', 'after' ) as $pseudo ) {
+                $borders = $this->styleResolver->authorViewport->atViewport($node, array( 'border', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left' ), StyleResolver::MOBILE_REFERENCE_WIDTH, pseudoElement: $pseudo);
+                foreach ( $borders as $value ) {
+                    $resolved = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $node);
+                    foreach ( CssValueSplitter::splitTopLevelWhitespace(trim($resolved)) as $token ) {
+                        if ( null !== CssColor::parse($token) && ! CssValueInspector::isTransparentColor($token) ) return $token;
+                    }
+                }
+            }
+        }
+        $inherited = $this->collapsedInheritedValue($toggle, 'color');
+
+        // A button does not take its menu's colour unless the author says so.
+        return null !== CssColor::parse($inherited) && isset($this->portableCollapsedPlacement($toggle, array( 'color' ))['color']) ? $inherited : '';
     }
 
     /** Script-owned panel padding follows the live header, never its capture-time pixels. */
@@ -770,16 +1420,53 @@ final class ProjectedNavigationConverter implements ElementConverter
         return '';
     }
 
+    /**
+     * The horizontal alignment one collapsed panel declaration gives its menu
+     * items, or '' for a property that does not align them.
+     *
+     * @param array<string,string> $values
+     */
+    private function overlayAlignmentKeyword(string $property, array $values): string
+    {
+        $aligns = 'text-align' === $property || ( 'align-items' === $property && str_starts_with(CssValueInspector::withoutImportant($values['flex-direction'] ?? ''), 'column') );
+
+        return $aligns ? trim(CssValueInspector::withoutImportant($values[$property] ?? '')) : '';
+    }
+
+    /** The side of the screen a right-to-left panel aligns its menu items to, or ''. */
+    private function rightToLeftOverlaySide(DOMElement $navigation): string
+    {
+        $side = '';
+        foreach ( $this->navigationStyles->overlayPanelBoxes($navigation) as $panel ) {
+            $values = $this->styleResolver->authorViewport->collapsed($panel, array('text-align', 'align-items', 'flex-direction'), self::openStateClasses($panel));
+            foreach ( array_keys($values) as $property ) {
+                $side = match ($this->overlayAlignmentKeyword($property, $values)) {
+                    'right', 'start', 'flex-start' => 'right',
+                    'left', 'end', 'flex-end' => 'left',
+                    'center' => 'center',
+                    default => $side,
+                };
+            }
+        }
+        return $side;
+    }
+
     private function responsiveNavigationAlignmentMarker(DOMElement $navigation): string
     {
         $alignment = $this->responsiveNavigationOverlayAttributes($navigation)['layout']['justifyContent'] ?? '';
         if ( '' === $alignment ) return '';
-        $marker = 'blocks-engine-navigation-alignment-' . $alignment;
+        // Flex alignment follows the text direction, `left` and `right` do not.
+        $rtl = $this->styleResolver->isRightToLeft($navigation);
+        if ( $rtl ) {
+            $side = $this->rightToLeftOverlaySide($navigation);
+            $alignment = '' === $side ? $alignment : $side;
+        }
+        $marker = 'blocks-engine-navigation-alignment-' . $alignment . ( $rtl && 'center' !== $alignment ? '-rtl' : '' );
         $open = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
             . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
         // Core owns the vertical stack. Only restate its cross-axis and
         // remove desktop submenu indentation inside the default overlay.
-        $align = match ($alignment) { 'right' => 'flex-end', 'center' => 'center', default => 'flex-start' };
+        $align = 'center' === $alignment ? 'center' : ( ( 'right' === $alignment ) === $rtl ? 'flex-start' : 'flex-end' );
         $rule = $open . ' .wp-block-navigation__container,' . $open . ' .wp-block-navigation__submenu-container{align-items:' . $align . '!important;text-align:' . $alignment . '!important}'
             . $open . ' .wp-block-navigation__submenu-container{padding-inline:0!important;margin-inline:0!important}'
             . $open . ' .wp-block-navigation-item,' . $open . ' .wp-block-navigation-item__content{text-align:' . $alignment . '!important}'
@@ -799,6 +1486,34 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return $marker;
+    }
+
+    /**
+     * Markers for a menu whose rows fill the list in the source, and whose
+     * list fills the panel. Core aligns both to one side of the open overlay,
+     * which shrinks them to their text. The text keeps its side: core still
+     * aligns the link inside the row.
+     */
+    private function responsiveNavigationRowMarkers(DOMElement $navigation): string
+    {
+        $layout = new NavigationRowLayout($this->session, $this->styleResolver);
+        $list = $layout->list($navigation);
+        if ( null === $list || ! $layout->hasFullRows($list) ) {
+            return '';
+        }
+        $targets = array( 'blocks-engine-navigation-full-rows' => '.wp-block-navigation-item:not(.' . NavigationStyleProjector::CONTENT_ROW_CLASS . ')' );
+        if ( $layout->listFillsPanel($list, $navigation) ) {
+            $targets['blocks-engine-navigation-full-list'] = '.wp-block-navigation__container';
+        }
+        foreach ( $targets as $marker => $target ) {
+            $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay(
+                $marker,
+                '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
+                    . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) ' . $target . '{align-self:stretch!important}'
+            );
+        }
+
+        return implode(' ', array_keys($targets));
     }
 
     /**
@@ -824,18 +1539,70 @@ final class ProjectedNavigationConverter implements ElementConverter
         $fill = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($glyph, array( 'fill' ))['fill'] ?? '')));
         $fill = '' === $fill ? '' : $this->styleResolver->customProperties->resolveAtViewport($fill, $glyph, StyleResolver::MOBILE_REFERENCE_WIDTH);
         if ( 'currentcolor' === strtolower($fill) ) {
-            $fill = '';
-            for ( $node = $glyph; $node instanceof DOMElement; $node = $node->parentNode ) {
-                $color = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($node, array( 'color' ))['color'] ?? '')));
-                if ( '' !== $color && ! in_array(strtolower($color), array( 'inherit', 'currentcolor' ), true) ) {
-                    $fill = $this->styleResolver->customProperties->resolveAtViewport($color, $node, StyleResolver::MOBILE_REFERENCE_WIDTH);
-                    break;
-                }
-            }
+            $fill = $this->collapsedInheritedValue($glyph, 'color');
         }
         $fill = trim($fill);
 
         return null !== CssColor::parse($fill) && ! CssValueInspector::isTransparentColor($fill) ? $fill : '';
+    }
+
+    /** An inherited property's value at the collapsed viewport, from the nearest element that states one, or ''. */
+    private function collapsedInheritedValue(DOMElement $element, string $property): string
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $value = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($node, array( $property ))[$property] ?? '')));
+            if ( '' !== $value && ! in_array(strtolower($value), array( 'inherit', 'currentcolor' ), true) ) {
+                return trim($this->styleResolver->customProperties->resolveAtViewport($value, $node, StyleResolver::MOBILE_REFERENCE_WIDTH));
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * The one icon-font glyph a text-free toggle shows at rest at the
+     * collapsed viewport (`<i class="fa-bars">` beside a hidden close icon),
+     * as the declarations that paint it from the opener's own `::before`.
+     *
+     * @return array<string, string> Empty when the toggle draws anything else.
+     */
+    private function sourceFontGlyph(DOMElement $toggle): array
+    {
+        if ( '' !== trim($toggle->textContent) ) {
+            return array();
+        }
+        $glyph = null;
+        foreach ( $toggle->getElementsByTagName('*') as $child ) {
+            if ( in_array(strtolower($child->tagName), array( 'svg', 'img', 'picture' ), true) ) {
+                return array();
+            }
+            if ( ! $this->styleResolver->typography()->hasBeforeFontGlyph($child) ) {
+                continue;
+            }
+            for ( $node = $child; $node instanceof DOMElement && ! $node->isSameNode($toggle); $node = $node->parentNode ) {
+                if ( $node->hasAttribute('hidden') || 'none' === strtolower(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->collapsed($node, array( 'display' ))['display'] ?? '')) ) {
+                    continue 2;
+                }
+            }
+            if ( null !== $glyph ) {
+                return array();
+            }
+            $glyph = $child;
+        }
+        if ( ! $glyph instanceof DOMElement ) {
+            return array();
+        }
+        $before = $this->styleResolver->beforePseudoDeclarations($glyph);
+        $painted = array(
+            'content' => $before['content'] ?? '',
+            'font-family' => $this->styleResolver->typography()->beforeFontGlyphFamily($glyph) ?? '',
+            'font-size' => $before['font-size'] ?? rtrim(rtrim(sprintf('%.3F', $this->nativeNavigationToggleFontSize($glyph)), '0'), '.') . 'px',
+        );
+        foreach ( array( 'font-weight', 'font-style', 'line-height', 'color' ) as $property ) {
+            $painted[$property] = $before[$property] ?? $this->collapsedInheritedValue($glyph, $property);
+        }
+
+        return array_filter($painted, static fn (string $value): bool => '' !== $value && ! preg_match('/[{}<>;]|var\(/i', $value));
     }
 
     /**
@@ -929,11 +1696,11 @@ final class ProjectedNavigationConverter implements ElementConverter
      * `display:contents` repair it overrides, so it wins on specificity
      * whatever order the layers are emitted in.
      */
-    private function sourceBoundaryOverlayCss(string $host, string $collapseBoundary): string
+    private function sourceBoundaryOverlayCss(string $host, string $collapseBoundary, bool $forceFlex): string
     {
         return '@media(min-width:' . self::CORE_OVERLAY_BREAKPOINT . 'px) and (max-width:' . $collapseBoundary . '){'
             . $host . '{display:flex!important}'
-            . $host . '>.wp-block-navigation__responsive-container-open{display:flex!important}'
+            . ($forceFlex ? $host . '>.wp-block-navigation__responsive-container-open{display:flex!important}' : '')
             . $host . ' .wp-block-navigation__responsive-container:not(.is-menu-open){display:none!important}'
             . '}';
     }
@@ -987,16 +1754,25 @@ final class ProjectedNavigationConverter implements ElementConverter
         // cascade hid it out of flow; when the chain kept no wrapper above the
         // list, that parent is the panel projected around the navigation.
         $keepsHost = true;
+        $boxes = 0;
         if ( null === $panel ) {
             $candidate = $navigation->parentNode;
             if ( $candidate instanceof DOMElement && $this->collapsePanelKeepsHost($candidate, $navigation) ) {
                 $panel = $candidate;
-            } elseif ( $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
-                && $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
-                // Core's open button renders inside the navigation, so a
-                // box hiding the list where the toggle shows hides it too.
-                $panel = $candidate;
-                $keepsHost = false;
+            } else {
+                // Core's open button renders inside the navigation, so a box
+                // hiding the list where the toggle shows hides it too. That
+                // box may sit further out, around wrappers that hold only the
+                // menu.
+                for ( $inner = $navigation; $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
+                    && ! $this->collapsePanelKeepsHost($candidate, $inner); $inner = $candidate, $candidate = $candidate->parentNode ) {
+                    ++$boxes;
+                    if ( $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
+                        $panel = $candidate;
+                        $keepsHost = false;
+                        break;
+                    }
+                }
             }
         }
         if ( null === $panel || ( $keepsHost && ( $always || ! $this->hiddenAtCollapsedViewport($panel) ) ) ) {
@@ -1009,9 +1785,14 @@ final class ProjectedNavigationConverter implements ElementConverter
         $weight = 0 < $ids ? ':is(.wp-block-group,' . str_repeat('#blocks-engine-panel', $ids + 1) . ')' : '';
         $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
         if ( ! $keepsHost ) {
-            // Only while it still wraps the navigation alone: a box merged
-            // into the navigation leaves no group of its own to unbox.
-            return $wrapper . ':not(:has(> :not(' . $host . '))){display:contents!important}';
+            // Only while each box still wraps the navigation alone: a box
+            // merged into the navigation leaves no group of its own to unbox.
+            $selectors = array( $wrapper . ':not(:has(> :not(' . $host . ')))' );
+            for ( $depth = 1; $depth < $boxes; ++$depth ) {
+                $selectors[] = '.wp-block-group' . $weight . ':has(> ' . str_repeat(':only-child>', $depth) . $host . ':only-child)';
+            }
+
+            return implode(',', $selectors) . '{display:contents!important}';
         }
 
         return $wrapper . '{display:contents!important}'
@@ -1031,7 +1812,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     private function collapsePanelKeepsHost(DOMElement $panel, DOMElement $navigation): bool
     {
         foreach ( $panel->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) && ! ShellLandmarkPolicy::isDocumentResource($child) ) {
                 return true;
             }
         }
@@ -1318,6 +2099,11 @@ final class ProjectedNavigationConverter implements ElementConverter
                 return $portable;
             }
         }
+        // A navigation projected into the toggle's own slot renders there, not
+        // in the panel that held it in the source.
+        if ( true === $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle)?->isSameNode($navigation) ) {
+            return $portable;
+        }
         if ( $toggleContainingBlock !== $navigationContainingBlock
             && ! ( $toggleContainingBlock instanceof DOMElement && $navigationContainingBlock instanceof DOMElement && $toggleContainingBlock->isSameNode($navigationContainingBlock) ) ) {
             return array();
@@ -1347,7 +2133,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $wrapper = $toggle->parentNode;
         $row = $navigation->parentNode;
         if ( ! $wrapper instanceof DOMElement || ! $row instanceof DOMElement
-            || $wrapper->isSameNode($row) || ! $wrapper->parentNode instanceof DOMElement || ! $wrapper->parentNode->isSameNode($row)
+            || $wrapper->isSameNode($row) || $wrapper->isSameNode($navigation) || ! $wrapper->parentNode instanceof DOMElement || ! $wrapper->parentNode->isSameNode($row)
             || ! $this->isLastElementChild($toggle) || ! $this->isLastElementChild($wrapper) ) {
             return null;
         }
@@ -1393,6 +2179,20 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
         }
         return $portable;
+    }
+
+    /**
+     * A relatively positioned toggle's collapsed offsets. A percentage would
+     * resolve against the host instead of the toggle's parent, so it is not
+     * carried.
+     *
+     * @return array<string, string>
+     */
+    private function relativeTogglePlacement(DOMElement $toggle): array
+    {
+        $placement = $this->portableCollapsedPlacement($toggle, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
+        return 'relative' === strtolower($placement['position'] ?? '') && $this->hasPlacementOffset($placement) && ! str_contains(implode(' ', $placement), '%')
+            ? $placement : array();
     }
 
     /** @param array<string, string> $placement */
@@ -1767,7 +2567,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( $depth > 32 ) {
             return 16.0;
         }
-        $value = strtolower(CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->resolvedPresentationDeclarations($element)['font-size'] ?? ''))));
+        $value = strtolower(CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($element, array( 'font-size' ))['font-size'] ?? $this->styleResolver->resolvedPresentationDeclarations($element)['font-size'] ?? ''))));
         $parent = $element->parentNode instanceof DOMElement ? $element->parentNode : null;
         if ( 1 === preg_match('/^(\d+(?:\.\d+)?|\.\d+)(px|rem|em|%)$/', $value, $matches) ) {
             $number = (float) $matches[1];

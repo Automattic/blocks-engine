@@ -52,14 +52,25 @@ final class EngineMarker
     /** Compact output alias for CaptureEvidence::DEVICE_DOCUMENT. */
     public const DEVICE_SCOPE_ATTRIBUTE = 'data-be-d';
 
-    /** Compact only the zero-weight document gate, never authored text or scripts. */
+    /**
+     * Compact only the zero-weight document gate, never authored text or
+     * scripts. A gate can list several documents
+     * (`:where([…="desktop"],[…="tablet"])`): each prints the alias, so each
+     * alternative takes it.
+     */
     public static function compactDeviceScope(string $css): string
     {
         $gate = ':where([' . CaptureEvidence::DEVICE_DOCUMENT;
         if (!str_contains($css, $gate)) return $css;
+        $name = preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/');
+        $listed = '/:where\(\[' . $name . '(?:="[^"]*"\](?:\s*,\s*\[' . $name . '(?==))?)*+/';
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static fn (string $selector, string $body): string => str_replace($gate, ':where([' . self::DEVICE_SCOPE_ATTRIBUTE, $selector) . '{' . $body . '}'
+            static fn (string $selector, string $body): string => (preg_replace_callback(
+                $listed,
+                static fn (array $match): string => str_replace('[' . CaptureEvidence::DEVICE_DOCUMENT, '[' . self::DEVICE_SCOPE_ATTRIBUTE, $match[0]),
+                $selector
+            ) ?? $selector) . '{' . $body . '}'
         );
     }
 
@@ -79,7 +90,18 @@ final class EngineMarker
     public const DEVICE_ONLY_CLASS_PREFIX = 'blocks-engine-device-only-';
     /** Class for a device-hide marker controlled by document selection rather than core viewports. */
     public const DEVICE_HIDE_CLASS_PREFIX = 'blocks-engine-device-hide-';
-    private const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
+    /**
+     * Prefix of the generated class that restates a dropped device copy on a
+     * kept element, followed by sixteen hash digits. Only kept elements carry it.
+     */
+    public const DEVICE_COPY_CLASS_PREFIX = 'be-device-copy-';
+    /**
+     * Prefix of the classes a captured play button finds its media and covers
+     * by. The runtime completes the name from the button's token, so no shipped
+     * text names one in full: they keep their names and are never idle.
+     */
+    public const CAPTURED_MEDIA_CLASS_PREFIX = 'be-captured-media-';
+    public const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
 
     /**
      * Core block visibility for an element's device markers: each viewport the element is hidden on, set to false.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 
 $failures = 0;
 $assert = static function (bool $condition, string $message) use (&$failures): void {
@@ -86,5 +87,45 @@ foreach ((new HtmlTransformer())->transform($renamedHtml)->toArray()['assets'] ?
 }
 $assert(!str_contains($renamed['editor'], 'padding-top:29px'), 'A pre-renamed variant id pair is covered, not replayed in the editor sheet.');
 $assert(str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell)') && str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell--data-blocks-engine-capture-mobile)'), 'The main projection gives both names of a pre-renamed pair their editor anchor.');
+// A rule gated on an ancestor's data attribute binds each id-carrying
+// subject through one marker class, or a lone one by its id, which the editor
+// sheet restates on the editor anchor class. The canvas renders the block's id
+// as block-<clientId>, so a heading or paragraph subject must carry the class
+// its rule names there or the canvas drops the rule (the subject's font).
+$boundHtml = '<style>[data-theme="serif"] .title{font-family:Georgia,serif}</style><main data-theme="serif"><h2 class="title" id="contact">Contact us</h2><p class="title" id="stay">Stay connected</p></main>';
+foreach (array('two subjects' => $boundHtml, 'a lone subject' => str_replace('<p class="title" id="stay">', '<p id="stay">', $boundHtml)) as $subjects => $html) {
+    $bound = (new HtmlTransformer())->transform($html)->toArray();
+    $boundCss = implode("\n", array_column(array_filter($bound['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<html><body>' . (string) ($bound['serialized_blocks'] ?? '') . '</body></html>');
+    $canvasFonts = array();
+    $cascade = new StaticCssCascade($dom, $boundCss);
+    foreach (array('h2', 'p') as $tag) {
+        $element = $dom->getElementsByTagName($tag)->item(0);
+        $element->setAttribute('id', 'block-' . $tag);
+        $canvasFonts[$tag] = str_contains($cascade->resolve($element, array('font-family'), array())['font-family'] ?? '', 'Georgia');
+    }
+    $assert(array('h2' => true, 'p' => 'two subjects' === $subjects) === $canvasFonts, 'The canvas styles exactly the subjects of an ancestor-scoped rule with ' . $subjects . '. Got: ' . json_encode($canvasFonts));
+}
+// Under a published device-document gate the class rule stays live, so it needs
+// no id binding: the heading keeps its font in the canvas, where the block's id
+// is block-<clientId>, and the other document's heading never gets it.
+$gatedHtml = '<style>:where([data-blocks-engine-capture-device-document="desktop"]) .title{font-family:Georgia}</style>';
+foreach (array('desktop', 'mobile') as $device) {
+    $gatedHtml .= '<div data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><main><h2 class="title" id="title-' . $device . '">Contact us</h2><p>Body</p></main></div>';
+}
+$gated = (new HtmlTransformer())->transform($gatedHtml)->toArray();
+$gatedCss = implode("\n", array_column(array_filter($gated['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+foreach (array('published page' => false, 'editor canvas' => true) as $surface => $renamesIds) {
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<html><body>' . (string) ($gated['serialized_blocks'] ?? '') . '</body></html>');
+    $cascade = new StaticCssCascade($dom, $gatedCss);
+    $fonts = array();
+    foreach (iterator_to_array($dom->getElementsByTagName('h2')) as $index => $heading) {
+        if ($renamesIds) $heading->setAttribute('id', 'block-' . $index);
+        $fonts[] = $cascade->resolve($heading, array('font-family'), array())['font-family'] ?? '';
+    }
+    $assert(array('Georgia', '') === $fonts, 'A device-gated class rule reaches only its own document\'s h2 in the ' . $surface . '. Got: ' . json_encode($fonts));
+}
 fwrite(STDOUT, 'Multi-page fixture editor-static-state bytes: ' . $bytes . PHP_EOL);
 exit($failures ? 1 : 0);

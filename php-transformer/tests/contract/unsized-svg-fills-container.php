@@ -57,7 +57,7 @@ $assert(! isset($images[0]['attrs']['width']) && ! isset($images[0]['attrs']['he
 
 $sized = $rule($carrier($images[1]));
 $assert(1 !== preg_match('/(?:^|;)width:100%(?:;|$)/', $sized), 'An SVG sized by its own attributes keeps that size: ' . $sized);
-$assert(1 === preg_match('/(?:^|;)width:auto(?:;|$)/', $sized), 'The sized SVG image keeps its own width: ' . $sized);
+$assert(1 === preg_match('/(?:^|;)width:120px;height:90px(?:;|$)/', $sized), 'The sized SVG image keeps its own size: ' . $sized);
 
 // RichText icons take the same geometry path without a core/image figure.
 $inline = (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer())->transform(

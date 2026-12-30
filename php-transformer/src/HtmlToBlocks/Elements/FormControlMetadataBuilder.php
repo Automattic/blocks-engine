@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -35,6 +36,9 @@ final class FormControlMetadataBuilder
 
     /** Inline formatting is bounded like the copy it decorates; beyond it the plain text stays the contract. */
     private const MAX_CONTEXT_RICH_TEXT_LENGTH = 2000;
+
+    /** Attribute-free text formatting elements a button's rich text keeps as label parts. */
+    private const BUTTON_LABEL_PART_TAGS = array( 'b', 'code', 'em', 'i', 'mark', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
 
     private ?FormPresentationGraphBuilder $formPresentationGraph = null;
 
@@ -267,12 +271,14 @@ final class FormControlMetadataBuilder
         // carried by the control manifest, so it must not also surface here.
         // A honeypot's label and field-container copy are decoys, not context.
         $claimedLabels = FormControlClassifier::honeypotCopyElements($form);
+        $inferredLabels = array();
+        $renderedForms = new \SplObjectStorage();
         $claimedTexts = array();
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement || ! FormControlClassifier::isControlElement($node) ) {
                 continue;
             }
-            if ( FormControlClassifier::isNonAuthoredControl($node) ) {
+            if ( FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                 continue;
             }
             ++$totalControls;
@@ -284,8 +290,9 @@ final class FormControlMetadataBuilder
             // When the label element is missing or empty, the control's name
             // comes from its aria-labelledby targets, so their copy is claimed too.
             if ( ! $labelElement instanceof DOMElement || '' === $this->labelText($labelElement) ) {
-                array_push($claimedLabels, ...$this->labelledByElements($node));
+                array_push($claimedLabels, ...FormControlLabel::labelledByElements($node));
             }
+            array_push($inferredLabels, ...($this->precedingLabel($node)['nodes'] ?? array()));
             $description = $this->describeControl($node, $labelElement);
             // Only a resolved description is carried by the control manifest.
             // Ambiguous candidates stay unattributed, so they may still
@@ -301,19 +308,27 @@ final class FormControlMetadataBuilder
             if ( $groupLabel instanceof DOMElement && '' !== trim($groupLabel->textContent) && strlen(trim($groupLabel->textContent)) <= 200 ) {
                 $claimedLabels[] = $groupLabel;
             }
+            // The topology carries the same bounded name as the group's label.
+            $captions = FormControlLabel::choiceFieldsetCaptions($group);
+            $caption = preg_replace('/\s+/', ' ', trim(implode(' ', array_map(static fn (DOMElement $element): string => $element->textContent, $captions))));
+            if ( is_string($caption) && strlen($caption) <= 200 ) {
+                array_push($claimedLabels, ...$captions);
+            }
         }
 
         $recorded = array();
         // Every node asks whether claimed copy contains it, so index the
         // claims once instead of scanning all of them per node.
         $claimedLabels = self::elementSet($claimedLabels);
+        $inferredLabels = self::elementSet($inferredLabels);
+        $allClaims = $claimedLabels + $inferredLabels;
         $claimedTexts = array_fill_keys($claimedTexts, true);
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement ) {
                 continue;
             }
             if ( FormControlClassifier::isControlElement($node) ) {
-                if ( ! FormControlClassifier::isNonAuthoredControl($node) ) {
+                if ( ! FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                     ++$seenControls;
                     $precedingControl = $node;
                 }
@@ -325,11 +340,21 @@ final class FormControlMetadataBuilder
                 continue;
             }
             // Copy a control owns is withheld, so its presentation is not resolved.
-            if ( $this->isControlOwnedCopy($node, $item['text'], $claimedLabels, $claimedTexts)
+            if ( $this->isControlOwnedCopy($node, $item['text'], $allClaims, $claimedTexts)
                 || $this->isRecordedCopy($node, $recorded) ) {
                 continue;
             }
+            // A paragraph can contain both an inferred caption and unrelated
+            // copy. Keep only the latter; its original RichText would repeat the caption.
+            $remaining = array() === $inferredLabels ? null : $this->unclaimedText($node, $allClaims);
+            $filtered = null !== $remaining && $remaining !== $this->unclaimedText($node, $claimedLabels);
+            if ( $filtered ) {
+                $item['text'] = $remaining;
+            }
             $item = $this->inFormContextItem($node, $form, $item);
+            if ( $filtered ) {
+                unset($item['rich_text']);
+            }
             $recorded[] = $node;
             if ( 0 === $seenControls ) {
                 $before[] = $item;
@@ -447,7 +472,7 @@ final class FormControlMetadataBuilder
 
     private function formPresentation(): FormPresentationGraphBuilder
     {
-        return $this->formPresentationGraph ??= new FormPresentationGraphBuilder();
+        return $this->formPresentationGraph ??= new FormPresentationGraphBuilder(selectorMatchCache: $this->session?->sourceStyleResolutionState()->selectorMatchCache);
     }
 
     /** @return array{0: array<int, array<string, mixed>>, 1: string} */
@@ -484,7 +509,7 @@ final class FormControlMetadataBuilder
      * the element that labels the control, or it is the text the builder
      * resolved as the control's own field description.
      *
-     * @param array<int, DOMElement> $claimedLabels {@see self::elementSet()}
+     * @param array<int, DOMNode> $claimedLabels {@see self::elementSet()}
      * @param array<string, true>    $claimedTexts  Claimed texts as keys.
      */
     private function isControlOwnedCopy(DOMElement $node, string $text, array $claimedLabels, array $claimedTexts): bool
@@ -502,11 +527,10 @@ final class FormControlMetadataBuilder
     }
 
     /**
-     * Elements keyed by object id for O(1) membership. The set holds each
-     * element, so no other live wrapper can share its id.
+     * Nodes keyed by object id for O(1) membership. The set keeps wrappers alive.
      *
-     * @param array<int, DOMElement> $elements
-     * @return array<int, DOMElement>
+     * @param array<int, DOMNode> $elements
+     * @return array<int, DOMNode>
      */
     private static function elementSet(array $elements): array
     {
@@ -518,8 +542,8 @@ final class FormControlMetadataBuilder
         return $set;
     }
 
-    /** @param array<int, DOMElement> $set {@see self::elementSet()} */
-    private static function inElementSet(array $set, DOMElement $element): bool
+    /** @param array<int, DOMNode> $set {@see self::elementSet()} */
+    private static function inElementSet(array $set, DOMNode $element): bool
     {
         return isset($set[spl_object_id($element)]) && $set[spl_object_id($element)]->isSameNode($element);
     }
@@ -527,20 +551,20 @@ final class FormControlMetadataBuilder
     /**
      * Text of an element outside the claimed labels and the controls it contains.
      *
-     * @param array<int, DOMElement> $claimedLabels {@see self::elementSet()}
+     * @param array<int, DOMNode> $claimedLabels {@see self::elementSet()}
      */
     private function unclaimedText(DOMElement $element, array $claimedLabels): string
     {
         $text = '';
         foreach ( $element->childNodes as $child ) {
+            if ( self::inElementSet($claimedLabels, $child) ) {
+                continue;
+            }
             if ( $child instanceof DOMText ) {
                 $text .= $child->textContent;
                 continue;
             }
             if ( ! $child instanceof DOMElement || FormControlClassifier::isControlElement($child) ) {
-                continue;
-            }
-            if ( self::inElementSet($claimedLabels, $child) ) {
                 continue;
             }
             $text .= $this->unclaimedText($child, $claimedLabels);
@@ -577,6 +601,11 @@ final class FormControlMetadataBuilder
         $type = FormControlClassifier::controlType($control);
         $labelElement = $this->labelElement($control);
         $description = $this->describeControl($control, $labelElement);
+        // An option named by aria-label paints that name beside itself: the
+        // copy is its caption, not help text.
+        if ( in_array($type, array( 'checkbox', 'radio' ), true) && $description['description'] === $this->label($control) ) {
+            $description = array( 'description' => '', 'ambiguous' => array() );
+        }
         if ( 'button' === $type && FormControlClassifier::isSubmitLikeControl($control) ) {
             $type = 'submit';
         }
@@ -611,7 +640,7 @@ final class FormControlMetadataBuilder
         // An accessible name from aria-label or aria-labelledby is not a rendered
         // label box beside the control. A provider that always renders its own
         // label element must keep that name for assistive technology only.
-        if ( isset($metadata['label']) && ! $labelElement instanceof DOMElement && ! in_array($type, array( 'button', 'reset', 'submit', 'hidden' ), true) ) {
+        if ( isset($metadata['label']) && ! $labelElement instanceof DOMElement && null === $this->precedingLabel($control) && ! in_array($type, array( 'button', 'reset', 'submit', 'hidden' ), true) ) {
             $metadata['label_visible'] = false;
         }
 
@@ -643,9 +672,10 @@ final class FormControlMetadataBuilder
             if ( '' !== $text ) {
                 $metadata['text'] = $text;
                 $metadata += $this->buttonCaptionAndName($control, $text);
-                // The label element and parts describe the rendered caption.
+                // The label element and parts describe the rendered caption;
+                // a button that paints no text has neither.
                 $caption = $metadata['visible_text'] ?? $text;
-                $labelElement = $this->buttonLabelElement($control, $caption);
+                $labelElement = '' !== $caption ? $this->buttonLabelElement($control, $caption) : null;
                 if ( $labelElement instanceof DOMElement ) {
                     $metadata['label_classes'] = $this->classNames($labelElement);
                     // Author rules that addressed this element are projected onto its
@@ -656,8 +686,14 @@ final class FormControlMetadataBuilder
                     if ( '' !== $labelMarker ) {
                         $metadata['label_marker'] = $labelMarker;
                     }
-                } elseif ( array() !== ($parts = $this->buttonLabelParts($control, $caption)) ) {
+                } elseif ( '' !== $caption && array() !== ($parts = $this->buttonLabelParts($control, $caption)) ) {
                     $metadata['label_parts'] = $parts;
+                }
+                if ( array() !== ($glyphs = $this->buttonIconGlyphs($control)) ) {
+                    $metadata['icon_glyphs'] = $glyphs;
+                }
+                if ( '' !== ($image = $this->buttonImage($control)) ) {
+                    $metadata['image'] = $image;
                 }
             }
             if ( null !== $this->presentation ) {
@@ -721,10 +757,13 @@ final class FormControlMetadataBuilder
         if ( '' !== ($metadata['required_text'] ?? '') ) {
             unset($metadata['required_indicator']);
         }
-        foreach ( array( 'disabled', 'readonly', 'checked', 'multiple' ) as $attribute ) {
+        foreach ( array( 'readonly', 'checked', 'multiple' ) as $attribute ) {
             if ( $control->hasAttribute($attribute) ) {
                 $metadata[$attribute] = true;
             }
+        }
+        if ( self::isDisabled($control) ) {
+            $metadata['disabled'] = true;
         }
 
         $value = SourceDom::attr($control, 'value');
@@ -758,6 +797,12 @@ final class FormControlMetadataBuilder
             if ( $sourceSelect->hasAttribute('required') || 'true' === strtolower(trim($sourceSelect->getAttribute('aria-required'))) ) {
                 $metadata['required'] = true;
             }
+        }
+        // A button that opens a list of choices is a field, not an action, so
+        // the same holds for its accessible name: the page shows any text that
+        // aria-labelledby points to on its own.
+        if ( 'button' === $type && isset($metadata['options'], $metadata['label']) && null === $this->labelElement($control) ) {
+            $metadata['label_visible'] = false;
         }
 
         return $metadata;
@@ -863,6 +908,12 @@ final class FormControlMetadataBuilder
         $authoredAriaLabel = SourceDom::attr($control, 'aria-label');
         $ariaLabel = trim($authoredAriaLabel);
         $label = $this->labelElement($control);
+        if ( $label instanceof DOMElement && '' !== $ariaLabel ) {
+            $visible = $this->visibleFieldLabel($control, $label);
+            if ( '' !== $visible && trim($visible) !== $this->collapseRepeatedLabel($ariaLabel) ) {
+                return $visible;
+            }
+        }
         if ( '' !== $ariaLabel ) {
             $collapsed = $this->collapseRepeatedLabel($ariaLabel);
             // An authored label can carry the space that separates its own text
@@ -886,32 +937,100 @@ final class FormControlMetadataBuilder
             }
         }
 
-        return $this->labelledByText($control);
+        $text = $this->labelledByText($control);
+        return '' !== $text ? $text : ($this->precedingLabel($control)['text'] ?? '');
+    }
+
+    /**
+     * The words a native field's label shows, or '' when it shows none (it is
+     * hidden, or only a required marker). They name the field over an
+     * aria-label, which can add wording the page never displays. Choices and
+     * scripted comboboxes keep their own naming rules.
+     */
+    private function visibleFieldLabel(DOMElement $control, DOMElement $label): string
+    {
+        if ( ! in_array(strtolower($control->tagName), array( 'input', 'select', 'textarea' ), true)
+            || in_array(FormControlClassifier::controlType($control), array( 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden' ), true)
+            || '' === trim(str_replace('*', '', $this->renderedText($label))) ) {
+            return '';
+        }
+        for ( $wrapper = $label->parentNode; $wrapper instanceof DOMElement && ! SourceDom::elementContains($wrapper, $control); $wrapper = $wrapper->parentNode ) {
+            if ( $wrapper->hasAttribute('hidden') || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($wrapper) ?? false) ) {
+                return '';
+            }
+        }
+
+        return $this->labelText($label);
+    }
+
+    /** @var \SplObjectStorage<DOMElement, array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null>|null */
+    private ?\SplObjectStorage $precedingLabels = null;
+
+    /**
+     * Fallback caption for a field without an authored name, plus its source copy.
+     *
+     * @return array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null
+     */
+    public function precedingLabel(DOMElement $control): ?array
+    {
+        $labels = $this->precedingLabels ??= new \SplObjectStorage();
+        if ( $labels->offsetExists($control) ) {
+            return $labels[$control];
+        }
+        return $labels[$control] = $this->readPrecedingLabel($control);
+    }
+
+    /** @return array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null */
+    private function readPrecedingLabel(DOMElement $control): ?array
+    {
+        if ( ! in_array(strtolower($control->tagName), array('input', 'select', 'textarea'), true)
+            || in_array(FormControlClassifier::controlType($control), array('button', 'submit', 'reset', 'image', 'hidden'), true)
+            || ! FormControlClassifier::hasFormAncestor($control)
+            || '' !== trim(SourceDom::attr($control, 'aria-label')) || $this->labelElement($control) instanceof DOMElement
+            || array() !== FormControlLabel::labelledByElements($control) ) {
+            return null;
+        }
+
+        $parts = array();
+        $nodes = array();
+        $marker = null;
+        $hasText = false;
+        // Stay in the control's sibling run, bounded by a previous control
+        // or block. Keep the actual caption nodes so other copy is not claimed.
+        for ( $node = $control->previousSibling; null !== $node; $node = $node->previousSibling ) {
+            if ( $node instanceof \DOMComment ) {
+                continue;
+            }
+            if ( ! $node instanceof DOMText && (! $node instanceof DOMElement
+                || ! RichTextInlineTags::isAllowed($node->tagName) || 'img' === strtolower($node->tagName)
+                || $this->subtreeHasControl($node) || $this->isValidationFeedbackCopy($node)) ) {
+                break;
+            }
+            $part = $node instanceof DOMElement && 'br' === strtolower($node->tagName)
+                ? ' ' : $this->labelTextWithoutControls($node, true);
+            if ( '' === $part ) {
+                continue;
+            }
+            if ( ! $hasText && $node instanceof DOMElement && 1 === preg_match('/^\*{1,4}$/D', trim($part)) ) {
+                $marker = $node;
+            }
+            $hasText = $hasText || '' !== trim($part);
+            $parts[] = $part;
+            $nodes[] = $node;
+        }
+        $text = trim((string) preg_replace('/\s+/', ' ', implode('', array_reverse($parts))));
+        if ( '' === $text || 1 === preg_match('/^\*+$/D', $text) ) {
+            return null;
+        }
+
+        return array('text' => $this->collapseRepeatedLabel($text), 'nodes' => $nodes, 'marker' => $marker);
     }
 
     private function labelledByText(DOMElement $control): string
     {
-        $parts = array_filter(array_map(fn (DOMElement $target): string => $this->labelText($target), $this->labelledByElements($control)), static fn (string $part): bool => '' !== $part);
+        $parts = array_filter(array_map(fn (DOMElement $target): string => $this->labelText($target), FormControlLabel::labelledByElements($control)), static fn (string $part): bool => '' !== $part);
 
         return trim(implode(' ', $parts));
-    }
-
-    /** @return array<int, DOMElement> The elements a control's aria-labelledby names. */
-    private function labelledByElements(DOMElement $control): array
-    {
-        $document = $control->ownerDocument;
-        if ( ! $document instanceof \DOMDocument ) {
-            return array();
-        }
-        $targets = array();
-        foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-labelledby')) as $id ) {
-            $target = '' === $id ? null : $document->getElementById($id);
-            if ( $target instanceof DOMElement ) {
-                $targets[] = $target;
-            }
-        }
-
-        return $targets;
     }
 
     /**
@@ -981,7 +1100,7 @@ final class FormControlMetadataBuilder
     {
         $label = $this->labelElement($control);
         if ( ! $label instanceof DOMElement ) {
-            return null;
+            return $this->precedingLabel($control)['marker'] ?? null;
         }
         // A visible asterisk element marks a field only when the control is
         // required; a decorative (aria-hidden) one marks it either way.
@@ -1148,9 +1267,20 @@ final class FormControlMetadataBuilder
         $labels = SourceDom::associatedLabels($control);
         // Preserve the single wrapping label's leading-name/trailing-helper
         // convention, but never read another associated label as helper copy.
-        $excludedLabels = self::elementSet(array_filter($labels, static fn (DOMElement $label): bool => 1 < count($labels) || ! $labelElement instanceof DOMElement || ! $label->isSameNode($labelElement)));
+        $excludedLabels = self::elementSet(array_merge(
+            array_filter($labels, static fn (DOMElement $label): bool => 1 < count($labels) || ! $labelElement instanceof DOMElement || ! $label->isSameNode($labelElement)),
+            $this->precedingLabel($control)['nodes'] ?? array()
+        ));
         foreach ( $wrapper->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement ) {
+                continue;
+            }
+            // First, because the checks below read the node's whole subtree.
+            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
+                continue;
+            }
+            // A choice list can hold hundreds of options, none of them help text.
+            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
                 continue;
             }
             if ( $this->isValidationFeedbackCopy($node) ) {
@@ -1160,12 +1290,6 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( $this->isControlOwnedCopy($node, $this->collapsedElementText($node), $excludedLabels, array()) ) {
-                continue;
-            }
-            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
-                continue;
-            }
-            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
                 continue;
             }
             if ( $labelElement instanceof DOMElement ) {
@@ -1440,6 +1564,24 @@ final class FormControlMetadataBuilder
         return null;
     }
 
+    /** Whether the control is disabled itself or by a fieldset around it, whose first legend stays enabled. */
+    private static function isDisabled(DOMElement $control): bool
+    {
+        if ( $control->hasAttribute('disabled') ) {
+            return true;
+        }
+        for ( $child = $control, $node = $control->parentNode; $node instanceof DOMElement; $child = $node, $node = $node->parentNode ) {
+            if ( 'fieldset' !== strtolower($node->tagName) || ! $node->hasAttribute('disabled') ) {
+                continue;
+            }
+            for ( $first = $node->firstElementChild; null !== $first && 'legend' !== strtolower($first->tagName); $first = $first->nextElementSibling );
+            if ( null === $first || ! $first->isSameNode($child) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function options(DOMElement $select): array
     {
@@ -1458,10 +1600,17 @@ final class FormControlMetadataBuilder
             if ( $option->hasAttribute('selected') ) {
                 $optionMetadata['selected'] = true;
             }
-            if ( $option->hasAttribute('disabled') ) {
+            $group = $option->parentNode;
+            $disabled = $option->hasAttribute('disabled')
+                || ( $group instanceof DOMElement && 'optgroup' === strtolower($group->tagName) && $group->hasAttribute('disabled') );
+            if ( $disabled ) {
                 $optionMetadata['disabled'] = true;
             }
-            if ( '' === trim($value) && ( $option->hasAttribute('disabled') || $option->hasAttribute('selected') ) ) {
+            // The select's prompt: an empty answer shown at first or not offered,
+            // or a text shown at first that can't be chosen again. An option
+            // without a `value` answers with its text.
+            $selected = $option->hasAttribute('selected');
+            if ( $option->hasAttribute('value') ? '' === trim($value) && ( $disabled || $selected ) : $disabled && $selected ) {
                 $optionMetadata['placeholder'] = true;
             }
 
@@ -1560,10 +1709,8 @@ final class FormControlMetadataBuilder
             if ( $node->hasAttribute('hidden') ) {
                 return '';
             }
-            $declarations = $this->styleResolver?->authorViewport->collapsed($node, array( 'display', 'visibility' )) ?? array();
-            $display = strtolower(trim(CssValueInspector::withoutImportant($declarations['display'] ?? '')));
-            $visibility = strtolower(trim(CssValueInspector::withoutImportant($declarations['visibility'] ?? '')));
-            if ( 'none' === $display || 'hidden' === $visibility ) {
+            $declarations = $this->styleResolver?->authorViewport->collapsed($node, array( 'display', 'visibility' )) ?? SourceDeclarations::inline($node);
+            if ( CssValueInspector::hidesBox($declarations) ) {
                 return '';
             }
         }
@@ -1690,11 +1837,12 @@ final class FormControlMetadataBuilder
     }
 
     /**
-     * A caption the source composes from sibling text spans (a date chip's
-     * month, weekday and day number) keeps each span, so the rules that
-     * stack and size those spans still reach them.
+     * A caption the source composes from sibling inline text elements (a date
+     * chip's month, weekday and day number, or a choice's `<strong>` title and
+     * `<span>` note) keeps each element, so the rules that stack and style
+     * them still reach them. A part that is not a span names its tag.
      *
-     * @return list<array{classes: string, text: string, marker?: string}>
+     * @return list<array{classes: string, text: string, tag?: string, marker?: string}>
      */
     private function buttonLabelParts(DOMElement $control, string $text): array
     {
@@ -1703,10 +1851,18 @@ final class FormControlMetadataBuilder
             if ( $child instanceof DOMText && '' === trim($child->textContent) ) {
                 continue;
             }
-            if ( ! $child instanceof DOMElement || 'span' !== strtolower($child->tagName) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
+            $tag = $child instanceof DOMElement ? strtolower($child->tagName) : '';
+            if ( ! $child instanceof DOMElement || ! in_array($tag, self::BUTTON_LABEL_PART_TAGS, true) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
                 return array();
             }
             $part = array( 'classes' => $this->classNames($child), 'text' => trim(preg_replace('/\s+/', ' ', $child->textContent ?? '') ?? '') );
+            if ( 'span' !== $tag ) {
+                // An empty `<i>` is an icon-font glyph, not caption text.
+                if ( '' === $part['text'] ) {
+                    return array();
+                }
+                $part['tag'] = $tag;
+            }
             $marker = SourceDom::attr($child, 'data-blocks-engine-richtext-marker');
             if ( '' !== $marker ) {
                 $part['marker'] = $marker;
@@ -1720,6 +1876,54 @@ final class FormControlMetadataBuilder
     }
 
     /**
+     * Empty icon-font elements beside a button's caption (`<i class="fa-solid
+     * fa-paper-plane"></i>`). Their class rules paint the glyph, so a consumer
+     * that rebuilds the button from its caption alone drops the icon and the
+     * caption moves. Report each one's classes and its side of the caption.
+     *
+     * @return list<array{side: 'before'|'after', tag: string, classes: string}>
+     */
+    private function buttonIconGlyphs(DOMElement $control): array
+    {
+        $glyphs = array();
+        $side = 'before';
+        foreach ( $control->childNodes as $child ) {
+            if ( $child instanceof DOMText ) {
+                if ( '' !== trim($child->textContent) ) $side = 'after';
+                continue;
+            }
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( '' !== trim($child->textContent) ) {
+                $side = 'after';
+                continue;
+            }
+            $classes = $this->classNames($child);
+            if ( ! in_array(strtolower($child->tagName), array( 'i', 'span' ), true) || '' === $classes || $child->getElementsByTagName('*')->length > 0
+                || $child->hasAttribute('hidden') || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($child) ?? false) ) continue;
+            if ( count($glyphs) >= 4 ) return array();
+            $glyphs[] = array( 'side' => $side, 'tag' => strtolower($child->tagName), 'classes' => $classes );
+        }
+        return $glyphs;
+    }
+
+    /**
+     * The picture a button shows instead of a caption (`<a class="submit"
+     * title="Send"><img src="send.png"></a>`), named like the button itself.
+     * It is markup, so its source resolves like every other image of the form.
+     * A button with rendered text, or with several pictures, reports none.
+     */
+    private function buttonImage(DOMElement $control): string
+    {
+        $images = $control->getElementsByTagName('img');
+        $image = $images->item(0);
+        if ( 1 !== $images->length || ! $image instanceof DOMElement || '' !== $this->renderedCaption($control) ) return '';
+        $src = trim(SourceDom::attr($image, 'src'));
+        if ( '' === $src || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($image) ?? false) ) return '';
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return '<img src="' . $escape($src) . '" alt="' . $escape($this->buttonText($control)) . '">';
+    }
+
+    /**
      * A button's rendered caption and its accessible name are separate facts
      * once an author names it apart from its content: `<button
      * aria-label="Request email updates">↗</button>` shows an arrow and is
@@ -1727,19 +1931,40 @@ final class FormControlMetadataBuilder
      * both are published so a consumer can render the caption and keep the
      * name for assistive technology.
      *
+     * A `<button>` that paints no text (`<button aria-label="Join
+     * newsletter"><svg aria-hidden="true">…</svg></button>`) publishes an
+     * empty `visible_text`.
+     *
      * @return array{visible_text?: string, accessible_name?: string}
      */
     private function buttonCaptionAndName(DOMElement $control, string $name): array
+    {
+        $caption = $this->renderedCaption($control);
+        if ( $caption === $name ) {
+            return array();
+        }
+        // An `<input>` button has no child caption; it paints its value, which
+        // `text` already carries. A `<button>` (or button-role link) whose
+        // children paint no text (an SVG arrow, an icon element) has an empty
+        // caption: publishing it keeps a consumer from painting the name.
+        if ( '' === $caption && 'input' === strtolower($control->tagName) ) {
+            return array();
+        }
+        // A picture is the caption here: `image` reports it (buttonImage()),
+        // and the name stands in for it wherever the picture cannot be shown.
+        if ( '' === $caption && '' !== $name && 0 < $control->getElementsByTagName('img')->length ) {
+            return array();
+        }
+        return array( 'visible_text' => $caption, 'accessible_name' => $name );
+    }
+
+    private function renderedCaption(DOMElement $control): string
     {
         $caption = '';
         foreach ( $control->childNodes as $child ) {
             $caption .= $this->renderedText($child);
         }
-        $caption = trim(preg_replace('/\s+/u', ' ', $caption) ?? '');
-        if ( '' === $caption || $caption === $name ) {
-            return array();
-        }
-        return array( 'visible_text' => $caption, 'accessible_name' => $name );
+        return trim(preg_replace('/\s+/u', ' ', $caption) ?? '');
     }
 
     /**
@@ -1777,6 +2002,9 @@ final class FormControlMetadataBuilder
             $text .= $this->labelTextWithoutControls($child, true);
         }
         $text = $this->collapseRepeatedLabel(trim(preg_replace('/\s+/', ' ', $text) ?? ''));
+        foreach ( '' === $text ? $control->getElementsByTagName('img') : array() as $image ) {
+            $text = trim($text . ' ' . trim(SourceDom::attr($image, 'alt')));
+        }
         return '' !== $text ? $text : trim(SourceDom::attr($control, 'value'));
     }
 

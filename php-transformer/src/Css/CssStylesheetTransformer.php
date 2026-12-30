@@ -30,28 +30,35 @@ final class CssStylesheetTransformer
      * The callback receives the complete prelude, including its original whitespace
      * and comments, and must return its replacement. It may optionally return a
      * list of prelude/body pairs when a caller needs to split one source rule.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}: a comment before an at-rule is not part
+     * of its condition.
      *
      * @param callable(string, string, list<string>): string|list<array{prelude: string, body: string}> $transformSelectorPrelude
      */
     public function transform(string $stylesheet, callable $transformSelectorPrelude): string
     {
-        if ( ! $this->tree($stylesheet)->recoverable ) {
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
             return $stylesheet;
         }
-        return $this->transformRules($stylesheet, $transformSelectorPrelude, null);
+        return $this->renderTree($tree, -1, $transformSelectorPrelude, null, array());
     }
 
     /**
      * Transform complete style rules while retaining at-rule nesting.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}.
      *
      * @param callable(string, string): string $transformStyleRule
      */
     public function transformStyleRules(string $stylesheet, callable $transformStyleRule): string
     {
-        if ( ! $this->tree($stylesheet)->recoverable ) {
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
             return $stylesheet;
         }
-        return $this->transformRules($stylesheet, static fn (string $prelude): string => $prelude, $transformStyleRule);
+        return $this->renderTree($tree, -1, static fn (string $prelude): string => $prelude, $transformStyleRule, array());
     }
 
     /**
@@ -62,12 +69,13 @@ final class CssStylesheetTransformer
      */
     public function splitStyleRuleBody(string $body): array
     {
-        if ( ! $this->isWellFormedStylesheet($body) ) {
+        $tree = $this->tree($body);
+        if ( ! $tree->wellFormed ) {
             return array(array('declarations' => $body));
         }
         $parts = array();
         $start = 0;
-        foreach ($this->tree($body)->rules() as $rule) {
+        foreach ($tree->rules() as $rule) {
             ['start' => $offset, 'boundary' => $boundary, 'end' => $end] = $rule;
             if (';' === $body[$boundary]) continue;
             $prelude = substr($body, $offset, $boundary - $offset);
@@ -143,11 +151,13 @@ final class CssStylesheetTransformer
      */
     public function compactStylesheet(string $css): string
     {
-        if ( ! $this->isWellFormedStylesheet($css) ) {
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
             return $css;
         }
         $units = array();
-        $this->collectRuleUnits($css, array(), $units);
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
         return $this->serializeRuleUnits($this->withoutDominatedUnits($this->withoutEarlierDuplicates(array($this->withoutEmptyStyleRules($units)))));
     }
 
@@ -250,15 +260,19 @@ final class CssStylesheetTransformer
      * as a whole (vendor pseudos, `:has()`) stands in for nothing, and an
      * arm a browser could reject is never dropped, so no list changes
      * validity. Malformed input is returned unchanged.
+     *
+     * $later holds what stylesheets that always follow this one state
+     * ({@see statedArms()}): an arm they restate is as dead as one restated here.
+     *
+     * @param array<string, list<array<string, true>>> $later
      */
-    public function withoutRestatedArms(string $css): string
+    public function withoutRestatedArms(string $css, array $later = array()): string
     {
-        if ( ! str_contains($css, ',') || ! $this->isWellFormedStylesheet($css) ) {
+        if ( ( ! str_contains($css, ',') && array() === $later ) || ! $this->isWellFormedStylesheet($css) ) {
             return $css;
         }
         $units = array();
         $this->collectRuleUnits($css, array(), $units);
-        $later = array();
         $changed = false;
         for ( $index = count($units) - 1; $index >= 0; --$index ) {
             $rule = $this->restatableRule($units[ $index ]);
@@ -302,6 +316,123 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The stylesheet without the declarations later rules always override:
+     * for every arm of the rule, a later rule in conditional groups that hold
+     * wherever its own do has that arm and sets the same property to a value
+     * no browser drops ({@see ShadowedDeclarationPruner::alwaysAccepted()}),
+     * at no lower importance. Any element the arm matches takes the later
+     * value first, at the same specificity, so the earlier one never decides
+     * a computed value, whatever other rules say. A later rule a browser
+     * could reject as a whole for a pseudo the earlier rule does not use
+     * overrides nothing. A rule left without declarations goes too.
+     * Malformed input is returned unchanged.
+     */
+    public function withoutOverriddenDeclarations(string $css): string
+    {
+        if ( ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        // arm, property, conditional groups => the later rules' groups, uncommon
+        // pseudos, and the values they set by importance ('' for always accepted).
+        $later = array();
+        $changed = false;
+        for ( $index = count($units) - 1; $index >= 0; --$index ) {
+            $unit = $units[ $index ];
+            $parts = $this->repeatableDeclarationRuleParts($unit, true);
+            if ( null === $parts ) {
+                continue;
+            }
+            [$lead, $prelude, $body] = $parts;
+            $arms = array_map(self::normalizedCss(...), self::splitSelectorList($prelude) ?? array());
+            $pseudos = self::uncommonPseudoNames($prelude);
+            $kept = array();
+            $stated = array();
+            $declarations = CssValueSplitter::splitTopLevel($body, array( ';' ));
+            foreach ( $declarations as $declaration ) {
+                $parsed = ShadowedDeclarationPruner::parsed($declaration);
+                if ( null !== $parsed ) {
+                    foreach ( $arms as $arm ) {
+                        if ( ! self::overriddenBy($later[ $arm ][ $parsed['property'] ] ?? array(), $parsed, $unit['context'], $pseudos) ) {
+                            $stated[] = $parsed;
+                            $kept[] = $declaration;
+                            continue 2;
+                        }
+                    }
+                    continue;
+                }
+                $kept[] = $declaration;
+            }
+            if ( count($kept) !== count($declarations) ) {
+                $changed = true;
+                $units[ $index ]['text'] = array() === $kept ? $lead : $lead . $prelude . '{' . implode(';', $kept) . '}';
+            }
+            $group = implode("\0", $unit['context']) . "\0\0" . implode(',', $pseudos);
+            foreach ( $stated as $parsed ) {
+                $value = ShadowedDeclarationPruner::alwaysAccepted($parsed) ? '' : $parsed['value'];
+                foreach ( $arms as $arm ) {
+                    $entry = &$later[ $arm ][ $parsed['property'] ][ $group ];
+                    $entry ??= array( 'context' => $unit['context'], 'pseudos' => $pseudos, 'values' => array() );
+                    $entry['values'][ $value ] = ( $entry['values'][ $value ] ?? false ) || $parsed['important'];
+                    unset($entry);
+                }
+            }
+        }
+        return $changed ? $this->serializeRuleUnits(array_values(array_filter($units, static fn (array $unit): bool => '' !== $unit['text']))) : $css;
+    }
+
+    /**
+     * @param array<string, array{context: list<string>, pseudos: list<string>, values: array<string, bool>}> $later
+     * @param array{property: string, value: string, important: bool} $declaration
+     * @param list<string> $context
+     * @param list<string> $pseudos
+     */
+    private static function overriddenBy(array $later, array $declaration, array $context, array $pseudos): bool
+    {
+        foreach ( $later as $entry ) {
+            $important = $entry['values'][''] ?? null;
+            if ( null === $important || ( $declaration['important'] && ! $important ) ) {
+                $important = $entry['values'][ $declaration['value'] ] ?? null;
+            }
+            if ( null === $important || ( $declaration['important'] && ! $important ) || array() !== array_diff($entry['pseudos'], $pseudos) ) {
+                continue;
+            }
+            if ( $entry['context'] === $context || ( self::onlyConditional($context) && self::onlyConditional($entry['context']) && self::contextImplies($context, $entry['context']) ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The declaration sets a stylesheet states for each selector arm, by
+     * conditional groups and canonical arm. Empty for a stylesheet with
+     * layers, whose rules do not win by coming later, or malformed input.
+     *
+     * @return array<string, list<array<string, true>>>
+     */
+    public function statedArms(string $css): array
+    {
+        if ( 1 === preg_match('/@(?:layer|scope|namespace)\b/i', $css) || ! $this->isWellFormedStylesheet($css) ) {
+            return array();
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $stated = array();
+        foreach ( $units as $unit ) {
+            $rule = $this->restatableRule($unit);
+            foreach ( null === $rule || ! $rule['safe'] ? array() : $rule['arms'] as $arm ) {
+                $canonical = CssSelectorListCompactor::coveringForms($arm)[0] ?? null;
+                if ( null !== $canonical ) {
+                    $stated[ $rule['context'] . "\0" . $canonical ][] = $rule['declarations'];
+                }
+            }
+        }
+        return $stated;
+    }
+
+    /**
      * A plain style rule's context key, leading comments, arms, declaration
      * block and declaration set, and whether a browser accepts its list
      * wherever it accepts each arm; null for anything else.
@@ -318,7 +449,7 @@ final class CssStylesheetTransformer
         if ( str_contains($rule, '/*') ) {
             return null;
         }
-        $brace = (int) strpos($rule, '{');
+        $brace = (int) self::blockStart($rule);
         $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
         if ( null === $arms || array() === $arms ) {
             return null;
@@ -342,6 +473,236 @@ final class CssStylesheetTransformer
             'declarations' => $declarations,
             'safe' => 1 !== preg_match('/::?-|:has\(/i', implode(',', $arms)),
         );
+    }
+
+    /**
+     * The rules two stylesheets state alike, and what is left of each, such
+     * that the shared rules followed by either remainder give every element
+     * the values that whole stylesheet gave it. A rule is shared only when
+     * both state it in the same conditional groups and no rule it would move
+     * ahead of, in either stylesheet, competes with it by source order alone. Null when nothing is shared, or when a stylesheet's
+     * statements or layers tie its rules to their place.
+     *
+     * @return array{shared: string, first: string, second: string}|null
+     */
+    public function separateSharedRules(string $first, string $second): ?array
+    {
+        $sheets = array();
+        foreach ( array( $first, $second ) as $side => $css ) {
+            if ( 1 === preg_match('/@(?:charset|import|layer|namespace|scope)\b/i', $css) || ! $this->isWellFormedStylesheet($css) ) {
+                return null;
+            }
+            $sheets[ $side ] = array();
+            $this->collectRuleUnits($css, array(), $sheets[ $side ]);
+            foreach ( $sheets[ $side ] as $unit ) {
+                if ( ! $unit['dedupable'] ) {
+                    return null;
+                }
+            }
+        }
+        $sheets = $this->withSharedArmsApart($sheets[0], $sheets[1]);
+        $positions = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            $seen = array();
+            foreach ( $units as $index => $unit ) {
+                $key = self::statedRuleKey($unit);
+                $seen[ $key ] = ( $seen[ $key ] ?? 0 ) + 1;
+                $positions[ $side ][ $key . "\0" . $seen[ $key ] ] = $index;
+            }
+        }
+        $twins = array();
+        foreach ( $positions[0] as $key => $index ) {
+            if ( isset($positions[1][ $key ]) ) {
+                $twins[ $index ] = $positions[1][ $key ];
+            }
+        }
+        // A rule restated for another carrier in both stylesheets leaves its
+        // block behind in each: moving a short selector alone saves nothing.
+        $restated = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            foreach ( array_diff_key($units, 0 === $side ? $twins : array_flip($twins)) as $unit ) {
+                $restated[ $side ][ self::statedBlockKey($unit)[0] ] = true;
+            }
+        }
+        $twins = array_filter($twins, static function (int $index) use ($sheets, $restated): bool {
+            [$block, $longer] = self::statedBlockKey($sheets[0][ $index ]);
+            return ! $longer || ! isset($restated[0][ $block ], $restated[1][ $block ]);
+        }, ARRAY_FILTER_USE_KEY);
+        if ( array() === $twins ) {
+            return null;
+        }
+
+        // Where the second stylesheet weighs in on each cascade family.
+        $facts = array_map($this->placeFacts(...), $sheets[1]);
+        $unread = array_search(null, $facts, true);
+        $places = array();
+        foreach ( $facts as $index => $own ) {
+            foreach ( $own['weights'] ?? array() as $weight => $true ) {
+                foreach ( $own['declarations'] as $family => $values ) {
+                    $places[ $weight . "\0" . $family ][ $index ] = $values;
+                }
+            }
+        }
+        $shared = $left = $competing = array();
+        foreach ( $sheets[0] as $index => $unit ) {
+            $own = $this->placeFacts($unit);
+            if ( null === $own ) {
+                // Nothing moves ahead of a rule whose place is not read.
+                array_push($left, ...array_slice($sheets[0], $index));
+                break;
+            }
+            $twin = $twins[ $index ] ?? null;
+            $tied = null === $twin || ( false !== $unread && $unread < $twin );
+            $keys = array();
+            foreach ( $own['weights'] as $weight => $true ) {
+                foreach ( $own['declarations'] as $family => $values ) {
+                    $keys[ $weight . "\0" . $family ] = $values;
+                }
+            }
+            foreach ( $tied ? array() : $keys as $key => $values ) {
+                $tied = isset($competing[ $key ]) && self::valuesCompete($competing[ $key ], $values);
+                foreach ( $tied ? array() : $places[ $key ] as $place => $others ) {
+                    if ( $place >= $twin ) {
+                        break;
+                    }
+                    if ( self::valuesCompete($others, $values) ) {
+                        $tied = true;
+                        break;
+                    }
+                }
+                if ( $tied ) {
+                    break;
+                }
+            }
+            if ( $tied ) {
+                $left[] = $unit;
+                foreach ( $keys as $key => $values ) {
+                    $competing[ $key ] = ( $competing[ $key ] ?? array() ) + $values;
+                }
+                continue;
+            }
+            $shared[] = $unit;
+            unset($sheets[1][ $twin ]);
+            foreach ( $keys as $key => $values ) {
+                unset($places[ $key ][ $twin ]);
+            }
+        }
+        if ( array() === $shared ) {
+            return null;
+        }
+        return array( 'shared' => $this->serializeRuleUnits($shared), 'first' => $this->serializeRuleUnits($left), 'second' => $this->serializeRuleUnits(array_values($sheets[1])) );
+    }
+
+    /**
+     * Whether the order of two rules that weigh the same decides a value of
+     * one cascade family. One identical declaration each never does.
+     *
+     * @param array<string, true> $first
+     * @param array<string, true> $second
+     */
+    private static function valuesCompete(array $first, array $second): bool
+    {
+        return 1 !== count($first) || $first !== $second;
+    }
+
+    /** @param array{context: list<string>, text: string, dedupable: bool} $unit */
+    private static function statedRuleKey(array $unit): string
+    {
+        return implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($unit['text']);
+    }
+
+    /**
+     * A rule's block in its conditional groups, and whether the block is
+     * longer than the selector list ahead of it.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{0: string, 1: bool}
+     */
+    private static function statedBlockKey(array $unit): array
+    {
+        $rule = self::splitLeadingComments($unit['text'])[1];
+        $brace = (int) self::blockStart($rule);
+        return array( implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss(substr($rule, $brace)), strlen($rule) > 2 * $brace );
+    }
+
+    /**
+     * Both stylesheets' units with each pair of rules that share a block and
+     * part of their selector lists written as two neighbours each: the arms
+     * both list, then the others. Only lists every browser reads whole split.
+     *
+     * @param list<array{context: list<string>, text: string, dedupable: bool}> $first
+     * @param list<array{context: list<string>, text: string, dedupable: bool}> $second
+     * @return array{0: list<array{context: list<string>, text: string, dedupable: bool}>, 1: list<array{context: list<string>, text: string, dedupable: bool}>}
+     */
+    private function withSharedArmsApart(array $first, array $second): array
+    {
+        $stated = array_intersect_key(array_fill_keys(array_map(self::statedRuleKey(...), $first), true), array_fill_keys(array_map(self::statedRuleKey(...), $second), true));
+        $sheets = array( $first, $second );
+        $rules = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            foreach ( $units as $index => $unit ) {
+                $rule = isset($stated[ self::statedRuleKey($unit) ]) ? null : $this->restatableRule($unit);
+                if ( null !== $rule && $rule['safe'] && '' === trim($rule['lead']) ) {
+                    $rules[ $side ][ $rule['context'] . "\0" . self::normalizedCss($rule['block']) ][ $index ] = $rule;
+                }
+            }
+        }
+        $apart = array( array(), array() );
+        foreach ( $rules[0] as $block => $candidates ) {
+            foreach ( $candidates as $index => $rule ) {
+                $best = null;
+                $saved = 0;
+                foreach ( $rules[1][ $block ] ?? array() as $twin => $other ) {
+                    $arms = array_values(array_intersect($rule['arms'], $other['arms']));
+                    // A split writes the block, and separators, once more.
+                    $gain = strlen(implode(',', $arms)) - strlen($rule['block']);
+                    if ( $gain > $saved ) {
+                        [$best, $saved, $common] = array( $twin, $gain, $arms );
+                    }
+                }
+                if ( null === $best ) {
+                    continue;
+                }
+                foreach ( array( array( 0, $index, $rule ), array( 1, $best, $rules[1][ $block ][ $best ] ) ) as [$side, $position, $own] ) {
+                    foreach ( array( $common, array_values(array_diff($own['arms'], $common)) ) as $arms ) {
+                        if ( array() !== $arms ) {
+                            $apart[ $side ][ $position ][] = array( 'text' => implode(',', $arms) . $rule['block'] ) + $sheets[ $side ][ $position ];
+                        }
+                    }
+                }
+                unset($rules[1][ $block ][ $best ]);
+            }
+        }
+        foreach ( $sheets as $side => $units ) {
+            $sheets[ $side ] = array();
+            foreach ( $units as $index => $unit ) {
+                array_push($sheets[ $side ], ...( $apart[ $side ][ $index ] ?? array( $unit ) ));
+            }
+        }
+        return $sheets;
+    }
+
+    /**
+     * {@see orderFacts()}, and for an at-rule that defines a name (keyframes,
+     * a font face, a property) the definitions it competes with instead:
+     * those never compete with a style rule.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null
+     */
+    private function placeFacts(array $unit): ?array
+    {
+        $rule = self::splitLeadingComments($unit['text'])[1];
+        if ( ! $this->isAtRule($rule) ) {
+            return $this->orderFacts($unit);
+        }
+        $name = self::atRuleName($rule);
+        if ( ! self::onlyConditional($unit['context']) || 1 !== preg_match('/^(?:(?:-[a-z]+-)?keyframes|font-face|property)$/', $name) ) {
+            return null;
+        }
+        // Any two faces may describe one family.
+        $defined = 'font-face' === $name ? '' : trim(substr($rule, 0, (int) self::blockStart($rule)));
+        return array( 'weights' => array( '@' . $name => true ), 'declarations' => array( '@' . $name . $defined => array( self::normalizedCss($rule) => true ) ) );
     }
 
     /**
@@ -393,7 +754,7 @@ final class CssStylesheetTransformer
                 if ( ! $blocked ) {
                     $target = $units[ $anchor ]['text'];
                     $close = strrpos($target, '}');
-                    $brace = strpos($rule, '{');
+                    $brace = self::blockStart($rule);
                     $units[ $anchor ]['text'] = rtrim(substr($target, 0, (int) $close), " \t\n\r\f;") . ';' . substr($rule, (int) $brace + 1);
                     unset($units[ $index ], $families[ $anchor ]);
                     $merged = true;
@@ -424,11 +785,16 @@ final class CssStylesheetTransformer
      */
     public function mergeRepeatedDeclarationRules(string $css, bool $includeDocumentRules = false, bool $classCarriersOnly = false): string
     {
-        if ( ! str_contains($css, '{') || ! $this->isWellFormedStylesheet($css) ) {
+        if ( ! str_contains($css, '{') ) {
+            return $css;
+        }
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
             return $css;
         }
         $units = array();
-        $this->collectRuleUnits($css, array(), $units);
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
         $anchors = array();
         $families = array();
         $subjects = array();
@@ -439,10 +805,12 @@ final class CssStylesheetTransformer
                 continue;
             }
             [$lead, $prelude, $body] = $parts;
-            // Support rules also own structural roots and native descendants.
-            // Only independent class carriers may share a declaration body;
-            // keep those structural rules standalone for later consumers.
-            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)) {
+            // Support rules also own structural roots. Only independent class
+            // carriers, and the saved parts of a carrier's native block, may
+            // share a declaration body; keep structural rules standalone for
+            // later consumers.
+            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)
+                && 1 !== preg_match('/^(?!:root)(?=[.:])[^\s#]*\.wp-block-[^\s#]*$/D', $prelude)) {
                 continue;
             }
             $key = implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($body) . "\0" . implode(',', self::uncommonPseudoNames($prelude));
@@ -457,11 +825,16 @@ final class CssStylesheetTransformer
                     }
                     $families[ $between ] ??= $units[ $between ]['dedupable'] || str_contains($units[ $between ]['text'], '{') ? self::cascadePropertyFamilies(self::splitLeadingComments($units[ $between ]['text'])[1]) : array( '*' => true );
                     $blocked = self::cascadeFamiliesOverlap($own, $families[ $between ])
-                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects) );
+                        && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects)
+                            && ! ( $classCarriersOnly && self::selectDistinctButtonParts($prelude, $this->styleRulePrelude($units[ $between ])) ) );
                 }
                 if ( ! $blocked ) {
-                    [$anchorLead, $anchorPrelude, $anchorBody] = $this->repeatableDeclarationRuleParts($units[ $anchor ], $includeDocumentRules) ?? array( '', '', '' );
-                    $units[ $anchor ]['text'] = $anchorLead . $anchorPrelude . ',' . $prelude . '{' . $anchorBody . '}';
+                    // The anchor and each appended list already passed the
+                    // eligibility checks. Recover its spelling without
+                    // re-splitting the increasingly long selector list.
+                    [$anchorLead, $anchorRule] = self::splitLeadingComments($units[ $anchor ]['text']);
+                    $brace = (int) self::blockStart($anchorRule);
+                    $units[ $anchor ]['text'] = $anchorLead . trim(substr($anchorRule, 0, $brace)) . ',' . $prelude . rtrim(substr($anchorRule, $brace));
                     unset($units[ $index ], $families[ $anchor ]);
                     $merged = true;
                     continue;
@@ -470,6 +843,273 @@ final class CssStylesheetTransformer
             $anchors[ $key ] = $index;
         }
         return $merged ? $this->serializeRuleUnits(array_values($units)) : $css;
+    }
+
+    /**
+     * The stylesheet with neighbouring rules that repeat one guard and one
+     * declaration block for different subjects folded into one rule
+     * ({@see CssGuardedSubjectFolder}). Only an unbroken run of rules with
+     * the same block and conditional group folds, so no rule crosses one
+     * that could decide a value differently. Malformed input is returned
+     * unchanged.
+     */
+    public function foldGuardedSubjects(string $css): string
+    {
+        if ( ! str_contains($css, ':') || ! str_contains($css, '{') ) {
+            return $css;
+        }
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
+        $run = null;
+        $groups = array();
+        $folded = false;
+        $flush = static function () use (&$groups, &$units, &$folded): void {
+            foreach ( $groups as $group ) {
+                $first = array_key_first($group);
+                if ( count($group) > 1 ) {
+                    $rule = CssGuardedSubjectFolder::joined($group) . '{' . $group[ $first ]['body'] . '}';
+                    $members = array_intersect_key($units, $group);
+                    if ( strlen($rule) < array_sum(array_map('strlen', array_column($members, 'text'))) ) {
+                        $units = array_diff_key($units, $group);
+                        $units[ $first ] = array( 'text' => $rule ) + $members[ $first ];
+                        $folded = true;
+                    }
+                }
+            }
+            $groups = array();
+        };
+        $count = count($units);
+        for ( $index = 0; $index < $count; ++$index ) {
+            $parts = $this->repeatableDeclarationRuleParts($units[ $index ], true);
+            // A comment (a license, say) stays with its own rule.
+            if ( null === $parts || str_contains($parts[0], '/*') ) {
+                $flush();
+                $run = null;
+                continue;
+            }
+            [, $prelude, $body] = $parts;
+            $key = array( $units[ $index ]['context'], trim($body) );
+            if ( $key !== $run ) {
+                $flush();
+                $run = $key;
+            }
+            $arms = self::splitSelectorList($prelude) ?? array();
+            if ( count($arms) > 1 ) {
+                $list = CssGuardedSubjectFolder::selectorList($prelude);
+                if ( $list !== $prelude ) {
+                    $units[ $index ]['text'] = $list . '{' . $body . '}';
+                    $folded = true;
+                }
+                continue;
+            }
+            $guarded = CssGuardedSubjectFolder::parts($prelude);
+            if ( null !== $guarded ) {
+                $groups[ $guarded['key'] ][ $index ] = $guarded + array( 'body' => $body );
+            }
+        }
+        $flush();
+        ksort($units);
+
+        return $folded ? $this->serializeRuleUnits(array_values($units)) : $css;
+    }
+
+    /**
+     * The stylesheet without each rule an identical earlier rule already
+     * applies wherever this one does. A source that writes its breakpoints
+     * from one mixin restates the same rule under `(min-width:577px)`,
+     * `(min-width:768px)` and `(min-width:992px)`; the first of them holds at
+     * every width the others hold.
+     *
+     * Dropping the later rule leaves its weight and values in place and only
+     * moves them earlier in source order. Order decides nothing unless a rule
+     * between the two has the same importance and exactly the same
+     * specificity, sets a property of the same family to something else, and
+     * can apply in the same viewport. Even then the repeat decides nothing
+     * when that rule is itself restated after it (`a b | a b | a b`), because
+     * the restatement wins either way. Any other such rule, or one this
+     * cannot read, keeps the repeat. Malformed input is returned unchanged.
+     */
+    public function withoutRulesImpliedByWiderMedia(string $css): string
+    {
+        if ( false === stripos($css, '@media') || ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $keys = array();
+        $repeats = array();
+        $facts = array();
+        $disjoint = array();
+        $dropped = false;
+        foreach ( $units as $index => $unit ) {
+            $parts = $this->repeatableDeclarationRuleParts($unit, true);
+            if ( null !== $parts && self::onlyConditional($unit['context']) ) {
+                $keys[ $index ] = md5(self::normalizedCss($parts[1]) . "\0" . self::normalizedCss($parts[2]), true);
+                $repeats[ $keys[ $index ] ][] = $index;
+            }
+        }
+        foreach ( $keys as $index => $key ) {
+            $first = $repeats[ $key ][0];
+            $unit = $units[ $index ];
+            // Never drop a comment (a license, say) with the rule.
+            if ( $first === $index || str_contains(self::splitLeadingComments($unit['text'])[0], '/*') ) {
+                continue;
+            }
+            for ( $earlier = $index - 1; $earlier >= $first; --$earlier ) {
+                if ( ! isset($units[ $earlier ]) ) {
+                    continue;
+                }
+                if ( ( $keys[ $earlier ] ?? null ) === $key ) {
+                    if ( self::contextImplies($unit['context'], $units[ $earlier ]['context']) ) {
+                        unset($units[ $index ]);
+                        $dropped = true;
+                        break;
+                    }
+                    continue;
+                }
+                $pair = implode("\0", $unit['context']) . "\0\0" . implode("\0", $units[ $earlier ]['context']);
+                if ( $disjoint[ $pair ] ??= self::contextsDisjoint($unit['context'], $units[ $earlier ]['context']) ) {
+                    continue;
+                }
+                $facts[ $index ] ??= $this->orderFacts($unit);
+                $facts[ $earlier ] ??= $this->orderFacts($units[ $earlier ]);
+                if ( self::orderDecides($facts[ $index ], $facts[ $earlier ]) ) {
+                    $both = array_merge($unit['context'], $units[ $earlier ]['context']);
+                    foreach ( $repeats[ $keys[ $earlier ] ?? '' ] ?? array() as $later ) {
+                        if ( $later > $index && self::contextImplies($both, $units[ $later ]['context']) ) {
+                            continue 2;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        return $dropped ? $this->serializeRuleUnits(array_values($units)) : $css;
+    }
+
+    /** @param list<string> $context */
+    private static function onlyConditional(array $context): bool
+    {
+        foreach ( $context as $group ) {
+            if ( ! preg_match('/^@(?:media|supports|container)\b/i', $group) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wide conditional groups all hold wherever the narrow ones do.
+     *
+     * @param list<string> $narrow @param list<string> $wide
+     */
+    private static function contextImplies(array $narrow, array $wide): bool
+    {
+        foreach ( $wide as $group ) {
+            if ( in_array($group, $narrow, true) ) {
+                continue;
+            }
+            $condition = self::mediaCondition($group);
+            if ( null === $condition ) {
+                return false;
+            }
+            foreach ( $narrow as $own ) {
+                $own = self::mediaCondition($own);
+                if ( null !== $own && MediaCondition::implies($own, $condition) ) {
+                    continue 2;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** @param list<string> $first @param list<string> $second */
+    private static function contextsDisjoint(array $first, array $second): bool
+    {
+        foreach ( $first as $group ) {
+            $condition = self::mediaCondition($group);
+            foreach ( null === $condition ? array() : $second as $other ) {
+                $other = self::mediaCondition($other);
+                if ( null !== $other && MediaCondition::disjoint($condition, $other) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function mediaCondition(string $group): ?string
+    {
+        return preg_match('/^@media\b\s*(.+)$/is', CssSyntaxScanner::withoutComments($group), $match) ? trim($match[1]) : null;
+    }
+
+    /**
+     * What source order can decide for a unit: the specificities of its arms
+     * and its declarations by cascade family and importance. Null for a unit
+     * whose place in the cascade is not read.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null
+     */
+    private function orderFacts(array $unit): ?array
+    {
+        $parts = self::onlyConditional($unit['context']) ? $this->repeatableDeclarationRuleParts($unit, true) : null;
+        if ( null === $parts ) {
+            return null;
+        }
+        $weights = array();
+        foreach ( self::splitSelectorList($parts[1]) ?? array() as $arm ) {
+            $weight = CssSpecificity::of(trim($arm));
+            if ( null === $weight ) {
+                return null;
+            }
+            $weights[ implode(',', $weight) ] = true;
+        }
+        $declarations = array();
+        foreach ( CssValueSplitter::splitTopLevel($parts[2], array( ';' )) as $declaration ) {
+            $declaration = self::normalizedCss($declaration);
+            if ( '' === $declaration ) {
+                continue;
+            }
+            $important = preg_match('/!\s*important$/i', $declaration) ? '!' : '';
+            foreach ( self::cascadePropertyFamilies('x{' . $declaration . '}') as $family => $true ) {
+                if ( '*' === $family ) {
+                    return null;
+                }
+                $declarations[ $important . $family ][ $declaration ] = true;
+            }
+        }
+        return array( 'weights' => $weights, 'declarations' => $declarations );
+    }
+
+    /**
+     * Whether the order of two rules can decide a value: they weigh the same
+     * and set one cascade family differently. One identical declaration
+     * each is the same value in either order.
+     *
+     * @param array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null $first
+     * @param array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null $second
+     */
+    private static function orderDecides(?array $first, ?array $second): bool
+    {
+        if ( null === $first || null === $second ) {
+            return true;
+        }
+        if ( array() === array_intersect_key($first['weights'], $second['weights']) ) {
+            return false;
+        }
+        foreach ( array_intersect_key($first['declarations'], $second['declarations']) as $family => $own ) {
+            if ( self::valuesCompete($own, $second['declarations'][ $family ]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -484,7 +1124,7 @@ final class CssStylesheetTransformer
             return null;
         }
         $rule = rtrim(self::splitLeadingComments($unit['text'])[1]);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with($rule, '}') || str_contains(substr($rule, $brace + 1, -1), '{') ) {
             return null;
         }
@@ -543,6 +1183,33 @@ final class CssStylesheetTransformer
             }
         }
         return true;
+    }
+
+    /**
+     * Whether every arm of each list selects a part of core's saved button
+     * markup, and no part is in both. Core saves the group, the button and
+     * its link as three elements, so a rule for one never styles another.
+     * Only true of markup the engine emitted, not of author stylesheets.
+     */
+    private static function selectDistinctButtonParts(string $first, ?string $second): bool
+    {
+        $parts = array();
+        foreach ( array( $first, $second ?? '' ) as $list ) {
+            $found = array();
+            foreach ( self::splitSelectorList($list) ?? array( '' ) as $arm ) {
+                $tokens = CssSelectorTokenizer::tokenize(trim($arm));
+                $subject = (string) preg_replace('/:(?:not|has)\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\]/', '', $tokens['supported'] ? $tokens['rightmost_compound'] : '');
+                // Every alternative of an `:is()` list has to name its part.
+                foreach ( explode(',', $subject) as $alternative ) {
+                    if ( ! preg_match_all('/\.(wp-block-button(?:s|__link)?)(?![\w-])/', $alternative, $matches) ) {
+                        return false;
+                    }
+                    $found += array_flip($matches[1]);
+                }
+            }
+            $parts[] = $found;
+        }
+        return array() === array_intersect_key($parts[0], $parts[1]);
     }
 
     /**
@@ -652,13 +1319,17 @@ final class CssStylesheetTransformer
         }
         [$lead, $rule] = self::splitLeadingComments($unit['text']);
         $rule = rtrim($rule);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with($rule, '}') ) {
             return null;
         }
         $prelude = trim(substr($rule, 0, $brace));
         $body = substr($rule, $brace + 1, -1);
-        if ( '' === $prelude || str_contains($prelude, '/*') || str_contains($body, '{') || str_contains($body, '}') || str_contains($body, '/*') || '' === trim($body) || null === self::splitSelectorList($prelude) || (!$includeDocumentRules && self::namesDocumentOrEveryElement($prelude)) ) {
+        if ( '' === $prelude || str_contains($prelude, '/*') || str_contains($body, '{') || str_contains($body, '}') || str_contains($body, '/*') || '' === trim($body) ) {
+            return null;
+        }
+        $arms = self::splitSelectorList($prelude);
+        if ( null === $arms || (!$includeDocumentRules && self::namesDocumentOrEveryElement($arms)) ) {
             return null;
         }
         return array( $lead, $prelude, $body );
@@ -679,12 +1350,14 @@ final class CssStylesheetTransformer
      * shim (`:root:root:root :is(…)`) names the root only to condition or
      * weigh a carrier rule; the rule still styles that carrier, and its
      * restatements for other carriers ship their shared block once.
+     *
+     * @param list<string> $arms
      */
-    private static function namesDocumentOrEveryElement(string $prelude): bool
+    private static function namesDocumentOrEveryElement(array $arms): bool
     {
         $strip = static fn (string $selector): string => preg_replace(array( '/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'/s', '/\\\\./s', '/\\[[^\\]]*\\]/' ), '', $selector) ?? $selector;
         $document = '/(?:^|[\\s,>+~(])(?:\\*|html|body|:root)(?![\\w-])/i';
-        foreach ( self::splitSelectorList($prelude) ?? array( $prelude ) as $arm ) {
+        foreach ( $arms as $arm ) {
             if ( 1 === preg_match('/\\.editor-styles-wrapper(?![\\w-])/', $arm) ) {
                 return true;
             }
@@ -747,7 +1420,7 @@ final class CssStylesheetTransformer
         if ( '' !== trim($lead) || str_contains($rule, '/*') ) {
             return null;
         }
-        $brace = (int) strpos($rule, '{');
+        $brace = (int) self::blockStart($rule);
         $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
         if ( null === $arms || array() === $arms ) {
             return null;
@@ -781,7 +1454,7 @@ final class CssStylesheetTransformer
             return null;
         }
         [, $rule] = self::splitLeadingComments($unit['text']);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with(rtrim($rule), '}') ) {
             return null;
         }
@@ -986,53 +1659,26 @@ final class CssStylesheetTransformer
     }
 
     /**
-     * What a stylesheet may set on one route's document: the cascade families
-     * (see cascadePropertyFamilies) it declares on each element it may style,
-     * or null when that cannot be proven — malformed CSS, an unreadable
-     * selector or an arm the index cannot evaluate. Two stylesheets whose
-     * footprints do not overlap can trade places on that route without
-     * changing its cascade.
+     * Prepare the rule units for cascade proofs. A malformed sheet is opaque.
      *
-     * @return array<int|string, array<string, true>>|null
+     * @return list<array{arms:array<string|int,string>, families:array<string,true>}>|null
      */
-    public function cascadeFootprint(string $css, RouteSelectorMatchIndex $matchIndex, string $owner): ?array
+    public function cascadeFootprintRules(string $css): ?array
     {
         if ( ! $this->isWellFormedStylesheet($css) ) {
             return null;
         }
         $units = array();
         $this->collectRuleUnits($css, array(), $units);
-        $footprint = array();
+        $rules = array();
         foreach ( $units as $unit ) {
             $families = self::cascadePropertyFamilies($unit['text']);
-            if ( array() === $families ) {
-                continue;
-            }
-            $targets = self::cascadeTargets($matchIndex, $owner, $unit['text']);
-            if ( null === $targets ) {
-                return null;
-            }
-            foreach ( array_keys($targets) as $id ) {
-                $footprint[ $id ] = ( $footprint[ $id ] ?? array() ) + $families;
-            }
+            if (array() === $families) continue;
+            $arms = self::cascadeArms($unit['text']);
+            if (is_int($arms)) return null;
+            $rules[] = array('arms' => $arms, 'families' => $families);
         }
-        return $footprint;
-    }
-
-    /**
-     * Whether two cascade footprints set an overlapping family on one target.
-     *
-     * @param array<int|string, array<string, true>> $first
-     * @param array<int|string, array<string, true>> $second
-     */
-    public static function cascadeFootprintsOverlap(array $first, array $second): bool
-    {
-        foreach ( array_intersect_key($first, $second) as $id => $families ) {
-            if ( self::cascadeFamiliesOverlap($families, $second[ $id ]) ) {
-                return true;
-            }
-        }
-        return false;
+        return $rules;
     }
 
     /**
@@ -1044,7 +1690,15 @@ final class CssStylesheetTransformer
      */
     private static function cascadeTargets(RouteSelectorMatchIndex $matchIndex, string $owner, string $rule): ?array
     {
+        $arms = self::cascadeArms($rule);
+        return is_int($arms) ? null : self::cascadeArmTargets($matchIndex, $owner, $arms);
+    }
+
+    /** @return array<string|int,string>|int */
+    private static function cascadeArms(string $rule): array|int
+    {
         // A shared rule recurs on every route: read its arms once per pass.
+        /** @var array<string|int,string>|int $arms */
         $arms = CssRuleTreeCache::memo('cascade-target-arms', $rule, static function () use ($rule): array|int {
             // Keyframes compete only with keyframes of the same name.
             if ( 1 === preg_match('/^@(?:-[a-z]+-)?keyframes\s+([^\s{]+)\s*\{/i', ltrim(CssSyntaxScanner::withoutComments($rule)), $keyframes) ) {
@@ -1052,12 +1706,16 @@ final class CssStylesheetTransformer
             }
             return self::cascadeSelectorArms($rule) ?? 0;
         });
-        if ( is_int($arms) ) {
-            return null;
-        }
+        return $arms;
+    }
+
+    /** @param array<string|int,string> $arms @return array<int|string,true>|null */
+    public static function cascadeArmTargets(RouteSelectorMatchIndex $matchIndex, string $owner, array $arms): ?array
+    {
         if ( isset($arms['keyframes']) ) {
             return array( $arms['keyframes'] => true );
         }
+        if (1 === count($arms)) return $matchIndex->matchedElements(reset($arms), $owner);
         $targets = array();
         foreach ( $arms as $arm ) {
             $matched = $matchIndex->matchedElements($arm, $owner);
@@ -1078,7 +1736,7 @@ final class CssStylesheetTransformer
     private static function cascadeSelectorArms(string $rule): ?array
     {
         [, $rule] = self::splitLeadingComments($rule);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace ) {
             return null;
         }
@@ -1160,7 +1818,7 @@ final class CssStylesheetTransformer
      * are split, preserving invalid-selector isolation and source order.
      *
      * @param array<string,string> $routeIdentities Route identities by compilation owner.
-     * @param array<string,string> $markup Canonical markup by compilation owner.
+     * @param array<string,string> $markup Canonical markup by compilation owner, without the shared parts every owner may render.
      * @param array<string,string> $routeClasses Site-wide collision-free classes by route identity.
      * @param ?string $sharedMarkup Shared template-part markup; null means no carrier evidence.
      * @param ?callable(list<string>):string $routeSetClass Registers a set of route classes and returns its root class. Callers must materialize membership on every member root. Without it, standalone callers retain enumerated guards.
@@ -1319,27 +1977,33 @@ final class CssStylesheetTransformer
         // declarations are scoped together: an arm's gate is the union of
         // the routes that carry it across the run, so complementary route
         // sets collapse to one ungated arm. Order within such a run cannot
-        // change any cascade result.
+        // change any cascade result. Lists that name different vendor pseudos
+        // stay separate rules: a browser drops a whole list for one unknown name.
         $pending = null;
-        $flush = function () use (&$pending, &$renderPlan, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex): void {
-            if (null === $pending) return;
-            ['members' => $members, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body] = $pending;
-            $pending = null;
+        $renderArms = function (array $members, array $prototype, string $lead, string $body) use (&$renderPlan, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex): void {
             $groups = array();
             foreach ($members as $arm => $routes) {
                 $outside = array_diff_key($allRoutes, $routes);
                 $inert = !$outside;
-                if (!$inert && !RouteSelectorMatchIndex::dependsOnRouteState($arm)) {
+                if (!$inert) {
                     $unproven = $outside;
                     foreach (self::requiredPageMarkers($arm) as $marker) {
                         // A missing required carrier disproves the arm on that
-                        // document, including required ancestors and subjects.
+                        // document, including required ancestors and subjects,
+                        // whatever state WordPress restores there: a state
+                        // class or attribute never brings the marker back.
                         foreach ($unproven as $owner => $_) {
-                            if (isset($markup[$owner]) && !isset($carriers[$marker][$owner])) unset($unproven[$owner]);
+                            if (isset($markup[$owner]) && !isset($carriers[$marker][$owner]) && !isset($carriers[$marker][$baseOwner])) unset($unproven[$owner]);
                         }
                     }
                     $inert = !$unproven;
                     if (!$inert && !isset($unproven[$baseOwner]) && null !== $matchIndex) $inert = $matchIndex->inertOutside($arm, $unproven);
+                    // Exclude only the routes that may match. One without the
+                    // marker cannot, until it adopts the shared part that carries
+                    // it, and then it needs this arm like the part's own routes.
+                    if (isset($outside[$baseOwner])) $unproven[$baseOwner] = true;
+                    $routes = array_diff_key($allRoutes, $unproven);
+                    $outside = $unproven;
                 }
                 $scope = '';
                 if (!$inert) {
@@ -1382,11 +2046,20 @@ final class CssStylesheetTransformer
                 $lead = '';
             }
         };
+        $flush = static function () use (&$pending, $renderArms): void {
+            if (null === $pending) return;
+            ['lists' => $lists, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body] = $pending;
+            $pending = null;
+            foreach ($lists as $members) {
+                $renderArms($members, $prototype, $lead, $body);
+                $lead = '';
+            }
+        };
         $emitArms = function (array $units, array $prototype) use (&$pending, &$unionOutput, &$armLists, $flush): void {
             [$lead, $rule] = self::splitLeadingComments($prototype['text']);
             $brace = (int) $this->nextRuleBoundary($rule, 0);
             $body = substr($rule, $brace);
-            $members = array();
+            $lists = array();
             foreach ($units as $owner => $unit) {
                 if (null === $unit) continue;
                 $text = $unit['text'];
@@ -1395,19 +2068,24 @@ final class CssStylesheetTransformer
                     $start = (int) $this->nextRuleBoundary($rule, 0);
                     $armLists[$text] = (array) self::splitSelectorList(CssSelectorListCompactor::expand(CssSyntaxScanner::withoutComments(substr($rule, 0, $start))));
                 }
+                $pseudos = implode(',', self::uncommonPseudoNames(implode(',', $armLists[$text])));
                 foreach ($armLists[$text] as $arm) {
-                    $members[trim($arm)][$owner] = true;
+                    $lists[$pseudos][trim($arm)][$owner] = true;
                 }
             }
-            $union = $prototype;
-            $union['text'] = $lead . implode(',', array_keys($members)) . $body;
-            $unionOutput[] = $union;
+            $unionLead = $lead;
+            foreach ($lists as $members) {
+                $unionOutput[] = array('text' => $unionLead . implode(',', array_keys($members)) . $body) + $prototype;
+                $unionLead = '';
+            }
             if (null !== $pending && '' === $lead && $pending['prototype']['context'] === $prototype['context'] && $pending['body'] === $body) {
-                foreach ($members as $arm => $routes) $pending['members'][$arm] = ($pending['members'][$arm] ?? array()) + $routes;
+                foreach ($lists as $pseudos => $members) foreach ($members as $arm => $routes) {
+                    $pending['lists'][$pseudos][$arm] = ($pending['lists'][$pseudos][$arm] ?? array()) + $routes;
+                }
                 return;
             }
             $flush();
-            $pending = array('members' => $members, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body);
+            $pending = array('lists' => $lists, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body);
         };
         for ($i = 0; $i <= count($base); ++$i) {
             if (isset($siteInsertions[$i])) $flush();
@@ -1775,7 +2453,7 @@ final class CssStylesheetTransformer
                 if (null === $close) return true;
                 $i = $close;
             } elseif (('.' === $char || '#' === $char) && preg_match('/\G(?:[\w-]|\\\\[0-9a-fA-F]{1,6} ?|\\\\[^\n\r\f0-9a-fA-F])+/', $compound, $name, 0, $i + 1)) {
-                if (!self::rootMayCarry(self::unescapeIdentifier($name[0]), '.' === $char, $rootTokens)) return false;
+                if (!self::rootMayCarry(CssIdent::unescape($name[0]), '.' === $char, $rootTokens)) return false;
                 $i += strlen($name[0]);
             } elseif (':' === $char && preg_match('/\G:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $compound, $open, 0, $i)) {
                 $start = $i + strlen($open[0]);
@@ -1817,16 +2495,6 @@ final class CssStylesheetTransformer
         return true;
     }
 
-    /** Decode CSS escapes in an identifier (`hover\:bg-primary\/90` names `hover:bg-primary/90`). */
-    private static function unescapeIdentifier(string $identifier): string
-    {
-        return preg_replace_callback('/\\\\(?:([0-9a-fA-F]{1,6}) ?|(.))/s', static function (array $match): string {
-            if (isset($match[2]) && '' !== $match[2]) return $match[2];
-            $code = hexdec($match[1]);
-            return 0 === $code || $code > 0x10FFFF || ($code >= 0xD800 && $code <= 0xDFFF) ? "\u{FFFD}" : (string) mb_chr((int) $code, 'UTF-8');
-        }, $identifier) ?? $identifier;
-    }
-
     /** Offset of the bracket or parenthesis closing the one at $open, outside strings. */
     private static function closingBracket(string $text, int $open): ?int
     {
@@ -1866,7 +2534,7 @@ final class CssStylesheetTransformer
     }
 
     /** Byte offset of a top-level pseudo-element in a compound, if any. */
-    private static function pseudoElementOffset(string $compound): ?int
+    public static function pseudoElementOffset(string $compound): ?int
     {
         $state = CssSyntaxScanner::state();
         $length = strlen($compound);
@@ -1925,7 +2593,7 @@ final class CssStylesheetTransformer
     /** @return array<string, true> */
     private static function parseCascadePropertyFamilies(string $rule): array
     {
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false !== $brace && '' === trim(substr(trim($rule), $brace + 1, -1)) ) {
             return array();
         }
@@ -1945,7 +2613,7 @@ final class CssStylesheetTransformer
                 $families[ $property ] = true;
                 continue;
             }
-            $root = explode('-', (string) preg_replace('/^-(?:webkit|moz|ms|o)-/', '', $property))[0];
+            $root = explode('-', CssPropertyName::unprefixed($property))[0];
             $families[ 'all' === $root ? '*' : ( $aliases[ $root ] ?? $root ) ] = true;
         }
         return $families;
@@ -1968,6 +2636,19 @@ final class CssStylesheetTransformer
     private static function parseRuleUnitKey(array $unit): string
     {
         return md5(implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($unit['text']), true);
+    }
+
+    /**
+     * Where a rule's block opens. A quoted attribute value may hold a brace
+     * of its own (`[data-state*='"pose":{']`), which opens nothing.
+     */
+    private static function blockStart(string $rule): int|false
+    {
+        $brace = strpos($rule, '{');
+        if ( false === $brace || strcspn($rule, "\"'\\", 0, $brace) === $brace ) {
+            return $brace;
+        }
+        return preg_match('~^(?:[^"\'\\\\{/]++|\\\\.|"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'|/\*.*?\*/|/)*+\{~s', $rule, $match) ? strlen($match[0]) - 1 : false;
     }
 
     /** The arm without a final `:not(:where(...))` (zero specificity), or the arm itself. */
@@ -2042,6 +2723,60 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * Drop the top-level `@import` and `@namespace` statements a browser
+     * ignores because of where they stand.
+     *
+     * `@import` is valid only before every rule other than `@charset` and
+     * `@layer` statements; `@namespace` only after those and before every
+     * other rule (CSS Cascade 5 §6.1, CSS Namespaces 3 §2). A misplaced one
+     * is not part of the source cascade. Kept, it becomes valid as soon as
+     * pruning removes the rules before it or a split moves it into another
+     * sheet's preamble: an `@import` would then load a stylesheet the source
+     * never applied, and a default `@namespace` would stop every untyped
+     * selector in the sheet from matching HTML elements.
+     */
+    public function withoutIgnoredStatements(string $stylesheet): string
+    {
+        if ( ! str_contains($stylesheet, '@') || ! preg_match('/@(?:import|namespace)\b/i', $stylesheet) ) {
+            return $stylesheet;
+        }
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
+            return $stylesheet;
+        }
+        // 0: @import allowed, 1: @namespace allowed, 2: neither.
+        $phase = 0;
+        $ignored = array();
+        foreach ( $tree->rules() as $rule ) {
+            ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
+            $prelude = substr($stylesheet, $start, $boundary - $start);
+            $name = $this->isAtRule($prelude) ? self::atRuleName($prelude) : '';
+            $statement = ';' === $stylesheet[ $boundary ];
+            if ( $statement && 'import' === $name ) {
+                if ( 0 !== $phase ) $ignored[] = array( $start, $end );
+                continue;
+            }
+            if ( $statement && 'namespace' === $name ) {
+                if ( 2 === $phase ) $ignored[] = array( $start, $end );
+                else $phase = 1;
+                continue;
+            }
+            if ( $statement && 'charset' === $name ) {
+                continue;
+            }
+            if ( $statement && 'layer' === $name && 0 === $phase ) {
+                continue;
+            }
+            $phase = 2;
+        }
+        foreach ( array_reverse($ignored) as [ $start, $end ] ) {
+            $stylesheet = substr($stylesheet, 0, $start) . substr($stylesheet, $end + 1);
+        }
+
+        return $stylesheet;
+    }
+
+    /**
      * @return array{preamble: string, stylesheet: string, statements: list<string>}
      */
     public function splitLeadingAtRulePreamble(string $stylesheet): array
@@ -2077,6 +2812,11 @@ final class CssStylesheetTransformer
      */
     public static function splitSelectorList(string $prelude): ?array
     {
+        // Without lexical delimiters, every comma is structural. Do not let
+        // these cheap lists displace syntax that actually needs to be cached.
+        if (strlen($prelude) === strcspn($prelude, "\\\"'/()[]")) {
+            return explode(',', $prelude);
+        }
         $result = CssRuleTreeCache::memo('selectors', $prelude, static fn (): array|int => self::splitSelectorListUncached($prelude) ?? 0);
         return is_array($result) ? $result : null;
     }
@@ -2088,19 +2828,21 @@ final class CssStylesheetTransformer
         $state  = CssSyntaxScanner::state();
         $length = strlen($prelude);
 
-        for ( $index = 0; $index < $length; ++$index ) {
-            $index = CssSyntaxScanner::inertEnd($prelude, $index, $state, ',');
+        for ( $index = 0; $index < $length; ) {
+            // Grouped and literal commas cannot end the inert run.
+            $stops = 0 === $state['parens'] && 0 === $state['brackets'] ? ',' : '';
+            $index = CssSyntaxScanner::inertEnd($prelude, $index, $state, $stops);
             if ( $index >= $length ) break;
-            $topLevel = CssSyntaxScanner::isTopLevel($state);
+            if ( ',' === $prelude[ $index ] ) {
+                $parts[] = substr($prelude, $start, $index - $start);
+                $start   = ++$index;
+                continue;
+            }
             $next = CssSyntaxScanner::consume($prelude, $index, $state);
             if ( null === $next ) {
                 return null;
             }
-            if ( ',' === $prelude[ $index ] && $topLevel && $next === $index + 1 ) {
-                $parts[] = substr($prelude, $start, $index - $start);
-                $start   = $index + 1;
-            }
-            $index = $next - 1;
+            $index = $next;
         }
 
         if ( ! CssSyntaxScanner::isComplete($state) ) {
@@ -2109,15 +2851,6 @@ final class CssStylesheetTransformer
 
         $parts[] = substr($prelude, $start);
         return $parts;
-    }
-
-    /**
-     * @param callable(string): string $transformSelectorPrelude
-     */
-    private function transformRules(string $css, callable $transformSelectorPrelude, ?callable $transformStyleRule, bool $walkNested = true, array $ancestors = array()): string
-    {
-        $tree = $this->tree($css);
-        return $this->renderTree($tree, -1, $transformSelectorPrelude, $transformStyleRule, $walkNested, $ancestors);
     }
 
     /**
@@ -2136,7 +2869,8 @@ final class CssStylesheetTransformer
             if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
             $prelude = substr($tree->source, $start, $boundary - $start);
             $body = substr($tree->source, $boundary + 1, $end - $boundary - 1);
-            $kind = $this->isAtRule($prelude) ? ($this->walksNestedRules($prelude) ? 2 : 0) : ($this->isStylePrelude($prelude) ? 1 : 0);
+            $first = self::firstSignificantCharacter($prelude);
+            $kind = '@' === $first ? ($this->walksNestedRules($prelude) ? 2 : 0) : ('' !== $first && !$tree->hasUnbalancedPrelude($start) ? 1 : 0);
             $records[] = array_merge($rule, array('prelude' => $prelude, 'body' => $body, 'kind' => $kind));
         }
         $scopes[$scope] = $records;
@@ -2144,7 +2878,7 @@ final class CssStylesheetTransformer
         return $records;
     }
 
-    private function renderTree(CssRuleTree $tree, int $scope, callable $selector, ?callable $style, bool $walkNested, array $ancestors): string
+    private function renderTree(CssRuleTree $tree, int $scope, callable $selector, ?callable $style, array $ancestors): string
     {
         $css = $tree->source;
         $offset = $scope + 1;
@@ -2154,12 +2888,10 @@ final class CssStylesheetTransformer
             ['start' => $start, 'boundary' => $boundary, 'end' => $end, 'prelude' => $prelude, 'body' => $body, 'kind' => $kind] = $rule;
             $replacement = null;
             if (2 === $kind) {
-                if ($walkNested) {
-                    $nested = $ancestors;
-                    $nested[] = trim($prelude);
-                    $changed = $this->renderTree($tree, $boundary, $selector, $style, true, $nested);
-                    if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
-                }
+                $nested = $ancestors;
+                $nested[] = trim(CssSyntaxScanner::withoutComments($prelude));
+                $changed = $this->renderTree($tree, $boundary, $selector, $style, $nested);
+                if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
             } elseif (1 === $kind) {
                 if (null !== $style) $replacement = $style($prelude, $body, $ancestors);
                 else {
@@ -2189,19 +2921,28 @@ final class CssStylesheetTransformer
         foreach ($tree->rules($scope) as $rule) {
             ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
             if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
-            $prelude = CssSyntaxScanner::withoutComments(substr($tree->source, $start, $boundary - $start));
-            $body = substr($tree->source, $boundary + 1, $end - $boundary - 1);
-            if ($this->isAtRule($prelude)) {
+            $rawPrelude = substr($tree->source, $start, $boundary - $start);
+            $prelude = CssSyntaxScanner::withoutComments($rawPrelude);
+            $first = self::firstSignificantCharacter($prelude);
+            if ('@' === $first) {
                 $name = self::atRuleName($prelude);
                 if (null !== $visitKeyframes && ('keyframes' === $name || str_ends_with($name, '-keyframes'))) {
                     $animationName = self::keyframesAnimationName($prelude);
-                    if ('' !== $animationName) $visitKeyframes($animationName, $body);
+                    if ('' !== $animationName) $visitKeyframes($animationName, substr($tree->source, $boundary + 1, $end - $boundary - 1));
                 } elseif ($this->walksNestedRules($prelude)) {
                     $nested = $ancestors;
                     $nested[] = trim($prelude);
                     $this->visitTree($tree, $boundary, $visitStyleRule, $visitKeyframes, $nested);
                 }
-            } elseif (null !== $visitStyleRule && $this->isStylePrelude($prelude)) $visitStyleRule($prelude, $body, $ancestors);
+            } elseif (null !== $visitStyleRule && '' !== $first) {
+                // The tree already checked lexical balance. Revalidate only
+                // when comment removal changed the token stream (e.g. a slash
+                // and a star on either side can form a new comment opener).
+                $valid = $rawPrelude === $prelude
+                    ? !$tree->hasUnbalancedPrelude($start)
+                    : null !== self::splitSelectorList($prelude);
+                if ($valid) $visitStyleRule($prelude, substr($tree->source, $boundary + 1, $end - $boundary - 1), $ancestors);
+            }
         }
     }
 
@@ -2224,11 +2965,6 @@ final class CssStylesheetTransformer
     private function isAtRule(string $prelude): bool
     {
         return '@' === self::firstSignificantCharacter($prelude);
-    }
-
-    private function isStylePrelude(string $prelude): bool
-    {
-        return '' !== self::firstSignificantCharacter($prelude) && null !== self::splitSelectorList($prelude);
     }
 
     public function nestsStyleRules(string $prelude): bool

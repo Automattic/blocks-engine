@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -36,6 +37,12 @@ final class StyleResolver implements ElementPresentationResolver
      * is collapsed.
      */
     public const MOBILE_REFERENCE_WIDTH = 390.0;
+
+    /** @var array<string, array<string, string>> {@see authorStructuralDeclarations()} without the inline style, by element key. */
+    private array $authorStructuralRules = array();
+    /** The match cache, and its revision, that {@see $authorStructuralRules} was read from. */
+    private ?\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache $authorStructuralMatches = null;
+    private int $authorStructuralRevision = 0;
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -136,6 +143,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->conditionedCustomProperties(...),
             $this->stylesheetRuleAnalyzer()->cssDeclarationString(...),
             $this->authorNormalDeclarationSpecificity(...),
+            $this->authorImportantDeclarationSpecificity(...),
             $this->authorDeclaredPropertyValues(...),
             $this->geometryStructuralPath(...),
             $this->conditionalStyle()->conditionsApplyAtReferenceViewport(...)
@@ -225,6 +233,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->beforePseudoDeclarations(...),
             $this->documentRoot(...),
             $this->conditionalStyle()->hasConditionalStyleFamily(...),
+            $this->authorViewport->differsByCaptureDevice(...),
             $this->presentationDeclarations(...),
             $this->resolvedSvgCascadeValue(...),
             $this->specificityResolvedPresentationStyle(...),
@@ -261,7 +270,9 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $defaults = HostBlockGapEncoder::headingBoxDefaults(strtolower($element->tagName));
         foreach (array_keys($defaults) as $property) {
-            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()) {
+            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()
+                || (str_starts_with($property, 'margin-') && !$this->conditionalStyle()->declaredPresentation($element, 'margin')->isEmpty())
+            ) {
                 unset($defaults[$property]);
             }
         }
@@ -297,6 +308,9 @@ final class StyleResolver implements ElementPresentationResolver
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): string => $this->customProperties->resolve($value, $element)
         );
+        if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
+            $mapped['style']['border']['width'] = '0px';
+        }
         $forcedGeometryDeclarations = array() === $forcedGeometryProperties
             ? array()
             : SourceDeclarations::parse((string) ($this->styleAttributeMapper()->serialize($mapped['style'] ?? array())['style'] ?? ''));
@@ -498,6 +512,16 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether this element's block is emitted with a native `layout.type: grid`
+     * attribute, so core layout support owns its tracks, its gap and its
+     * items' placement.
+     */
+    public function emitsCoreGridLayout(DOMElement $element): bool
+    {
+        return $this->parentEmitsCoreGridLayout($element);
+    }
+
+    /**
      * Whether the block hosting this element's parent is emitted with a
      * native `layout.type: grid` attribute, mirroring the layout attribute
      * and CSS-ownership demotion the emitters apply.
@@ -535,8 +559,9 @@ final class StyleResolver implements ElementPresentationResolver
         $style = SourceDeclarations::attributeText(SourceDom::attr($element, 'style'));
         // Lowered RichText carriers already own their effective declarations;
         // their synthetic ancestry is not the original inheritance context.
-        if ('mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role')) return $style;
         $declarations = SourceDeclarations::parse($style);
+        if ('mark' === strtolower($element->tagName)
+            && ('none' === SourceDom::attr($element, 'role') || isset($declarations['--blocks-engine-richtext-marker']))) return $style;
         $effective = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
         return $effective === $declarations ? $style : $this->stylesheetRuleAnalyzer()->cssDeclarationString($effective);
@@ -567,33 +592,57 @@ final class StyleResolver implements ElementPresentationResolver
         // as markup; the served route restores its current item.
         $this->session->reusableComponentState()->withRestingNavigationEvidence($element, $clone);
         RouteStateProjector::withRestingNavigation($clone);
+        if ( $carrySemanticClasses ) {
+            $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+            foreach (array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))) as $index => $source) {
+                if ( 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
+                    // Copy identity only: materializing these descendants would drop
+                    // decorative wrappers and could freeze class-owned CSS inline.
+                    $projections = $this->session->authorSelectorProjectionState();
+                    $path = SourceDom::sourceElementIdentity($source);
+                    $semantic = $projections->semanticMarker($path);
+                    if ( '' !== $semantic ) {
+                        $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
+                            SourceDom::attr($targets[$index], 'class'),
+                            implode(' ', $projections->semanticCarrierClasses($semantic, $path))
+                        ));
+                    }
+                }
+            }
+        }
+        $this->collapseUnpaintedWhitespace($element, $clone);
+        return $clone;
+    }
+
+    /**
+     * Give a RichText value's clone the white space its source paints.
+     *
+     * RichText stores a literal line ending as a line break, so one that
+     * follows a `<br>` would show the author a second break.
+     */
+    public function collapseUnpaintedWhitespace(DOMElement $element, DOMElement $clone): void
+    {
         // RichText parses literal line endings as spaces. Canonicalize collapsed
         // text before saving too, so the initial frontend and editable value
         // agree. Resolve against source ancestry, not the detached clone; pre
         // and pre-line content must retain its meaningful line endings.
         $sources = array_merge(array($element), iterator_to_array($element->getElementsByTagName('*')));
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+        $paintsSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
-            if ( $carrySemanticClasses && 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
-                // Copy identity only: materializing these descendants would drop
-                // decorative wrappers and could freeze class-owned CSS inline.
-                $projections = $this->session->authorSelectorProjectionState();
-                $path = SourceDom::sourceElementIdentity($source);
-                $semantic = $projections->semanticMarker($path);
-                if ( '' !== $semantic ) {
-                    $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
-                        SourceDom::attr($targets[$index], 'class'),
-                        implode(' ', $projections->semanticCarrierClasses($semantic, $path))
-                    ));
-                }
-            }
             $collapse = '';
             for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
                 $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
                 if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
             }
-            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) continue;
+            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
+                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
+                    self::keepPaintedSpaceRuns($targets[$index], $clone, 'pre-wrap' === $collapse);
+                    $paintsSpaces[$targets[$index]] = true;
+                }
+                continue;
+            }
             $endsWithSpace = false;
             foreach ($targets[$index]->childNodes as $child) {
                 if ($child instanceof \DOMText) {
@@ -606,7 +655,118 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
-        return $clone;
+        if ($paintsSpaces->count() > 0) {
+            self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
+            self::keepPaintedBlankLine($clone, $paintsSpaces);
+        }
+    }
+
+    /**
+     * A paragraph or heading whose only content is a painted space is a blank
+     * line: the space gives it a line box, so it holds its line height between
+     * its neighbours. RichText drops that space as an empty value and the
+     * lines below move up. A no-break space keeps the line, as it does for a
+     * longer run ({@see self::keepPaintedSpaceRuns()}) and a lone break. An
+     * empty inline, a break or an image makes it more than a blank line.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBlankLine(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        if (1 !== preg_match('/^(?:p|h[1-6])$/i', $root->tagName) || 1 !== preg_match('/^ +$/', $root->textContent)) return;
+        $xpath = new \DOMXPath($root->ownerDocument);
+        if (0 < $xpath->query('.//*[not(node())]', $root)->length) return;
+        foreach ($xpath->query('.//text()[. != ""]', $root) ?: array() as $text) {
+            if ($text instanceof \DOMText && $text->parentNode instanceof DOMElement && isset($paintsSpaces[$text->parentNode])) {
+                $text->data = substr_replace($text->data, "\u{00A0}", 0, 1);
+                return;
+            }
+        }
+    }
+
+    /**
+     * RichText also drops a space that meets another space across an element
+     * boundary, even where the cascade paints both (two `pre-wrap` spans that
+     * hold one space each). Make the first a no-break space, so the editor
+     * keeps both. The second stays a space: a line that breaks in the gap must
+     * start at the next word, not with a painted no-break space. Two
+     * collapsible spaces stay as they are, since the front end paints one
+     * space for them, as RichText does. So does a gap that ends its line,
+     * whose spaces hang unpainted.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBoundarySpaces(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        $previous = null;
+        $meeting = array();
+        foreach ((new \DOMXPath($root->ownerDocument))->query('.//text()[. != ""] | .//*[not(node())]', $root) ?: array() as $node) {
+            if (!$node instanceof \DOMText) {
+                // A line break or an image: spaces on its two sides never meet.
+                $previous = null;
+                $meeting = array();
+                continue;
+            }
+            if ($previous instanceof \DOMText && str_ends_with($previous->data, ' ') && str_starts_with($node->data, ' ')) {
+                $previousPaints = $previous->parentNode instanceof DOMElement && isset($paintsSpaces[$previous->parentNode]);
+                if ($previousPaints || ($node->parentNode instanceof DOMElement && isset($paintsSpaces[$node->parentNode]))) {
+                    // A collapsible space with no word before it may itself be
+                    // unpainted (it can start the line); keep the painted one.
+                    $meeting[] = $previousPaints || '' !== rtrim($previous->data, ' ') ? array($previous, -1) : array($node, 0);
+                }
+            }
+            if ('' !== trim($node->data, ' ')) {
+                foreach ($meeting as [$text, $offset]) $text->data = substr_replace($text->data, "\u{00A0}", $offset, 1);
+                $meeting = array();
+            }
+            $previous = $node;
+        }
+    }
+
+    /**
+     * RichText collapses every run of spaces to one, and drops a space at the
+     * edge of its value, even where the cascade paints them (a `pre-wrap` gap
+     * between two words), so the editor would show less space than the front
+     * end. Alternate no-break spaces into each run, with one at an edge of the
+     * text: both views then paint every space, and the run still wraps.
+     *
+     * A `pre-wrap` run that ends its line hangs when the line is full. No-break
+     * spaces there would wrap onto a line of their own, so it stays plain.
+     */
+    private static function keepPaintedSpaceRuns(DOMElement $element, DOMElement $root, bool $hangsAtLineEnd): void
+    {
+        foreach ($element->childNodes as $child) {
+            $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
+            if (!str_contains($text, '  ')) continue;
+            if ($hangsAtLineEnd && str_ends_with($text, '  ') && '' !== trim($root->textContent, ' ') && self::endsLine($child, $root)) {
+                $hanging = substr($text, strlen(rtrim($text, ' ')));
+                $text = rtrim($text, ' ');
+            } else {
+                $hanging = '';
+            }
+            $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
+                $length = strlen($run[0][0]);
+                $atEnd = $run[0][1] + $length === strlen($text);
+                $spaces = '';
+                for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
+                return $spaces;
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE) . $hanging;
+        }
+    }
+
+    /** Whether only spaces follow a text node before a line break or the end of the value. */
+    private static function endsLine(\DOMNode $node, DOMElement $root): bool
+    {
+        while (!$node->isSameNode($root)) {
+            for ($next = $node->nextSibling; null !== $next; $next = $next->nextSibling) {
+                if ($next instanceof \DOMComment) continue;
+                if ($next instanceof DOMElement && 'br' === strtolower($next->tagName)) return true;
+                if (!$next instanceof \DOMText || '' !== trim($next->data, ' ')) return false;
+            }
+            if (!$node->parentNode instanceof DOMElement) return true;
+            $node = $node->parentNode;
+        }
+        return true;
     }
 
     /**
@@ -641,19 +801,8 @@ final class StyleResolver implements ElementPresentationResolver
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
         $families = array();
-        foreach ( $authorStyles->styleRules() as $rule ) {
-            $set = array();
-            foreach ( array_keys(ArrayField::array($rule, 'declarations')) as $property ) {
-                $property = strtolower((string) $property);
-                foreach ( $propertyFamilies as $family => $pattern ) {
-                    if ( 1 === preg_match($pattern, $property) ) {
-                        $set[ $family ] = true;
-                    }
-                }
-            }
-            if ( array() === $set ) {
-                continue;
-            }
+        foreach ( $authorStyles->propertyFamilyRules($propertyFamilies) as $entry ) {
+            $rule = $entry['rule'];
             $matched = false;
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $selector = (string) ( $record['selector'] ?? '' );
@@ -680,7 +829,7 @@ final class StyleResolver implements ElementPresentationResolver
                     $layered = true;
                 }
             }
-            foreach ( array_keys($set) as $family ) {
+            foreach ( $entry['families'] as $family ) {
                 $families[ $family ] = ( $families[ $family ] ?? true ) && $layered;
             }
         }
@@ -847,6 +996,10 @@ final class StyleResolver implements ElementPresentationResolver
      * source's stated intent for it, and losing it silently drops the element
      * to the destination default.
      *
+     * A selector the matcher does evaluate only counts where it matches, and
+     * a conditional rule only where its condition holds at the reference
+     * viewport: a phone rule is not the value the document renders with.
+     *
      * Later rules win, matching declaration order, since specificity cannot be
      * compared for a selector that was never parsed.
      */
@@ -855,7 +1008,12 @@ final class StyleResolver implements ElementPresentationResolver
         $value = '';
         foreach ( $this->unsupportedSelectorRuleCandidates($element) as $rule ) {
             $selector = (string) ( $rule['selector'] ?? '' );
-            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element) ) {
+            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element)
+                // The matcher reads this one, and it names the element only as
+                // part of another subject's path (`.item .label`).
+                || ( $this->stylesheetRuleAnalyzer()->isSupportedCssSelector($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
+                || ! $this->conditionalStyle()->conditionsApplyAtReferenceViewport(ArrayField::array($rule, 'conditions'))
+            ) {
                 continue;
             }
             $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
@@ -1054,6 +1212,43 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether an interaction-state rule matching the element gives the
+     * property a value that a block's own setting would override. An
+     * `!important` one still applies over the setting.
+     */
+    public function hasStateValueBlockSettingOverrides(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            if ( isset($rule['declarations'][ $property ]) && ! CssValueInspector::isImportant((string) $rule['declarations'][ $property ]) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Every family a `:checked` rule matching the element declares. Unlike a
+     * hovered or focused look, a chosen one is on the page from the start.
+     *
+     * @return array<string, true>
+     */
+    public function checkedStyleFamilies(DOMElement $element): array
+    {
+        $families = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            $families += $rule['checked'] ? $rule['families'] : array();
+        }
+
+        return $families;
+    }
+
+    /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
+    public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
+    {
+        return $this->session->authorStyleAnalysis()->mayTakeOtherTextColor($element, $color);
+    }
+
+    /**
      * Every family an interaction-state rule matching the element declares,
      * found once per element through the state rules' resting-selector index.
      *
@@ -1150,22 +1345,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function positionedLayerCoversContainingBlock(DOMElement $element): bool
     {
-        $declarations = $this->structuralPresentationDeclarations($element);
-        if ( ! in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true) ) {
-            return false;
-        }
-        $sides = CssValueInspector::expandBoxShorthand(CssValueInspector::declared($declarations, 'inset'));
-        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
-            $value = CssValueInspector::declared($declarations, $side);
-            $sides[ $index ] = '' === $value ? $sides[ $index ] : $value;
-        }
-        $zero = static fn (string $value): bool => '' !== $value && CssValueInspector::isZeroLength($value);
-        if ( 4 === count(array_filter($sides, $zero)) ) {
-            return true;
-        }
-        return $zero($sides[0]) && $zero($sides[3])
-            && '100%' === CssValueInspector::declared($declarations, 'width')
-            && '100%' === CssValueInspector::declared($declarations, 'height');
+        return CssValueInspector::coversContainingBlock($this->structuralPresentationDeclarations($element));
     }
 
     /**
@@ -1308,6 +1488,25 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether an inline alignment, stored as core's two-class
+     * `:root .has-text-align-*`, loses to an author rule it outranks in the source.
+     */
+    public function ownAlignmentLosesAsBlockAttribute(DOMElement $element, string $alignment): bool
+    {
+        $inline = SourceDeclarations::inline($element)['text-align'] ?? '';
+        if ( '' === $alignment || $alignment !== CssValueInspector::comparable(CssValueInspector::withoutImportant($inline)) ) {
+            return false;
+        }
+        $values = $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'text-align' ))['text-align'] ?? array();
+        if ( array( $alignment ) === array_values(array_unique(array_map(static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $values))) ) {
+            return false;
+        }
+        [$ids, $classes] = $this->authorNormalDeclarationSpecificity($element, array( 'text-align' ));
+
+        return 0 < $ids || 1 < $classes;
+    }
+
+    /**
      * Highest specificity among the matching author rules that declare any of
      * the given properties with `!important`, at any viewport. A generated
      * `!important` override has to be more specific than each of them.
@@ -1327,6 +1526,10 @@ final class StyleResolver implements ElementPresentationResolver
     private function authorDeclarationSpecificity(DOMElement $element, array $properties, bool $important): array
     {
         $wanted = array_fill_keys(array_map('strtolower', $properties), true);
+        // An inline shorthand also has to beat a rule for one of its longhands.
+        if ( isset($wanted['list-style']) ) {
+            $wanted += array_fill_keys(self::LIST_STYLE_LONGHANDS, true);
+        }
         $highest = array( 0, 0, 0 );
         // Cascade-only properties (`transform`, `visibility`, ...) live beside
         // the classified declarations: on a conditional rule itself, and in
@@ -1337,7 +1540,8 @@ final class StyleResolver implements ElementPresentationResolver
                 $property = strtolower((string) $property);
                 // A shorthand competes with every longhand it sets or resets,
                 // even when the author never spells out that longhand.
-                $longhands = SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS[$property] ?? self::BOX_SHORTHAND_LONGHANDS[$property] ?? array();
+                $longhands = SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS[$property] ?? self::BOX_SHORTHAND_LONGHANDS[$property]
+                    ?? ('list-style' === $property ? self::LIST_STYLE_LONGHANDS : array());
                 if ( (! isset($wanted[$property]) && ! array_intersect_key($wanted, array_fill_keys($longhands, true)))
                     || $important !== CssValueInspector::isImportant((string) $value) ) {
                     continue;
@@ -1878,15 +2082,24 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
-        $declarations = array();
-        foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
-            if ( ! $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
-                continue;
+        // Kept exactly as long as the matches it merges.
+        if ( $selectorCache !== $this->authorStructuralMatches || $selectorCache->revision() !== $this->authorStructuralRevision ) {
+            $this->authorStructuralMatches = $selectorCache;
+            $this->authorStructuralRevision = $selectorCache->revision();
+            $this->authorStructuralRules = array();
+        }
+        $key = $selectorCache->elementKey($element);
+        if ( ! isset($this->authorStructuralRules[$key]) ) {
+            $declarations = array();
+            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex()) as $rule ) {
+                if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
+                    $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+                }
             }
-            $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+            $this->authorStructuralRules[$key] = $declarations;
         }
 
-        return SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
+        return SourceDeclarations::merge($this->authorStructuralRules[$key], SourceDeclarations::inline($element));
     }
 
     /**
@@ -1924,6 +2137,8 @@ final class StyleResolver implements ElementPresentationResolver
 
         return false;
     }
+
+    private const LIST_STYLE_LONGHANDS = array('list-style-type', 'list-style-position', 'list-style-image');
 
     /**
      * Shorthand reset families projected by this resolver. Pending font and
@@ -1989,13 +2204,22 @@ final class StyleResolver implements ElementPresentationResolver
         // Author #id rules for an id shared across document variants are
         // projected as :is(#id,.anchor-class), so every copy needs the class:
         // the editor wrapper's id is block-<clientId>, not the source id.
-        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true) ) {
+        // An attribute-ancestry rule that binds its subject by this id is
+        // restated on the class in the editor sheet as well.
+        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true)
+            && ! $this->session->authorSelectorProjectionState()->isBoundByOwnId($element->getNodePath() ?? '') ) {
             $this->scopedAnchorIdentities ??= ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis());
             if ( ! isset($this->scopedAnchorIdentities[ $anchor ]) ) {
                 return '';
             }
         }
         return EngineMarker::editorAnchorClass($anchor);
+    }
+
+    public function fragmentAnchor(DOMElement $element): string
+    {
+        $id = SourceDom::namedFragmentTargetId($element);
+        return '' === $id ? '' : $id . $this->documentVariantIdDisambiguationSuffix($element, $id);
     }
 
     /**
@@ -2096,12 +2320,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $outranked;
     }
 
-    /** Carry media-owned image positions onto Core's image, not the emptied background wrapper. */
+    /**
+     * Carry the image positions Core's focal point cannot hold onto Core's
+     * image, not the emptied background wrapper: an offset by length, and the
+     * positions media rules own.
+     */
     public function responsiveCoverPositionClassName(DOMElement $element): string
     {
         $resolver = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver();
         $style = $this->coverPresentationStyle($element);
-        $base = $resolver->focalPointFromStyle($style);
+        $base = $resolver->objectPositionFromStyle($style);
         $sequence = $this->conditionalStyle()->declarationSequence($element, 'background-position');
         $inlinePosition = SourceDeclarations::inline($element)['background-position'] ?? null;
         $fact = self::stylesheetCascadeFact(...);
@@ -2120,19 +2348,27 @@ final class StyleResolver implements ElementPresentationResolver
         }
         usort($conditional, static fn (array $a, array $b): int => CssCascade::wins($fact($a), $fact($b)) ? (CssCascade::wins($fact($b), $fact($a)) ? 0 : 1) : -1);
         $rules = array();
+        // Core saves no inline position without a focal point, so an editor's
+        // focal point still wins over this rule.
+        if ('' !== $base && '50% 50%' !== $base && null === $resolver->focalPointFromStyle($style)) {
+            $rules[] = '.%s>.wp-block-cover__image-background{object-position:' . $base . '}';
+            // An offset by length can move the image off part of the box,
+            // where the source painted its background colour.
+            $color = $resolver->backgroundColorFromStyle($style);
+            if ('' !== $color) $rules[] = '.%s{background-color:' . $color . '}';
+        }
         foreach ($conditional as $entry) {
-            $position = $resolver->focalPointFromStyle($style . ';background-position:' . $entry['value']);
-            if (null === $position || $position === $base) continue;
+            $position = $resolver->objectPositionFromStyle($style . ';background-position:' . $entry['value']);
+            if ('' === $position || $position === $base) continue;
             // Core saves the base object-position inline, so the scoped override
             // must be important even when the source declaration is not.
-            $rule = '.%s>.wp-block-cover__image-background{object-position:'
-                . (int) round($position['x'] * 100) . '% ' . (int) round($position['y'] * 100) . '%!important}';
+            $rule = '.%s>.wp-block-cover__image-background{object-position:' . $position . '!important}';
             foreach (array_reverse($entry['queries']) as $query) $rule = $query . '{' . $rule . '}';
             $rules[] = $rule;
         }
         if (array() === $rules) return '';
         $className = 'blocks-engine-cover-position-' . substr(hash('sha256', serialize($rules)), 0, 12);
-        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s>', '.' . $className . '>', implode("\n", $rules)));
+        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s', '.' . $className, implode("\n", $rules)));
         return $className;
     }
 
@@ -2235,10 +2471,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function classRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $inline = SourceDom::attr($element, 'style');
-        $resting = $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
-        return $resting + $this->cascadeWinners($state->matchingRules($element, 'static-conditional'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
+        return $this->recipeOrigins($element, 'static') + $this->recipeOrigins($element, 'static-conditional');
     }
 
     /**
@@ -2250,8 +2483,33 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function staticRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        return $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, SourceDom::attr($element, 'style'), true);
+        return $this->recipeOrigins($element, 'static');
+    }
+
+    /**
+     * Remembered with the matched rules, which with the inline style decide it.
+     *
+     * @return array<string, string>
+     */
+    private function recipeOrigins(DOMElement $element, string $collection): array
+    {
+        $inline = SourceDom::attr($element, 'style');
+        return $this->session->sourceStyleResolutionState()->derivedFromMatchingRules(
+            $element,
+            $collection,
+            'recipe-origins' . "\0" . $inline,
+            fn (array $rules): array => $this->cascadeWinners($rules, self::DESKTOP_REFERENCE_WIDTH, null, $inline, true)
+        );
+    }
+
+    /** Whether an unconditional rule gated to one captured device's document sets the property on the element. */
+    public function deviceSheetSets(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
+            $selector = (string) $rule['selector'];
+            if ( isset($rule['declarations'][$property]) && EngineMarker::withoutDeviceDocumentGate($selector) !== $selector ) return true;
+        }
+        return false;
     }
 
     /**
@@ -2265,13 +2523,32 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function classRecipeTextColor(DOMElement $element): string
     {
-        if ( isset(SourceDeclarations::inline($element)['color']) ) return '';
+        return $this->classRecipeValue($element, 'color');
+    }
+
+    /** The resting font stack a class recipe on the element itself sets, on the terms of {@see classRecipeTextColor()}. */
+    public function classRecipeFontFamily(DOMElement $element): string
+    {
+        return $this->classRecipeValue($element, 'font-family', 'font', $this->typography()->restingFontShorthand($element));
+    }
+
+    /**
+     * @param string|null $shorthand A shorthand whose conditional rules also change the property.
+     * @param string|null $pending The deciding shorthand when only its resolved value names the property (`font:var(--type)`).
+     */
+    private function classRecipeValue(DOMElement $element, string $property, ?string $shorthand = null, ?string $pending = null): string
+    {
+        $properties = null === $shorthand ? array( $property ) : array( $property, $shorthand );
+        if ( array() !== array_intersect_key(SourceDeclarations::inline($element), array_flip($properties)) ) return '';
         $classes = SourceDom::boundedClassTokens(SourceDom::attr($element, 'class'));
         if ( array() === array_filter($classes, static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')) ) return '';
-        if ( '0' !== (string) ( $this->staticRecipeOrigins($element)['color'] ?? '' ) ) return '';
-        if ( $this->conditionalStyle()->hasConditionalStyleFamily($element, 'color') || $this->conditionalStyle()->readsConditionalCustomProperty($element, array( 'color' )) ) return '';
-        $value = trim((string) ( SourceDeclarations::parse($this->specificityResolvedPresentationStyle($element))['color'] ?? '' ));
-        if ( '' === $value || CssValueInspector::isImportant($value)
+        if ( '0' !== (string) ( $this->staticRecipeOrigins($element)[null === $pending ? $property : $shorthand] ?? '' ) ) return '';
+        foreach ( $properties as $family ) if ( $this->conditionalStyle()->hasConditionalStyleFamily($element, $family) ) return '';
+        if ( $this->conditionalStyle()->readsConditionalCustomProperty($element, $properties) ) return '';
+        $value = trim(null === $pending
+            ? (string) ( SourceDeclarations::parse($this->specificityResolvedPresentationStyle($element))[$property] ?? '' )
+            : ( CssFontShorthand::expand($this->customProperties->resolveCascaded($pending, $element), true)[$property] ?? '' ));
+        if ( '' === $value || CssValueInspector::isImportant($value) || CssValueInspector::isImportant((string) $pending)
             || in_array(strtolower($value), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor', 'transparent' ), true) ) return '';
         $resolved = trim($this->customProperties->resolve($value, $element));
         // An undefined author custom property has no static value to own.
@@ -2280,10 +2557,13 @@ final class StyleResolver implements ElementPresentationResolver
         return $resolved;
     }
 
-    /** Only a selector that matches the element by itself, with no ancestry or position, defines a portable recipe. */
+    /**
+     * Only a selector that matches the element by itself, with no ancestry or position, defines a portable recipe.
+     * A captured document's device gate is no author scope: every rule of that document carries it.
+     */
     private function isClassRecipeSelector(string $selector): bool
     {
-        $parsed = $this->session->sourceStyleResolutionState()->parsedSelector($selector);
+        $parsed = $this->session->sourceStyleResolutionState()->parsedSelector(EngineMarker::withoutDeviceDocumentGate($selector));
         if (!($parsed['supported'] ?? false) || count($parsed['compounds']) !== 1 || array() !== $parsed['combinators']) return false;
         $compound = $parsed['compounds'][0];
         // Functional selectors can hide ancestry or position constraints.
@@ -2547,7 +2827,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public static function selectorCarriesPseudoState(string $selector): bool
     {
-        return 1 === preg_match('/:{1,2}(?:hover|focus-visible|focus-within|focus|active|visited|before|after)\b/i', $selector);
+        return 1 === preg_match('/:{1,2}(?:hover|focus-visible|focus-within|focus|active|visited|before|after)\b|(?<!:not\(|\\\\):disabled\b/i', $selector);
     }
 
     public function presentationClassName(string $className): string
@@ -2706,6 +2986,37 @@ final class StyleResolver implements ElementPresentationResolver
             || 'none' === CssValueInspector::declared($declarations, 'display');
     }
 
+    /**
+     * Whether the element's own inline style removes a border its stylesheet
+     * rules paint. The mapper omits a border that paints nothing, and those
+     * rules still reach the block, so the reset has to be stated.
+     */
+    private function inlineStyleClearsAuthorBorder(DOMElement $element): bool
+    {
+        if ( ! str_contains(strtolower(SourceDom::attr($element, 'style')), 'border') ) {
+            return false;
+        }
+        $paints = fn (array $declarations): bool => array() !== array_diff_key($this->styleAttributeMapper()->paintedBorder($declarations), array( 'radius' => true ));
+        if ( $paints($this->presentationDeclarations($element)) ) {
+            return false;
+        }
+        foreach ( array( 'static', 'static-conditional' ) as $collection ) {
+            $declarations = array();
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $collection) as $rule ) {
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    // A later declaration also moves behind the ones it follows.
+                    unset($declarations[ $property ]);
+                    $declarations[ $property ] = $value;
+                }
+            }
+            if ( $paints($declarations) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasAuthorClassSelector(string $className): bool
     {
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
@@ -2796,6 +3107,30 @@ final class StyleResolver implements ElementPresentationResolver
             $declarations[$property] = $resolved;
         }
         return $declarations;
+    }
+
+    /**
+     * Whether a table caption renders below its table. `caption-side`
+     * inherits and defaults to `top`, so the nearest declared value from the
+     * caption outward decides.
+     */
+    public function captionRendersBelow(DOMElement $caption): bool
+    {
+        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $side = strtolower(trim((string) ($this->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
+            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
+            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
+                continue;
+            }
+            return in_array($side, array( 'bottom', 'block-end' ), true);
+        }
+        return false;
+    }
+
+    /** Whether an author stylesheet reads `[open]`, so a `<details>` may paint differently per state. */
+    public function readsOpenAttribute(): bool
+    {
+        return SourceDisclosureState::readsOpen($this->session->sourceStyleResolutionState()->formLayoutCss());
     }
 
     public function resolvedDeclaration(DOMElement $element, string $property): string
@@ -2902,18 +3237,29 @@ final class StyleResolver implements ElementPresentationResolver
 
     /**
      * Cascade-winning `::before` declarations at the desktop reference
-     * viewport: importance, then specificity, then source order.
+     * viewport.
      *
      * @return array<string, string> Values without their `!important` flag.
      */
     public function beforePseudoDeclarations(DOMElement $element): array
+    {
+        return $this->pseudoElementDeclarations($element, 'before');
+    }
+
+    /**
+     * Cascade-winning declarations of a pseudo-element at the desktop
+     * reference viewport: importance, then specificity, then source order.
+     *
+     * @return array<string, string> Values without their `!important` flag.
+     */
+    public function pseudoElementDeclarations(DOMElement $element, string $pseudo): array
     {
         $state = $this->session->sourceStyleResolutionState();
         $entries = array();
         $order = 0;
         foreach ($state->pseudoElementRules() as $rule) {
             ++$order;
-            if ('before' !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
+            if ($pseudo !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
             if (!empty($rule['conditions']) && !$this->cascade->conditionsApplyAtViewport($rule['conditions'], self::DESKTOP_REFERENCE_WIDTH)) continue;
             $specificity = $this->cascade->specificity((string) $rule['selector']);
             foreach ($rule['declarations'] as $property => $value) {
@@ -2954,6 +3300,31 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether any author rule, under any condition, gives this element a
+     * `::before` or `::after` box, even one another rule removes elsewhere.
+     */
+    public function mayGeneratePseudoElementBox(DOMElement $element): bool
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        foreach ($state->pseudoElementRules() as $rule) {
+            $content = $rule['declarations']['content'] ?? null;
+            if (is_string($content) && in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+                && self::contentGeneratesBox($content) && $state->matches($element, (string) $rule['selector'])) return true;
+        }
+        return false;
+    }
+
+    private static function contentGeneratesBox(string $content): bool
+    {
+        return !in_array(self::comparableContent($content), array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true);
+    }
+
+    private static function comparableContent(string $content): string
+    {
+        return strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($content))));
+    }
+
+    /**
      * The winning `content` of each of the element's `::before`/`::after`, by
      * specificity then source order, lowercased, without `!important`, and
      * omitted when it generates no box.
@@ -2973,9 +3344,8 @@ final class StyleResolver implements ElementPresentationResolver
         }
         $generated = array();
         foreach ($winners as $pseudo => $winner) {
-            $content = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($winner['content']))));
-            if (!in_array($content, array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true)) {
-                $generated[$pseudo] = $content;
+            if (self::contentGeneratesBox($winner['content'])) {
+                $generated[$pseudo] = self::comparableContent($winner['content']);
             }
         }
         return $generated;
@@ -2991,19 +3361,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function generatedContentDataAttributes(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $names = array();
-        foreach ($state->pseudoElementRules() as $rule) {
-            $content = $rule['declarations']['content'] ?? null;
-            if (!is_string($content) || !in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
-                || !preg_match_all('/\battr\(\s*(data-[a-z0-9_.-]+)/i', $content, $matches)
-                || !$state->matches($element, (string) $rule['selector'])) continue;
-            foreach ($matches[1] as $name) {
-                $name = strtolower($name);
-                if ($element->hasAttribute($name)) $names[$name] = true;
-            }
-        }
-        return array_keys($names);
+        return $this->session->sourceStyleResolutionState()->generatedContentDataAttributes($element);
     }
 
     public function specificityResolvedSvgCascadeValue(DOMElement $element, string $property): ?string
@@ -3021,11 +3379,29 @@ final class StyleResolver implements ElementPresentationResolver
         return $declared;
     }
 
-    /** A `<br>` breaks a line only in flow: a flex or grid parent blockifies each run into its own item. */
+    /** Whether a `<br>` run in this parent belongs to the anonymous flex or grid item wrapping the text around it. */
+    public function breakContinuesItem(DOMElement $parent): bool
+    {
+        return in_array(strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    /** A `<br>` after an inline paragraph ends its line in flow; in a flex or grid parent that paragraph is an item of its own. */
     public function breakEndsInlineLine(DOMElement $break): bool
     {
         $parent = $break->parentNode;
-        $display = $parent instanceof DOMElement ? strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block') : 'block';
-        return ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+        return ! $parent instanceof DOMElement || ! $this->breakContinuesItem($parent);
+    }
+
+    /** Whether the element's text runs right to left, by CSS or a `dir` attribute. */
+    public function isRightToLeft(DOMElement $element): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $authored = $this->authorViewport->collapsed($node, array('direction'))['direction'] ?? '';
+            foreach ( array(CssValueInspector::withoutImportant($authored), $node->getAttribute('dir')) as $direction ) {
+                $direction = strtolower(trim($direction));
+                if ( in_array($direction, array('ltr', 'rtl'), true) ) return 'rtl' === $direction;
+            }
+        }
+        return false;
     }
 }

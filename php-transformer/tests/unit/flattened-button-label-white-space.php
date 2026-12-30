@@ -20,7 +20,7 @@ foreach ($cases as $name => [$labelCss, $expected]) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
     preg_match('/"className":"[^"]*(blocks-engine-control-[a-f0-9]+-\d+)/', $result['serialized_blocks'], $control);
     $css = implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), $result['source_reports']['wordpress_site_plan']['assets'] ?? array()));
-    $rule = '.' . ($control[1] ?? '?') . '.' . ($control[1] ?? '?') . '>.wp-block-button__link{';
+    $rule = '.' . ($control[1] ?? '?') . ':not(.be-c-0)>.wp-block-button__link{';
     if (!str_contains($result['serialized_blocks'], '<!-- wp:button ') || !str_contains($css, $rule . $expected)) {
         throw new RuntimeException($name . ": flattened label white-space must reach the button link.\n" . $css);
     }

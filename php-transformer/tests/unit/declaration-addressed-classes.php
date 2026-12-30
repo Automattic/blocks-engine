@@ -81,8 +81,14 @@ $second = 'blocks-engine-control-222222222222-3';
 $third = 'blocks-engine-control-333333333333-1';
 $assert($address($a, $nested($first, 'CONTROL')) === $address($a, $nested($second, 'CONTROL')), 'Sibling alternatives\' provisional names do not enter a carrier\'s address.');
 $assert($address($a, $nested($first, 'CONTROL')) === $address($a, $nested('CONTROL', $second, $third)), 'Sibling alternatives\' count and order do not enter a carrier\'s address.');
-$assert($address($a, $nested($first, 'CONTROL')) !== $address($a, $nested('blocks-engine-semantic-111111111111-0', 'CONTROL')), 'A sibling\'s carrier kind still enters the address.');
-$assert($address($a, '.page :is(.x,:is(.' . $first . ',.CONTROL)){color:red}') !== $address($a, '.page :is(#x,:is(.' . $first . ',.CONTROL)){color:red}'), 'Non-carrier siblings that weigh the list keep their text.');
+$semantic = 'blocks-engine-semantic-111111111111-0';
+$assert($address($a, $nested($first, 'CONTROL')) === $address($a, $nested($semantic, 'CONTROL')), 'A weighable sibling contributes specificity, not carrier kind.');
+$unweighable = static fn (string $peer): string => '.page :is(#menu,.CONTROL,:lang(en).' . $peer . '){display:none}';
+$assert($address($a, $unweighable($first)) === $address($a, $unweighable($second)), 'Fallback ignores sibling carriers\' provisional names.');
+$assert($address($a, $unweighable($first)) !== $address($a, $unweighable($semantic)), 'Fallback retains sibling carrier kind when specificity cannot be read.');
+$assert($address($a, '.page :is(.x,:is(.' . $first . ',.CONTROL)){color:red}') !== $address($a, '.page :is(#x,:is(.' . $first . ',.CONTROL)){color:red}'), 'A heavier non-carrier sibling changes the address.');
+$assert($address($a, '.page :is(#x,:is(#inner,.CONTROL)){color:red}') === $address($a, '.page :is(#y,:is(#inner,.CONTROL)){color:red}'), 'An inner list\'s reduced identity does not prevent weighing the enclosing list.');
+$assert($address($a, '.page:where(.CONTROL,#x){color:red}') === $address($a, '.page:where(.CONTROL,.y){color:red}'), 'Siblings under :where() do not contribute specificity.');
 foreach (array(
     static fn (string $peer): string => '.page :is(#menu,.' . $peer . ' .CONTROL){display:none}',
     static fn (string $peer): string => '.page :is(#menu,.CONTROL.' . $peer . '){display:none}',

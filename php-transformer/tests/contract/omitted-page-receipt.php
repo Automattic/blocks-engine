@@ -156,4 +156,39 @@ foreach ( $integrity as $name => $error ) {
     $assert($throws(static fn () => $stagedCompile(new ArtifactCompiler(beforeDocumentTransform: $hook), $artifact), get_class($error)), "A {$name} error on a non-entry page still fails the staged compile.");
 }
 
+// 7. Empty conversion output is only omittable for a non-entry page
+// whose source body is not proven empty.
+$emptyBody = '<!doctype html><html><head><title>Empty</title></head><body></body></html>';
+foreach (array(
+    'omitted' => array('pricing.html', '<!doctype html><html><head><title>Pricing</title><style>.gone{display:none}</style></head><body><noscript><span class="gone">Café</span><span hidden>Sale</span>Shop</noscript></body></html>'),
+    'failed' => array('index.html', $emptyBody),
+    'kept' => array('pricing.html', $emptyBody),
+) as $expected => [$path, $html]) {
+    $case = $artifact;
+    $case['files'][$path] = $html;
+    $whole = (new ArtifactCompiler())->compile($case)->toArray();
+    [$staged, $receipts] = $stagedCompile(new ArtifactCompiler(), $case);
+    $plan = $whole['source_reports']['wordpress_site_plan'] ?? null;
+    $assert($whole['status'] === $staged['status'] && $plan === ($staged['source_reports']['wordpress_site_plan'] ?? null), "Whole and staged compilation agree when an empty conversion is {$expected}.");
+    if ('failed' === $expected) {
+        $diagnostics = $whole['source_reports']['wordpress_site_plan_diagnostics'] ?? array();
+        $assert('failed' === $whole['status'] && null === $plan && array($path) === array_column($diagnostics, 'source_path') && 'empty_block_markup' === ($diagnostics[0]['reason'] ?? null), 'The empty entry page still fails identity validation.');
+        $assert($diagnostics === ($staged['source_reports']['wordpress_site_plan_diagnostics'] ?? null), 'The staged entry page fails with the same identity diagnostic.');
+        continue;
+    }
+    WordPressSitePlan::assertValid($plan);
+    $pages = array_column($plan['pages'], null, 'source_path');
+    $omitted = $omittedOf($plan);
+    $receipt = $receipts[$path];
+    if ('omitted' === $expected) {
+        $assert('success_with_warnings' === $whole['status'] && 2 === count($pages) && isset($pages['index.html'], $pages['about.html']), 'The healthy pages are planned when another page compiles to nothing.');
+        $row = $omitted[0] ?? array();
+        $assert(1 === count($omitted) && $path === ($row['source_path'] ?? null) && 'page_compile_empty_block_markup' === ($row['reason_code'] ?? null) && str_contains($row['message'], '12 characters; 8 hidden'), 'The omission names the page and counts its source text and hidden text.');
+        $expectedReceiptOmission = array('source_path' => $path, 'reason_code' => $row['reason_code'], 'message' => $row['message']);
+        $assert(array($expectedReceiptOmission) === ($receipt['terminal_reduction']['omitted_pages'] ?? null) && array() === $receipt['owned_document_paths'], 'The staged receipt records the omission and owns no compiled document.');
+    } else {
+        $assert(3 === count($pages) && array() === $omitted && true === ($pages[$path]['empty_source_body'] ?? null) && '' === ($pages[$path]['canonical_block_markup'] ?? null), 'A page with a proven empty source body is still kept with empty content.');
+    }
+}
+
 echo "omitted-page-receipt contract passed\n";

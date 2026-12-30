@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
@@ -14,7 +15,7 @@ try {
         env: {...process.env, SIBLING_LINK_LISTS_ARTIFACT: artifact},
     });
     const fixture = JSON.parse(readFileSync(artifact, 'utf8'));
-    browser = await chromium.launch({headless: true});
+    browser = await launchHeadlessChrome(chromium);
     const page = await browser.newPage();
     for (const width of [390, 768, 1440]) {
         await page.setViewportSize({width, height: 900});

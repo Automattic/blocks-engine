@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
@@ -266,10 +267,13 @@ final class SourceElementClassifier
         return !preg_match('/!\s*important/i', $style);
     }
 
+    /** Words that name a moving surface, as a regular expression alternation. */
+    public const MOTION_STRUCTURE_WORDS = 'band|carousel|loop|marquee|mask|rail|scroller|slider|ticker|track|viewport';
+
     public function hasMotionStructureToken(DOMElement $element): bool
     {
         $identity = strtolower(SourceDom::authorIdentityAttribute($element, 'class') . ' ' . SourceDom::authorIdentityAttribute($element, 'id'));
-        return (bool) preg_match('/(?:^|[^a-z0-9])(?:band|carousel|loop|marquee|mask|rail|scroller|slider|ticker|track|viewport)(?:[^a-z0-9]|$)/', $identity);
+        return (bool) preg_match('/(?:^|[^a-z0-9])(?:' . self::MOTION_STRUCTURE_WORDS . ')(?:[^a-z0-9]|$)/', $identity);
     }
 
     public function isNonNeutralVisualTopologyDeclaration(string $property, string $value): bool
@@ -407,7 +411,7 @@ final class SourceElementClassifier
     public function isInlineSourceElement(string $tagName): bool
     {
         return $this->isInlineContentElement($tagName)
-            || in_array($tagName, array( 'a', 'audio', 'bdi', 'bdo', 'button', 'canvas', 'data', 'dfn', 'img', 'input', 'label', 'meter', 'output', 'picture', 'progress', 'q', 'select', 'svg', 'textarea', 'video' ), true);
+            || in_array($tagName, array( 'a', 'audio', 'button', 'canvas', 'data', 'dfn', 'img', 'input', 'label', 'meter', 'output', 'picture', 'progress', 'q', 'select', 'svg', 'textarea', 'video' ), true);
     }
 
     public function hasBlockContentChildren(DOMElement $element): bool
@@ -723,11 +727,12 @@ final class SourceElementClassifier
         if ( $image instanceof DOMElement ) {
             $path = parse_url(SourceDom::attr($image, 'src'), PHP_URL_PATH);
             $extension = strtolower((string) pathinfo(is_string($path) ? $path : '', PATHINFO_EXTENSION));
-            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif')[$extension] ?? '';
+            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'svg' => 'image/svg+xml')[$extension] ?? '';
         }
         // Native image metadata can replay viewport selection without proving
         // equal crops. Keep format negotiation on the companion path: the
-        // fallback must be a known raster and explicit types must match it.
+        // fallback must be a known image type (a raster or SVG, which
+        // core/image renders alike) and explicit types must match it.
         $replayable = '' !== $imageType;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( str_contains($parent->tagName, '-') ) {
@@ -1019,17 +1024,25 @@ final class SourceElementClassifier
             return true;
         }
 
-        // Capture duplicates are alternatives, not independent gallery items.
-        // Keep the existing boundary for the capture variant ID convention.
+        // Capture duplicates are alternatives, not independent gallery items,
+        // unless each copy names its device: a core image carries that itself.
         foreach ( $element->getElementsByTagName('*') as $child ) {
             if ( $child instanceof DOMElement
                 && str_contains(SourceDom::attr($child, 'id'), CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX)
+                && ! $this->isDeviceScopedImage($child)
                 && $this->hasResponsiveImageSources($element) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function isDeviceScopedImage(DOMElement $element): bool
+    {
+        return 'img' === strtolower($element->tagName)
+            && '' !== trim(SourceDom::attr($element, CaptureEvidence::DEVICE_ONLY) . SourceDom::attr($element, CaptureEvidence::DEVICE_HIDE))
+            && EngineMarker::deviceVisibilityIsClassCarried($element);
     }
 
     public function hasResponsiveImageSources(DOMElement $element): bool
@@ -1092,7 +1105,48 @@ final class SourceElementClassifier
         if ( 'x' === $family && '' !== $src && ( null === $oneX || $src === $oneX ) ) {
             return false;
         }
+        // Every candidate naming the `src` file leaves only its density to
+        // the descriptors; the lowering restates the size that density gave.
+        if ( 'w' === $family && $this->hasSameResourceWidthFamily($image) ) {
+            return false;
+        }
         return ! $hasDisplayWidth();
+    }
+
+    /** Whether every candidate is described by a positive resource width. */
+    public function hasWidthDescriptorFamily(DOMElement $image): bool
+    {
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) ) {
+                return false;
+            }
+        }
+        return array() !== $candidates;
+    }
+
+    /**
+     * A w-descriptor srcset whose every candidate is the image's own `src`:
+     * one resource, so the selected descriptor changes only its density.
+     */
+    public function hasSameResourceWidthFamily(DOMElement $image): bool
+    {
+        $src = trim(SourceDom::attr($image, 'src'));
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        if ( '' === $src || array() === $candidates ) {
+            return false;
+        }
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) || $src !== trim($candidate['url']) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function isWidthDescriptor(string $descriptor): bool
+    {
+        return 1 === preg_match('/^[1-9]\d*w$/i', $descriptor);
     }
 
     public function hasCapturedMediaContent(DOMElement $element): bool
@@ -1111,6 +1165,7 @@ final class SourceElementClassifier
         $surface = InteractiveSurface::classify($element);
         if (null !== $surface && 'carousel' !== $surface['kind']) return false;
         if ('evidence' === ($surface['source'] ?? null)) return true;
+        if ('carousel' === strtolower(trim(SourceDom::attr($element, 'aria-roledescription')))) return true;
         $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
             $element->tagName,
             SourceDom::authorIdentityAttribute($element, 'id'),
@@ -1133,23 +1188,37 @@ final class SourceElementClassifier
             return true;
         }
         foreach ( $element->childNodes as $child ) {
-            if ( $child instanceof DOMElement && $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE) ) {
+            if ( $child instanceof DOMElement && ( $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE)
+                || 'slide' === strtolower(trim(SourceDom::attr($child, 'aria-roledescription'))) )
+            ) {
                 return true;
             }
         }
 
-        $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
-            $element->tagName,
-            SourceDom::authorIdentityAttribute($element, 'id'),
-            SourceDom::authorIdentityAttribute($element, 'class'),
-        ))));
-
-        return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)
-            // A slider host tag alone does not prove its children form a track.
-            || 1 === preg_match('/(?:^|[^a-z0-9])slider(?:[^a-z0-9]|$)/', substr($identity, strlen($element->tagName)))
+        return self::namesTrack($element)
             || $this->isHomogeneousMediaSlideList($element)
             // The responsive testimonial fixture has an unmarked list wrapper.
             || 'slidesWrapper' === SourceDom::attr($element, 'data-testid');
+    }
+
+    /** Whether the element's tag, id or class names a slider's track. */
+    private static function namesTrack(DOMElement $element): bool
+    {
+        $names = implode(' ', array(
+            $element->tagName,
+            SourceDom::authorIdentityAttribute($element, 'id'),
+            SourceDom::authorIdentityAttribute($element, 'class'),
+        ));
+        // Few elements name one, and this is asked of every descendant of
+        // every container, so split the names into words only for those.
+        if ( 1 !== preg_match('/track|rail|scroll|slide/i', $names) ) {
+            return false;
+        }
+        $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), $names));
+
+        return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)
+            // A slider host tag alone does not prove its children form a track.
+            || 1 === preg_match('/(?:^|[^a-z0-9])slider(?:[^a-z0-9]|$)/', substr($identity, strlen($element->tagName)));
     }
 
     /** A bounded collection of same-kind, image- or native-video-bearing slide children. */
@@ -1187,11 +1256,7 @@ final class SourceElementClassifier
                 && '' !== trim(SourceDom::attr($element, 'aria-label')))
             || ('' === trim(SourceDom::attr($element, 'role'))
                 && 1 === preg_match('/^\d+$/D', trim(SourceDom::attr($element, 'tabindex')))
-                && 1 === preg_match('/(?:^|[^a-z])(?:prev|previous|next)(?:[^a-z]|$)/', strtolower(implode(' ', array(
-                    SourceDom::attr($element, 'aria-label'),
-                    SourceDom::attr($element, 'title'),
-                    SourceDom::authorIdentityAttribute($element, 'class'),
-                ))))))
+                && $this->namesSteppingDirection($element)))
             && ! self::isDocumentNavigationLink($element)
             && ! $this->isExpandedCarouselState($element, $root);
     }
@@ -1222,9 +1287,10 @@ final class SourceElementClassifier
      * at capture time. Thumbnail-pager images complete the set. Identities are
      * deduped (orig vs thumb filename variants) and returned in source order.
      *
+     * @param (callable(DOMElement, DOMElement): bool)|null $scrolls See stageImagesFromSlideshowRoot().
      * @return list<DOMElement>
      */
-    public function imageSlideshowStageImages(DOMElement $element): array
+    public function imageSlideshowStageImages(DOMElement $element, ?callable $scrolls = null): array
     {
         // A proved directional stage is a behavior owner, including below a
         // thin host. A static media collection cannot flatten that boundary.
@@ -1234,12 +1300,13 @@ final class SourceElementClassifier
         }
         $root = $this->slideshowCollectionRoot($element);
 
-        return $root instanceof DOMElement ? $this->stageImagesFromSlideshowRoot($root) : array();
+        return $root instanceof DOMElement ? $this->stageImagesFromSlideshowRoot($root, $scrolls) : array();
     }
 
-    public function isImageOnlySlideshowCollection(DOMElement $element): bool
+    /** @param (callable(DOMElement, DOMElement): bool)|null $scrolls See stageImagesFromSlideshowRoot(). */
+    public function isImageOnlySlideshowCollection(DOMElement $element, ?callable $scrolls = null): bool
     {
-        return 2 <= count($this->imageSlideshowStageImages($element));
+        return 2 <= count($this->imageSlideshowStageImages($element, $scrolls));
     }
 
     /**
@@ -1272,18 +1339,68 @@ final class SourceElementClassifier
         );
     }
 
-    public function slideshowImageCaption(DOMElement $image): string
+    /**
+     * The whole slide around a stage image: its outermost slide-like ancestor
+     * that holds no other image. Item-named wrappers nest inside a slide, and
+     * the innermost one often holds the bare image, beside its caption and link.
+     */
+    public function slideshowSlide(DOMElement $image): ?DOMElement
     {
-        for ( $node = $image->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( ! $this->isCarouselSlideChild($node) ) {
-                continue;
+        $slide = null;
+        for ( $node = $image->parentNode; $node instanceof DOMElement && 1 === $node->getElementsByTagName('img')->length; $node = $node->parentNode ) {
+            if ( $this->isCarouselSlideChild($node) ) {
+                $slide = $node;
             }
-            $text = trim((string) preg_replace('/\s+/', ' ', str_replace("\xc2\xa0", ' ', $node->textContent ?? '')));
-
-            return $text;
         }
 
-        return '';
+        return $slide;
+    }
+
+    /** The slide's text, one line per source block. */
+    public function slideshowImageCaption(DOMElement $image): string
+    {
+        $slide = $this->slideshowSlide($image);
+        if ( ! $slide instanceof DOMElement ) {
+            return '';
+        }
+        $lines = preg_split('/\n/', $this->slideText($slide)) ?: array();
+        $lines = array_map(static fn (string $line): string => trim((string) preg_replace('/\s+/', ' ', str_replace("\xc2\xa0", ' ', $line))), $lines);
+
+        return implode("\n", array_filter($lines, static fn (string $line): bool => '' !== $line));
+    }
+
+    private function slideText(DOMElement $element): string
+    {
+        $text = '';
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof \DOMText ) {
+                $text .= preg_replace('/\s+/', ' ', $child->data);
+            } elseif ( $child instanceof DOMElement ) {
+                $tag = strtolower($child->tagName);
+                if ( in_array($tag, array( 'script', 'style', 'template', 'noscript', 'svg', 'button' ), true) ) {
+                    continue;
+                }
+                $isLine = in_array($tag, array( 'div', 'p', 'figcaption', 'li', 'br' ), true);
+                $text .= $isLine ? "\n" . $this->slideText($child) . "\n" : $this->slideText($child);
+            }
+        }
+
+        return $text;
+    }
+
+    /** The slide's one destination: a link around the image, or one laid over it. */
+    public function slideshowImageLink(DOMElement $image): ?DOMElement
+    {
+        $slide = $this->slideshowSlide($image);
+        $links = array();
+        foreach ( $slide?->getElementsByTagName('a') ?? array() as $link ) {
+            $href = trim(SourceDom::attr($link, 'href'));
+            if ( '' !== $href && ! str_starts_with($href, '#') ) {
+                $links[$href] ??= $link;
+            }
+        }
+
+        return 1 === count($links) ? reset($links) : null;
     }
 
     public function isExpandedCarouselState(DOMElement $element, DOMElement $root): bool
@@ -1375,9 +1492,10 @@ final class SourceElementClassifier
     }
 
     /**
+     * @param (callable(DOMElement, DOMElement): bool)|null $scrolls Whether the row around an image scrolls sideways within a root.
      * @return list<DOMElement>
      */
-    private function stageImagesFromSlideshowRoot(DOMElement $root): array
+    private function stageImagesFromSlideshowRoot(DOMElement $root, ?callable $scrolls): array
     {
         $list = null;
         $items = array();
@@ -1400,7 +1518,11 @@ final class SourceElementClassifier
         // Core Gallery cannot step through a track. A collection that ships
         // its own stepping pair is a carousel; flattening it into a gallery
         // would drop both controls and the slide geometry they step through.
-        if ( $this->hasSteppingControlPair($root, $list, count($items)) ) {
+        // A lone arrow beside a row the visitor can scroll is the exception:
+        // the gallery keeps that row scrolling, so every slide stays in reach.
+        $controls = $this->steppingControlCount($root, $list, count($items));
+        $firstImage = $items[0]->getElementsByTagName('img')->item(0);
+        if ( 1 < $controls || ( 1 === $controls && ! ( null !== $scrolls && $firstImage instanceof DOMElement && $scrolls($firstImage, $root) ) ) ) {
             return array();
         }
 
@@ -1469,12 +1591,13 @@ final class SourceElementClassifier
      * slides the pair is ambiguous. Several pairs, each joined in its own
      * container, are breakpoint copies of the pair. A thumbnail control
      * shows the slide it selects; a collection with thumbnails keeps the gallery path. The signal is structural: it does not depend
-     * on the controls' wording.
+     * on the controls' wording. Returns 2 for a pair, 1 for a lone arrow named
+     * for the way it steps, and 0 otherwise.
      */
-    private function hasSteppingControlPair(DOMElement $root, DOMElement $list, int $slideCount): bool
+    private function steppingControlCount(DOMElement $root, DOMElement $list, int $slideCount): int
     {
         if ( $slideCount <= 2 ) {
-            return false;
+            return 0;
         }
         $slideImages = array();
         foreach ( $list->getElementsByTagName('img') as $image ) {
@@ -1497,7 +1620,7 @@ final class SourceElementClassifier
             }
             foreach ( $candidate->getElementsByTagName('img') as $image ) {
                 if ( $image instanceof DOMElement && isset($slideImages[$this->imageIdentityKey($image)]) ) {
-                    return false;
+                    return 0;
                 }
             }
             // A numbered or indexed control selects one slide: it is a pager
@@ -1512,11 +1635,21 @@ final class SourceElementClassifier
             }
             $controls[] = $candidate;
         }
-        if ( 2 === count($controls) ) {
-            return true;
+        if ( 1 === count($controls) ) {
+            return $this->namesSteppingDirection($controls[0]) ? 1 : 0;
         }
 
-        return $this->isBreakpointControlPairSet($controls, $slideCount);
+        return 2 === count($controls) || $this->isBreakpointControlPairSet($controls, $slideCount) ? 2 : 0;
+    }
+
+    /** A slider that does not loop leaves out the arrow it cannot use: at its first slide only "Next" exists. */
+    private function namesSteppingDirection(DOMElement $control): bool
+    {
+        return 1 === preg_match('/(?:^|[^a-z])(?:prev|previous|next)(?:[^a-z]|$)/', strtolower(implode(' ', array(
+            SourceDom::attr($control, 'aria-label'),
+            SourceDom::attr($control, 'title'),
+            SourceDom::authorIdentityAttribute($control, 'class'),
+        ))));
     }
 
     /**

@@ -78,14 +78,24 @@ final class RenderEquivalentMarkup
      * read `grid-row` and `grid-column` back as the `grid-area` shorthand.
      * One spelling per device, like the element's own style; anything that is
      * not a device map of declaration strings is returned unchanged.
+     *
+     * A device's entry replaces the element's whole style attribute, and a
+     * device without one keeps it. Given that style, an entry repeating it is
+     * left out: it renders what no entry renders. An empty string means no
+     * device changes the element.
      */
-    public static function canonicalDeviceStyles(string $value, bool $ignoreMotion = false): string
+    public static function canonicalDeviceStyles(string $value, bool $ignoreMotion = false, ?string $ownStyle = null): string
     {
         $styles = json_decode($value, true);
         if (!is_array($styles) || array() === $styles) return $value;
         foreach ($styles as $device => $style) {
             if (!is_string($device) || !is_string($style)) return $value;
             $styles[$device] = self::canonicalStyle($style, $ignoreMotion);
+        }
+        if (null !== $ownStyle) {
+            $ownStyle = self::canonicalStyle($ownStyle, $ignoreMotion);
+            $styles = array_filter($styles, static fn (string $style): bool => $style !== $ownStyle);
+            if (array() === $styles) return '';
         }
         ksort($styles);
         return (string) json_encode($styles, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

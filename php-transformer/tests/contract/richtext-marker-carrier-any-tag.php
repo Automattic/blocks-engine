@@ -11,9 +11,9 @@ $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
 
-// An author-styled `<em>` becomes a RichText marker carrier. Its marker rule
-// carries `font-size:1.02em`; the rule must address the carrier whatever its
-// tag, or the line keeps the heading's size.
+// An author-styled `<em>` holds a RichText marker carrier. Its marker rule
+// carries `font-size:1.02em`; the rule must size the line once: on the carrier
+// whatever its tag, and not on the kept `<em>` around it as well.
 $html = <<<'HTML'
 <!doctype html><html><head><style>
 .hero h1{font:400 60px/1.1 Georgia,serif}
@@ -38,9 +38,9 @@ foreach ($plan['pages'] ?? array() as $page) $markup .= $page['canonical_block_m
 $dom = new DOMDocument();
 @$dom->loadHTML(StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($markup));
 $xpath = new DOMXPath($dom);
-$em = $xpath->query('//em[contains(concat(" ", normalize-space(@class), " "), " headline ")]')->item(0);
-$heading = $xpath->query('//h1')->item(0);
-$assert($em instanceof DOMElement && $heading instanceof DOMElement, 'The heading and its emphasised line survive; got ' . $markup);
+$carrier = $xpath->query('//h1//*[contains(concat(" ", normalize-space(@class), " "), " headline ")]')->item(0);
+$em = $xpath->query('//h1//em')->item(0);
+$assert($carrier instanceof DOMElement && $em instanceof DOMElement, 'The heading and its emphasised line survive; got ' . $markup);
 
 $enqueued = array();
 foreach ($plan['assets'] ?? array() as $asset) {
@@ -51,6 +51,9 @@ foreach ($plan['assets'] ?? array() as $asset) {
 }
 ksort($enqueued);
 $cascade = new StaticCssCascade($dom, implode("\n", $enqueued));
-$resolved = $cascade->resolve($em, array('font-size'), array());
-$assert('1.02em' === ($resolved['font-size'] ?? null), 'The <em> carrier keeps its 1.02em size; got ' . json_encode($resolved) . ' on ' . $dom->saveHTML($em));
+$sizes = array();
+for ($node = $carrier; $node instanceof DOMElement && 'h1' !== $node->tagName; $node = $node->parentNode) {
+    $sizes[] = $cascade->resolve($node, array('font-size'), array())['font-size'] ?? '';
+}
+$assert(array('1.02em') === array_values(array_filter($sizes)), 'The line is sized 1.02em once; got ' . json_encode($sizes) . ' on ' . $dom->saveHTML($em));
 echo "RichText marker carrier of any tag passed.\n";

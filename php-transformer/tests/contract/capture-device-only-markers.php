@@ -22,9 +22,9 @@ $previous = libxml_use_internal_errors(true);
 $document->loadHTML('<!doctype html><html><body>' . $markup . '</body></html>');
 libxml_clear_errors();
 libxml_use_internal_errors($previous);
-foreach (array('M' => 'data-blocks-engine-capture-device-only', 'D' => 'data-blocks-engine-capture-device-hide') as $id => $attribute) {
+foreach (array('M' => 'blocks-engine-device-only-mobile', 'D' => 'blocks-engine-device-hide-mobile') as $id => $class) {
     $element = $document->getElementById($id);
-    $assert($element instanceof DOMElement && 'mobile' === $element->getAttribute($attribute), '#' . $id . ' retains ' . $attribute . '="mobile" on the emitted element.');
+    $assert($element instanceof DOMElement && in_array($class, explode(' ', $element->getAttribute('class')), true), '#' . $id . ' carries ' . $class . ' on the emitted element.');
     $assert('div' === $element->tagName, '#' . $id . ' retains its div host.');
     $assert(1 === substr_count($markup, 'id="' . $id . '"'), '#' . $id . ' retains exactly one anchor.');
     $assert($document->getElementById('H' . $id)?->parentNode?->isSameNode($element) ?? false, '#' . $id . ' retains its header child.');

@@ -84,7 +84,7 @@ foreach ($table as [$class, $html, $components]) {
 }
 foreach (array(
     'page count' => array_fill(0, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer::DEFAULT_MAX_FILES + 1, array()),
-    'component count' => array(array('components' => array_fill(0, 65, array('kind' => 'unsupported')))),
+    'component count' => array(array('components' => array_fill(0, 65, array('kind' => 'menu')))),
     'expanded bytes' => array(array('components' => array_fill(0, 32, array('ref' => 'shared')))),
 ) as $limit => $pages) {
     $report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'pages' => $pages);

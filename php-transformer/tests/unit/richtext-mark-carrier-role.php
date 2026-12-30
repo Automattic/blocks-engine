@@ -93,6 +93,23 @@ $assert(
     'an ordinary styling-hook span with no pseudo-element tag dependency still lowers to a <mark role="none"> carrier'
 );
 
+// The capture's device runtime replaces a carrier's whole style attribute with
+// the recorded device style, so that style must keep the carrier's own needs:
+// the marker projected rules and the mark reset select by, the inline reset, or
+// the reset of a source tag rule, which the device's own longhands still override.
+$deviceEvidence = ' data-blocks-engine-capture-device-inline="' . htmlspecialchars('{"mobile":"font-size:26px;"}', ENT_QUOTES) . '"';
+foreach ( array(
+    'marker carrier' => array( '<h2 class="t"><span class="run" style="font-size:40px"' . $deviceEvidence . '><span class="in">Opening hours</span></span></h2>', '.t{color:#222}.t span{font-weight:700}', '/^--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]+-\d+;font-size:26px$/' ),
+    'inline reset carrier' => array( '<p>Open <span style="font-size:40px"' . $deviceEvidence . '>daily</span> from nine</p>', '', '/^background-color:transparent;color:inherit;font-size:26px$/' ),
+    'tag rule reset carrier' => array( '<p>Open <span class="run" style="font-size:40px"' . str_replace('26px;', '26px;padding-left:4px;background-color:#eee', $deviceEvidence) . '>daily</span> from nine</p>', 'p,span{background:0 0;border:0;margin:0;padding:0}', '/^color:inherit;background:0 0;border:0;margin:0;padding:0;font-size:26px;padding-left:4px;background-color:#eee$/' ),
+) as $case => [$deviceHtml, $deviceCss, $expectedDeviceStyle] ) {
+    $deviceDocument = new DOMDocument();
+    $deviceDocument->loadHTML((string) ($transform($deviceHtml, $deviceCss)['serialized_blocks'] ?? ''), LIBXML_NOERROR);
+    $deviceMark = ( new DOMXPath($deviceDocument) )->query('//mark[@data-blocks-engine-capture-device-inline]')->item(0);
+    $deviceStyle = $deviceMark instanceof DOMElement ? (string) (json_decode($deviceMark->getAttribute('data-blocks-engine-capture-device-inline'), true)['mobile'] ?? '') : '';
+    $assert(1 === preg_match($expectedDeviceStyle, $deviceStyle), "{$case}: the recorded device style keeps the declarations the carrier needs, got '{$deviceStyle}'");
+}
+
 if ( 0 < $failures ) {
     exit(1);
 }

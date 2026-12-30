@@ -100,8 +100,9 @@ final class SourceDeclarations
     {
         $declarations = array();
         foreach ( CssRuleAnalyzer::declarationList($style) as [ 'name' => $name, 'value' => $value ] ) {
-            // A browser drops `0: none`; its name would also be an int key.
-            if ( CssPropertyName::startsLikeNumber($name) ) {
+            // A browser drops `0: none`; its name would also be an int key. It
+            // drops an invalid font shorthand too, which then resets nothing.
+            if ( CssPropertyName::startsLikeNumber($name) || ('font' === $name && CssFontShorthand::isInvalid($value)) ) {
                 continue;
             }
             $value = preg_replace('/\s+/', ' ', $value) ?? $value;

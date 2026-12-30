@@ -8,6 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDisco
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -21,7 +23,8 @@ final class NavigationHostConverter implements ElementConverter
 {
     public function __construct(
         private readonly PatternTreeConverter $tree,
-        private readonly LayoutShellLowering $layoutShells,
+        private readonly SourceBlockCreator $createBlock,
+        private readonly StyleResolver $styleResolver,
         private readonly NavigationDiscovery $navigationDiscovery
     ) {
     }
@@ -43,6 +46,6 @@ final class NavigationHostConverter implements ElementConverter
             return ConversionOutcome::handled($navigation);
         }
 
-        return ConversionOutcome::handled($this->layoutShells->blockForElements(array( $element ), array( $navigation ), $element));
+        return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), array( $navigation ), $element));
     }
 }

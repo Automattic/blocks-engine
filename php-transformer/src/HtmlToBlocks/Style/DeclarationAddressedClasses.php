@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Closure;
@@ -34,6 +35,11 @@ final class DeclarationAddressedClasses
     public function replacements(array $stylesheets): array
     {
         $records = array();
+        // Sheets restate the same arm for other declarations, conditions and
+        // surfaces, and an arm can list many carriers: derive each arm once.
+        $surfaces = array();
+        // Peers in one list share their record text; hold each text once.
+        $texts = array();
         $transformer = new CssStylesheetTransformer();
         foreach ($stylesheets as $stylesheet) {
             $context = array(
@@ -42,7 +48,7 @@ final class DeclarationAddressedClasses
                 (string) ($stylesheet['media'] ?? ''),
                 (string) ($stylesheet['type'] ?? ''),
             );
-            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, $context): void {
+            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, &$surfaces, &$texts, $context): void {
                 // Only a rule naming a provisional identity contributes one.
                 if (!str_contains($selector, 'blocks-engine-')) return;
                 $declarations = self::declarations($body);
@@ -50,11 +56,10 @@ final class DeclarationAddressedClasses
                 // published selectors and their specificity remain untouched.
                 $selector = CssSelectorListCompactor::expand($selector);
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $arm) {
-                    preg_match_all(self::PATTERN, $arm, $matches);
-                    foreach (array_unique($matches[0]) as $marker) {
-                        $surface = self::peerNeutral(str_replace($marker, '__control__', trim($arm)));
+                    $arm = trim($arm);
+                    foreach ($surfaces[$arm] ??= self::surfaces($arm, $texts) as $marker => $surface) {
                         $record = json_encode(array($context, $parents, $surface, $declarations), JSON_THROW_ON_ERROR);
-                        $records[$marker][] = $record;
+                        $records[$marker][] = $texts[$record] ??= $record;
                     }
                 }
             });
@@ -62,8 +67,12 @@ final class DeclarationAddressedClasses
         $replacements = array();
         foreach ($records as $marker => $rules) {
             // Keep competing rule order, including A/B/A overrides. Sorting
-            // or treating these records as an unordered set changes CSS.
-            $signature = implode("\n", $rules);
+            // or treating these records as an unordered set changes CSS. An
+            // earlier copy of a rule restated verbatim later (same context,
+            // surface and declarations) never wins against that copy, so only
+            // the last copy is identity: a route stylesheet repeating a shared
+            // rule otherwise renames the same carrier on that route alone.
+            $signature = implode("\n", array_intersect_key($rules, array_flip(array_flip($rules))));
             preg_match('/^blocks-engine-(control|native-button|richtext|semantic)-/', $marker, $kind);
             $replacements[$marker] = 'blocks-engine-' . $kind[1] . '-' . substr(hash('sha256', $signature), 0, 12) . '-0';
         }
@@ -71,9 +80,28 @@ final class DeclarationAddressedClasses
     }
 
     /**
+     * Each provisional identity the arm names, with the arm as that control's
+     * surface.
+     *
+     * @param array<string, string> $texts
+     * @return array<string, string>
+     */
+    private static function surfaces(string $arm, array &$texts): array
+    {
+        preg_match_all(self::PATTERN, $arm, $matches);
+        $surfaces = array();
+        foreach (array_unique($matches[0]) as $marker) {
+            $surface = self::peerNeutral(str_replace($marker, '__control__', $arm));
+            $surfaces[$marker] = $texts[$surface] ??= $surface;
+        }
+        return $surfaces;
+    }
+
+    /**
      * The surface with every `:is()`/`:where()` list on the control's path
-     * reduced to the control's own alternatives plus the set of its sibling
-     * alternatives, sibling carriers named by kind only.
+     * reduced to the control's own alternatives and any added specificity.
+     * If the weight cannot be read, keep the sibling text, with provisional
+     * sibling carriers named by kind only.
      *
      * A carrier inside a nested list the compactor cannot expand (an outer
      * list mixes specificities) otherwise takes every sibling alternative's
@@ -90,7 +118,7 @@ final class DeclarationAddressedClasses
      */
     private static function peerNeutral(string $surface): string
     {
-        if (!preg_match(self::PATTERN, $surface)) return $surface;
+        if (!str_contains($surface, ',') || !preg_match('/:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $surface)) return $surface;
         return self::reduceAlternatives($surface) ?? $surface;
     }
 
@@ -104,6 +132,7 @@ final class DeclarationAddressedClasses
             $content = substr($selector, $group['start'] + 1, $group['end'] - $group['start'] - 1);
             if (!$group['list'] || !str_contains($content, '__control__')) continue;
             $own = array();
+            $originalOwn = array();
             $siblings = array();
             $from = 0;
             foreach (array_merge($group['commas'], array($group['end'])) as $comma) {
@@ -113,19 +142,72 @@ final class DeclarationAddressedClasses
                     $reduced = self::reduceAlternatives($alternative);
                     if (null === $reduced) return null;
                     $own[] = $reduced;
+                    $originalOwn[] = trim($alternative);
                     continue;
                 }
-                $siblings[] = preg_replace_callback(
+                $siblings[] = trim($alternative);
+            }
+            // Weigh original alternatives, not identity strings that may
+            // already contain an inner list's synthetic specificity token.
+            $weight = self::siblingWeight(substr($selector, max(0, $group['start'] - 6), min(6, $group['start'])), $originalOwn, $siblings);
+            if (null !== $weight) {
+                $siblings = $weight;
+            } else {
+                $siblings = array_map(static fn (string $alternative): string => preg_replace_callback(
                     self::PATTERN,
                     static fn (array $match): string => preg_replace('/-[a-f0-9]{12}-[0-9]+$/', '-__peer__', $match[0]) ?? $match[0],
-                    trim($alternative)
-                ) ?? $alternative;
+                    $alternative
+                ) ?? $alternative, $siblings);
+                $siblings = array_values(array_unique($siblings));
+                sort($siblings, SORT_STRING);
             }
-            $siblings = array_values(array_unique($siblings));
-            sort($siblings, SORT_STRING);
             $selector = substr_replace($selector, implode(',', array_merge($own, $siblings)), $group['start'] + 1, $group['end'] - $group['start'] - 1);
         }
         return $selector;
+    }
+
+    /**
+     * What sibling alternatives add to a list the control already matches
+     * through its own: nothing under `:where()`, and under `:is()` only the
+     * specificity of the list's most specific alternative. A route that
+     * gathers a different set of other selectors into the same generated
+     * list (an editor restatement of every rule that hides an element) then
+     * leaves the control's address alone unless it changes that weight.
+     * Null keeps the siblings' text when an alternative cannot be weighed.
+     *
+     * @param list<string> $own
+     * @param list<string> $siblings
+     * @return list<string>|null
+     */
+    private static function siblingWeight(string $before, array $own, array $siblings): ?array
+    {
+        if (array() === $siblings || ':where' === strtolower($before)) return array();
+        $ownWeight = self::listWeight($own);
+        $siblingWeight = self::listWeight($siblings);
+        if (null === $ownWeight || null === $siblingWeight) return null;
+        return $siblingWeight > $ownWeight ? array('__specificity(' . implode(',', $siblingWeight) . ')__') : array();
+    }
+
+    /** @param list<string> $alternatives @return array{int, int, int}|null */
+    private static function listWeight(array $alternatives): ?array
+    {
+        $weight = array(0, 0, 0);
+        foreach ($alternatives as $alternative) {
+            // A bare pseudo-class weighs as a class even if the matcher cannot
+            // evaluate it. Count consecutive states separately rather than as
+            // one matcher suffix, and leave quoted attributes and comments alone.
+            if (str_contains($alternative, '\\')) return null;
+            $normalized = preg_replace(
+                '~(?:"[^"]*"|\'[^\']*\'|/\*.*?\*/)(*SKIP)(*F)|(?<!:):(?!before\b|after\b|first-line\b|first-letter\b)[a-z-][a-z0-9_-]*+(?![\w(\x80-\xff-])~is',
+                '.blocks-engine-pseudo-class',
+                $alternative
+            );
+            if (null === $normalized) return null;
+            $parsed = CssSelectorMatcher::parse($normalized);
+            if (!$parsed['supported']) return null;
+            $weight = max($weight, array_values(CssSelectorMatcher::specificityCounts($parsed)));
+        }
+        return $weight;
     }
 
     /**
@@ -141,13 +223,16 @@ final class DeclarationAddressedClasses
         $quote = '';
         $length = strlen($selector);
         for ($offset = 0; $offset < $length; ++$offset) {
+            // Only these bytes are structure; skip the run before the next one.
+            $offset += strcspn($selector, '' === $quote ? '\\"\'(),' : '\\' . $quote, $offset);
+            if ($offset >= $length) break;
             $character = $selector[$offset];
             if ('\\' === $character) {
                 ++$offset;
                 continue;
             }
             if ('' !== $quote) {
-                if ($character === $quote) $quote = '';
+                $quote = '';
                 continue;
             }
             if ('"' === $character || "'" === $character) {
@@ -315,6 +400,11 @@ final class DeclarationAddressedClasses
             }
             if (array() !== $replacements && str_contains($value, 'be-inline-geometry-')) {
                 $value = preg_replace_callback('/be-inline-geometry-[a-f0-9]{16}\b/', static fn (array $match): string => $replacements[$match[0]] ?? $match[0], $value) ?? $value;
+                // Two carriers of one element can publish one address, as when a
+                // link and its image state the same display.
+                do {
+                    $value = preg_replace('/(?<![\w-])(be-inline-geometry-[a-f0-9]{16})(?![\w-])((?:\s+[^\s"\'<>{}\\\\]+)*?)\s+\1(?![\w-])/', '$1$2', $value, -1, $repeated) ?? $value;
+                } while ($repeated > 0);
             }
             return str_contains($value, 'assets/css/') ? strtr($value, $paths) : $value;
         }

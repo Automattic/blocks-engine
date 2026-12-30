@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
@@ -93,6 +94,15 @@ final class ReadableFormControlBlockConverter
             }
         }
 
+        // A field that shows no text and has no name of its own has nothing to
+        // summarize: prose would replace its empty box with an invented word
+        // or repeat the label beside it.
+        if ( null === $label && 'select' !== $tagName && ! FormControlClassifier::hasFormAncestor($element)
+            && '' === trim($element->textContent . SourceDom::attr($element, 'value') . SourceDom::attr($element, 'placeholder') . SourceDom::attr($element, 'aria-label'))
+        ) {
+            $forceNative = true;
+        }
+
         if ( 'select' === $tagName ) {
             $selectBlock = $this->authoredBlockConverter->select($element, $forceNative, $label);
             if ( null !== $selectBlock ) {
@@ -109,8 +119,10 @@ final class ReadableFormControlBlockConverter
                 && array() === FormControlClassifier::controlElements($externalLabel)) {
                 $forceNative = true;
             }
-            // Types without a dedicated prose degradation remain native inputs.
-            $inputBlock = $this->authoredBlockConverter->input($element, $label, false, $forceNative || ! FormControlClassifier::hasProseSummary($element));
+            // Button inputs that cannot use core/button, and types without a
+            // dedicated prose degradation, remain native inputs.
+            $inputBlock = $this->authoredBlockConverter->input($element, $label, false, $forceNative
+                || FormControlClassifier::isNativeButton($element) || ! FormControlClassifier::hasProseSummary($element));
             if ( null !== $inputBlock ) {
                 return $inputBlock;
             }
@@ -173,6 +185,15 @@ final class ReadableFormControlBlockConverter
                     return $this->createBlock->htmlPreservationBlock($element);
                 }
 
+                // A box to tick outside a form is there to be ticked; its
+                // submit value is not text the page shows.
+                if ( 1 === count($controls) && in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio'), true) && ! FormControlClassifier::hasFormAncestor($control) ) {
+                    $inputBlock = $this->authoredBlockConverter->input($control, $element, false, true);
+                    if ( null !== $inputBlock ) {
+                        return $inputBlock;
+                    }
+                }
+
                 $summary = $this->controlText($control);
                 if ( '' !== $summary ) {
                     $blocks[] = $this->createBlock->createBlock('core/paragraph', array( 'content' => $summary ), array(), $control);
@@ -200,9 +221,18 @@ final class ReadableFormControlBlockConverter
             $label = $this->runtime->escapeHtml(trim(preg_replace('/\s+/', ' ', $element->textContent ?? '') ?? ''));
         }
 
-        return '' !== $label
-            ? $this->createBlock->createBlock('core/paragraph', array_merge($this->presentation->presentationAttributes($element), array( 'content' => $label )), array(), $element)
-            : null;
+        if ( '' === $label ) {
+            return null;
+        }
+        $attrs = $this->presentation->presentationAttributes($element);
+        // A legend has no user-agent block margins; the emitted `<p>` would gain
+        // the paragraph's 1em on any side the author left unset. Inside a form
+        // the legend is a group label, marked where that label is built.
+        if ( 'legend' === strtolower($element->tagName) && ! FormControlClassifier::hasFormAncestor($element) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+        }
+
+        return $this->createBlock->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $label )), array(), $element);
     }
 
     private function controlText(DOMElement $control): string

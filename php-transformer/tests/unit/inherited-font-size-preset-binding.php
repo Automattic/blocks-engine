@@ -47,4 +47,17 @@ foreach (array('font:var(--missing)', 'font-size:var(--missing)') as $parentStyl
     }
 }
 
+// A class list takes a preset only when every page's elements with it declare
+// the value. On `product.html` no `.note` declares a size, so the size the
+// `.note` heading of another page declares must not reach it.
+$css = '<style>h4{font-size:28px}.note{margin-bottom:10px}</style>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $css . '<main><h4 class="note">Buttons</h4><h4>Colours</h4></main>',
+    'product.html' => $css . '<main><h1>Tickets</h1><div class="note"><p>In stock</p><p>Ships today</p></div></main>',
+)))->toArray();
+$markups = array_column($result['source_reports']['wordpress_site_plan']['pages'], 'canonical_block_markup');
+$groups = preg_grep('/<!-- wp:group \{[^}]*"className":"note\b/', $markups);
+$assert(1 === count($groups), 'the undeclared class list renders as a group on its page');
+$assert(!str_contains((string) reset($groups), 'font-size'), 'a class list keeps no font size only another page declares: ' . reset($groups));
+
 echo "Inherited font-size preset binding tests passed.\n";

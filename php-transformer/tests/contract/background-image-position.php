@@ -30,8 +30,9 @@ foreach (array(
         throw new RuntimeException($label . ': background must materialize as core/image.');
     }
     $expectedPosition = '' === $position ? '0% 0%' : $position;
-    if (!preg_match('/\b(be-inline-geometry-[a-f0-9]+)\b/', $figure[1], $carrier)
-        || !str_contains($css, '.' . $carrier[1] . '{object-position:' . $expectedPosition . '}.' . $carrier[1] . '>img,.' . $carrier[1] . '>a>img{object-position:inherit}')) {
+    preg_match_all('/\bbe-inline-geometry-[a-f0-9]+\b/', $figure[1], $carriers);
+    $positioned = array_filter($carriers[0], static fn (string $carrier): bool => str_contains($css, '.' . $carrier . '{object-position:' . $expectedPosition . '}.' . $carrier . '>img,.' . $carrier . '>a>img{object-position:inherit}'));
+    if (array() === $positioned) {
         throw new RuntimeException($label . ': image geometry carrier must preserve object-position.');
     }
 }

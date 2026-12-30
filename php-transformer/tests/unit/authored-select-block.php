@@ -26,7 +26,7 @@ const RawHTML = function RawHTML() {};
 const context = {
     window: { wp: {
         blocks: { registerBlockType: ( name, settings ) => { save = settings.save; } },
-        blockEditor: { RichText: {}, InspectorControls: {} },
+        blockEditor: { useBlockProps: (props) => props, RichText: {}, InspectorControls: {} },
         components: { PanelBody: {}, TextControl: {}, TextareaControl: {}, SelectControl: {}, ToggleControl: {} },
         element: {
             createElement: ( type, props, ...children ) => type === RawHTML ? ( children[0] ?? '' ) : { type, props, children },
@@ -59,7 +59,7 @@ const RawHTML = function RawHTML() {};
 const context = { window: { wp: {
     blocks: { registerBlockType: ( name, value ) => { settings = value; } },
     richText: { create: ( { html } ) => ( { text: String( html ).replace( /<[^>]*>/g, '' ) } ) },
-    blockEditor: { RichText, InspectorControls: function() {} },
+    blockEditor: { useBlockProps: (props) => props, RichText, InspectorControls: function() {} },
     components: { PanelBody: function() {}, TextControl, TextareaControl: function() {}, SelectControl: function() {}, ToggleControl: function() {} },
     element: { createElement: ( type, props, ...children ) => type === RawHTML ? ( children[0] || '' ) : ( { type, props: props || {}, children } ), RawHTML, Fragment: 'Fragment' }
 } } };

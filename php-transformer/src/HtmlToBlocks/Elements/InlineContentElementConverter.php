@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
@@ -34,7 +35,9 @@ final class InlineContentElementConverter implements ElementConverter
         private readonly StyleResolver $styleResolver,
         private readonly Runtime $runtime,
         private readonly SourceBlockAttributeProjector $sourceAttributes,
-        private readonly ?PositionedImageFrameLowering $imageFrames = null
+        private readonly ?PositionedImageFrameLowering $imageFrames = null,
+        /** @var (\Closure(DOMElement, array<string, mixed>): ?array<string, mixed>)|null */
+        private readonly ?\Closure $foldedInlineWrapper = null
     ) {
     }
 
@@ -45,7 +48,7 @@ final class InlineContentElementConverter implements ElementConverter
 
     public static function handlesTag(string $tagName): bool
     {
-        return in_array($tagName, array( 'abbr', 'acronym', 'b', 'big', 'cite', 'code', 'del', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var' ), true);
+        return in_array($tagName, array( 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var' ), true);
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
@@ -95,9 +98,17 @@ final class InlineContentElementConverter implements ElementConverter
         // but the button converter lowers it natively once the wrapper is a box.
         if ( $this->sourceElementClassifier->hasFlowContentChildren($element) || $this->hasStructuralButtonDescendant($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
+            // An inline box around one block adds nothing the block needs.
+            $folded = 'span' === $tagName && 1 === count($children) && null !== $this->foldedInlineWrapper ? ($this->foldedInlineWrapper)($element, $children[0]) : null;
+            if ( null !== $folded ) {
+                return ConversionOutcome::handled($folded);
+            }
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+                $attrs = $this->withoutBox($attrs);
+                $children = $this->withInlineTextPaint($element, $children);
+            } else {
+                $children = $this->withContainerLineHeight($element, $children);
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
         }
@@ -122,7 +133,9 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         if ( 0 < $element->getElementsByTagName('svg')->length && $this->runtime->hasVisibleText(SourceDom::outerHtml($element)) ) {
-            $content = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, SourceDom::outerHtml($element));
+            // Resolved while the element still has its ancestors: a detached
+            // copy would miss the author rules that name one of them.
+            $content = $this->richTextMaterializer->contentWithMaterializedSvgImages($element, $this->richTextMaterializer->content($element, array(), true));
             if ( null === $content || $this->richTextMaterializer->requiresHtmlFallbackWithoutNativeSvgImageObjects($content) ) {
                 return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
             }
@@ -212,15 +225,23 @@ final class InlineContentElementConverter implements ElementConverter
         // before the empty-inline omission path can discard it.
         if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->typography()->hasBeforeFontGlyph($element)) {
             $carrier = $element->cloneNode(true);
-            $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
-            // Pseudo typography no longer matches the lowered mark. Carry
-            // only glyph typography, not content or a second pseudo box.
-            $declarations = array_merge($declarations, array_intersect_key(
-                $this->styleResolver->beforePseudoDeclarations($element),
-                array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
-            ));
-            $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
-            $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $semanticMarkers = $this->context->hasAuthorSemanticMarker($element) ? $this->context->semanticMarkers($element) : array();
+            if ( array() !== $semanticMarkers ) {
+                // Author rules reach this element through its semantic marker,
+                // its box and the glyph pseudo-element included, so the mark
+                // carries that marker and answers the projected cascade.
+                $carrier->setAttribute('class', SourceDom::mergeClassNames($carrier->getAttribute('class'), ...$semanticMarkers));
+            } else {
+                $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
+                // Pseudo typography no longer matches the lowered mark. Carry
+                // only glyph typography, not content or a second pseudo box.
+                $declarations = array_merge($declarations, array_intersect_key(
+                    $this->styleResolver->beforePseudoDeclarations($element),
+                    array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
+                ));
+                $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
+                $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            }
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
                 $fallbacks[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::build(array(
@@ -240,12 +261,34 @@ final class InlineContentElementConverter implements ElementConverter
 
         $content = SourceDom::outerHtml($element);
         if ( ! $this->runtime->hasVisibleText($content) ) {
+            // `<div><span><br></span></div>` is an editor's blank line: the
+            // break gives its otherwise empty block one line of height.
+            if ( $this->isSoleContentOfParent($element) && 0 < $element->getElementsByTagName('br')->length ) {
+                $blankLine = $this->richTextMaterializer->content($element, array(), true);
+                if ( $this->runtime->hasVisibleText($blankLine) ) {
+                    return ConversionOutcome::handled($this->sourceElementParagraph($element, $blankLine, true));
+                }
+            }
             $children = $this->context->convertChildren($element, $fallbacks);
-            if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($element) ) {
-                return ConversionOutcome::handled($children[0]);
+            // A wrapper that hides its content is not redundant. An author
+            // display wins over the browser's rule for `hidden`, and an inline
+            // box shows its content with `until-found`.
+            $hides = $element->hasAttribute('hidden') && 'until-found' !== strtolower(SourceDom::attr($element, 'hidden'))
+                && in_array(CssValueInspector::declared($this->styleResolver->structuralPresentationDeclarations($element), 'display'), array( '', 'none' ), true);
+            if ( 1 === count($children) && ! $hides && array() === $this->styleResolver->presentationAttributes($element) ) {
+                return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {
-                return ConversionOutcome::handled($this->group($element, $children));
+                $attrs = $this->styleResolver->presentationAttributes($element);
+                $line = $this->higherContainerLineHeight($element);
+                if ( null !== $this->inlineTextPaint($element) && $this->generatesNoBoxAroundFlowContent($element) ) {
+                    // The container's own line holds the images, and the
+                    // colour shows only on the strip of text height below them.
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS);
+                } elseif ( null !== $line ) {
+                    $attrs['style']['typography']['lineHeight'] = $line;
+                }
+                return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
             }
             $fragmentId = SourceDom::namedFragmentTargetId($element);
             if ( '' !== $fragmentId
@@ -255,13 +298,31 @@ final class InlineContentElementConverter implements ElementConverter
                 $attributes['anchor'] = $fragmentId;
                 return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attributes, array(), $element));
             }
-            if ( $this->context->shouldPreserveEmptyVisualElement($element) ) {
+            // A group has no role to carry, so a named graphic its pseudo-elements
+            // draw keeps its own markup: role, name, class and custom properties.
+            if ( 'img' === SourceDom::role($element) && '' !== trim(SourceDom::attr($element, 'aria-label'))
+                && $this->context->isPseudoPaintedRichTextInline($element) ) {
+                return ConversionOutcome::handled($this->sourceElementParagraph($element, $content, true));
+            }
+            // An icon font draws its glyph as generated content on an empty element.
+            if ( $this->context->shouldPreserveEmptyVisualElement($element) || $this->styleResolver->paintsGeneratedContent($element) ) {
                 return ConversionOutcome::handled($this->context->emptyVisualSpacerBlock($element));
             }
             return ConversionOutcome::handled(null);
         }
 
-        return ConversionOutcome::handled($this->sourceElementParagraph($element, $content));
+        return ConversionOutcome::handled($this->sourceElementParagraph($element, $this->richTextMaterializer->keptTagMarkup($element)));
+    }
+
+    private function isSoleContentOfParent(DOMElement $element): bool
+    {
+        foreach ( $element->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( $sibling !== $element && XML_COMMENT_NODE !== $sibling->nodeType
+                && ( XML_TEXT_NODE !== $sibling->nodeType || '' !== trim($sibling->textContent ?? '') ) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -279,9 +340,17 @@ final class InlineContentElementConverter implements ElementConverter
             : null;
         $attrs = array('content' => $content);
         if (null === $sourceElement) {
+            // The paragraph is a synthetic carrier with no colour of its own,
+            // so text a rule paints inside the kept element (`.line b`) owns
+            // that colour inline, as other RichText does; otherwise the class
+            // rule outranks the colour control of an enclosing block.
+            if (! $retainAlignment) $attrs['content'] = $this->richTextMaterializer->markupWithOwnedTextColors($element, true);
             $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
             if ($this->isBlockifiedInlineItem($element)) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
+            }
+            if ($this->isOutOfFlowLayoutItem($element)) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS);
             }
         }
         if ($retainAlignment) {
@@ -322,6 +391,29 @@ final class InlineContentElementConverter implements ElementConverter
             && $this->displaysOnlyAtAnyViewport($parent, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
     }
 
+    /**
+     * An inline element that is absolutely positioned in a flex or grid parent
+     * at some viewport. The parent's alignment sets its static position, which
+     * a carrier paragraph with a box of its own would take instead.
+     */
+    private function isOutOfFlowLayoutItem(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+
+        return $parent instanceof DOMElement
+            && $this->declaresAnyAtAnyViewport($element, 'position', array( 'absolute', 'fixed' ))
+            && $this->declaresAnyAtAnyViewport($parent, 'display', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /** @param list<string> $wanted */
+    private function declaresAnyAtAnyViewport(DOMElement $element, string $property, array $wanted): bool
+    {
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array();
+        $values[] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)[$property] ?? '');
+
+        return array() !== array_intersect(array_map(static fn ($value): string => CssValueInspector::comparable((string) $value), $values), $wanted);
+    }
+
     /** @param list<string> $allowed Display values the element may take, '' standing for undeclared. */
     private function displaysOnlyAtAnyViewport(DOMElement $element, array $allowed): bool
     {
@@ -337,12 +429,59 @@ final class InlineContentElementConverter implements ElementConverter
     }
 
     /**
+     * The container's line height, when an inline wrapper states a lower one.
+     * The wrapper's content sits on a line of its container, which is at least
+     * that high. Once the wrapper is a box, its own line height would set the
+     * line instead.
+     */
+    private function higherContainerLineHeight(DOMElement $element): ?string
+    {
+        $container = $element;
+        while ( $container instanceof DOMElement && LayoutParticipation::resolve($container, $this->styleResolver)->isInline() ) {
+            $container = $container->parentNode;
+        }
+        if ( $container === $element || ! $container instanceof DOMElement ) {
+            return null;
+        }
+        $typography = $this->styleResolver->typography();
+        $line = $typography->authoredInheritedPropertyWinner($container, 'line-height');
+        $linePx = CssLength::toPx($line);
+        $ownPx = CssLength::toPx($typography->authoredInheritedPropertyWinner($element, 'line-height'));
+
+        return null !== $linePx && null !== $ownPx && $linePx > $ownPx ? $line : null;
+    }
+
+    /**
+     * Loose text beside a block states the container's line height itself:
+     * the block inherits the wrapper's in the source too.
+     *
+     * @param array<int, array<string, mixed>> $children
+     * @return array<int, array<string, mixed>>
+     */
+    private function withContainerLineHeight(DOMElement $element, array $children): array
+    {
+        $line = $this->higherContainerLineHeight($element);
+        foreach ( null === $line ? array() : $children as $index => $child ) {
+            if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
+                continue;
+            }
+            $attrs = $child['attrs'];
+            $attrs['style']['typography']['lineHeight'] = $line;
+            $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
+        }
+
+        return $children;
+    }
+
+    /**
      * An inline box in block flow is never a containing block, and it
      * generates no box around block-level children: a child's `height:100%`
      * resolves against the nearest block ancestor beyond it. The group that
      * replaces it would be an auto-height block in between, so it stays
      * box-transparent unless the source gives the inline its own geometry
-     * or paint, which a box-transparent group could not carry.
+     * or paint, which a box-transparent group could not carry. A background
+     * colour alone is no such paint: it covers the text of the inline box and
+     * never the blocks in it ({@see self::withInlineTextPaint()}).
      */
     private function generatesNoBoxAroundFlowContent(DOMElement $element): bool
     {
@@ -350,14 +489,64 @@ final class InlineContentElementConverter implements ElementConverter
         if ( ! $participation->isInline() || 'inline' !== $participation->sourceDisplay ) {
             return false;
         }
+        $paint = $this->inlineTextPaint($element);
         foreach ( $this->styleResolver->resolvedSourceStateDeclarations($element) as $property => $value ) {
             $property = strtolower((string) $property);
             $value = CssValueInspector::comparable((string) $value);
+            if ( null !== $paint && in_array($property, array( 'background', 'background-color' ), true) ) continue;
             if ( 'position' === $property && ! in_array($value, array( '', 'static' ), true) ) return false;
             if ( in_array($property, array( 'transform', 'filter', 'opacity', 'isolation', 'z-index', 'contain' ), true) && ! in_array($value, array( '', 'none', 'auto', '1', 'normal' ), true) ) return false;
             if ( 1 === preg_match('/^(?:padding|margin|border|background|outline|box-shadow)/', $property) && ! in_array($value, array( '', '0', '0px', 'none', 'transparent', 'initial' ), true) ) return false;
         }
         return true;
+    }
+
+    /** The colour an inline element paints behind its text, when that is its whole background. */
+    private function inlineTextPaint(DOMElement $element): ?string
+    {
+        $declarations = $this->styleResolver->resolvedSourceStateDeclarations($element);
+        $color = trim((string) ($declarations['background-color'] ?? $declarations['background'] ?? ''));
+        $image = CssValueInspector::comparable((string) ($declarations['background-image'] ?? ''));
+
+        return CssValueInspector::backgroundPaints($color) && ! str_contains($color, 'url(') && ! str_contains($color, 'gradient(') && in_array($image, array( '', 'none', 'initial' ), true) ? $color : null;
+    }
+
+    /** @param array<string, mixed> $attrs @return array<string, mixed> */
+    private function withoutBox(array $attrs): array
+    {
+        unset($attrs['backgroundColor'], $attrs['style']['color']['background']);
+        if ( array() === ($attrs['style']['color'] ?? null) ) unset($attrs['style']['color']);
+        if ( array() === ($attrs['style'] ?? null) ) unset($attrs['style']);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
+
+        return $attrs;
+    }
+
+    /**
+     * The loose text of a painted inline box carries the paint itself. It
+     * stays inline, so the container's own line sets the line's height.
+     *
+     * @param array<int, array<string, mixed>> $children
+     * @return array<int, array<string, mixed>>
+     */
+    private function withInlineTextPaint(DOMElement $element, array $children): array
+    {
+        $paint = $this->inlineTextPaint($element);
+        if ( null === $paint ) {
+            return $children;
+        }
+        $declarations = array( 'background-color' => $paint, 'color' => 'inherit' );
+        $style = htmlspecialchars($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        foreach ( $children as $index => $child ) {
+            if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
+                continue;
+            }
+            $attrs = $child['attrs'];
+            $attrs['content'] = '<mark style="' . $style . '" role="none">' . (string) ($attrs['content'] ?? '') . '</mark>';
+            $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
+        }
+
+        return $children;
     }
 
     private function hasStructuralButtonDescendant(DOMElement $element): bool

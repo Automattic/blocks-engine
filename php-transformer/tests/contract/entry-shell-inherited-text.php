@@ -33,8 +33,8 @@ $assert(!str_contains($plan['pages'][0]['canonical_block_markup'], 'Brand A'), '
 // The wrapper's text font and line height reach the header part's wrapper,
 // so the menu links inherit them as they did inside the source wrapper.
 $css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
-$assert(1 === preg_match('/:is\(\.sections,:where\(:has\(> #Top\)[^{]*\)\)\{([^}]*)\}/', $css, $inherited), 'The wrapper text styles are copied onto the header part wrapper: ' . substr($css, 0, 400));
+$assert(1 === preg_match('/:is\(\.sections,:where\(:has\(> (?::is\()?#Top[,)][^{]*\)\)\{([^}]*)\}/', $css, $inherited), 'The wrapper text styles are copied onto the header part wrapper: ' . substr($css, 0, 400));
 $assert(str_contains($inherited[1], 'font-family:') && str_contains($inherited[1], 'var(--font-a)') && str_contains($inherited[1], 'line-height:28px'), 'Font family and line height follow the header: ' . $inherited[1]);
-$assert(str_contains($inherited[0], ':has(> #Top--data-blocks-engine-capture-mobile)'), 'The mobile copy of the header inherits them too.');
+$assert(1 === preg_match('/:has\(> (?::is\()?[^{}]*#Top--data-blocks-engine-capture-mobile[,)]/', $inherited[0]), 'The mobile copy of the header inherits them too.');
 $assert(!str_contains($inherited[1], 'padding'), 'Only inherited text properties are copied.');
 fwrite(STDOUT, "entry-shell-inherited-text contract passed\n");
