@@ -26,9 +26,10 @@ $assert('"Example Display", Georgia, serif' === ($families['heading'] ?? null), 
 $assert('var:preset|font-family|heading' === ($theme['styles']['elements']['heading']['typography']['fontFamily'] ?? $theme['styles']['elements']['h2']['typography']['fontFamily'] ?? null), 'Heading element styles bind the shared primary family despite different fallbacks');
 preg_match_all('/<!-- wp:heading\b(.*?)-->/s', $markup, $headings);
 $assert(3 === count($headings[1]), 'All reduced-page headings survive conversion');
-foreach ($headings[1] as $attributes) {
+foreach ($headings[1] as $index => $attributes) {
     $attributes = json_decode(trim($attributes), true);
-    $assert(!isset($attributes['fontFamily']) && !isset($attributes['style']['typography']['fontFamily']), 'Headings inherit the preset element style without a literal override');
+    // The first heading's rule keeps its own fallbacks, above Global Styles.
+    $assert((0 === $index ? 'heading' : null) === ($attributes['fontFamily'] ?? null) && !isset($attributes['style']['typography']['fontFamily']), 'Headings inherit the preset element style, or name it where a rule keeps their font, without a literal override');
 }
 
 // Generic primaries are distinct families, not interchangeable fallbacks.

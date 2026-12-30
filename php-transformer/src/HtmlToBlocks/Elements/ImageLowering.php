@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
@@ -1223,6 +1224,11 @@ final class ImageLowering
         }
 
         $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture, null === $observedWidths);
+        $deviceInline = self::deviceImageStyles($image);
+        if ( '' !== $deviceInline ) {
+            $selection += array( 'src' => (string) $attrs['url'] );
+            $selection['deviceInline'] = $deviceInline;
+        }
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
@@ -1305,6 +1311,27 @@ final class ImageLowering
         }
 
         return $block;
+    }
+
+    /**
+     * How each captured device sizes and crops the image itself, for the
+     * overlay to apply on the `<img>`. The block's root is the figure, which
+     * takes the evidence of the element it stands for, and that can be a host
+     * around the image.
+     */
+    private static function deviceImageStyles(DOMElement $image): string
+    {
+        $devices = json_decode($image->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        $box = static fn (array $declarations): array => array_intersect_key($declarations, array_flip(array( 'width', 'height', 'aspect-ratio', 'object-fit', 'object-position' )));
+        $own = $box(SourceDeclarations::inline($image));
+        $styles = array();
+        foreach ( is_array($devices) ? $devices : array() as $device => $style ) {
+            $declared = is_string($style) ? $box(SourceDeclarations::parse($style)) : array();
+            if ( array() !== $declared && $declared !== $own ) {
+                $styles[$device] = implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($declared), $declared));
+            }
+        }
+        return array() === $styles ? '' : (string) json_encode($styles, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**

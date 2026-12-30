@@ -373,6 +373,17 @@ final class EngineSupportCss
             // it holds. Keep every such layer in its own place.
             $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS . '{position:relative!important;inset:auto!important}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LAYER_WRAPPER_CLASS) ) {
+            // Core positions every canvas block, so an empty-box wrapper of
+            // absolute layers becomes their containing block there and a layer
+            // that fills the page loses its height. Leave the wrapper
+            // unpositioned as the page does, and with it a template part that
+            // holds only such wrappers, whose element the page does not render.
+            // One class above core's default; an author position still wins.
+            $wrapper = '.' . SourceBlockAttributeProjector::LAYER_WRAPPER_CLASS;
+            $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block:where(' . $wrapper . '),'
+                . ':root .editor-styles-wrapper .wp-block-template-part:where(:has(>' . $wrapper . '):not(:has(>.block-editor-block-list__block:not(' . $wrapper . ')))){position:static}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // An image layered behind its parent's later content is covered by
             // that content's blocks in the canvas. Give it its own place in

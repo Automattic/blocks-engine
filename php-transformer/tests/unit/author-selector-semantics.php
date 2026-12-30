@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMarkerSelector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -1172,6 +1173,17 @@ $assert(
     'the lowered-paragraph margin reset sits in the engine reset layer, below layered author spacing utilities',
     $boxedTextWrapperCss
 );
+
+$semanticWork = new HtmlTransformerAnalysisCache();
+$selectors = array('.leaf');
+for ($index = 0; $index < 20; ++$index) {
+    $selectors[] = '.leaf:not(.absent-' . $index . ')';
+}
+(new HtmlTransformer(analysisCache: $semanticWork))->transform(
+    '<style>' . implode(',', $selectors) . '{color:red}</style>'
+    . '<ul><li><span class="leaf">Label</span><div><p>Details</p><p>More</p></div></li></ul>'
+);
+$assert(1 === $semanticWork->inlineSemanticLineChecks, 'many selectors reaching one structural-list span share its line-participation decision');
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "Author selector semantics unit tests: {$failures} failed, {$passes} passed\n");

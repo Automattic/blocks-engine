@@ -102,6 +102,3 @@ Each `specs/<producer>/<case>/expected.json` is `{ source, tree }`:
 - Committed: `specs/`, `baselines/`, `hook-captures/`.
 - Gitignored: `.cache/` (local propose cache), `results.jsonl` (attribution is a
   local tuning aid; the committed baselines carry the cross-session signal).
-
-See `docs/superpowers/specs/2026-06-29-blocks-engine-benchmark-harness-design.md`
-for the full design + plan-deep-review outcomes.

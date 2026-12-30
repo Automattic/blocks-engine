@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -515,15 +516,18 @@ final class InertScaffoldingSuppressor implements ElementConverter
             $ancestors += self::selectorNames($ancestor);
         }
         $reveals = false;
+        $otherFrames = $this->session->authorStyleAnalysis()->otherFrameScopes($element);
         ( new CssStylesheetTransformer() )->visitStyleRules(
             $this->session->authorStyleAnalysis()->combinedCss(),
-            static function ( string $prelude, string $body, array $conditions = array() ) use ( $element, $own, $ancestors, &$reveals ): void {
+            static function ( string $prelude, string $body, array $conditions = array() ) use ( $element, $own, $ancestors, $otherFrames, &$reveals ): void {
                 if ( $reveals || array() === CssRuleAnalyzer::declarations($body, self::REVEALING_PROPERTIES) ) {
                     return;
                 }
                 foreach ( CssValueSplitter::splitTopLevel($prelude, array( ',' )) as $selector ) {
-                    // A pseudo-element rule styles a generated box, never the element.
-                    if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\s*$/i', $selector) ) {
+                    // A pseudo-element rule styles a generated box, and an
+                    // inlined frame's rule that frame's content: never the element.
+                    if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\s*$/i', $selector)
+                        || AuthorStyleAnalysis::isScopedTo($selector, $otherFrames) ) {
                         continue;
                     }
                     $parsed = CssSelectorMatcher::parse(trim($selector), false);

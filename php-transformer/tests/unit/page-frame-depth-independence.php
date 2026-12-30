@@ -23,6 +23,8 @@ $post = static fn (string $current, int $related, string $content): string => '<
     . '<aside class="side shade">' . str_repeat('<p>Related</p>', $related) . '</aside></div></div>';
 // Empty painted boxes hold no content, so they raise the wrapper ratio.
 $visual = $nest('art', 7, '<div style="background:red;min-height:20px"></div>');
+// The content's branch alone is over the wrapper ratio, the page with its bar is not.
+$bar = static fn (string $content): string => '<div class="site shade"><div class="bar shade">' . str_repeat('<p>Copy</p>', 12) . '</div><div class="body shade">' . $content . '</div></div>';
 
 $cases = array(
     'one page is a level over the budget that folding its frame would meet' => array(
@@ -53,6 +55,11 @@ $cases = array(
         'shells' => array(0, 1),
         'depths' => array(6, 11),
         'native' => array('frame', 'edge'),
+    ),
+    'own wrappers on a page within the wrapper ratio' => array(
+        'pages' => array($bar($deep(3)), $bar($nest('own', 3, '<p>Copy</p>' . $visual))),
+        'shells' => array(0, 0),
+        'depths' => array(6, 13),
     ),
     'own content that folds into the depth budget' => array(
         'pages' => array($frame($deep(2)), $frame($nest('own', 6, $deep(14)))),

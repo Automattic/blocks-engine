@@ -27,8 +27,9 @@ and every content section) moves the chain the same way, so every template
 references the header and post content keeps only the sections. Blocks beside
 the outermost wrapper (a fixed background video) are part of the frame, so
 every route must repeat them too. A route with a header of its own does not
-hold the other routes back: its header becomes a part that only its route
-template uses, or stays in its content when no part can hold it. The public
+hold the other routes back, even in another frame: its header becomes a part
+that only its route template uses, or stays in its content when no part can
+hold it. The public
 compiler contract is `route-invariant-shell-frame.php`.
 
 A shared header and footer nested in a site wrapper beside `main` (Squarespace's

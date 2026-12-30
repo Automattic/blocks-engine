@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorInnerBlocksLayer;
@@ -152,4 +153,63 @@ final class EditorShellBoundary
         return $cache[ $key ];
     }
 
+    /**
+     * `$selector` with its last child step also crossing the unadorned element
+     * the editor renders around an empty Group, or null when its subject is no
+     * emitted empty Group reached by a child step.
+     */
+    public static function emptyGroupSelector(string $selector, string $markup): ?string
+    {
+        $selector = trim($selector);
+        if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
+            return null;
+        }
+        $step = null;
+        $state = CssSyntaxScanner::state();
+        for ( $index = 0, $length = strlen($selector); $index < $length; $index = $next ) {
+            $next = CssSyntaxScanner::consume($selector, $index, $state);
+            if ( null === $next ) {
+                return null;
+            }
+            if ( ! CssSyntaxScanner::isTopLevel($state) || $next !== $index + 1 ) {
+                continue;
+            }
+            if ( '>' === $selector[ $index ] ) {
+                $step = $index;
+            } elseif ( null !== $step && 1 === preg_match('/[\s+~]/', $selector[ $index ]) && '' !== trim(substr($selector, $step + 1, $index - $step - 1)) ) {
+                $step = null;
+            }
+        }
+        if ( null === $step || ! CssSyntaxScanner::isComplete($state) || '' === trim(substr($selector, 0, $step)) ) {
+            return null;
+        }
+        $subject = trim(substr($selector, $step + 1));
+        $parsed = CssSelectorMatcher::parse($subject);
+        foreach ( self::emptyGroups($markup) as $element ) {
+            $match = CssSelectorMatcher::matches($element, $parsed);
+            if ( $match['supported'] && $match['matches'] ) {
+                return self::EDITOR_SCOPE . ' ' . trim(substr($selector, 0, $step)) . '>:where(div:not([class],[id],[style])):where(:has(>.wp-block-group__placeholder))>' . $subject;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * One element per distinct id and class list among the emitted empty Groups.
+     *
+     * @return array<string, \DOMElement>
+     */
+    private static function emptyGroups(string $markup): array
+    {
+        static $cache = array();
+        $hash = hash('xxh128', $markup);
+        if ( ! isset($cache[ $hash ]) ) {
+            $groups = array();
+            foreach ( ( new \DOMXPath(HtmlSerialization::parseDocument($markup)) )->query('//*[contains(concat(" ", normalize-space(@class), " "), " ' . HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS . ' ")]') ?: array() as $element ) {
+                if ( $element instanceof \DOMElement ) $groups[ $element->getAttribute('id') . ' ' . $element->getAttribute('class') ] = $element;
+            }
+            $cache = array( $hash => $groups );
+        }
+        return $cache[ $hash ];
+    }
 }
