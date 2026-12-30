@@ -745,7 +745,31 @@ final class NavigationDiscovery
             return null;
         }
 
+        $anchors = $this->withoutSubmenuToggles($element, $anchors);
+
         return 1 === count($anchors) ? $anchors[0] : null;
+    }
+
+    /**
+     * A menu item's links without the wordless one that opens its submenu
+     * beside the page link (`<a href="/a/">A</a><a href="#"><i></i></a><ul>…`).
+     * Like a disclosure button, that link is the submenu's arrow, not a second
+     * destination.
+     *
+     * @param array<int, DOMElement> $anchors
+     * @return array<int, DOMElement>
+     */
+    public function withoutSubmenuToggles(DOMElement $item, array $anchors): array
+    {
+        $links = array_values(array_filter($anchors, fn (DOMElement $anchor): bool => ! $this->isWordlessPlaceholderLink($anchor)));
+
+        return 1 === count($links) && $this->leadsToPage($links[0]) && array() !== $this->submenuContainers($item, $links[0]) ? $links : $anchors;
+    }
+
+    /** Whether a link shows no words and leads to no page. */
+    public function isWordlessPlaceholderLink(DOMElement $anchor): bool
+    {
+        return 'a' === strtolower($anchor->tagName) && ! $this->leadsToPage($anchor) && '' === trim($this->visibleText($anchor));
     }
 
     /**

@@ -900,6 +900,16 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /** Carry the colour of a wordless toggle link, whose glyph is a font character or a border, onto core's icon. */
+    public function submenuToggleLinkColorMarker(DOMElement $item, DOMElement $toggle): string
+    {
+        $color = 'a' === strtolower($toggle->tagName) ? ($this->submenuIconColor($item, $toggle)['color'] ?? '') : '';
+        if ( '' === $color ) return '';
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $color), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, 'color:' . $color . ';', '');
+        return $marker;
+    }
+
     /**
      * The box that paints a submenu panel: the panel itself, or the list
      * that alone fills an unpainted panel (`.panel>ul{background:#c40}`).
