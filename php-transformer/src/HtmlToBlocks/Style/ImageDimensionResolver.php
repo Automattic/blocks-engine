@@ -811,7 +811,30 @@ final class ImageDimensionResolver
         $parsed = CssSelectorMatcher::parse($selector);
 
         return (bool) ($parsed['supported'] ?? false)
-            && ! CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()));
+            && ( ! CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()))
+                || $this->namesOnlyPositionedImages($image, $selector, $parsed) );
+    }
+
+    /**
+     * A bare `img` rule moves to the figure as well when every image it names
+     * is out of flow: the figure then owns the positioned box.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private function namesOnlyPositionedImages(DOMElement $image, string $selector, array $parsed): bool
+    {
+        if ( 1 !== preg_match('/^img\b/i', substr($selector, (int) ($parsed['rightmost_compound_span']['start'] ?? 0))) ) {
+            return false;
+        }
+        $document = $image->ownerDocument;
+        foreach ( null === $document ? array( $image ) : $document->getElementsByTagName('img') as $candidate ) {
+            if ( ( $candidate->isSameNode($image) || CssSelectorMatcher::matches($candidate, $parsed)['matches'] )
+                && ! in_array(CssValueInspector::comparable((string) ( $this->styles->structuralPresentationDeclarations($candidate)['position'] ?? '' )), array( 'absolute', 'fixed' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** A viewport-invariant source dimension that native core/image can carry. */

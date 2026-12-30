@@ -2681,6 +2681,7 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        $replacements += $this->siblingImageReplacements($parsed, $context);
         $bridgeLabels = null;
         foreach ( array_merge($typeSpans, CssSelectorMatcher::functionalTypeSpans($selector)) as $typeSpan ) {
             // A caller that already replaced the compound holding this type has
@@ -3445,6 +3446,33 @@ final class AuthorSelectorProjector
     }
 
     /**
+     * An `img` before `+` or `~` also names the figure the image became: the
+     * next sibling follows that figure, not the image inside it. A figure of
+     * the source keeps its own type, so only generated ones are named.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array<int, array{end: int, value: string}>
+     */
+    private function siblingImageReplacements(array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        $replacements = array();
+        foreach ( $parsed['type_spans'] as $span ) {
+            if ( 'img' !== strtolower((string) $span['name'])
+                || ! in_array($parsed['combinators'][$span['compound'] ?? -1] ?? '', array( '+', '~' ), true)
+                || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS)
+            ) {
+                continue;
+            }
+            $guard = $context->emits('assets/materialized-svg/inline-svg-') ? $this->sourceImageTypeGuard($context) : '';
+            $replacements[(int) $span['start']] = array(
+                'end' => (int) $span['end'],
+                'value' => ':is(img' . $guard . ',:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))',
+            );
+        }
+        return $replacements;
+    }
+
+    /**
      * An ancestor saved under another tag, such as a figure of several things
      * that became a group, still has its source tag's marker.
      *
@@ -3517,6 +3545,7 @@ final class AuthorSelectorProjector
                     );
                 }
             }
+            $replacements += $this->siblingImageReplacements($parsed, $context);
             // core/image absorbs the source anchor as its inner link. Move
             // that compound inside the figure, retaining the generated link's
             // baseline type weight as well as the authored compound's rank.
