@@ -405,10 +405,39 @@ final class AuthorSelectorProjector
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
+        $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered[$key] = $arms;
         }
 
+        return $arms;
+    }
+
+    /**
+     * A captured press takes some classes off an element, and the theme
+     * replays that. A marker arm stands for the elements a selector matched
+     * before the press, so it keeps such a class as a live condition of no
+     * specificity: a rule for the resting state ends with that state.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withLiveRestingClasses(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $resting = $context->restingPanelClasses();
+        if ( array() === $resting ) return $arms;
+        $host = CssSelectorMatcher::pseudoElementHost($selector);
+        $named = array();
+        foreach ( ($host['parsed'] ?? $context->sourceStyles->parsedSelector($selector))['compounds'] ?? array() as $compound ) {
+            array_push($named, ...array_map('strval', $compound['classes'] ?? array()));
+        }
+        foreach ( array_intersect($resting, $named) as $class ) {
+            $name = CssIdent::compoundClassSelector(array($class));
+            foreach ( $arms as $index => $arm ) {
+                if ( 1 === preg_match('/' . preg_quote($name, '/') . '(?![\\w-])/', $arm) ) continue;
+                $arms[$index] = preg_replace('/\\s*((?:::[\\w-]+(?:\\([^()]*\\))?|:(?:before|after|first-line|first-letter))*)$/iD', ':where(' . $name . ',' . $name . ' *)$1', $arm, 1) ?? $arm;
+            }
+        }
         return $arms;
     }
 

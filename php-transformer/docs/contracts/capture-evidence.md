@@ -469,6 +469,10 @@ copies share a value: its panel is the only element with the id in `aria-control
 within their nearest shared ancestor. It stays a native button, and the theme replays
 the class change on that panel.
 
+A captured disclosure component with `container` (`add` and `remove` class lists) opens
+a concealed panel through a class on the nearest element around the button and the panel.
+The theme replays that change and shows the panel with its observed open `display`.
+
 Its presence identifies a bounded disclosure, not
 an application-shell runtime target. A single-item native accordion additionally
 requires an author accordion container signal; the marker alone is insufficient.
