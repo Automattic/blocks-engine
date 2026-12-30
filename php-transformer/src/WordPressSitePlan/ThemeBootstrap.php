@@ -459,11 +459,14 @@ PHP;
         if (!$runtimeEmoji) $lines[] = self::SOURCE_NATIVE_EMOJI;
         self::serve($lines, $served, $units, 'native_emoji');
         // Core only retains theme.json variations registered for the block.
+        // Styles stated in a block's `css` (RepeatedBlockStyles) are registered
+        // so that the editor offers them by name.
         $lines[] = <<<'PHP'
 add_action( 'init', static function (): void {
     $theme = wp_json_file_decode( get_theme_file_path( 'theme.json' ), array( 'associative' => true ) );
     foreach ( $theme['styles']['blocks'] ?? array() as $block => $styles ) {
-        foreach ( $styles['variations'] ?? array() as $slug => $look ) {
+        preg_match_all( '/&\.is-style-([a-z0-9-]+)\{/', $styles['css'] ?? '', $named );
+        foreach ( array_merge( array_keys( $styles['variations'] ?? array() ), $named[1] ) as $slug ) {
             register_block_style( $block, array( 'name' => $slug, 'label' => ucwords( str_replace( '-', ' ', $slug ) ) ) );
         }
     }

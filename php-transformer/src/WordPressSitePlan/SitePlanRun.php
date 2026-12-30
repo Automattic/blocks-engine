@@ -516,7 +516,7 @@ final class SitePlanRun
             if (isset($part['content_hash'])) $part['content_hash'] = WordPressSitePlan::contentHash($bound);
         }
         unset($part);
-        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme']] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme']);
+        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
         $assetTargetCollisions = array();
         // Element markers some emitted markup still carries. A rule naming
         // any other marker names an element extraction replaced (one route's
@@ -1221,20 +1221,20 @@ final class SitePlanRun
         return $pages;
     }
     /**
-     * Moves block margins that repeat across a block type into theme.json
-     * block styles (RepeatedBlockStyles). It runs once shared chrome sits in
-     * its parts, so a part's blocks are read once, and before templates copy
-     * any markup. Parts lose values only when every route is engine-owned.
+     * States block styles that repeat once, in theme.json
+     * (RepeatedBlockStyles). It runs once shared chrome sits in its parts, so
+     * a part's blocks are read once, and before templates copy any markup.
      *
-     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:array<int,array<string,mixed>>,theme:array<string,mixed>}
+     * @param string $runtime What the theme renders besides those documents, encoded.
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:array<int,array<string,mixed>>,theme:array<string,mixed>,assets:array<int,array<string,mixed>>}
      */
-    private function withRepeatedBlockStyles(array $pages, array $parts, array $frameParts, array $assets, array $runtimeDeclarations, array $theme): array
+    private function withRepeatedBlockStyles(array $pages, array $parts, array $frameParts, array $assets, array $runtimeDeclarations, array $theme, string $runtime): array
     {
         $documents = array();
         foreach (array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts) as $set => $rows) {
             foreach ($rows as $index => $row) {
                 if (!is_string($row['canonical_block_markup'] ?? null)) continue;
-                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup'], 'strippable' => false);
+                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup'], 'shared' => 'pages' !== $set);
             }
         }
         $anchors = array();
@@ -1242,8 +1242,8 @@ final class SitePlanRun
             if ('search_block_markup' === $key && is_string($value)) $anchors[$value] = $value;
         });
         $surfaces = array_values(array_filter(array_column($this->surfaces, 'block_markup'), 'is_string'));
-        $hoisted = RepeatedBlockStyles::hoist($documents, $surfaces, $assets, array_values($anchors), $theme);
-        if (array() === $hoisted['blocks']) return array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $theme);
+        $hoisted = RepeatedBlockStyles::hoist($documents, $surfaces, $assets, array_values($anchors), $theme, $runtime);
+        if (array() === $hoisted['blocks']) return array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $theme, 'assets' => $assets);
         $sets = array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts);
         foreach ($hoisted['markup'] as $key => $markup) {
             [$set, $index] = explode(':', $key, 2);
@@ -1251,7 +1251,7 @@ final class SitePlanRun
             if (isset($sets[$set][$index]['content_hash'])) $sets[$set][$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
         }
         $theme['styles']['blocks'] = array_replace_recursive($theme['styles']['blocks'] ?? array(), $hoisted['blocks']);
-        return array('pages' => $sets['pages'], 'parts' => $sets['parts'], 'frame_parts' => $sets['frame_parts'], 'theme' => $theme);
+        return array('pages' => $sets['pages'], 'parts' => $sets['parts'], 'frame_parts' => $sets['frame_parts'], 'theme' => $theme, 'assets' => $hoisted['assets']);
     }
 
     /**
