@@ -505,8 +505,8 @@ final class ThemeJsonProjection
      * Lowercase families with a face in a stylesheet some document loads under
      * a media condition. WordPress prints theme.json faces at every width and
      * after the stylesheets, so such a family stays whole in its source CSS.
-     * Two stylesheets that split all widths and state the same faces are not
-     * a condition.
+     * Stylesheets that split all widths in two and end up with the same file
+     * for every face are not a condition.
      *
      * @param list<array{asset:int,start:int,end:int,top_level:bool,complete:bool,face:array<string,mixed>}> $rules
      * @param array<int,array<string,mixed>> $assets
@@ -515,18 +515,28 @@ final class ThemeJsonProjection
     private static function conditionalFontFamilies(array $rules, array $assets): array
     {
         $faces = array();
-        foreach ($rules as $rule) {
+        foreach ($rules as $position => $rule) {
             $asset = $assets[$rule['asset']];
+            $slot = self::fontFaceKey(array('src' => '') + $rule['face']);
             foreach ($asset['stylesheet_instances'] ?? array(array('media' => $asset['media'] ?? '')) as $instance) {
                 $media = strtolower(trim((string) ($instance[CaptureEvidence::SOURCE_MEDIA] ?? $instance['media'] ?? '')));
                 if (in_array($media, array('', 'all', 'screen'), true)) continue;
-                $faces[strtolower($rule['face']['family'])][$media][self::fontFaceKey($rule['face'])] = true;
+                $faces[strtolower($rule['face']['family'])][$instance['source_path'] ?? ''][$media][] = array($instance['order'] ?? 0, $position, $slot, $rule['face']['src']);
             }
         }
-        return array_map(static fn(): bool => true, array_filter($faces, static function (array $byMedia): bool {
+        // A later face replaces an earlier one with the same descriptors, so
+        // the order stylesheets list different faces in decides nothing.
+        $winners = static function (array $stated): array {
+            sort($stated);
+            return array_column($stated, 3, 2);
+        };
+        $conditional = array();
+        foreach ($faces as $family => $documents) foreach ($documents as $byMedia) {
             $conditions = array_keys($byMedia);
-            return 2 !== count($conditions) || $byMedia[$conditions[0]] !== $byMedia[$conditions[1]] || !MediaCondition::splitEveryWidth($conditions[0], $conditions[1]);
-        }));
+            if (2 === count($conditions) && MediaCondition::splitEveryWidth($conditions[0], $conditions[1]) && $winners($byMedia[$conditions[0]]) == $winners($byMedia[$conditions[1]])) continue;
+            $conditional[$family] = true;
+        }
+        return $conditional;
     }
 
     /**
