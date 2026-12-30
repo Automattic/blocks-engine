@@ -37,6 +37,9 @@ final class RichTextStylingHookNormalizer
         // assigning highlighted-text semantics to mechanical carriers.
         // Which hooks are unwrapped or restated is WrapperDecision's (#7471).
         foreach ($this->richTextStylingHookElements($body) as $inline) {
+            if ($this->isLeftToTagRules($inline)) {
+                continue;
+            }
             if (WrapperDecision::richTextStylingHook($inline, fn (): bool => $this->replaceRichTextStylingHookWithMark($inline))->isFold()) {
                 SourceDom::unwrapElement($inline);
             }
@@ -51,6 +54,22 @@ final class RichTextStylingHookNormalizer
             }
             $anchor->removeAttribute('style');
         }
+    }
+
+    /**
+     * Whether a bare span takes all its styling from tag rules that a media
+     * query changes. A mark would need a value that is wrong at some width,
+     * so the span stays, and `span{…}` keeps matching it.
+     */
+    private function isLeftToTagRules(DOMElement $element): bool
+    {
+        if ('span' !== strtolower($element->tagName) || $element->hasAttributes()) {
+            return false;
+        }
+        $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
+
+        return array() !== $declarations
+            && array() === $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations, true);
     }
 
     /**
@@ -393,7 +412,7 @@ final class RichTextStylingHookNormalizer
             // out-ranks every stylesheet rule — a base value projected here
             // would freeze the breakpoint it came from onto the mark and
             // silence the responsive class rule at every other width.
-            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations);
+            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations, true);
         }
         if ( ! $carrierReplacesSource && ! $sourceIsLink ) {
             $declarations = $this->richTextMaterializer->withoutKeptFormatTagDeclarations($element, $declarations);
@@ -422,9 +441,15 @@ final class RichTextStylingHookNormalizer
                 $declarations = $existingDeclarations;
             }
         }
+        // The first pass, which saw the page, stated all this span's paint and
+        // left the rest to rules that reach the mark by its tag class.
+        $statedCarrier = '' === $marker && 'span' === strtolower($element->tagName) && SourceDom::hasClass($element, EngineMarker::subjectTagClass('span'));
         $semanticCarrier = SourceDom::hasClass($element, 'blocks-engine-role-semantic');
         $semanticSource = $semanticCarrier ? $this->semanticSource($element) : null;
         $inlineColor = null;
+        if ( $statedCarrier && ! $semanticCarrier ) {
+            $declarations = $existingDeclarations;
+        }
         if ( $semanticCarrier ) {
             // Read the attached source, never the detached fragment. Keep a
             // span's independent paint on its own RichText colour control, not
@@ -448,14 +473,14 @@ final class RichTextStylingHookNormalizer
         // reset would erase the author's paint (a CSS-drawn dot or bar). The
         // same holds when a rule the replacing mark keeps matching paints it:
         // that author rule already outranks the user-agent mark background.
-        if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
+        if ( '' === $marker && ( $semanticCarrier || ! $statedCarrier ) && ! isset($declarations['background-color']) && ! isset($declarations['background'])
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
             $carrierDeclarations['background-color'] = 'transparent';
         }
         // When projected rules still own colour, leave them in charge. When
         // the source simply inherited, restate that over the UA mark colour.
-        if ( '' === $marker && ! isset($declarations['color'])
+        if ( '' === $marker && ( $semanticCarrier || ! $statedCarrier ) && ! isset($declarations['color'])
             && ( ! $semanticCarrier || ( null !== $semanticSource
                 && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($semanticSource, array( 'color', '-webkit-text-fill-color' ))
                 && ! $this->styleResolver->hasStateStyleFamily($semanticSource, 'color') ) ) ) {

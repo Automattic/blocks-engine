@@ -445,16 +445,26 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
 
             $existing = array_diff_key($existing, $restated);
-            $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($inline, $existing));
+            $declarations = array_merge($inline, $existing);
+            // A styled span becomes a mark. A rule written for `span` still
+            // reaches that mark by this tag class, also for a value left to
+            // the stylesheet because a width changes it.
+            if ( array() !== $declarations && '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS)
+                && ( array() !== array_diff_key($projected, $inline) || $this->rulesOutreachCarrierStyle($sourceInline) ) ) {
+                $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
+                // Undo the browser's own mark paint where the source has none.
+                // Paint left to the stylesheet stays free for its rules.
+                $declarations += array_diff_key(
+                    array( 'background-color' => 'transparent', 'color' => 'inherit' ),
+                    $projected,
+                    isset($projected['background']) ? array( 'background-color' => true ) : array()
+                );
+            }
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
             if ( '' === $style ) {
                 $targetInline->removeAttribute('style');
             } else {
                 $targetInline->setAttribute('style', $style);
-                if ( '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS) && $this->rulesOutreachCarrierStyle($sourceInline) ) {
-                    // A styled span becomes a mark. A rule written for `span`
-                    // still reaches that mark by this tag class.
-                    $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
-                }
             }
         }
 
