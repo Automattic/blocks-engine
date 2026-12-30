@@ -218,8 +218,11 @@ final class AuthorSelectorProjector
             $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : rtrim(substr($selector, $parsed['pseudo_state_suffix_span']['start']));
             $end = strlen(rtrim($projected));
             $trailing = substr($projected, $end);
-            $head = substr($projected, 0, $linkSpan['start']);
-            $core = substr($projected, (int) $rightmost['start'], $end - (int) $rightmost['start']);
+            // Everything before the subject may have grown in the projection.
+            $ancestors = $this->loweredAncestorSpans($parsed, $context);
+            $head = $this->replaceSelectorSpans(substr($selector, 0, $linkSpan['start']), array_filter($ancestors, static fn (int $start): bool => $start < $linkSpan['start'], ARRAY_FILTER_USE_KEY));
+            $start = strlen($this->replaceSelectorSpans(substr($selector, 0, (int) $rightmost['start']), $ancestors));
+            $core = substr($projected, $start, $end - $start);
             if ( '' !== $suffix && str_ends_with($core, $suffix) ) {
                 $core = substr($core, 0, -strlen($suffix));
             } else {
@@ -3394,6 +3397,25 @@ final class AuthorSelectorProjector
         return false;
     }
 
+    /**
+     * An ancestor saved under another tag, such as a figure of several things
+     * that became a group, still has its source tag's marker.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array<int, array{end: int, value: string}>
+     */
+    private function loweredAncestorSpans(array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        $spans = array();
+        foreach ( $parsed['type_spans'] as $span ) {
+            $marker = $context->selectorProjections->tagMarker((string) $span['name']);
+            if ( '' !== $marker && $span['compound'] < count($parsed['compounds']) - 1 && $context->emits($marker) ) {
+                $spans[(int) $span['start']] = array( 'end' => (int) $span['end'], 'value' => ':is(' . $span['name'] . ',:where(.' . $marker . '))' );
+            }
+        }
+        return $spans;
+    }
+
     /** @param array<string, mixed> $parsed */
     public function projectImageSelector(string $selector, array $parsed, AuthorStylesheetProjectionContext $context, bool $wrapperOnly = false, bool $mediaText = false, string $mediaTextMarker = ''): string
     {
@@ -3430,6 +3452,7 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        $ancestors = $this->loweredAncestorSpans($parsed, $context);
         foreach ( $wrapperOnly ? array( '' ) : NativeImageLeafPresentation::LEAF_PATHS as $leafPath ) {
             $replacements = array(
                 (int) $parsed['rightmost_rewrite_end'] => array(
@@ -3459,15 +3482,14 @@ final class AuthorSelectorProjector
                 $replacements[(int) $parsed['rightmost_rewrite_end']]['value'] = '.wp-block-image > ' . $link . $this->typeSpecificityShim($context) . ' > img' . $imageGuard;
             }
             $replacements += $this->accordionOpenState->plan($selector, $context)['arms'][0] ?? array();
-            $arm = $this->replaceSelectorSpans($selector, $replacements);
-            if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
+            $arm = $this->replaceSelectorSpans($selector, $replacements + $ancestors);
+            // An ancestor's tag still matches without its marker, so the
+            // marker is no scope.
+            if ( ! (new CoreSelectorScoping())->selectorIsScoped($this->replaceSelectorSpans($selector, $replacements)) ) {
                 // The factory class is only a scope key, never a semantic
                 // subject. Replacing * with :where() keeps its zero weight
                 // and leaves the declaration on the same native image leaf.
-                $arm = str_replace('*.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
-                if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
-                    $arm = str_replace('.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
-                }
+                $arm = str_replace(str_contains($arm, '*.wp-block-image') ? '*.wp-block-image' : '.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
             }
             $projected[] = $arm;
         }
