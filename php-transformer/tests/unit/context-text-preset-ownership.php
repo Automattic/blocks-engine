@@ -54,11 +54,11 @@ foreach (array('State paint', 'Responsive paint') as $text) {
 // never as a second literal copy.
 if (!preg_match('/<p\b([^>]*)>Classed paint<\/p>/', $markup, $match)) throw new RuntimeException('Classed paragraph stays native.');
 if (!preg_match('/has-[a-z0-9-]+-font-family/', $match[1]) || str_contains($match[1], 'font-family:')) throw new RuntimeException('A classed paragraph must own its contextual font as a preset.');
-// A classless heading's contextual colour reaches native colour support too,
-// and so does its font: the rule stays above the Global Styles heading element.
+// A classless heading's contextual colour reaches native colour support too;
+// its font stays with the Global Styles heading element, to which its rule yields.
 if (!preg_match('/<h2\b([^>]*)>Heading paint<\/h2>/', $markup, $match)) throw new RuntimeException('Context heading stays native.');
 if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Classless context heading colour must be owned by native block colour support.');
-if (!preg_match('/has-[a-z0-9-]+-font-family/', $match[1])) throw new RuntimeException('A context heading font that its rule keeps must be owned by native block typography support.');
+if (str_contains($match[1], 'font-family') || preg_match('/\.banner h2\{[^}]*font-family/', implode("\n", array_column($plan['assets'], 'content')))) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
 // The source paint belongs to the intermediate group, not to each of its
 // paragraphs, including a rich-text wrapper whose only flow is a list of
 // paragraphs, a heading or a quotation of text. Ancestor controls can distinguish that explicit color boundary.
