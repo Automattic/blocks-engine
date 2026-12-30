@@ -97,18 +97,25 @@ final class ContainerLinkColorOwnership
     }
 
     /**
-     * Records and returns the rest colour a paragraph made from `$anchor`
-     * owns as its link colour control; '' when it owns none.
+     * Records and returns the link control of a paragraph made from `$anchor`,
+     * as the value of `style.elements.link`; empty when it owns none.
      *
      * The link is the paragraph's only content, so whatever rule paints the
      * link (`.nav .logo{color:#fff}`) is the colour the paragraph's link
-     * control stands for ({@see self::controllableRule()}).
+     * control stands for ({@see self::controllableRule()}), on hover too where
+     * that rule outranks the hover rule (`a:hover`).
+     *
+     * @return array<string, mixed>
      */
-    public function claimCarriedLink(DOMElement $anchor): string
+    public function claimCarriedLink(DOMElement $anchor): array
     {
         $rule = $this->controllableRule($anchor);
+        if ( null === $rule ) {
+            return array();
+        }
+        $holdsHover = true === $this->hoverHeldByRest($anchor, $this->projections->sourceSelector($rule['selector']), true);
 
-        return null === $rule ? '' : $this->own(array( $anchor ), $rule['value']);
+        return self::control($this->own(array( $anchor ), $rule['value']), $holdsHover);
     }
 
     /**
@@ -145,7 +152,13 @@ final class ContainerLinkColorOwnership
             $value = $rule['value'];
             $links[] = $anchor;
         }
-        $color = null === $value ? '' : $this->own($links, $value);
+
+        return self::control(null === $value ? '' : $this->own($links, $value), $holdsHover);
+    }
+
+    /** @return array<string, mixed> The value of `style.elements.link` for a colour; empty without one. */
+    private static function control(string $color, bool $holdsHover): array
+    {
         if ( '' === $color ) {
             return array();
         }
@@ -199,9 +212,9 @@ final class ContainerLinkColorOwnership
      * Whether the resting rule `$selector` also keeps its colour on hover over
      * a hover rule (`a:hover`) that could outrank the control: the control then
      * has to name the hover colour too. Null when the control cannot say what
-     * the link's states show.
+     * the link's states show; with `$hoverOnly`, its other states do not count.
      */
-    private function hoverHeldByRest(DOMElement $anchor, string $selector): ?bool
+    private function hoverHeldByRest(DOMElement $anchor, string $selector, bool $hoverOnly = false): ?bool
     {
         $rest = array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($selector)));
         $held = false;
@@ -219,7 +232,11 @@ final class ContainerLinkColorOwnership
             if ( $rank < self::LINK_CONTROL_SPECIFICITY ) {
                 continue;
             }
-            if ( array() !== $rule[1] || ! str_ends_with($state, ':hover') ) {
+            $isHover = str_ends_with($state, ':hover');
+            if ( $hoverOnly && ! $isHover ) {
+                continue;
+            }
+            if ( array() !== $rule[1] || ! $isHover ) {
                 return null;
             }
             $replaced = $replaced || $rank > $rest;

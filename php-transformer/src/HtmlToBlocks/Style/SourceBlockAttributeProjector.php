@@ -795,15 +795,15 @@ final class SourceBlockAttributeProjector
             return $attrs;
         }
         $ownership = new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections);
-        if ( 'core/group' !== $name && ! $carriedLink ) {
-            $control = $ownership->claimTextLinks($sourceElement);
+        if ( 'core/group' !== $name ) {
+            $control = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claimTextLinks($sourceElement);
             if ( array() !== $control ) {
                 $attrs['style']['elements']['link'] = $control;
             }
 
             return $attrs;
         }
-        $color = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claim($sourceElement);
+        $color = $ownership->claim($sourceElement);
         if ( '' !== $color ) {
             $attrs['style']['elements']['link']['color']['text'] = $color;
         }
