@@ -12,6 +12,7 @@ declare(strict_types=1);
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
@@ -28,11 +29,13 @@ $page = static fn (array $info, string $imageStyle = 'object-fit: cover;width: 1
     . '<div class="bg"><div class="media"><wow-image id="bgImg" class="image" data-image-info="' . htmlspecialchars((string) json_encode($info), ENT_QUOTES) . '">'
     . '<img alt="Room" style="' . $imageStyle . '" src="/media/room.avif"></wow-image></div></div>'
     . '<p>Outro</p></main></body></html>';
-$compile = static function (string $html): array {
+/** @param array<int, array<string, mixed>> $evidence The photo file and captured boxes, when the capture has them. */
+$compile = static function (string $html, array $evidence = array()): array {
     $css = '.bg{position:relative;width:100%;height:400px;overflow:clip}.media{position:absolute;top:0;left:0;width:100%;height:100%}.image{display:block;width:100%;height:100%}';
     $result = (new ArtifactCompiler())->compile(array('files' => array(
         array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
         array('path' => 's.css', 'kind' => 'css', 'content' => $css),
+        ...$evidence,
     )))->toArray();
     $styles = '';
     array_walk_recursive($result, static function (mixed $value) use (&$styles): void {
@@ -69,6 +72,31 @@ foreach (array(
 ) as $case => $html) {
     $result = $compile($html);
     frvb_assert(null === $viewBox($result) && ! str_contains($result['styles'], 'object-view-box'), $case . ' must not restore a view box');
+}
+
+// The declared size of an original can be wrong, and the capture can hold the
+// whole photo instead of a crop. A crop has the shape of a box it was cut for;
+// a file of another shape is no crop, and a frame around it would letterbox it.
+$captured = str_replace(array('<wow-image ', '<img '), array('<wow-image data-blocks-engine-node-id="n1" ', '<img data-blocks-engine-node-id="n2" '), $page($fill));
+$evidence = static function (int $width, int $height) use ($captured): array {
+    $chunk = static fn (string $type, string $bytes): string => pack('N', strlen($bytes)) . $type . $bytes . pack('N', crc32($type . $bytes));
+    $png = "\x89PNG\r\n\x1a\n" . $chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 0, 0, 0, 0))
+        . $chunk('IDAT', (string) gzcompress(str_repeat(str_repeat("\0", $width + 1), $height))) . $chunk('IEND', '');
+    $box = array('box' => array(0, 0, 1440, 400), 'viewports' => array('mobile' => array('box' => array(0, 0, 390, 400))));
+    return array(
+        array('path' => 'media/room.avif', 'mime_type' => 'image/png', 'content_base64' => base64_encode($png)),
+        box_tree_fixture_sidecar('index.html', $captured, array('n1' => $box, 'n2' => $box)),
+    );
+};
+foreach (array(
+    'a whole photo wider than its declared original' => array(700, 300, false),
+    'a whole photo taller than its declared original' => array(300, 400, false),
+    'the crop cut for the desktop box' => array(1440, 400, true),
+    'a denser crop cut for the phone box' => array(780, 800, true),
+) as $case => [$width, $height, $framed]) {
+    $result = $compile($captured, $evidence($width, $height));
+    frvb_assert(str_contains($result['markup'], '<!-- wp:image '), $case . ' must stay a core image');
+    frvb_assert($framed === (null !== $viewBox($result)), $case . ($framed ? ' must regain the original frame' : ' must not be letterboxed by a view box'));
 }
 
 fwrite(STDOUT, "fill-rendition-view-box contract passed\n");
