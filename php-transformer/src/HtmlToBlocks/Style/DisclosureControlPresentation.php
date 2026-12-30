@@ -90,6 +90,26 @@ final class DisclosureControlPresentation
         return $toggle + array('drawsOwnIcon' => $drawsOwnIcon);
     }
 
+    /**
+     * The icons of a summary that its open state replaces, as images: the
+     * editor keeps an image when the title is edited, and drops inline SVG.
+     *
+     * @return list<array{element: DOMElement, markup: string}>
+     */
+    public function replacedIconImages(DOMElement $control): array
+    {
+        $svgs = SvgDisclosureIndicator::svgs($control);
+        $images = array();
+        foreach ( ( new SvgDisclosureIndicator($this->styles, $this->svg) )->replacedIcons($control) as $icon ) {
+            $markup = (string) $this->drawingMarkup($svgs[ $icon['index'] ]);
+            if ( '' !== $markup ) {
+                $images[] = array('element' => $svgs[ $icon['index'] ], 'markup' => $markup);
+            }
+        }
+
+        return $images;
+    }
+
     /** A drawing as the image the label's rich text can hold, or null when it cannot. */
     public function drawingMarkup(DOMElement $svg): ?string
     {
@@ -389,6 +409,8 @@ final class DisclosureControlPresentation
         $summaryHasMarker = null;
         $summaryDeclarations = null;
         $openCss = '';
+        // A summary keeps the source's own icon, which shows one state only.
+        $replacedIcons = $isSummary ? ( new SvgDisclosureIndicator($this->styles, $this->svg) )->replacedIcons($control) : array();
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
             if ( array() === $icon && $row instanceof DOMElement && ! $row->isSameNode($control) ) {
@@ -498,14 +520,14 @@ final class DisclosureControlPresentation
                 $carrierCss .= ( '' !== $carrierCss ? ';' : '' ) . 'box-sizing:border-box';
             }
         }
-        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss ) {
+        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss && array() === $replacedIcons ) {
             return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => false);
         }
 
         // Core's own `+` stands in for a source indicator that cannot be painted.
         $showsSlot = ( array() !== $icon && null === $generated ) || ( $unpainted && true !== $summaryHasMarker );
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' ) . ( $showsSlot && array() === $icon ? '|core-icon' : '' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss )), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss ) . ( array() === $replacedIcons ? '' : '|icons:' . serialize($replacedIcons) )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -515,6 +537,9 @@ final class DisclosureControlPresentation
         }
         if ( '' !== $openCss ) {
             $this->support->registerAccordionToggleOpenPresentation($marker, $openCss);
+        }
+        if ( array() !== $replacedIcons ) {
+            $this->support->registerDisclosureSummaryIcons($marker, $replacedIcons, $hasContentCarrier);
         }
         if ( '' !== $carrierCss ) {
             $this->support->registerDisclosureSummaryContentCarrierPresentation($marker, $carrierCss);
