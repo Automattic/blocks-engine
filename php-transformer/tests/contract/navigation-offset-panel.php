@@ -179,6 +179,9 @@ foreach ( array(
     'in the flow' => $named($dropdown('width:100%'), ''),
     'placed on opening' => $named($dropdown(''), 'position:absolute;top:100%;left:0;right:0;'),
     'placed by its header\'s class' => $named($dropdown(''), 'position:absolute;top:100%;left:0;right:0;', '.site-head.open nav'),
+    'under a header that is always fixed' => $named(str_replace('.site-head{position:relative;', '.site-head{position:fixed;top:0;left:0;width:100%;', $dropdown('position:absolute;top:100%;left:0;right:0')), '', '.site-head.open nav'),
+    'beside another menu shown by its own class' => str_replace(array( '.menu.open{', '<main>' ), array( 'nav.active{display:flex}.menu.open{transform:none;', '<main><nav class="active"><a href="#z">Other</a></nav>' ), $dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(100%)')),
+    'a low row, stacked here' => $named($dropdown('position:absolute;top:100%;left:0;right:0'), 'height:64px;max-height:64px;overflow:hidden;', '.menu.open'),
 ) as $case => $page ) {
     $open = $measure($render($compile(array('index.html' => $page)), 'ltr', 3, '', true), 390);
     $label = $case . ': ' . json_encode($open);
@@ -195,6 +198,7 @@ foreach ( array(
     'closed by a clip' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)')),
     'closed by a shift' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)')),
     'sheet placed by its open rule' => $named($dropdown(''), 'position:fixed;inset:0;height:100dvh;'),
+    'header that becomes a sheet without being fixed' => str_replace('.menu.open{display:grid}', '.site-head.open{position:absolute;inset:0;height:100dvh}.site-head.open nav{display:grid}', $dropdown('width:100%')),
     'sheet placed by its header\'s class' => $named($dropdown('position:absolute;top:100%;left:0;right:0'), 'position:fixed;inset:0;height:100dvh;', '.site-head.open nav'),
 ) as $case => $page ) {
     $css = $compile(array('index.html' => $page))['css'];

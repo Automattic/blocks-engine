@@ -18,6 +18,9 @@ final class DropdownNavigationPanel
 {
     private const OFFSETS = array( 'top', 'right', 'bottom', 'left' );
 
+    /** What a header changes to become a sheet. */
+    private const PLACE = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'height', 'min-height', 'max-height' );
+
     private const BOX = array(
         'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'box-sizing',
         'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
@@ -54,7 +57,7 @@ final class DropdownNavigationPanel
             $classes = $stateClasses($panel) ?: $styles->authorViewport->openingClasses($panel);
             $state = array() === $classes ? $styles->authorViewport->openingState($panel) : array( $panel, $classes );
             // Opening can turn the header itself into a sheet over the page.
-            if ( null !== $state && ! $state[0]->isSameNode($panel) && 'fixed' === strtolower(OffsetNavigationPanel::box($styles, $state[0], $state[1], array( 'position' ))['position'] ?? '') ) {
+            if ( null !== $state && ! $state[0]->isSameNode($panel) && OffsetNavigationPanel::box($styles, $state[0], $state[1], self::PLACE) !== OffsetNavigationPanel::box($styles, $state[0], array(), self::PLACE) ) {
                 return null;
             }
             $box = OffsetNavigationPanel::box($styles, $panel, $state[1] ?? array(), array_merge(array( 'display', 'position', 'inset', 'z-index' ), self::OFFSETS, self::BOX, self::FLOW), $state[0] ?? null);
@@ -73,6 +76,15 @@ final class DropdownNavigationPanel
         }
         if ( null === $state && ! self::keepsBoxWhenOpen($box) ) {
             return null;
+        }
+        // Core stacks links the source may set in a row, so a limited height
+        // must not cut them off unless the panel scrolls.
+        $overflow = strtolower(( $box['overflow'] ?? '' ) . ' ' . ( $box['overflow-y'] ?? '' ));
+        if ( ! str_contains($overflow, 'auto') && ! str_contains($overflow, 'scroll') ) {
+            if ( isset($box['height']) && 'auto' !== strtolower($box['height']) ) {
+                $box['min-height'] = $box['height'];
+            }
+            unset($box['height'], $box['max-height']);
         }
         $level = $box['z-index'] ?? '';
 

@@ -86,10 +86,9 @@ final class AuthorViewportDeclarations
                 $compounds = $record['parsed']['compounds'] ?? array();
                 $subject = $compounds[count($compounds) - 1] ?? array();
                 $added = array_values(array_diff($subject['classes'] ?? array(), $own));
-                // A rule for that class alone that already matches an element
-                // elsewhere at rest (`.menu-button{display:block}`) is about it.
-                $namesElement = null !== ( $subject['type'] ?? null ) || array() !== ( $subject['ids'] ?? array() ) || count($subject['classes'] ?? array()) > count($added);
-                if ( 1 === count($added) && ( $namesElement || ! $this->matchesElsewhereAtRest($element, $added[0], $record['parsed']) ) ) {
+                // A rule that already matches an element elsewhere at rest
+                // (`.menu-button{display:block}`, `nav.active`) is about it.
+                if ( 1 === count($added) && ! $this->matchesElsewhereAtRest($element, $added[0], $record['parsed']) ) {
                     $candidates[$added[0]] = true;
                 }
             }
