@@ -2168,7 +2168,10 @@ final class NavigationStyleProjector
                 }
                 $content = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
                 $icon = $content . ( isset($side[2]) ? '>.wp-block-navigation-item__label' : '' ) . ( 'trailing' === $side[1] ? '::after' : '::before' );
-                $rules[$class] = $icon . '{' . $declarations . '}'
+                // The author's rule can make this link a flex box too. Its gap would
+                // then come on top of the icon's margin.
+                $rules[$class] = ( $this->session->generatedSupportStylesheetState()->navigationLinkIconHoldsGap($class) ? $content . '{column-gap:0!important}' : '' )
+                    . $icon . '{' . $declarations . '}'
                     . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $icon);
             }
         }

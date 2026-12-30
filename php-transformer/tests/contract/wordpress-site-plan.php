@@ -1080,10 +1080,8 @@ $explicitRouteCollision = (new ArtifactCompiler())->compile(array('entrypoint' =
 $explicitRouteDiagnostics = array_values(array_filter($explicitRouteCollision['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_not_self_contained' === ($diagnostic['code'] ?? null)));
 $assert('failed' === ($explicitRouteCollision['status'] ?? null) && !isset($explicitRouteCollision['source_reports']['wordpress_site_plan']) && 1 === count($explicitRouteDiagnostics) && 'error' === ($explicitRouteDiagnostics[0]['severity'] ?? null) && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), 'one.html') && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), 'two.html') && str_contains((string) ($explicitRouteDiagnostics[0]['message'] ?? ''), '/shared'), 'Two explicit route declarations naming one route are an authored contradiction that still fails closed, naming both colliding paths.');
 $emptyIdentityFiles = array();
-$emptyIdentityPaths = array();
 for ($emptyPage = 0; $emptyPage < 16; ++$emptyPage) {
     $emptyPath = 0 === $emptyPage ? 'website/index.html' : 'website/page-' . $emptyPage . '.html';
-    $emptyIdentityPaths[] = $emptyPath;
     $emptyIdentityFiles[$emptyPath] = '';
 }
 $emptyIdentityFiles['parts/sidebar.html'] = '';
@@ -1096,18 +1094,18 @@ foreach ($emptyIdentityDiagnostics as $diagnostic) {
     }
 }
 ConversionFindingContract::assertFindings($emptyIdentityDiagnostics, 'empty document identity diagnostics');
-$assert('failed' === ($emptyIdentity['status'] ?? null) && !isset($emptyIdentity['source_reports']['wordpress_site_plan']) && 17 === count($emptyIdentityDiagnostics) && 17 === count($emptyIdentityByPath) && $emptyIdentityDiagnostics === ($emptyIdentity['source_reports']['wordpress_site_plan_diagnostics'] ?? null), 'Empty compiled documents fail closed with one diagnostic per page and template part.');
-foreach ($emptyIdentityPaths as $emptyPath) {
-    $diagnostic = $emptyIdentityByPath[$emptyPath] ?? array();
-    $assert('empty_block_markup' === ($diagnostic['reason'] ?? null) && 'page' === ($diagnostic['document_kind'] ?? null) && 17 === ($diagnostic['document_count'] ?? null) && str_contains((string) ($diagnostic['message'] ?? ''), $emptyPath) && str_contains((string) ($diagnostic['message'] ?? ''), 'empty block markup') && 'site_plan_document' === ($diagnostic['pattern_family'] ?? null) && ArtifactCompiler::class === ($diagnostic['source'] ?? null) && '' === (string) ($emptyIdentity['source_reports']['compiled_site']['pages'][array_search($emptyPath, array_column($emptyIdentity['source_reports']['compiled_site']['pages'], 'source_path'), true)]['block_markup'] ?? 'missing'), 'Empty page diagnostics name the source path, empty-markup condition, and total document count.');
-}
+$assert('failed' === ($emptyIdentity['status'] ?? null) && !isset($emptyIdentity['source_reports']['wordpress_site_plan']) && 2 === count($emptyIdentityDiagnostics) && 2 === count($emptyIdentityByPath) && $emptyIdentityDiagnostics === ($emptyIdentity['source_reports']['wordpress_site_plan_diagnostics'] ?? null), 'Only the empty entry page and template part fail identity validation.');
+$emptyPath = 'website/index.html';
+$diagnostic = $emptyIdentityByPath[$emptyPath] ?? array();
+$assert('empty_block_markup' === ($diagnostic['reason'] ?? null) && 'page' === ($diagnostic['document_kind'] ?? null) && 2 === ($diagnostic['document_count'] ?? null) && str_contains((string) ($diagnostic['message'] ?? ''), $emptyPath) && str_contains((string) ($diagnostic['message'] ?? ''), 'empty block markup') && 'site_plan_document' === ($diagnostic['pattern_family'] ?? null) && ArtifactCompiler::class === ($diagnostic['source'] ?? null) && '' === (string) ($emptyIdentity['source_reports']['compiled_site']['pages'][array_search($emptyPath, array_column($emptyIdentity['source_reports']['compiled_site']['pages'], 'source_path'), true)]['block_markup'] ?? 'missing'), 'The empty entry page diagnostic names the source path, empty-markup condition, and total failing document count.');
 $emptyPartDiagnostic = $emptyIdentityByPath['parts/sidebar.html'] ?? array();
 $assert('empty_block_markup' === ($emptyPartDiagnostic['reason'] ?? null) && 'template_part' === ($emptyPartDiagnostic['document_kind'] ?? null) && str_contains((string) ($emptyPartDiagnostic['message'] ?? ''), 'parts/sidebar.html'), 'Empty template parts are named with the markup condition and document kind.');
 $emptyIdentityWithFont = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<link rel="stylesheet" href="assets/fonts.css">', 'assets/fonts.css' => '@font-face{font-family:Test;src:url("font.woff2")}', 'assets/font.woff2' => 'font-data')))->toArray();
 $assert('failed' === ($emptyIdentityWithFont['status'] ?? null) && !isset($emptyIdentityWithFont['source_reports']['wordpress_site_plan']) && array() !== ($emptyIdentityWithFont['source_reports']['font_materialization'] ?? array()) && 'blocks-engine/php-transformer/font-materialization-plan/v1' === ($emptyIdentityWithFont['source_reports']['font_materialization']['schema'] ?? null), 'Identity-failure results retain established report-only font materialization evidence.');
 $mixedIdentity = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main>Home</main>', 'about.html' => '', 'contact.html' => '')))->toArray();
-$mixedIdentityDiagnostics = array_values(array_filter($mixedIdentity['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_not_self_contained' === ($diagnostic['code'] ?? null)));
-$assert(array('about.html', 'contact.html') === array_column($mixedIdentityDiagnostics, 'source_path') && array('empty_block_markup', 'empty_block_markup') === array_column($mixedIdentityDiagnostics, 'reason') && 2 === ($mixedIdentityDiagnostics[0]['document_count'] ?? null), 'Identity diagnostics name every empty document and omit pages that compiled to block markup.');
+$mixedIdentityPlan = $mixedIdentity['source_reports']['wordpress_site_plan'] ?? array();
+$mixedIdentityDiagnostics = array_values(array_filter($mixedIdentityPlan['diagnostics'] ?? array(), static fn(array $diagnostic): bool => 'page_compile_omitted' === ($diagnostic['code'] ?? null)));
+$assert(array('about.html', 'contact.html') === array_column($mixedIdentityDiagnostics, 'source_path') && array('page_compile_empty_block_markup', 'page_compile_empty_block_markup') === array_column($mixedIdentityDiagnostics, 'reason_code') && array('index.html') === array_column($mixedIdentityPlan['pages'] ?? array(), 'source_path'), 'Omission diagnostics name every dropped page and the healthy entry page remains planned.');
 $unsafeIdentityInput = $first;
 $unsafeIdentityInput['source_reports']['compiled_site']['pages'][0]['source_path'] = '../escape.html';
 $unsafeIdentityInput['source_reports']['compiled_site']['pages'][1]['source_path'] = '/absolute.html';

@@ -17,7 +17,7 @@ $styles = implode("\n", array_map(static fn (array $asset): string => 'css' === 
 
 $figure = ':is(img,:where(.blocks-engine-synthetic-image-figure))';
 $failures = array();
-if ( 1 !== preg_match('/\.truck ' . preg_quote($figure, '/') . '\+[^{,]*\.wp-block-image\{position:absolute;inset:0\}/', $styles) ) {
+if ( 1 !== preg_match('/\.truck ' . preg_quote($figure, '/') . '\+[^{,]*\.wp-block-image\)?\{position:absolute;inset:0\}/', $styles) ) {
     $failures[] = 'A photo laid over another keeps its rule';
 }
 if ( 1 !== preg_match('/\.truck ' . preg_quote($figure, '/') . '~[^{,]+\{margin-top:40px\}/', $styles) ) {

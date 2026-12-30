@@ -45,6 +45,13 @@ final class SvgMaterializer implements SvgElementMaterializer
         private readonly Runtime $runtime
     ) {
     }
+
+    /** @return array{open: bool, svg: DOMElement}|null {@see HtmlTransformerSession::capturedDisclosureIcon()} */
+    public function capturedDisclosureIcon(DOMElement $svg): ?array
+    {
+        return $this->session->capturedDisclosureIcon($svg);
+    }
+
     /** Product evidence uses the same sanitized payload and asset identity as blocks. */
     public function inlineSvgImageReference(DOMElement $element): ?array
     {

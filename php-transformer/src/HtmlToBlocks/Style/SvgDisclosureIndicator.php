@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /**
@@ -52,8 +53,8 @@ final class SvgDisclosureIndicator
         $svgs = self::svgs($control);
         if ( array() === $svgs ) return array();
         $read = fn (DOMElement $control): array => array_map(fn (DOMElement $svg): array => $this->read($svg, $control), self::svgs($control));
-        $closed = self::inState($control, false, $read);
-        $open = self::inState($control, true, $read);
+        $closed = $this->inState($control, false, $read);
+        $open = $this->inState($control, true, $read);
         $shown = static fn (array $state): array => array_keys(array_filter($state, static fn (array $icon): bool => $icon['visible'] && ( 1 === count($state) || ! $icon['faded'] )));
         $visible = array_unique(array_merge($shown($closed), $shown($open)));
         [$from, $to] = $this->indicator($svgs, $control, $closed, $open, $shown($closed), $shown($open));
@@ -100,6 +101,94 @@ final class SvgDisclosureIndicator
             'vector_open' => $open[ $to ]['motion'][ $motion ],
             'svg' => $closed[ $from ]['markup'],
         );
+    }
+
+    /**
+     * What paints, on a label that keeps its own icons, each icon the capture
+     * saw replaced in the other state. The artwork is painted in the icon's own
+     * box, so its place and size stay the source's and nothing is added to the label.
+     *
+     * @return list<array{index: int, path: string, states: array<string, string>}> `path` leads from the control to
+     *     the icon; `states` holds the declarations of the `open` and `closed` states the icon itself does not show.
+     */
+    public function replacedIcons(DOMElement $control): array
+    {
+        $svgs = self::svgs($control);
+        $icons = array_filter(array_map($this->svg->capturedDisclosureIcon(...), $svgs));
+        if ( array() === $icons ) return array();
+        $read = fn (DOMElement $control): array => array_map(fn (DOMElement $svg): array => $this->read($svg, $control), self::svgs($control));
+        $states = array('closed' => $this->inState($control, false, $read), 'open' => $this->inState($control, true, $read));
+        $replaced = array();
+        foreach ( $icons as $index => $icon ) {
+            [$own, $other] = $icon['open'] ? array('closed', 'open') : array('open', 'closed');
+            $shown = $states[ $own ][ $index ];
+            $seen = $states[ $other ][ $index ];
+            if ( ! isset($shown['markup'], $seen['markup']) || $seen['markup'] === $shown['markup'] ) continue;
+            $color = self::rootColor($shown['markup']);
+            // Artwork all in the text's colour is a mask in both states, so it keeps following that colour.
+            $masks = self::paintsOnly($shown['markup'], $color) && self::paintsOnly($seen['markup'], $color);
+            $css = array($other => self::statePaintCss($seen['markup'], $masks));
+            if ( $masks ) $css[ $own ] = self::statePaintCss($shown['markup'], true);
+            if ( ( $seen['size'] ?? '' ) !== ( $shown['size'] ?? '' ) ) $css[ $other ] .= ';' . ( $seen['size'] ?? '' );
+            if ( $seen['motion'][0] !== $shown['motion'][0] ) $css[ $other ] .= ';' . $seen['motion'][0];
+            $replaced[] = array('index' => $index, 'path' => 1 === count($svgs) ? '' : self::path($svgs[ $index ], $control), 'states' => array_map(static fn (string $declarations): string => trim($declarations, ';'), $css));
+        }
+
+        return $replaced;
+    }
+
+    private static function statePaintCss(string $markup, bool $masks): string
+    {
+        $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/contain no-repeat';
+
+        return $masks
+            ? 'background:currentColor;-webkit-mask:' . $image . ';mask:' . $image
+            : 'background:' . $image;
+    }
+
+    private static function rootColor(string $markup): string
+    {
+        $svg = HtmlSerialization::parseFragment($markup)->getElementsByTagName('svg')->item(0);
+
+        return null === $svg ? '' : strtolower(SourceDeclarations::inline($svg)['color'] ?? '');
+    }
+
+    /** Whether all the artwork's paint is its `color`, and that is the given one. */
+    private static function paintsOnly(string $markup, string $color): bool
+    {
+        $svg = HtmlSerialization::parseFragment($markup)->getElementsByTagName('svg')->item(0);
+        if ( null === $svg || self::rootColor($markup) !== $color ) return false;
+        $paint = static function (DOMElement $element, string $property, string $initial) use ($svg): string {
+            for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+                $value = strtolower(trim(CssValueInspector::withoutImportant(SourceDeclarations::inline($node)[ $property ] ?? $node->getAttribute($property))));
+                if ( '' !== $value && 'inherit' !== $value ) return $value;
+                if ( $node->isSameNode($svg) ) break;
+            }
+
+            return $initial;
+        };
+        foreach ( $svg->getElementsByTagName('*') as $element ) {
+            $tag = strtolower($element->tagName);
+            if ( in_array($tag, array('g', 'title', 'desc', 'defs'), true) ) continue;
+            if ( ! in_array($tag, array('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'), true) ) return false;
+            foreach ( array('fill' => 'black', 'stroke' => 'none') as $property => $initial ) {
+                if ( ! in_array($paint($element, $property, $initial), array('none', 'transparent', 'currentcolor', '' === $color ? 'currentcolor' : $color), true) ) return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function path(DOMElement $svg, DOMElement $control): string
+    {
+        $path = '';
+        for ( $node = $svg; $node instanceof DOMElement && ! $node->isSameNode($control); $node = $node->parentNode ) {
+            $position = 1;
+            for ( $sibling = $node->previousElementSibling; null !== $sibling; $sibling = $sibling->previousElementSibling ) ++$position;
+            $path = '>:nth-child(' . $position . ')' . $path;
+        }
+
+        return $path;
     }
 
     /**
@@ -307,7 +396,7 @@ final class SvgDisclosureIndicator
     }
 
     /** @return list<DOMElement> The control's outermost SVGs. */
-    private static function svgs(DOMElement $control): array
+    public static function svgs(DOMElement $control): array
     {
         return array_values(array_filter(
             iterator_to_array($control->getElementsByTagName('svg')),
@@ -317,20 +406,28 @@ final class SvgDisclosureIndicator
 
     /**
      * What `$read` returns for the control in one state: its disclosure's own
-     * attributes, and any class or style a producer recorded for that state.
+     * attributes, any class or style a producer recorded for that state, and
+     * the icon the capture saw in it.
      * The copy it reads stays connected, so rules addressing ancestors match.
      *
      * @param \Closure(DOMElement): list<array<string, mixed>> $read
      * @return list<array<string, mixed>>
      */
-    private static function inState(DOMElement $control, bool $open, \Closure $read): array
+    private function inState(DOMElement $control, bool $open, \Closure $read): array
     {
-        $recorded = static function (DOMElement $copy) use ($open, $read): array {
+        $icons = array_map($this->svg->capturedDisclosureIcon(...), self::svgs($control));
+        $recorded = static function (DOMElement $copy) use ($open, $read, $icons): array {
             $prefix = $open ? CaptureEvidence::DISCLOSURE_OPEN_PREFIX : CaptureEvidence::DISCLOSURE_CLOSED_PREFIX;
             foreach ( $copy->getElementsByTagName('*') as $element ) {
                 foreach ( array('class', 'style') as $attribute ) {
                     if ( $element->hasAttribute($prefix . $attribute) ) $element->setAttribute($attribute, $element->getAttribute($prefix . $attribute));
                 }
+            }
+
+            foreach ( self::svgs($copy) as $index => $svg ) {
+                $icon = $icons[ $index ] ?? null;
+                if ( null === $icon || $open !== $icon['open'] || null === $svg->ownerDocument ) continue;
+                $svg->parentNode?->replaceChild($svg->ownerDocument->importNode($icon['svg'], true), $svg);
             }
 
             return $read($copy);

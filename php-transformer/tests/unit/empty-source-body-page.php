@@ -10,7 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
  * behind a login overlay the capture removed) compiles to empty block markup.
  * That is the faithful result, not a loss: the route becomes an empty-content
  * page under the shared template instead of failing the whole site. Documents
- * that do not prove an empty body still fail closed.
+ * that do not prove an empty body are omitted rather than kept empty.
  */
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -35,15 +35,16 @@ $assert(isset($pages['members.html']) && '' === $pages['members.html']['canonica
 $assert(in_array('members.html', array_column($plan['routes'], 'source_path'), true), 'The empty-body page keeps its route, so navigation to it still resolves.');
 $assert(isset($pages['about.html']) && '' !== trim($pages['about.html']['canonical_block_markup']) && !isset($pages['about.html']['empty_source_body']), 'Pages with content are unaffected.');
 
-// Bodies that could carry content keep failing closed when they compile to nothing.
+// Bodies that could carry content are omitted when they compile to nothing.
 foreach (array(
     'an unbuilt app shell' => '<!doctype html><html><head><script type="module" src="app.js"></script></head><body><div id="root"></div></body></html>',
     'a document without a declared body' => '<link rel="stylesheet" href="site.css">',
     'an empty file' => '',
 ) as $label => $html) {
-    $failed = $compile(array_merge($files, array('members.html' => $html)));
-    $paths = array_column($identityErrors($failed), 'source_path');
-    $assert('failed' === $failed['status'] && in_array('members.html', $paths, true), ucfirst($label) . ' still fails closed with empty block markup.');
+    $omitted = $compile(array_merge($files, array('members.html' => $html)));
+    $diagnostics = $omitted['source_reports']['wordpress_site_plan']['diagnostics'] ?? array();
+    $paths = array_column(array_filter($diagnostics, static fn(array $diagnostic): bool => 'page_compile_empty_block_markup' === ($diagnostic['reason_code'] ?? null)), 'source_path');
+    $assert('success_with_warnings' === $omitted['status'] && array('members.html') === $paths, ucfirst($label) . ' is omitted with empty block markup.');
 }
 
 // The site-plan contract admits empty page content only with the proof.

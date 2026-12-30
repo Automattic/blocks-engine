@@ -20,6 +20,7 @@ final class CaptureProjection
         $selectableSets = (new CapturedSelectableSetProjector())->project($collections['files'], $collections['consumed_selectable_bindings'] ?? array());
         $choiceGroups = (new CapturedChoiceGroupProjector())->project($selectableSets['files']);
         $panelClasses = (new CapturedPanelClassProjector())->project($choiceGroups['files']);
+        $panelClasses['files'] = (new CapturedDisclosureIconProjector())->project($panelClasses['files']);
         // Each projector shares controls across the HTML it was given, so any of them can omit some.
         $sharing = array_map(
             static fn(array $input): array => CapturedInteractionReport::read($input['files'])['_reader_diagnostics'] ?? array(),

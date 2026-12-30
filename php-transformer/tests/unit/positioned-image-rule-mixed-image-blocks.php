@@ -32,7 +32,7 @@ foreach ($rules as $rule) {
         $arms[] = trim($arm);
     }
 }
-$figureArm = array_filter($arms, static fn (string $arm): bool => str_starts_with($arm, '.box') && str_ends_with($arm, '.wp-block-image'));
+$figureArm = array_filter($arms, static fn (string $arm): bool => str_starts_with($arm, '.box') && str_ends_with($arm, ':where(.wp-block-image)'));
 $assert(array() !== $figureArm, 'The core/image figure takes the positioned box: ' . implode(' | ', $arms));
 $imageArms = array_values(array_filter($arms, static fn (string $arm): bool => str_starts_with($arm, '.box img')));
 $assert(array() !== $imageArms, 'The responsive-media image keeps the authored positioned arm: ' . implode(' | ', $arms));
