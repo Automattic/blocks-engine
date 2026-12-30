@@ -93,11 +93,7 @@ foreach (array('retained on its override' => array(array('rates'), null), 'cut f
     foreach ($result['pages'] as $page) if (isset($page['route_template'])) $overrideSlugs[$page['route_template']] = true;
     $plan = array('templates' => $result['templates'], 'pages' => $result['pages'], 'taxonomy_entities' => array(), 'author_entities' => array());
     foreach ($result['parts'] as $boundPart) {
-        try {
-            ThemeTemplates::assertPartBound($boundPart, $plan, $overrideSlugs);
-        } catch (InvalidArgumentException $error) {
-            $assert(false, "{$case}: the {$boundPart['slug']} part stays validly bound after article factoring: " . $error->getMessage());
-        }
+        $assert(array() === ThemeTemplates::partBindingMismatches($boundPart, $plan, $overrideSlugs), "{$case}: the {$boundPart['slug']} part stays validly bound after article factoring.");
     }
 }
 

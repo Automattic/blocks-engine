@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
@@ -16,6 +19,7 @@ final class WordPressSitePlan
 {
     public const SCHEMA = 'blocks-engine/wordpress-site-plan/v3';
     public const IDENTITY_SCHEMA = 'blocks-engine/wordpress-site-plan-identity/v1';
+    public const TEMPLATE_PART_BINDING_MISMATCH = 'template_part_binding_mismatch';
     /** Shared site shells also serve WordPress routes created after capture. */
     public const NATIVE_TEMPLATE_SLUGS = array('index', 'page', 'front-page', 'single', 'search', 'archive', '404');
     public const NATIVE_QUERY_TEMPLATE_SLUGS = array('index', 'search', 'archive', '404');
@@ -105,11 +109,11 @@ final class WordPressSitePlan
 
     /**
      * Record findings measured against a finished plan, such as runtime
-     * dependency parity, without discarding the plan. The plan reports them as
-     * warnings and its identity is recomputed over the updated diagnostics.
+     * dependency parity, without discarding the plan. Findings degrade quality
+     * without making the plan unusable, and its identity covers the diagnostics.
      *
      * @param array<string,mixed> $plan
-     * @param array<int,array<string,mixed>> $diagnostics Warning-severity findings.
+     * @param array<int,array<string,mixed>> $diagnostics Non-fatal findings.
      * @return array<string,mixed>
      */
     public static function withFindings(array $plan, array $diagnostics): array
@@ -123,6 +127,30 @@ final class WordPressSitePlan
         $plan['plan_identity'] = self::planIdentity($plan);
         self::assertValid($plan);
         return $plan;
+    }
+
+    /**
+     * Record placement mismatches against the finished templates without rewriting them.
+     *
+     * @param array<string,mixed> $plan
+     * @return array<string,mixed>
+     */
+    public static function withTemplatePartBindingFindings(array $plan): array
+    {
+        $overrideTemplateSlugs = TemplateSlugs::overrides($plan['template_parts'], array_column(array_filter($plan['templates'], static fn(array $template): bool => array_key_exists('shell_frame', $template)), 'slug'));
+        foreach ($plan['pages'] as $page) if (isset($page['route_template'])) $overrideTemplateSlugs[$page['route_template']] = true;
+        $findings = array();
+        foreach ($plan['template_parts'] as $part) {
+            foreach (ThemeTemplates::partBindingMismatches($part, $plan, $overrideTemplateSlugs) as $mismatch) {
+                $findings[] = array(
+                    'code' => self::TEMPLATE_PART_BINDING_MISMATCH,
+                    'severity' => 'error',
+                    'unit' => 'template',
+                    'message' => sprintf('Template %s has a placement mismatch for template part %s.', $mismatch['template_slug'], $mismatch['part_slug']),
+                ) + $mismatch;
+            }
+        }
+        return self::withFindings($plan, $findings);
     }
 
     /** @param array<string,mixed> $plan */
@@ -202,10 +230,9 @@ final class WordPressSitePlan
             LocalBrowserReferences::assertNone($pattern['canonical_block_markup'], $pattern['source_path']);
         }
         $partSlugs = array();
-        $overrideTemplateSlugs = TemplateSlugs::overrides($plan['template_parts'], array_column(array_filter($plan['templates'], static fn(array $template): bool => array_key_exists('shell_frame', $template)), 'slug'));
-        foreach ($plan['pages'] as $page) if (isset($page['route_template'])) $overrideTemplateSlugs[$page['route_template']] = true;
         foreach ( $plan['template_parts'] as $part ) {
             PlanDocuments::assertValid($part, 'template part', true, $tokens);
+            if (!RouteSlug::isPublicSegment($part['slug'])) throw new InvalidArgumentException('WordPress site plan template part slug is invalid.');
             if ($part['content_hash'] !== self::contentHash($part['canonical_block_markup'])) throw new InvalidArgumentException('WordPress site plan template part has a stale content hash.');
             self::unique($partSlugs, $part['slug'], 'template part slug');
         }
@@ -244,7 +271,7 @@ final class WordPressSitePlan
         $templateTargets = array();
         foreach ( $plan['templates'] as $template ) {
             $sourcePath = is_array($template) && is_string($template['source_path'] ?? null) ? $template['source_path'] : 'wordpress-site-plan/' . ($template['target_path'] ?? '');
-            if ( ! is_array($template) || ! is_string($template['slug'] ?? null) || ! self::safePath($template['target_path'] ?? null) || ! is_string($template['canonical_block_markup'] ?? null) || '' === trim($template['canonical_block_markup']) || !self::hash($template['reconciliation_identity'] ?? null) || !self::hash($template['content_hash'] ?? null) || $template['reconciliation_identity'] !== self::identity('template', $sourcePath, $template['target_path']) || $template['content_hash'] !== self::contentHash($template['canonical_block_markup']) ) {
+            if ( ! is_array($template) || ! is_string($template['slug'] ?? null) || (!isset($template['template_surface']) && !RouteSlug::isPublicSegment($template['slug'])) || ! self::safePath($template['target_path'] ?? null) || $template['target_path'] !== 'templates/' . $template['slug'] . '.html' || ! is_string($template['canonical_block_markup'] ?? null) || '' === trim($template['canonical_block_markup']) || !self::hash($template['reconciliation_identity'] ?? null) || !self::hash($template['content_hash'] ?? null) || $template['reconciliation_identity'] !== self::identity('template', $sourcePath, $template['target_path']) || $template['content_hash'] !== self::contentHash($template['canonical_block_markup']) ) {
                 throw new InvalidArgumentException('WordPress site plan template is structurally invalid.');
             }
             if (isset($template['template_surface']) && (!is_array($template['template_surface']) || !TemplateSurfaces::valid($template['template_surface'], $template['source_path'] ?? null, $sourceCatalog) || $template['slug'] !== $template['template_surface']['slug'] || !is_string($template['source_path'] ?? null) || !is_array($template['provenance'] ?? null))) throw new InvalidArgumentException('WordPress site plan declared template surface is structurally invalid.');
@@ -252,6 +279,18 @@ final class WordPressSitePlan
             self::unique($templateTargets, $template['target_path'], 'template target');
             self::assertTokens($template['canonical_block_markup'], $tokens);
             LocalBrowserReferences::assertNone($template['canonical_block_markup']);
+        }
+        foreach (array('templates', 'template_parts', 'pages', 'synced_patterns') as $group) {
+            foreach ($plan[$group] ?? array() as $document) {
+                $markup = $document['canonical_block_markup'];
+                if (!str_contains($markup, 'wp:template-part') && !str_contains($markup, 'wp:core/template-part')) continue;
+                foreach ((new BlockMarkupIndex($markup))->tokens() as $block) {
+                    if ($block['closing'] || !in_array($block['name'], array('template-part', 'core/template-part'), true)) continue;
+                    $attributes = BlockAttributes::decodeComment(substr($block['token'], 4, -3));
+                    $slug = $attributes['slug'] ?? null;
+                    if (!is_string($slug) || !isset($partSlugs[$slug])) throw new InvalidArgumentException('WordPress site plan contains an undeclared template part reference.');
+                }
+            }
         }
         ArchiveEntities::assertArchiveTemplates(array_merge($plan['taxonomy_entities'], $plan['author_entities']), $plan['templates'], $plan[ClassPublisher::MAP_KEY] ?? array());
         $writeTargets = array();
@@ -289,7 +328,6 @@ final class WordPressSitePlan
             if ( ! is_array($write) || 'theme_template_part' !== ($write['kind'] ?? null) || $write['payload']['data'] !== $expected ) {
                 throw new InvalidArgumentException('WordPress site plan template part lacks its canonical write.');
             }
-            ThemeTemplates::assertPartBound($part, $plan, $overrideTemplateSlugs);
         }
         // Resolution rewrites tokens to URLs, so a resolved plan keeps the
         // unresolved plan's proof for unwritten assets.

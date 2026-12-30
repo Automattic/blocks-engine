@@ -2318,14 +2318,6 @@
       "InvalidArgumentException('A native archive template collides with a declared template.')": {
         "class": "integrity",
         "count": 1
-      },
-      "InvalidArgumentException('WordPress site plan template part binding is invalid.')": {
-        "class": "integrity",
-        "count": 1
-      },
-      "InvalidArgumentException('WordPress site plan has an unproven template part binding.')": {
-        "class": "integrity",
-        "count": 1
       }
     },
     "src/WordPressSitePlan/WholePageCandidates.php": {
@@ -2460,6 +2452,14 @@
         "count": 1
       },
       "InvalidArgumentException('WordPress site plan template part has a stale content hash.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan template part slug is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan contains an undeclared template part reference.')": {
         "class": "integrity",
         "count": 1
       },

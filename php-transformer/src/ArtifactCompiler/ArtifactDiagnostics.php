@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+
 /**
  * Shared helpers for artifact compiler diagnostics: building a diagnostic row,
  * deduplicating rows, and deriving the compile status from them.
@@ -16,7 +18,8 @@ final class ArtifactDiagnostics
     {
         $warningDiagnostics = array();
         foreach ( $diagnostics as $diagnostic ) {
-            if ( 'error' === ($diagnostic['severity'] ?? '') ) {
+            // A placement error costs quality, not the materializable theme.
+            if ( 'error' === ($diagnostic['severity'] ?? '') && WordPressSitePlan::TEMPLATE_PART_BINDING_MISMATCH !== ($diagnostic['code'] ?? '') ) {
                 return 'failed';
             }
 

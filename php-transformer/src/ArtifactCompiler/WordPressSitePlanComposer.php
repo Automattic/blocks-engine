@@ -46,6 +46,9 @@ final class WordPressSitePlanComposer
                 $editabilityReport = (new EditabilityReport())->withDesignSystem($editabilityReport, is_array($wordpressSitePlan['theme']['design_system'] ?? null) ? $wordpressSitePlan['theme']['design_system'] : array());
                 $editabilityReport = (new EditabilityReport())->withContentOnlySections($editabilityReport, $wordpressSitePlan['pages']);
                 $sourceReports['editability_report'] = $editabilityReport;
+                foreach ($wordpressSitePlan['diagnostics'] as $diagnostic) {
+                    if (WordPressSitePlan::TEMPLATE_PART_BINDING_MISMATCH === ($diagnostic['code'] ?? null)) $diagnostics[] = $diagnostic;
+                }
             } catch (DocumentIdentityException $exception) {
                 foreach ( $exception->diagnostics() as $identityDiagnostic ) {
                     $diagnostics[] = array_merge($identityDiagnostic, array('source' => ArtifactCompiler::class));

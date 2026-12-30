@@ -12,6 +12,8 @@ The v3 schema adds asset consumer and destination declarations and attachment re
 
 ## Omitted Pages
 
+A `template_part_binding_mismatch` is an `error` diagnostic in both the compile result and the plan. Each finding records `template_slug`, `part_slug`, `area`, `reference_count`, `allowed_reference_count`, and `expected` (whether placement calls for the part in that template). It degrades quality to `success_with_warnings` unless another failure already blocks the import. The template and its write stay as compiled. References to undeclared parts and duplicate or unsafe template slugs or paths still invalidate the plan.
+
 A non-entrypoint page that cannot be compiled is omitted rather than failing the plan. Each one is a `page_compile_omitted` warning in the plan's `diagnostics` (unit `page`, with `source_path`, `reason_code` and `message`); the page is absent from `pages` and `routes`, and links to it are reported as unresolved navigation links. See [omitted-page-receipt](omitted-page-receipt.md).
 
 ## Degraded Units
