@@ -19,9 +19,11 @@ use InvalidArgumentException;
 /** Emits bounded declared layout facts; it never computes browser geometry. */
 final class FormLayoutGraphBuilder
 {
-    private const MAX_NODES = 256;
+    // A truncated graph is withheld whole, so these match the sibling builders:
+    // FormControlTopologyBuilder's nodes and FormPresentationGraphBuilder's rules.
+    private const MAX_NODES = 512;
     private const MAX_DEPTH = 16;
-    private const MAX_RULES_PER_NODE = 16;
+    private const MAX_RULES_PER_NODE = 96;
     private const MAX_RULES = 512;
     private const MAX_SELECTORS = 1024;
     private const MAX_CONDITION_DEPTH = 8;
@@ -524,6 +526,12 @@ final class FormLayoutGraphBuilder
         return $other;
     }
 
+    /** A stored graph may have been built under a smaller limit than today's. */
+    private static function isLimit(mixed $limit, int $maximum): bool
+    {
+        return is_int($limit) && $limit > 0 && $limit <= $maximum;
+    }
+
     /** @param array<string, mixed> $graph */
     public static function assertValid(array $graph): void
     {
@@ -537,10 +545,10 @@ final class FormLayoutGraphBuilder
             $properties = array_merge($properties, self::SOURCE_BOX_PROPERTIES);
             $layoutKeys = array_merge($layoutKeys, self::SOURCE_BOX_KEYS);
         }
-        if ( (! $v1 && ! $v2 && 'generic/computed-layout-graph/v3' !== $schema) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || self::MAX_NODES !== ($graph['limits']['nodes'] ?? null) || $depth !== ($graph['limits']['depth'] ?? null) || self::MAX_RULES_PER_NODE !== ($graph['limits']['rules_per_node'] ?? null) || ! is_array($graph['nodes'] ?? null) || ! is_array($graph['variants'] ?? null) || ! is_array($graph['diagnostics'] ?? null) ) {
+        if ( (! $v1 && ! $v2 && 'generic/computed-layout-graph/v3' !== $schema) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || ! self::isLimit($graph['limits']['nodes'] ?? null, self::MAX_NODES) || $depth !== ($graph['limits']['depth'] ?? null) || ! self::isLimit($graph['limits']['rules_per_node'] ?? null, self::MAX_RULES_PER_NODE) || ! is_array($graph['nodes'] ?? null) || ! is_array($graph['variants'] ?? null) || ! is_array($graph['diagnostics'] ?? null) ) {
             throw new InvalidArgumentException('Form layout graph envelope is invalid.');
         }
-        if ( count($graph['nodes']) > self::MAX_NODES ) {
+        if ( count($graph['nodes']) > $graph['limits']['nodes'] ) {
             throw new InvalidArgumentException('Form layout graph exceeds its node limit.');
         }
         $v3 = ! $v1 && ! $v2;

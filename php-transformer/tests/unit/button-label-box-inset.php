@@ -146,16 +146,17 @@ $row = $convert('.btn{padding:6px 12px;width:fit-content}.btn div{margin:0 8px}'
 $assert($same($row['padding'], $box('6px', '20px', '6px', '20px')), 'a content-sized width still needs the label margin', $row['padding']);
 
 // Form submit: the presentation graph reports the same sum.
-$submit = static function (string $css, string $label = '<div>Send</div>'): array {
+$graph = static function (string $css, string $button, bool $dropdown = false): array {
     $document = new DOMDocument();
-    $document->loadHTML('<?xml encoding="utf-8" ?><body><form method="post"><input type="text" name="name"><button type="submit" class="btn">' . $label . '</button></form></body>', LIBXML_NOERROR | LIBXML_NOWARNING);
-    $graph = (new FormPresentationGraphBuilder())->build($document->getElementsByTagName('form')->item(0), array(), $css);
+    $document->loadHTML('<?xml encoding="utf-8" ?><body><form method="post"><input type="text" name="name">' . $button . '</form></body>', LIBXML_NOERROR | LIBXML_NOWARNING);
+    $graph = (new FormPresentationGraphBuilder(dropdownButtons: $dropdown ? array( $document->getElementsByTagName('button')->item(0) ) : array()))->build($document->getElementsByTagName('form')->item(0), array(), $css);
     $patches = array();
     foreach ( $graph['variants'] ?? array() as $variant ) {
         if ( 1 === $variant['index'] && 'control' === $variant['role'] ) $patches[$variant['condition']['query']] = $variant['style_patch'];
     }
     return array( 'styles' => array_column($graph['controls'], null, 'index')[1]['control']['styles'] ?? array(), 'patches' => $patches );
 };
+$submit = static fn (string $css, string $label = '<div>Send</div>'): array => $graph($css, '<button type="submit" class="btn">' . $label . '</button>');
 $row = $submit('.btn{padding:8px 12px}.btn div{margin:0 8px}');
 $assert('8px 20px' === ($row['styles']['padding'] ?? null), 'a submit adds the label margin to its padding', $row);
 $row = $submit('.btn{padding:.75rem}.btn span{margin:0 .5rem}', '<span>Send</span>');
@@ -168,6 +169,46 @@ $row = $submit('.btn{padding:8px 12px}');
 $assert('8px 12px' === ($row['styles']['padding'] ?? null), 'a submit label with no box leaves the padding alone', $row);
 $row = $submit('.btn{padding:0 12px}.btn span{margin:initial;padding:unset}.btn div{padding:8px 0}', '<span><div>Send</div></span>');
 $assert('8px 12px' === ($row['styles']['padding'] ?? null), 'a reset to initial or unset around the label adds nothing and keeps the inner padding', $row);
+
+// A custom dropdown with nothing chosen: its empty value box still sizes the
+// button, and the arrow it draws is the one a native select has to paint.
+$dropdown = static function (string $css, string $label, bool $choices = true) use ($graph): array {
+    return $graph('.dd{display:flex;align-items:center;padding:0 12px;background:#fff;line-height:24px}.value{flex:1}.value div{min-height:24px;padding:8px 0}.icon{display:flex;color:#123456}' . $css,
+        '<button type="button" class="dd" role="combobox">' . $label . '</button>', $choices);
+};
+$chevron = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M5 9h14l-7 7z"/></svg>';
+$empty = '<span class="value"><div></div></span>';
+$arrowed = $empty . '<span class="icon">' . $chevron . '</span>';
+$row = $dropdown('', $arrowed);
+$assert('8px 12px' === ($row['styles']['padding'] ?? null), 'an empty value box keeps its padding on the dropdown', $row);
+$assert('none' === ($row['styles']['appearance'] ?? null) && 'no-repeat' === ($row['styles']['background_repeat'] ?? null)
+    && 'right 12px center' === ($row['styles']['background_position'] ?? null) && '24px 24px' === ($row['styles']['background_size'] ?? null)
+    && '36px' === ($row['styles']['padding_right'] ?? null), 'a dropdown reports its own arrow at the source size and inset', $row);
+$image = rawurldecode((string) ($row['styles']['background_image'] ?? ''));
+$assert(str_starts_with($image, 'url("data:image/svg+xml,<svg xmlns=') && str_contains($image, '#123456') && ! str_contains($image, 'currentColor'), 'the arrow keeps its drawing and colour', $image);
+$assert('#fff' === ($row['styles']['background'] ?? null), 'the dropdown keeps its own fill', $row);
+$row = $dropdown('@media(max-width:600px){.dd{padding:0 6px;background:#eee}}', $arrowed);
+$patch = array_values($row['patches'])[0] ?? array();
+$assert('8px 6px' === ($patch['padding'] ?? null) && '30px' === ($patch['padding_right'] ?? null) && 'right 6px center' === ($patch['background_position'] ?? null)
+    && isset($patch['background_image'], $patch['background_repeat'], $patch['background_size']), 'a breakpoint that resets the padding and fill keeps the arrow', $row);
+$sized = '.dd{font-size:16px;--arrow:calc(24 / 16 * 1em)}.icon svg{width:var(--arrow);height:var(--arrow)}';
+$row = $dropdown($sized, $arrowed);
+$assert('calc(24 / 16 * 1em) calc(24 / 16 * 1em)' === ($row['styles']['background_size'] ?? null) && 'calc(12px + calc(24 / 16 * 1em))' === ($row['styles']['padding_right'] ?? null), 'an arrow sized by arithmetic keeps its size', $row);
+$row = $dropdown($sized . '.icon{font-size:10px}', $arrowed);
+$assert(! isset($row['styles']['background_image']), 'an em-sized arrow whose font size differs from the button is not restated', $row);
+$row = $dropdown('', '<span class="value"><div>Pick one</div></span><span class="icon">' . $chevron . '</span>');
+$assert('8px 12px' === ($row['styles']['padding'] ?? null) && 'none' === ($row['styles']['appearance'] ?? null), 'a dropdown showing a prompt reports the same box and arrow', $row);
+foreach ( array(
+    'no arrow'            => array( '', $empty ),
+    'a hidden arrow'      => array( '.icon{display:none}', $arrowed ),
+    'an arrow before it'  => array( '', '<span class="icon">' . $chevron . '</span>' . $empty ),
+    'its own image paint' => array( '.dd{background:linear-gradient(#fff,#eee)}', $arrowed ),
+) as $case => [ $css, $label ] ) {
+    $row = $dropdown($css, $label);
+    $assert('8px 12px' === ($row['styles']['padding'] ?? null) && ! isset($row['styles']['appearance']) && ! isset($row['styles']['background_image']), "a dropdown with {$case} reports no select arrow", $row);
+}
+$row = $dropdown('', $arrowed, false);
+$assert(! isset($row['styles']['appearance']) && ! isset($row['styles']['background_image']), 'a dropdown whose choices were not captured stays a button, which keeps its own icon', $row);
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "button label box inset FAILED: {$passes} passed, {$failures} failed\n");

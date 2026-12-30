@@ -56,6 +56,8 @@ final class HtmlTransformerSession
     private array $declaredDocumentHosts = array();
     /** @var \SplObjectStorage<DOMElement, string>|null Captured `data-blocks-engine-capture-glyph-color` values keyed by glyph element. */
     private ?\SplObjectStorage $capturedGlyphColors = null;
+    /** @var \SplObjectStorage<DOMElement, array{open: bool, svg: DOMElement}>|null */
+    private ?\SplObjectStorage $capturedDisclosureIcons = null;
     /** @var \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>|null */
     private ?\SplObjectStorage $capturedButtonActions = null;
     private readonly PresentationResolutionCache $presentationResolutionCache;
@@ -318,6 +320,22 @@ final class HtmlTransformerSession
     public function capturedGlyphColor(DOMElement $glyph): string
     {
         return null !== $this->capturedGlyphColors && isset($this->capturedGlyphColors[$glyph]) ? $this->capturedGlyphColors[$glyph] : '';
+    }
+
+    /** @param \SplObjectStorage<DOMElement, array{open: bool, svg: DOMElement}> $icons */
+    public function installCapturedDisclosureIcons(\SplObjectStorage $icons): void
+    {
+        $this->capturedDisclosureIcons = $icons;
+    }
+
+    /**
+     * The icon observed in place of a disclosure control's own icon, and whether the open or the closed state shows it.
+     *
+     * @return array{open: bool, svg: DOMElement}|null
+     */
+    public function capturedDisclosureIcon(DOMElement $svg): ?array
+    {
+        return null !== $this->capturedDisclosureIcons && isset($this->capturedDisclosureIcons[$svg]) ? $this->capturedDisclosureIcons[$svg] : null;
     }
 
     /** @param \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}> $actions */

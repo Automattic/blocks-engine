@@ -45,6 +45,13 @@ final class SvgMaterializer implements SvgElementMaterializer
         private readonly Runtime $runtime
     ) {
     }
+
+    /** @return array{open: bool, svg: DOMElement}|null {@see HtmlTransformerSession::capturedDisclosureIcon()} */
+    public function capturedDisclosureIcon(DOMElement $svg): ?array
+    {
+        return $this->session->capturedDisclosureIcon($svg);
+    }
+
     /** Product evidence uses the same sanitized payload and asset identity as blocks. */
     public function inlineSvgImageReference(DOMElement $element): ?array
     {
@@ -853,8 +860,9 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * @return array<string, mixed>|null
      */
-    public function controlArtworkImageBlock(DOMElement $element): ?array
+    public function controlArtworkImageBlock(DOMElement $element, bool $requireInline = false): ?array
     {
+        if ($requireInline && !self::inlineSvgImageRuntimeKeeps($element)) return null;
         $html = $this->sanitizeInlineSvgMarkup($element);
         if (!SourceDom::isSafeSvgContent($html)) return null;
         if (0 === $element->getElementsByTagName('use')->length) return $this->inPageSvgImageBlock($element, $html);

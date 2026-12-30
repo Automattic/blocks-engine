@@ -80,4 +80,16 @@ $assert('Service of interest' === ($trigger['label'] ?? null) && 'Select a servi
 $assert(false === ($trigger['label_visible'] ?? null), 'a dropdown named by aria-label has no label box of its own');
 $assert(! isset($controls($paired)['label_visible']), 'a dropdown with a label element keeps its label box');
 
+// A provider draws the dropdown as a native select, so its graph states the
+// empty value box's padding and the source arrow. Without captured choices the
+// control stays a button that holds its own icon.
+$drawn = str_replace('>Select a service<', ' style="padding:0 12px"><span style="display:block;padding:8px 0"></span><svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 9h14l-7 7z"/></svg><', $paired);
+$styles = static function (string $page) use ($compile, $popup): array {
+    $plan = $compile($page, array('selector' => 'body > main > form > div > button', 'tag' => 'button', 'role' => 'combobox', 'label' => ''), $popup)['source_reports']['wordpress_site_plan'];
+    $forms = array_values(array_filter($plan['runtime_declarations'], static fn (array $declaration): bool => 'forms' === ($declaration['type'] ?? '')));
+    return $forms[0]['payload']['entities'][0]['presentation_graph']['controls'][0]['control']['styles'] ?? array();
+};
+$row = $styles($drawn);
+$assert('8px 12px' === ($row['padding'] ?? null) && 'none' === ($row['appearance'] ?? null) && 'right 12px center' === ($row['background_position'] ?? null), 'a captured dropdown reports its value box and arrow');
+
 fwrite(STDOUT, "Captured listbox materialization passed\n");
