@@ -356,6 +356,33 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, true> Sources whose own block is emitted beside the inner part they style. */
+    private array $loweredInnerSubjects = array();
+
+    /** The source at `$path` styles an inner part of one block and is also lowered to a block of its own. */
+    public function keepLoweredInnerSubject(string $path): void
+    {
+        $this->loweredInnerSubjects[$path] = true;
+    }
+
+    public function isLoweredInnerSubject(string $path): bool
+    {
+        return isset($this->loweredInnerSubjects[$path]);
+    }
+
+    private bool $rendersLoginForm = false;
+
+    /** Rules for other source controls must stay off the login form WordPress prints. */
+    public function guardRenderedLoginForm(): void
+    {
+        $this->rendersLoginForm = true;
+    }
+
+    public function rendersLoginForm(): bool
+    {
+        return $this->rendersLoginForm;
+    }
+
     /** @var array<string, true> Inner parts that are text links, which the block's or an ancestor's link colour control reaches. */
     private array $innerTextLinks = array();
 
@@ -751,6 +778,30 @@ final class AuthorSelectorProjectionState
             return array();
         }
         return array_map(static fn (array $markers): array => array_keys($markers), $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)] ?? array());
+    }
+
+    /** The guard, of no specificity, that keeps a rule off the folded children carrying `$markers`. @param list<string> $markers */
+    public static function restatedExclusionGuard(array $markers): string
+    {
+        return array() === $markers ? '' : ':where(:not(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, $markers)) . '))';
+    }
+
+    /**
+     * The guard {@see restatedExclusionGuard()} put on the selectors of a
+     * rule, for an arm built from the matched elements instead of from the
+     * selector's text.
+     */
+    public function restatedExclusionGuardOf(string $prelude): string
+    {
+        $markers = array();
+        foreach ( $this->restatedSelectorExclusions as $properties ) {
+            foreach ( $properties as $excluded ) {
+                foreach ( array_keys($excluded) as $marker ) {
+                    if ( 1 === preg_match('/:where\(:not\([^()]*\.' . preg_quote($marker, '/') . '(?![\w-])/', $prelude) ) $markers[$marker] = true;
+                }
+            }
+        }
+        return self::restatedExclusionGuard(array_keys($markers));
     }
 
     private static function restatedSelectorKey(string $selector): string

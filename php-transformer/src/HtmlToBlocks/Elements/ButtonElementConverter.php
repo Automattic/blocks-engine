@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use DOMElement;
 
 /** Converts buttons through search, image-carrier, and generic precedence. */
@@ -100,6 +101,15 @@ final class ButtonElementConverter implements ElementConverter
             }
         }
 
+        // A picture placeholder is a filled tile around one icon, with no
+        // label. The tile gives the picture its size and colour.
+        if ( '' === trim($element->textContent) && $this->hasPaintedArtworkBox($element) ) {
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) {
+                return ConversionOutcome::handled($container);
+            }
+        }
+
         if ( $this->sourceElementClassifier->isImageCarrierButton($element) || $this->hasContentScaleImage($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks, true);
             if ( array() !== $children ) {
@@ -152,6 +162,18 @@ final class ButtonElementConverter implements ElementConverter
         return false;
     }
 
+    /** Whether a generic box inside the control paints its own surface around an inline SVG. */
+    private function hasPaintedArtworkBox(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( 0 < $box->getElementsByTagName('svg')->length && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Whether the button paints an image at content scale.
      *
@@ -186,21 +208,42 @@ final class ButtonElementConverter implements ElementConverter
     }
 
     /**
-     * Whether a direct image child spans the control's whole inline size at
-     * every viewport. Only a direct child's percentage resolves against the
-     * control; an image filling a small icon wrapper is still an icon.
+     * Whether an image spans the control's whole inline size at every viewport.
+     * An image filling a small icon wrapper is still an icon.
      */
     private function hasControlFillingImage(DOMElement $element): bool
     {
-        foreach ( $element->childNodes as $image ) {
-            if ( $image instanceof DOMElement
-                && 'img' === strtolower($image->tagName)
-                && $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($image, 'width', '100%') ) {
+        foreach ( $element->getElementsByTagName('img') as $image ) {
+            if ( $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($image, 'width', '100%')
+                && ( $image->parentNode === $element || $this->isUnboundedPhoto($image, $element) ) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether an image inside wrappers of the control fills the control itself:
+     * no wrapper sets an icon-sized box, as an icon's holder does, and the image
+     * does not state an icon's own size.
+     */
+    private function isUnboundedPhoto(DOMElement $image, DOMElement $control): bool
+    {
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $intrinsic = SourceDom::attr($image, $axis);
+            if ( is_numeric($intrinsic) && self::ICON_SCALE_MAX_PX >= (float) $intrinsic ) return false;
+        }
+        for ( $wrapper = $image->parentNode; $wrapper instanceof DOMElement && $wrapper !== $control; $wrapper = $wrapper->parentNode ) {
+            $style = SourceDeclarations::parse($this->context->resolvedStyle($wrapper));
+            foreach ( array( 'width', 'max-width', 'flex', 'flex-basis' ) as $property ) {
+                $value = strtolower(trim((string) ( $style[ $property ] ?? '' )));
+                if ( in_array($value, array( '', 'auto', 'none', '100%' ), true) ) continue;
+                if ( 1 !== preg_match('/^(\d+(?:\.\d+)?)px$/', $value, $pixels) || self::ICON_SCALE_MAX_PX >= (float) $pixels[1] ) return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasFluidContentImage(DOMElement $element): bool

@@ -59,6 +59,9 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
         $assert($none && $flex && max($none) < max($flex), 'responsive override follows base declaration');
     } elseif ('inline-rows' === $name) {
         $assert(!array_filter($facts, static fn(array $f): bool => 'display' === $f[0] && !in_array($f[1], array('flex', 'none'), true)), 'shown list keeps the native flex row instead of the source block display');
+    } elseif ('spaced-nav' === $name) {
+        $spacing = array_values(array_filter($facts, static fn(array $f): bool => in_array($f[0], array('margin', 'padding'), true)));
+        $assert(array(array('margin', '0 auto', array()), array('padding', '10px 30px', array())) == $spacing || array(array('padding', '10px 30px', array()), array('margin', '0 auto', array())) == $spacing, 'the list reset does not take the place of the nav spacing: ' . json_encode($spacing));
     } elseif ('columns' === $name) {
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'column-count' === $f[0] && '3' === $f[1] && array() === $f[2]), 'multi-column rendering box receives column-count');
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'display' === $f[0] && 'block' === $f[1] && array() === $f[2]), 'multi-column list stays a block, the box columns apply to');

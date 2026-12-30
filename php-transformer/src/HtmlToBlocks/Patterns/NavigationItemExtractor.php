@@ -1456,6 +1456,7 @@ final class NavigationItemExtractor
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '');
             if ( true === $navigationContext?->clipsSubmenuAtRest($item, $submenuContainer) ) {
                 $itemAttrs = $this->responsive->withClassName($itemAttrs, NavigationPatternContext::CLIPPED_SUBMENU_CLASS);
             }
@@ -1532,7 +1533,7 @@ final class NavigationItemExtractor
                 $itemAttrs['style']['color']['text'] = $resolvedTextColor;
             }
             if ( $submenuContainer instanceof DOMElement ) {
-                $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($submenuContainer));
+                $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($navigationContext->submenuPaintBox($submenuContainer)));
                 if ( '' !== $resolvedBackgroundColor ) {
                     $itemAttrs['style']['color']['background'] = $resolvedBackgroundColor;
                 }
@@ -1648,6 +1649,7 @@ final class NavigationItemExtractor
         // its submenu displays.
         if ( $submenuContainer instanceof DOMElement && ! isset($itemAttrs['metadata']['blocksEngineCurrentSources']) && $item->hasAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->openSectionMarker($item, $submenuContainer) ?? '');
         }
 
         if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {

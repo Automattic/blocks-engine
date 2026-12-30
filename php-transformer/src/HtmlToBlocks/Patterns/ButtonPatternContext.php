@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -335,6 +336,47 @@ final class ButtonPatternContext
         }
     }
 
+    /** Give the span the source div's selector identity, even for type selectors. */
+    public function carryLabelBox(DOMElement $source, DOMElement $target): void
+    {
+        $marker = $this->session?->authorSelectorProjectionState()->ensureRichTextMarker(SourceDom::sourceElementIdentity($source)) ?? '';
+        if ( '' !== $marker ) {
+            $target->setAttribute('data-blocks-engine-richtext-marker', $marker);
+        }
+    }
+
+    /** Look for a separate label box, including in media and device-scoped rules. */
+    public function labelOwnsBox(DOMElement $element): bool
+    {
+        $declarationSets = array( SourceDeclarations::inline($element) );
+        foreach ( $this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array() as $rule ) {
+            $declarationSets[] = $rule['declarations'];
+        }
+        foreach ( $declarationSets as $declarations ) {
+            if ( in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true)
+                || ( $this->styleResolver instanceof StyleResolver && WrapperDecision::buttonLabelWrapper(
+                    $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations)
+                )->isPreserve() ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether author CSS sizes a box that is a block only because its element is one by default. */
+    public function sizesDefaultBlock(DOMElement $element): bool
+    {
+        $sized = false;
+        $declarationSets = array_column($this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array(), 'declarations');
+        foreach ( array( SourceDeclarations::inline($element), ...$declarationSets ) as $declarations ) {
+            if ( '' !== CssValueInspector::declared($declarations, 'display') ) return false;
+            foreach ( array( 'width', 'height' ) as $property ) {
+                $sized = $sized || ! in_array(CssValueInspector::declared($declarations, $property), array( '', 'auto' ), true);
+            }
+        }
+        return $sized;
+    }
+
     private function hasLabelPaint(DOMElement $element): bool
     {
         if ( $this->isRuntimeDomTarget($element) ) {
@@ -597,16 +639,20 @@ final class ButtonPatternContext
             'tag'          => strtolower($element->tagName),
             'declarations' => array_map(
                 fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
-                $viewport->atViewport($element, array( 'width', 'height', 'flex-direction', 'flex-flow', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
+                $viewport->atViewport($element, array( 'width', 'height', ...ButtonLabelInset::ITEM_PLACEMENT_PROPERTIES, ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
             ),
         );
         $starts = array( 0.0 );
         foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
             array_push($starts, $breakpoint, $breakpoint + 0.02);
         }
+        $icon = $this->isIconLabel($boxes[0], $labelHtml);
         $steps = array();
         foreach ( $starts as $start ) {
-            $rule = ButtonLabelInset::alignment($read($control, $start), array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes));
+            $outer = $read($control, $start);
+            $inner = array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes);
+            $rule = $icon ? ButtonLabelInset::iconPlacement($outer, $inner) : '';
+            $rule = '' === $rule ? ButtonLabelInset::alignment($outer, $inner) : $rule;
             if ( array() === $steps || end($steps) !== $rule ) {
                 $steps[(string) $start] = $rule;
             }
@@ -662,7 +708,10 @@ final class ButtonPatternContext
                 }
                 $child = $node;
             }
-            if ( null === $child || '' === trim($child->textContent ?? '') || $this->labelRendersDescendant($child, $labelHtml) ) {
+            // A label can be only an icon, which the saved label holds as a bare image.
+            if ( null === $child || in_array(strtolower($child->tagName), array( 'svg', 'img', 'picture' ), true)
+                || ( '' === trim($child->textContent ?? '') && ! $this->isIconLabel($child, $labelHtml) )
+                || $this->labelRendersDescendant($child, $labelHtml) ) {
                 break;
             }
             $class = trim($child->getAttribute('class'));
@@ -676,6 +725,13 @@ final class ButtonPatternContext
         }
 
         return $declares ? $boxes : array();
+    }
+
+    /** Whether the box holds the one image that is the whole saved label. */
+    private function isIconLabel(DOMElement $box, string $labelHtml): bool
+    {
+        return 1 === preg_match('/^\s*<img\b[^>]*>\s*$/i', $labelHtml)
+            && 1 === $box->getElementsByTagName('svg')->length + $box->getElementsByTagName('img')->length;
     }
 
     private function isNeverDisplayed(DOMElement $element): bool

@@ -123,6 +123,7 @@ final class EngineSupportCss
         FormFieldFrame::PARAGRAPH_CLASS,
         UserAgentMarginBox::FIGURE_CLASS,
         UserAgentMarginBox::DESCRIPTION_LIST_CLASS,
+        UserAgentMarginBox::PLAIN_GALLERY_CLASS,
     );
 
     /**
@@ -953,6 +954,11 @@ final class EngineSupportCss
             // stylesheet, and still loses to authored class rules.
             $parts[] = 'html :is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
             $parts[] = ':root :where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . ':not(.' . FormFieldFrame::PARAGRAPH_CLASS . ')){margin-block-start:0;margin-block-end:0}';
+        }
+        if ( str_contains($serializedBlocks, NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS) ) {
+            // Browsers indent a list at its start. Core's left-to-right
+            // stylesheet clears only the left side of the list a menu adds.
+            $parts[] = ':where(.wp-block-navigation.' . NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS . ' .wp-block-navigation__container){padding-right:0}';
         }
         // These boxes have no source margins. Keep the selectors at the low
         // weight needed to cancel Core's defaults (including :where(figure)).
