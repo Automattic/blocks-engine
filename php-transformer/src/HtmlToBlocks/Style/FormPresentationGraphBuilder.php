@@ -109,6 +109,8 @@ final class FormPresentationGraphBuilder
     private const GROUP_CAPTION_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight',
         'letter-spacing', 'line-height', 'text-align', 'text-transform',
+        // The distance the source keeps between the caption and what follows it.
+        'margin', 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end',
     );
     /** ARIA roles that make a non-fieldset wrapper a named group of controls, as in FormControlTopologyBuilder. */
     private const GROUP_ROLES = array( 'radiogroup', 'group' );
@@ -2435,7 +2437,8 @@ final class FormPresentationGraphBuilder
         $claimed = array();
         foreach ( $form->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) continue;
-            if ( ! in_array(SourceDom::role($element), self::GROUP_ROLES, true) ) continue;
+            // A fieldset is a group without saying so.
+            if ( ! in_array(SourceDom::role($element), self::GROUP_ROLES, true) && ! FormControlLabel::isPlainFieldset($element) ) continue;
             if ( FormControlClassifier::isControlElement($element) || $this->inertAncestor($element, $form) ) continue;
             $caption = $this->captionElement($element, $form);
             if ( null === $caption || isset($claimed[$caption->getNodePath()]) ) continue;
