@@ -5,8 +5,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
-// The same shared ancestry is charged against the document budget whether it
-// leads to a region or to a plain div. Exercise normalization through the public API.
+// Shared ancestry stays native whether it leads to a region or to a plain div.
+// Exercise normalization through the public API.
 foreach (array('section', 'div') as $tag) {
     $html = '<' . $tag . ' id="region"><p>First</p><p>Second</p></' . $tag . '>';
     for ($i = 0; $i < 3; ++$i) {
@@ -22,7 +22,7 @@ foreach (array('section', 'div') as $tag) {
     }
     for ($i = 2; $i >= 0; --$i) {
         if ('core/group' !== ($cursor['blockName'] ?? '') || 'local-' . $i !== ($cursor['attrs']['anchor'] ?? '')) {
-            throw new RuntimeException('Ancestry of a ' . $tag . ' must retain native editable boxes within the document budget.');
+            throw new RuntimeException('Ancestry of a ' . $tag . ' must retain native editable boxes.');
         }
         $cursor = $cursor['innerBlocks'][0];
     }
@@ -32,7 +32,7 @@ foreach (array('section', 'div') as $tag) {
 }
 // A band led by its region, section > padding div > container div, around
 // nested content columns that each hold a sibling paragraph. The region and
-// its container boxes stay native even when folding them would meet the depth budget.
+// its container boxes stay native at any depth.
 $depth = static function (array $blocks) use (&$depth): int {
     $max = 0;
     foreach ($blocks as $block) $max = max($max, 1 + $depth($block['innerBlocks'] ?? array()));
@@ -56,8 +56,7 @@ foreach (array('section', 'main', 'aside') as $tag) {
         }
     }
 }
-// Nested landmarks stay native at the one depth where a shell would just fit
-// the branch within the nesting budget.
+// Nested landmarks stay native over deep content too.
 $inner = '<p>Text</p>';
 for ($i = 0; $i < 16; ++$i) {
     $inner = '<div class="level"><p>Text</p>' . $inner . '</div>';
