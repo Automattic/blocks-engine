@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
@@ -44,6 +45,21 @@ foreach ( array('target-' . bin2hex('first:key') => 2, 'cover-' . bin2hex('first
     $assert($count === preg_match_all('/<[a-z]+ [^>]*class="[^"]*be-captured-media-' . $name . '(?=[ "])/', $published), 'A published plan keeps ' . $name . ' on every element the view script looks up.');
 }
 
+// Site plan steps resolve address attributes. A button's action is not one: if
+// they change it, the editor saves the block differently and calls it invalid.
+$actions = '<button aria-label="Copy" data-blocks-engine-capture-action="copy-page-address"></button><button aria-label="Print" data-blocks-engine-capture-action="print"></button>';
+foreach ( array(array(), array('provenance' => array('source_url' => 'https://example.test/page'))) as $provenance ) {
+    $plan = (new ArtifactCompiler())->compile($provenance + array('entrypoint' => 'index.html', 'files' => array('index.html' => str_replace('</main>', $actions . '</main>', $html))))->toWordPressSitePlanView()['wordpress_site_plan'];
+    preg_match_all('~<!-- wp:\S+/copy-to-clipboard (\{.*?\}) -->(.*?)<!-- /wp:~s', implode('', array_column($plan['pages'], 'canonical_block_markup')), $saved, PREG_SET_ORDER);
+    $kinds = array();
+    foreach ( $saved as $match ) {
+        $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+        $kinds[] = $attrs['buttonAction'] ?? '';
+        $assert((new CopyToClipboardBlockGenerator())->markup($attrs) === trim($match[2]), 'A planned button saves the markup its own attributes describe.');
+    }
+    $assert(array( 'copy-page-address' => 1, 'play-media' => 4, 'print' => 1 ) == array_count_values($kinds), 'A site plan keeps every button action as captured.');
+}
+
 $stripMarks = static fn (string $html): string => preg_replace('/ data-blocks-engine-capture-(?:action(?:-media)?|media-(?:key|cover))="[^"]*"/', '', $html);
 $marked = $player('one', 'desktop');
 $unmarked = $transform($stripMarks($marked));
@@ -73,7 +89,7 @@ $pack = static function (DOMElement $node) use (&$pack): array {
 $buttons = array();
 $collectButtons = static function (array $blocks) use (&$collectButtons, &$buttons): void {
     foreach ( $blocks as $block ) {
-        if ( 'play-media' === ($block['attrs']['action'] ?? '') ) {
+        if ( 'play-media' === ($block['attrs']['buttonAction'] ?? '') ) {
             $buttons[] = array($block['attrs'], $block['innerHTML']);
         }
         $collectButtons($block['innerBlocks'] ?? array());
