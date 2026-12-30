@@ -49,6 +49,8 @@ foreach (array('within budget' => array(0, 0, false), 'over budget' => array(800
     // The one copy for views no captured document owns is no route's copy.
     $unowned = array_filter(array_map(static fn(array $asset): ?string => $asset['stylesheet_deliveries'][RouteStylesheetDeliveries::UNOWNED_VIEW] ?? null, $sheets));
     $sheets = array_filter($sheets, static fn(array $asset): bool => !in_array($asset['target_path'], $unowned, true));
+    // The rules every copy needs load ahead of each from one lead sheet.
+    $sheets = array_diff_key($sheets, array_filter($sheets, static fn(array $asset): bool => in_array($asset['target_path'], array_column($plan['assets'], 'stylesheet_lead'), true)));
     $copies = array_filter($sheets, static fn(array $asset): bool => str_contains($asset['target_path'], '.route-'));
     $shared = array_values(array_diff_key($sheets, $copies));
     $assert(1 === count($shared), $case . ': one shared author sheet');

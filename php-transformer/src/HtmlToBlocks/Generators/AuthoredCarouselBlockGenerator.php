@@ -1255,7 +1255,9 @@ JS;
             'nextControlPresentation' => $sourceControls['next'] instanceof DOMElement ? $this->resolvedControlPresentation($sourceControls['next'], $styleResolver) : array(),
             'nextControlOrientation' => 'slideshow' === $presentation && '' === $controlsTopology && $sourceControls['next'] instanceof DOMElement ? $this->sourceControlOrientation($sourceControls['next'], $styleResolver) : array(),
             'itemsPerView' => 'slideshow' === $presentation ? 1 : ($visibleSlides > 0 ? min(6, $visibleSlides) : min(4, count($slides))),
-            'wrap' => $hasPrevious && $hasNext,
+            // A slider that pads itself with copies of its slides goes round,
+            // also one that shows no way back while it rests at its first slide.
+            'wrap' => ( $hasPrevious && $hasNext ) || count($items) < count($sourceItems),
             'presentation' => $presentation,
             'slideCount' => count($slides),
             'initialSlide' => $initialSlide,

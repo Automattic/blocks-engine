@@ -21,7 +21,7 @@ final class NavigationOpenerPresentation
     private const BOX = array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'display', 'align-items', 'justify-content', 'transform', 'transform-origin', 'translate', 'rotate', 'scale');
     private const PAINT = array('fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin');
     private const LAYOUT = array('display', 'flex-direction', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap');
-    private const LABEL_TYPE = array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color');
+    public const LABEL_TYPE = array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color');
 
     public function __construct(private readonly StyleResolver $styles, private readonly ?Closure $svgMarkup = null) {}
 
@@ -39,6 +39,25 @@ final class NavigationOpenerPresentation
         $glyphs = preg_replace('/[\s\x{FE0E}\x{FE0F}]/u', '', $control->textContent ?? '');
         if ('' === $glyphs) return false;
         return !preg_match('/^[\x{2630}\x{2261}]+$/u', $glyphs);
+    }
+
+    /** The one run of text the closed control shows on phones, or '' when it shows several or none. */
+    public function textLabel(DOMElement $control): string
+    {
+        $labels = array();
+        $scan = function (DOMElement $box) use (&$scan, &$labels): void {
+            if ($box->hasAttribute('hidden') || HiddenStateResolver::visuallyHidden($this->resolvedAt($box, HiddenStateResolver::VISUAL_HIDING_PROPERTIES))) return;
+            foreach ($this->resolvedAt($box, array('font-size', 'text-indent')) as $property => $value) {
+                if (CssValueInspector::hidesText($property, $value)) return;
+            }
+            foreach ($box->childNodes as $child) {
+                if ($child instanceof DOMElement) $scan($child);
+                elseif ('' !== trim($child->textContent ?? '')) $labels[] = trim((string) preg_replace('/\s+/u', ' ', $child->textContent ?? ''));
+            }
+        };
+        $scan($control);
+
+        return 1 === count($labels) && 40 >= mb_strlen($labels[0]) ? $labels[0] : '';
     }
 
     /** Select the single icon visible in the source's resting mobile state. */

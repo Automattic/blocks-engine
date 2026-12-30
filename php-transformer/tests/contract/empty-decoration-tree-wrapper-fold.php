@@ -72,4 +72,22 @@ edt_assert(str_contains($painted, 'edge-start') && ! $folded($painted), 'a paint
 $occupied = $compile($css, array_replace($nodes, array('s' => array('box' => array(8, 120, 40, 40), 'styles' => array('float' => 'left')))));
 edt_assert(! $folded($occupied), 'a nested box with observed area should keep the wrapper: ' . $occupied);
 
+// An empty box that clears floats is the wrapper's only content: one block
+// keeps the id and the clearing. A wrapper that takes room of its own stays.
+$clearing = '<html><head><link rel="stylesheet" href="s.css"></head><body><main><div class="post"><p class="l">Side</p>'
+    . '<div id="fb" data-blocks-engine-node-id="w"><div style="clear: both" data-blocks-engine-node-id="c"></div></div></div><p>Outro</p></main></body></html>';
+foreach (array('' => 1, '#fb{padding:10px 0}' => 2) as $rule => $groups) {
+    $pad = '' === $rule ? 0 : 10;
+    $markup = (string) (new ArtifactCompiler())->compile(array('files' => array(
+        array('path' => 'index.html', 'kind' => 'html', 'content' => $clearing),
+        array('path' => 's.css', 'kind' => 'css', 'content' => '.l{float:left}' . $rule),
+        box_tree_fixture_sidecar('index.html', $clearing, array(
+            'w' => array('box' => array(8, 120, 1424, 2 * $pad), 'styles' => array('padding-top' => $pad . 'px', 'padding-bottom' => $pad . 'px')),
+            'c' => array('box' => array(8, 120 + $pad, 1424, 0), 'styles' => array('clear' => 'both')),
+        )),
+    )))->toArray()['serialized_blocks'];
+    $kept = substr($markup, (int) strpos($markup, 'Side'));
+    edt_assert($groups === substr_count($kept, '<div') && 1 === preg_match('/id="fb"/', $kept) && 1 === preg_match('/be-inline-geometry-/', $kept), "an empty clearing wrapper should leave {$groups} block(s): " . $kept);
+}
+
 echo "empty-decoration-tree-wrapper-fold: ok\n";
