@@ -10,6 +10,7 @@ declare(strict_types=1);
  */
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $box = 'padding:12px 24px;border-radius:60px';
@@ -49,6 +50,28 @@ foreach ( $cases as $name => $case ) {
     $reset = implode(';', $item[1]);
     if ( array() !== $expected && ( ! str_contains($reset, 'background:none') || ! preg_match('/' . ( $case[3] ?? 'padding(?:-left)?:0' ) . '/', $reset) ) ) {
         throw new RuntimeException("$name: its item drops the fill and padding, got $reset");
+    }
+}
+
+// Every page of a site loads these rules, and each page has a current link.
+// A button is painted there, not whichever link is current; a state class is
+// on every page's own.
+foreach ( array( 'button' => array( 3 ), 'active' => array( 1, 2, 3 ) ) as $class => $expected ) {
+    $files = array();
+    foreach ( array( 'index', 'about', 'donate' ) as $page ) {
+        $links = '';
+        foreach ( array( 'index', 'about', 'donate' ) as $target ) {
+            $wears = 'button' === $class ? 'donate' === $target : $page === $target;
+            $links .= '<a href="' . $target . '.html"' . ( $wears ? ' class="' . $class . '"' : '' ) . ( $page === $target ? ' aria-current="page"' : '' ) . '>' . $target . '</a>';
+        }
+        $files[ $page . '.html' ] = '<!doctype html><html><head><title>' . $page . "</title><style>nav{display:flex}nav .$class{background:#ffcf52;$box}</style></head><body><header><nav>$links</nav></header><main><h1>$page</h1></main></body></html>";
+    }
+    $css = implode("\n", array_column(( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => $files ))->toArray()['assets'], 'content'));
+    preg_match_all('/navigation-item(?::nth-child\((\d+)\))?>\.wp-block-navigation-item__content\[aria-current="page"\]\{[^}]*background:#ffcf52/', $css, $rules);
+    $positions = array_values(array_unique(array_map('intval', $rules[1])));
+    sort($positions);
+    if ( $expected !== $positions ) {
+        throw new RuntimeException("$class: the fill belongs to links " . json_encode($expected) . ', got ' . json_encode($positions));
     }
 }
 echo "Navigation current direct link fill passed\n";

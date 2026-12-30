@@ -1785,20 +1785,26 @@ final class NavigationPatternContext
      * route serializes the same menu and navigation markup.
      *
      * @param array<string, mixed> $navigation
-     * @return array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string, important: bool}>, reset: string, state_mask: int, conditional: array<string, string>}> Presentation by item level.
+     * @return array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string, important: bool}>, position: ?int, reset: string, state_mask: int, conditional: array<string, string>}> Presentation by item level.
      */
     private function withoutCurrentItemPresentation(array &$navigation): array
     {
         if (array() === $this->currentItemPresentation) return array();
         $presentation = array();
         $strip = function (array &$items, string $level) use (&$strip, &$presentation): void {
+            $position = 0;
             foreach ($items as &$item) {
+                ++$position;
                 $classes = SourceDom::tokens((string) ($item['attrs']['className'] ?? ''));
                 foreach ($classes as $index => $class) {
                     if (!isset($this->currentItemPresentation[$class])) continue;
                     unset($classes[$index]);
                     if ('' !== $this->currentItemPresentation[$class]['content']) $presentation[$level]['content'][] = $this->currentItemPresentation[$class]['content'];
-                    if (array() !== $this->currentItemPresentation[$class]['paint']) $presentation[$level]['paint'] = $this->currentItemPresentation[$class]['paint'];
+                    if (array() !== $this->currentItemPresentation[$class]['paint']) {
+                        $presentation[$level]['paint'] = $this->currentItemPresentation[$class]['paint'];
+                        // A place in one submenu says nothing about the others.
+                        if ('top' === $level) $presentation[$level]['position'] = $position;
+                    }
                     if ('' !== $this->currentItemPresentation[$class]['reset']) $presentation[$level]['reset'] = $this->currentItemPresentation[$class]['reset'];
                     $presentation[$level]['state_mask'] = ($presentation[$level]['state_mask'] ?? 0) | $this->currentItemPresentation[$class]['state_mask'];
                     $presentation[$level]['conditional'] = array_replace($presentation[$level]['conditional'] ?? array(), $this->currentItemPresentation[$class]['conditional']);
@@ -1809,7 +1815,7 @@ final class NavigationPatternContext
             unset($item);
         };
         $strip($navigation['innerBlocks'], 'top');
-        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'] ?? array())), 'paint' => $level['paint'] ?? array(), 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0, 'conditional' => $level['conditional'] ?? array()), $presentation);
+        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'] ?? array())), 'paint' => $level['paint'] ?? array(), 'position' => $level['position'] ?? null, 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0, 'conditional' => $level['conditional'] ?? array()), $presentation);
     }
 
     /**
@@ -1822,12 +1828,16 @@ final class NavigationPatternContext
      * the interaction states those resting rules exclude: it outranks them as
      * the source's current-state rule outranks its resting rule.
      *
-     * @param array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string, important: bool}>, reset: string, state_mask: int, conditional: array<string, string>}> $presentation
+     * Paint from the link's own class may be a button's rather than a state's,
+     * and every page loads these rules. It holds for that one link; a page that
+     * draws another current link this way states its own.
+     *
+     * @param array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string, important: bool}>, position: ?int, reset: string, state_mask: int, conditional: array<string, string>}> $presentation
      */
     private function recordCurrentItemPresentation(array $presentation, string $scope, DOMElement $source): void
     {
         foreach ($presentation as $level => $declarations) {
-            $item = '.wp-block-navigation.' . $scope . '.' . $scope . ' ' . ('top' === $level ? '.wp-block-navigation__container' : '.wp-block-navigation__submenu-container') . '>.wp-block-navigation-item';
+            $item = '.wp-block-navigation.' . $scope . '.' . $scope . ' ' . ('top' === $level ? '.wp-block-navigation__container' : '.wp-block-navigation__submenu-container') . '>.wp-block-navigation-item' . (null === $declarations['position'] ? '' : ':nth-child(' . $declarations['position'] . ')');
             $states = NavigationStyleProjector::navigationColorRestingSuffix($declarations['state_mask']);
             $anchor = '>.wp-block-navigation-item__content[aria-current="page"]';
             $content = $item . '.current-menu-item>.wp-block-navigation-item__content' . $states . ',' . $item . $anchor . $states;
