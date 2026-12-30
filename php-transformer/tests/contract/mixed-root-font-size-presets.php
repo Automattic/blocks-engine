@@ -47,9 +47,13 @@ $home = (string) ($markup['index.html'] ?? '');
 if (1 !== preg_match('/<!-- wp:paragraph \{"fontSize":"([a-z0-9-]+)"\} -->\s*<p class="has-[a-z0-9-]+-font-size">An inline paragraph/', $home, $match)) $fail('home: inline rem paragraph binds a font-size preset');
 if (abs(($computed($presets[$match[1]] ?? '', 16.0) ?? 0.0) - 24.0) > 0.01) $fail("home: inline preset {$match[1]} paints 24px at a 16px root (" . json_encode($presets) . ')');
 
-// Both pages pad their boxes 15px; the spacing step they bind paints 15px at each root.
+// Both pages pad their boxes 15px; the spacing step they bind paints 15px at
+// each root. The boxes of one page share a style, stated once in theme.json.
+$styles = $theme['styles']['blocks']['core/group']['css'] ?? '';
 foreach (array('index.html' => 16.0, 'about/index.html' => 10.0) as $source => $root) {
-    if (1 !== preg_match('/"padding":\{"top":"var:preset\|spacing\|([a-z0-9-]+)"/', (string) ($markup[$source] ?? ''), $match)) $fail("$source: box padding binds a spacing preset");
+    $page = (string) ($markup[$source] ?? '');
+    $shared = 1 === preg_match('/<!-- wp:group [^>]*is-style-([a-z0-9-]+)/', $page, $named) ? '/&\.is-style-' . $named[1] . '\{[^}]*padding-top:var\(--wp--preset--spacing--([a-z0-9-]+)\)/' : '/(?!)/';
+    if (1 !== preg_match('/"padding":\{"top":"var:preset\|spacing\|([a-z0-9-]+)"/', $page, $match) && 1 !== preg_match($shared, $styles, $match)) $fail("$source: box padding binds a spacing preset");
     $px = $computed($spacing[$match[1]] ?? '', $root);
     if (null === $px || abs($px - 15.0) > 0.01) $fail("$source: spacing preset {$match[1]} paints 15px at a {$root}px root (" . json_encode($spacing) . ')');
 }

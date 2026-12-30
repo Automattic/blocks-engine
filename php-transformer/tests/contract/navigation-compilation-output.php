@@ -51,6 +51,7 @@ $hash   = hash('sha256', serialize($output));
 // A page without a path is not the front page: two functions.php conditions.
 // Delivery factors equal-specificity selector arms; blocks are unchanged.
 // Navigation selectors no emitted menu can match are not delivered; blocks are unchanged.
+// A style repeated across blocks is a named block style, stated once in theme.json (#10735).
 if ('452d7298e3e99d17797a0d4d388dff386acc76fd45df48b7e202248339dc8b02' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }

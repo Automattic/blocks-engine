@@ -1056,7 +1056,7 @@ $boundTo = static function (string $class, string $markup): array {
     $slugs = array();
     foreach ($groups[1] as $json) {
         $attributes = json_decode($json, true);
-        if ($class === ($attributes['className'] ?? null)) $slugs[] = $attributes['backgroundColor'] ?? null;
+        if (in_array($class, explode(' ', $attributes['className'] ?? ''), true)) $slugs[] = $attributes['backgroundColor'] ?? null;
     }
     return $slugs;
 };
@@ -1067,7 +1067,7 @@ $assert(array('base-shade-pgpipk', 'base-shade-pgpipk', 'base-shade-pgpipk') ===
 $surfaceBindings = $colorBindings($surfacePlan, $surfaceTheme, array('bg-surface' => array('background' => '#f6f8fa'), 'bg-white' => array('background' => '#ffffff')), array('color.text' => '#000000', 'color.background' => '#ffffff', 'elements.heading.color.text' => '#000000', 'elements.link.color.text' => '#000000'));
 $assert(array() !== $surfaceBindings && array() === $repainted($surfaceBindings), 'painted-surface-shades: every block and stylesheet colour binding reads a token equal to its source colour (' . json_encode($repainted($surfaceBindings)) . ')');
 $surfaceCss = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($surfacePlan['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
-$assert(str_contains($surfaceCss, '.bg-surface{background-color:#f6f8fa;'), 'painted-surface-shades: the stylesheet preserves exact local near-white paint');
+$assert(1 === preg_match('/\.bg-surface\{background-color:#f6f8fa[;}]/', $surfaceCss), 'painted-surface-shades: the stylesheet preserves exact local near-white paint');
 // (b') The near-white rule follows base through a feature-queried
 // derivation that paints exactly #f6f8fa at the default palette.
 $surfacePaint = $nearShadePaint($surfacePlan, $surfaceTheme);
