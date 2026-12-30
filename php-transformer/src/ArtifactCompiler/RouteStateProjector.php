@@ -401,7 +401,12 @@ final class RouteStateProjector
         for ($node = $navigation->parentNode; null === $chrome && $node instanceof DOMElement; $node = $node->parentNode) {
             if (self::isChromeLandmark($node) && !SourceDom::hasAncestorTag($node, array('article'))) $chrome = $node;
         }
-        return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+        // The capture moves the menu panel it opened, and only on the routes
+        // where it did, so a modal's navigation is counted apart from the
+        // navigation around it. A panel without the modal role stayed where
+        // the source has it, and counts there on every route.
+        $panel = 0 < ($xpath->query('ancestor::*[(@role="dialog" and @aria-modal="true") or (@data-blocks-engine-captured-dialog and not(@data-blocks-engine-placement="in-place"))]', $navigation)?->length ?? 0) ? 'panel:' : '';
+        return $scope . ':' . $panel . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
     }
 
     /**
@@ -625,7 +630,10 @@ final class RouteStateProjector
                     }
                     if (null === $link) continue;
                     $key = $position . $itemPaths[$item] . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
-                    $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
+                    // A panel the capture opened is in its document twice: as
+                    // recorded, and as the dialog adopted from it.
+                    $copies = array_merge($items[$key][$index]['copies'] ?? array(), array($item));
+                    $items[$key][$index] = array('copies' => $copies, 'navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
                     // A boxed submenu toggle is evidence only of its section. A
                     // plain boxed link's item is current by its own mark, its
                     // link's, or that of a box between them.
@@ -658,7 +666,7 @@ final class RouteStateProjector
                 || self::dressesAsCurrentSection($rows, $markedClasses[$first['navigation']] ?? array()))) {
                 $sectionClasses = implode(' ', self::sectionClasses($rows));
                 foreach ($rows as $index => $row) {
-                    $row['node']->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, $sectionClasses);
+                    foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, $sectionClasses);
                     $changed[$index] = true;
                 }
             }
@@ -677,7 +685,7 @@ final class RouteStateProjector
             if (array() === $current ? !$targeted : $named === $current) continue;
             $sources = (string) json_encode(array_values(array_map(static fn(int $index): string => (string) ($files[$index]['path'] ?? ''), $current)), JSON_UNESCAPED_SLASHES);
             foreach ($rows as $index => $row) {
-                $row['node']->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);
+                foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);
                 $changed[$index] = true;
             }
         }

@@ -1532,6 +1532,17 @@ final class AuthorSelectorProjectionState
         return isset($this->navigationSourcePaths[$role][$path]);
     }
 
+    /** Whether a recorded navigation list has a path below this one. */
+    public function mayWrapNavigationList(string $path): bool
+    {
+        foreach ( $this->navigationSourcePaths[self::NAVIGATION_LIST_HOST] ?? array() as $list => $rendersSourceSiblings ) {
+            if ( str_starts_with((string) $list, $path . '/') ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Record a source menu whose navigation also serves an absorbed equivalent copy. */
     public function markMergedDeviceNavigationSource(DOMElement $element): void
     {
@@ -1617,24 +1628,6 @@ final class AuthorSelectorProjectionState
         return ($this->authorStyles
             ?? throw new \LogicException('Author styles have not been installed for selector projection.'))
             ->allocateStableMarker('attribute', $identity);
-    }
-
-    /**
-     * Markers a path carries only because an attribute test on an ancestor
-     * matched (`[data-state] .subject`). They are plain classes on the
-     * subject's own class list and say nothing about the subject's attributes.
-     *
-     * @return list<string>
-     */
-    public function ancestorContextAttributeMarkers(string $path): array
-    {
-        $markers = array();
-        foreach ($this->ancestorContextAttributeIdentities[$path] ?? array() as $identity => $ancestorOnly) {
-            if ($ancestorOnly && isset($this->stableAttributeMarkers[$path][$identity])) {
-                $markers[] = $this->stableAttributeMarkers[$path][$identity];
-            }
-        }
-        return $markers;
     }
 
     /**

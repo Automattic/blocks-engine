@@ -33,8 +33,8 @@ foreach ($cases as $name => [$body, $transparent]) {
     if ($transparent !== $isTransparent) throw new RuntimeException("$name: " . ($transparent ? 'generates no box around its flow content' : 'keeps the box its source gives it') . " (classes: {$wrapper[1]}).");
 }
 
-// The wrapper's own text keeps the colour, on the container's line.
+// The wrapper's own text keeps the colour; the container's own line sets its height.
 $html = '<div style="line-height:32px"><span style="background-color:#fff;line-height:15px"><div>Milk</div>Sugar</span></div>';
 $markup = (string) (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
-if (str_contains($markup, 'has-background') || !str_contains($markup, '<mark style="background-color:#fff;color:inherit;line-height:15px" role="none">Sugar</mark>') || !str_contains($markup, 'style="line-height:32px"><mark')) throw new RuntimeException('A text background stays on the text beside a block: ' . $markup);
+if (str_contains($markup, 'has-background') || !str_contains($markup, '<mark style="background-color:#fff;color:inherit" role="none">Sugar</mark>') || str_contains($markup, 'style="line-height:32px"><mark')) throw new RuntimeException('A text background stays on the text beside a block: ' . $markup);
 echo "Inline flow wrapper box: plain wrappers transparent, boxed wrappers kept\n";

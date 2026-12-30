@@ -1272,6 +1272,14 @@ final class FormControlMetadataBuilder
             if ( ! $node instanceof DOMElement ) {
                 continue;
             }
+            // First, because the checks below read the node's whole subtree.
+            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
+                continue;
+            }
+            // A choice list can hold hundreds of options, none of them help text.
+            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
+                continue;
+            }
             if ( $this->isValidationFeedbackCopy($node) ) {
                 continue;
             }
@@ -1279,12 +1287,6 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( $this->isControlOwnedCopy($node, $this->collapsedElementText($node), $excludedLabels, array()) ) {
-                continue;
-            }
-            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
-                continue;
-            }
-            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
                 continue;
             }
             if ( $labelElement instanceof DOMElement ) {

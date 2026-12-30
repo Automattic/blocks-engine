@@ -683,6 +683,42 @@ final class CssSelectorMatcher
         return true;
     }
 
+    /**
+     * Whether a selector reads only its subject, the subject's ancestors, and
+     * the tags, attributes and order of the siblings of either: nothing in it
+     * reads an element's content (`:has()`, `:empty`). A part this method does
+     * not recognise counts as reading more.
+     *
+     * @param mixed $selector Result of parse(), or one of its nested selectors.
+     */
+    public static function readsOnlyAncestorsAndSiblings($selector): bool
+    {
+        static $known = array(
+            'type' => true, 'universal' => true, 'classes' => true, 'ids' => true, 'attributes' => true,
+            'not' => true, 'any' => true, 'nth_child' => true, 'nth_type' => true, 'last_type' => true,
+            'first_child' => true, 'last_child' => true, 'root' => true,
+            'resting_state_negations' => true, 'zero_specificity' => true, 'forced_zero_specificity' => true,
+        );
+        if ( ! is_array($selector) || ! is_array($selector['compounds'] ?? null) ) {
+            return false;
+        }
+        foreach ( $selector['compounds'] as $compound ) {
+            if ( ! is_array($compound) || array() !== array_diff_key($compound, $known) ) {
+                return false;
+            }
+            $nested = $compound['not'] ?? array();
+            foreach ( $compound['any'] ?? array() as $group ) {
+                array_push($nested, ...($group['alternatives'] ?? array( null )));
+            }
+            foreach ( $nested as $argument ) {
+                if ( ! self::readsOnlyAncestorsAndSiblings($argument) ) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** @param array<string, mixed> $compound */
     private static function isSubjectOnlyCompound(array $compound, bool $ancestors = false): bool
     {

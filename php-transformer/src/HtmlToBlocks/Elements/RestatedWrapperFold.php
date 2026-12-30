@@ -612,7 +612,7 @@ final class RestatedWrapperFold
         foreach ($descendants as $node) {
             $depth = $depths[spl_object_id($node->parentNode)] + 1;
             $depths[spl_object_id($node)] = $depth;
-            $descendantEntries[] = $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex, $depth, $reachIndex, $reachCollection);
+            $descendantEntries[] = $this->reachableEntries($node, $before, $tokenIndex, $depth, $reachIndex, $reachCollection);
         }
         // A projected form is chosen per assignment, so its matches are read again.
         $proven = null === $only && array() === $variants && ! $this->stateSatisfied
@@ -746,13 +746,9 @@ final class RestatedWrapperFold
                     foreach ($descendants as $index => $node) $checked[] = array($node, isset($descendantsBefore[$index][$key]));
                     foreach ($outside as $index => $node) $checked[] = array($node, isset($outsideBefore[$index][$key]));
                     $unread = array();
-                    if (isset($tokenEntries[$key])) {
-                        if (! isset($outsideEntries[$key])) foreach ($outside as $node) $unread[spl_object_id($node)] = true;
-                    } else {
-                        foreach ($descendants as $node) {
-                            $depth = $depths[spl_object_id($node)];
-                            if ($this->foldReach($entry) < $depth) $unread[spl_object_id($node)] = true;
-                        }
+                    if (isset($tokenEntries[$key]) && ! isset($outsideEntries[$key])) foreach ($outside as $node) $unread[spl_object_id($node)] = true;
+                    foreach ($descendants as $node) {
+                        if ($this->foldReach($entry) < $depths[spl_object_id($node)]) $unread[spl_object_id($node)] = true;
                     }
                     foreach ($checked as [$node, $matchedBefore]) {
                         if ($matchedBefore || ! $after->matches($node, $text, $parsed, true)['matches']) continue;
@@ -2620,20 +2616,24 @@ final class RestatedWrapperFold
      * child, without those the fold cannot reach and those naming a moved
      * token whose subject it cannot be.
      *
-     * @param array<string, array<string, mixed>> $tokenEntries
-     * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of those entries.
+     * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of the entries naming a moved token.
      * @param array<string, mixed>|null $reachIndex Author rules reachable somewhere in this fold.
      * @return list<array<string, mixed>>
      */
-    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries, array $tokenIndex, int $depth, ?array $reachIndex, string $reachCollection): array
+    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenIndex, int $depth, ?array $reachIndex, string $reachCollection): array
     {
         $entries = array();
         $candidates = null === $reachIndex ? $this->authorRuleCandidates($node, $cache) : $cache->styleRuleCandidates($node, $reachCollection, $reachIndex);
         foreach ($candidates as $entry) {
             if (null !== $this->only && ! isset($this->only[$entry['key']])) continue;
-            if (isset($tokenEntries[$entry['key']]) || ($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
+            if (($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
         }
-        return array_merge($entries, self::indexed($node, $tokenIndex, $cache));
+        // A rule naming a moved token reads no deeper than any other: a child
+        // combinator still takes it to one depth only.
+        foreach (self::indexed($node, $tokenIndex, $cache) as $entry) {
+            if (($this->foldReaches[$entry['key']] ?? $this->foldReach($entry)) >= $depth) $entries[] = $entry;
+        }
+        return $entries;
     }
 
     /**
@@ -2746,13 +2746,27 @@ final class RestatedWrapperFold
         if (isset($this->foldReaches[$key])) return $this->foldReaches[$key];
         $matchable = $this->matchable($entry);
         if (null === $matchable) return $this->foldReaches[$key] = self::REACH_NONE;
-        $relatives = $this->relatives[$matchable[0]] ??= CssSelectorMatcher::relativeRequirements($matchable[1]) ?? false;
-        if (false === $relatives) return $this->foldReaches[$key] = self::REACH_ANY_DESCENDANT;
+        $reach = $this->selectorReach($matchable[0], $matchable[1]);
+        // The form read in the rule's place reaches where it reaches.
+        $variant = $this->variants[$key] ?? null;
+        if (null !== $variant) $reach = max($reach, $this->selectorReach($this->elementSelector($variant[0]), $variant[1]));
+        return $this->foldReaches[$key] = $reach;
+    }
+
+    /**
+     * How deep below the child a selector can match differently after the fold.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private function selectorReach(string $selector, array $parsed): int
+    {
+        $relatives = $this->relatives[$selector] ??= CssSelectorMatcher::relativeRequirements($parsed) ?? false;
+        if (false === $relatives) return self::REACH_ANY_DESCENDANT;
 
         // Each child step before a descendant combinator (walking from
         // the subject) can only reach its exact depth.
         // A sibling step can read other branches; leave those proofs wide.
-        $combinators = $matchable[1]['combinators'];
+        $combinators = $parsed['combinators'];
         $depth = in_array('+', $combinators, true) || in_array('~', $combinators, true)
             ? self::REACH_ANY_DESCENDANT : self::REACH_NONE;
         $reach = self::REACH_NONE;
@@ -2766,7 +2780,7 @@ final class RestatedWrapperFold
             }
             $reach = $depth;
         }
-        return $this->foldReaches[$key] = $reach;
+        return $reach;
     }
 
     /**
