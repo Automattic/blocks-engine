@@ -194,4 +194,34 @@ $body = $document->getElementsByTagName('body')->item(0);
 $data = json_encode(array('tree' => $pack($body), 'buttons' => $buttons, 'editor' => $definition['assets']['index.js'], 'view' => $definition['view_js']), JSON_THROW_ON_ERROR);
 passthru('node -e ' . escapeshellarg($runner) . ' ' . escapeshellarg(base64_encode($data)), $status);
 $assert(0 === $status, 'The shipped editor save and media view script honor the emitted contract.');
+// An SVG-only overlay keeps the native action and inline artwork without
+// requiring a generated block. The theme must supply the script on its own.
+$iconPlayer = '<main><video src="demo.mp4" data-blocks-engine-capture-media-key="demo"></video>'
+    . '<div class="poster" data-blocks-engine-capture-media-cover="demo"><button class="start" aria-label="Watch demo"'
+    . ' data-blocks-engine-capture-action="play-media" data-blocks-engine-capture-action-media="demo">'
+    . '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 5l14 7-14 7z"/></svg></button></div></main>';
+$iconResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $iconPlayer)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$iconMarkup = implode('', array_column($iconResult['pages'], 'canonical_block_markup'));
+$assert(!str_contains($iconMarkup, '/copy-to-clipboard'), 'An SVG-only play overlay does not require a companion block.');
+$findIconControl = static function (array $blocks) use (&$findIconControl): ?array {
+    foreach ($blocks as $block) {
+        if (isset($block['attrs']['metadata']['blocksEngineControlBox']['data-blocks-engine-button-action'])) return $block;
+        $nested = $findIconControl($block['innerBlocks'] ?? array());
+        if (null !== $nested) return $nested;
+    }
+    return null;
+};
+$iconControl = $findIconControl((new Runtime())->parseBlocks($iconMarkup));
+$metadata = $iconControl['attrs']['metadata'] ?? array();
+$box = $metadata['blocksEngineControlBox'] ?? array();
+$assert('core/group' === ($iconControl['blockName'] ?? null) && 'button' === ($metadata['blocksEngineControlTagName'] ?? null)
+    && 'button' === ($box['type'] ?? null) && 'Watch demo' === ($box['aria-label'] ?? null)
+    && 'play-media' === ($box['data-blocks-engine-button-action'] ?? null) && bin2hex('demo') === ($box['data-blocks-engine-action-media'] ?? null), 'The core group publishes a named, keyboard-activatable play button.');
+$iconImage = $iconControl['innerBlocks'][0] ?? array();
+$assert('core/image' === ($iconImage['blockName'] ?? null) && str_contains($iconImage['attrs']['metadata']['blocksEngineInlineSvg']['svg'] ?? '', 'currentColor'), 'The editor can replace the icon, and its default artwork still takes its paint from the document.');
+$assert('pass' === (new Runtime())->validateBlockSerialization($iconMarkup)['status'], 'The icon and its button box save valid core markup.');
+$iconBootstrap = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap::functionsPhp(array(), pages: $iconResult['pages']);
+$assert(str_contains($iconBootstrap, 'wp_enqueue_script( \'blocks-engine-copy-to-clipboard\' )')
+    && str_contains($iconBootstrap, 'function playMedia( button )'), 'The theme ships playback without a companion or a clipboard button.');
+
 fwrite(STDOUT, "Captured play media contract passed\n");
