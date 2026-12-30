@@ -864,6 +864,10 @@ final class SitePlanRun
             $css = CssSelectorListCompactor::factorDeliveredStylesheet($write['payload']['data']);
             if ($css !== $write['payload']['data']) $assetWrites[$index] = PlanWrites::inline('theme_asset', $write['target_path'], $css, $write['source_path'], 'utf8');
         }
+        // No later pass reads a rule: what a sheet and its route copies state
+        // alike is written once, ahead of each of them.
+        ['assets' => $assets, 'writes' => $assetWrites, 'leads' => $leadAssets] = RouteSharedRules::separate($assets, $assetWrites);
+        $tokens = array_merge($tokens, $this->tokens($leadAssets));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);

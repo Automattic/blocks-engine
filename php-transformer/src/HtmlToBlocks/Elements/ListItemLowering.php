@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\DetailsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -47,7 +49,7 @@ final class ListItemLowering
                 continue;
             }
             if ( 'li' === strtolower($child->tagName) ) {
-                $contents[$child] = $this->tree->children($child, $fallbacks, true);
+                $contents[$child] = $this->itemContentBlocks($child, $fallbacks);
             }
         }
         $native = $this->boxlessTextList($list, $contents);
@@ -102,7 +104,40 @@ final class ListItemLowering
             return null === $block ? array() : array( $block );
         }
 
-        return $this->structuralItemBlocks($child, $this->tree->children($child, $fallbacks, true));
+        return $this->structuralItemBlocks($child, $this->itemContentBlocks($child, $fallbacks));
+    }
+
+    /**
+     * The blocks an item's own content lowers to. A toggle and the panel it
+     * opens are one core/details, which only the item holding both can show.
+     * An item that lays out its own children keeps them, as a flow container
+     * with an author layout does.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return list<array<string, mixed>>
+     */
+    private function itemContentBlocks(DOMElement $item, array &$fallbacks): array
+    {
+        $block = $this->listStructure->laysOutChildren($item) ? null : $this->tree->patterns($item, $fallbacks, array( DetailsPattern::class ));
+        if ( null === $block ) {
+            return $this->tree->children($item, $fallbacks, true);
+        }
+        $this->session->rememberNativeDisclosure($item);
+        // The recognizer writes the item's identity and box on the block it
+        // returns. The item's own Group carries them, so they are taken off here.
+        if ( 'core/details' !== $block['blockName'] ) {
+            return $block['innerBlocks'];
+        }
+        $attrs = array_intersect_key($block['attrs'], array( 'summary' => true, 'showContent' => true ));
+        $markers = array_filter(
+            SourceDom::tokens((string) ($block['attrs']['className'] ?? '')),
+            static fn (string $class): bool => str_starts_with($class, DisclosureControlPresentation::SUMMARY_MARKER_PREFIX)
+        );
+        if ( array() !== $markers ) {
+            $attrs['className'] = implode(' ', $markers);
+        }
+
+        return array( $this->blocks->createBlock('core/details', $attrs, $block['innerBlocks']) );
     }
 
     /**

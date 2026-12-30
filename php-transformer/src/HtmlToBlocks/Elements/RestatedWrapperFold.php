@@ -2142,7 +2142,8 @@ final class RestatedWrapperFold
     {
         foreach ($overlapping as $other) {
             if (strtolower($other['property']) !== $property || self::plainValue($other['value']) !== self::plainValue($value)
-                || CssValueInspector::isImportant($other['value']) !== CssValueInspector::isImportant($value)) return false;
+                // The child's own style attribute is carried as a rule that wins like the wrapper's.
+                || (! $other['inline'] && CssValueInspector::isImportant($other['value']) !== CssValueInspector::isImportant($value))) return false;
         }
         return true;
     }
