@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
@@ -124,6 +125,10 @@ final class GalleryPattern implements PatternRecognizerInterface
         $caption = SourceDom::firstChildElement($element, 'figcaption');
         if ( $caption instanceof DOMElement ) {
             $attrs['caption'] = $innerHtml($caption);
+        }
+
+        if ( 'figure' !== strtolower($element->tagName) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), UserAgentMarginBox::PLAIN_GALLERY_CLASS);
         }
 
         return $createBlock('core/gallery', array_filter($attrs, static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value)), $images, $element);

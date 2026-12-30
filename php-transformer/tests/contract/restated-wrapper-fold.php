@@ -809,7 +809,24 @@ $shortChainProof = $boundedChainCost(2);
 $longChainProof = $boundedChainCost(40);
 rwf_assert($longChainProof <= $shortChainProof + 4, "a bounded child chain should not be checked beyond its reach ({$shortChainProof} reads with 2, {$longChainProof} with 40)");
 
-// 24. A listing card: a flat wrapper around a floated card, and a float or a
+// 24. The same holds for a rule naming the wrapper's own class, which moves
+//     to the child: child combinators still take it to one depth only.
+$movedClassReads = static function (int $items, bool $withEvidence, bool $withRule) use ($folded): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c"><p>Within reach</p><section><article>'
+        . str_repeat('<p>Beyond reach</p>', $items) . '</article></section></div></div></main></body></html>';
+    $options = array('source' => 'moved-class-chain', 'static_css' => '.col{margin:0}.col .inner{padding:1px}' . ($withRule ? '.col > .inner > p{color:navy}' : ''));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the moved class should not prevent the fold');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$movedClassCost = static fn (int $items): int => $movedClassReads($items, true, true) - $movedClassReads($items, true, false)
+    - ($movedClassReads($items, false, true) - $movedClassReads($items, false, false));
+$shortMovedProof = $movedClassCost(2);
+$longMovedProof = $movedClassCost(40);
+rwf_assert($longMovedProof <= $shortMovedProof + 4, "a rule naming the moved class should not be checked beyond its reach ({$shortMovedProof} reads with 2, {$longMovedProof} with 40)");
+
+// 25. A listing card: a flat wrapper around a floated card, and a float or a
 //     stacking order that lands on a child with the wrapper's own box. Each
 //     stays when the child would be placed or ordered differently.
 $card = array(8, 120, 385, 350);

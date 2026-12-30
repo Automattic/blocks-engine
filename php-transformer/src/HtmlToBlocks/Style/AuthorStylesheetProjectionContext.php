@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEvidenceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -23,6 +24,9 @@ final class AuthorStylesheetProjectionContext
 
     /** @var \WeakMap<\DOMElement, string> */
     private \WeakMap $paths;
+
+    /** @var list<array{0: \DOMElement, 1: list<string>|null}>|null */
+    private ?array $namedControls = null;
 
     public function __construct(
         public readonly AuthorStyleAnalysis $authorStyles,
@@ -53,6 +57,26 @@ final class AuthorStylesheetProjectionContext
         return $this->paths[$element] ??= $element->getNodePath() ?? '';
     }
 
+    /**
+     * The links and native buttons of the source, each with the runs that name
+     * it ({@see SelectorNameRuns::naming()}), listed once: every selector the
+     * matcher cannot read is checked against them.
+     *
+     * @return list<array{0: \DOMElement, 1: list<string>|null}>
+     */
+    public function namedControls(): array
+    {
+        if ( null === $this->namedControls ) {
+            $this->namedControls = array();
+            foreach ( $this->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
+                if ( 'a' === strtolower($element->tagName) || FormControlClassifier::isNativeButton($element) ) {
+                    $this->namedControls[] = array( $element, SelectorNameRuns::naming($element) );
+                }
+            }
+        }
+        return $this->namedControls;
+    }
+
     /** @return list<string> Classes a captured press of this page takes off an element. */
     public function restingPanelClasses(): array
     {
@@ -68,6 +92,18 @@ final class AuthorStylesheetProjectionContext
     public function emits(string $text): bool
     {
         return $this->emitted[$text] ??= str_contains($this->emittedMarkup, $text);
+    }
+
+    /**
+     * The class a table's block carries, or none when the table was not saved
+     * as a Table block: one kept as Custom HTML still answers to its own
+     * selectors.
+     */
+    public function savedTableMarker(\DOMElement $table): string
+    {
+        $marker = $this->selectorProjections->tableMarker($this->pathOf($table));
+
+        return '' !== $marker && 1 === preg_match('/' . preg_quote($marker, '/') . '(?!\d)/', $this->emittedMarkup) ? $marker : '';
     }
 
     /** {@see AuthorLayoutOwnership::emitsCssOwnedFlex()} over the emitted markup, scanned once. */

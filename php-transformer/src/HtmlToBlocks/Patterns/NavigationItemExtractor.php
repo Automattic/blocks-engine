@@ -886,7 +886,7 @@ final class NavigationItemExtractor
             }
 
             $submenuAttrs = array(
-                'label' => null !== $siblingLabel && 'a' !== strtolower($anchor->tagName)
+                'label' => null !== $siblingLabel && 'a' !== strtolower($anchor->tagName) && !$anchor->hasAttribute('aria-haspopup')
                     ? trim(preg_replace('/\s+/', ' ', $this->discovery->visibleText($anchor)) ?? '')
                     : $this->anchorLabel($anchor, $innerHtml, $navigationContext),
                 'url'   => SourceDom::safeNavigationUrl(null !== $titleLink ? $titleLink->getAttribute('href') : ($anchor->hasAttribute('href') ? $anchor->getAttribute('href') : '')),
@@ -1575,6 +1575,7 @@ final class NavigationItemExtractor
         $currentPresentation = array();
         $currentConditionalColors = array();
         $currentReset = '';
+        $currentPaint = array();
         $restingBox = null;
         $atRest = $hasAuthoredCurrentState && null !== $navigationContext && ( '' === $subjectMarker || array() !== $decorations );
         if ( $atRest ) {
@@ -1605,6 +1606,11 @@ final class NavigationItemExtractor
             $currentBox = $navigationContext->currentItemBox($anchor, $sourceItem);
             if ( '' !== $currentBox['content'] ) $currentPresentation[] = $currentBox['content'];
             $currentReset = $currentBox['item_reset'];
+            if ( null === $sourceItem && null === $submenuContainer ) $currentPaint = $navigationContext->currentItemPaint($anchor);
+            if ( array() !== $currentPaint ) {
+                $important = array() !== array_filter(array_column($currentPaint, 'important')) ? '!important' : '';
+                $currentReset = trim("background:none$important;box-shadow:none$important;$currentReset", ';');
+            }
             $currentDecoration = $navigationContext->defaultLinkPresentation()->currentDecoration($anchor, $item);
             if ( '' !== $currentDecoration ) $currentPresentation[] = $currentDecoration;
             $textColor = $restingColor;
@@ -1649,6 +1655,7 @@ final class NavigationItemExtractor
         // its submenu displays.
         if ( $submenuContainer instanceof DOMElement && ! isset($itemAttrs['metadata']['blocksEngineCurrentSources']) && $item->hasAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->openSectionMarker($item, $submenuContainer) ?? '');
         }
 
         if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
@@ -1657,8 +1664,8 @@ final class NavigationItemExtractor
 
         if ( $isCurrentNavigationItem ) {
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' blocks-engine-current-navigation-item');
-            if ( array() !== $currentPresentation ) {
-                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask, $currentConditionalColors);
+            if ( array() !== $currentPresentation || array() !== $currentPaint ) {
+                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask, $currentConditionalColors, $currentPaint);
             } elseif ( '' !== $textColor && ! $atRest ) {
                 // The navigation-link block cannot serialize its text color in
                 // current metadata. Keep an opaque shared marker on both the
@@ -1964,6 +1971,36 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether a list item's label declares the popup beside it: the label
+     * holds a control with `aria-haspopup`, and the sibling holds the one list
+     * it opens. The declaration names the submenu where no class does.
+     */
+    private function isDeclaredPopupList(?DOMElement $label, DOMElement $popup): bool
+    {
+        if ( ! $label instanceof DOMElement || ! $label->parentNode instanceof DOMElement || 'li' !== strtolower($label->parentNode->tagName) ) {
+            return false;
+        }
+        $lists = 0;
+        foreach ( array( 'ul', 'ol' ) as $tag ) {
+            $lists += ( $tag === strtolower($popup->tagName) ? 1 : 0 ) + $popup->getElementsByTagName($tag)->length;
+        }
+        if ( 1 !== $lists ) {
+            return false;
+        }
+
+        return array() !== self::popupControls($label);
+    }
+
+    /** @return list<DOMElement> The elements of an item's label that declare a popup, the label itself included. */
+    private static function popupControls(DOMElement $label): array
+    {
+        return array_values(array_filter(
+            array( $label, ...iterator_to_array($label->getElementsByTagName('*'), false) ),
+            static fn(mixed $control): bool => $control instanceof DOMElement && in_array(strtolower(trim(SourceDom::attr($control, 'aria-haspopup'))), array( 'true', 'menu' ), true)
+        ));
+    }
+
+    /**
      * A signalled submenu can be paired with a text label or a link carrier.
      * Empty capture-counterpart anchors do not supply or compete for its label.
      */
@@ -1982,7 +2019,8 @@ final class NavigationItemExtractor
             if ( ! $child instanceof DOMElement ) {
                 return null;
             }
-            if ( $this->discovery->hasSubmenuSignal($child) && 0 < $child->getElementsByTagName('a')->length ) {
+            if ( 0 < $child->getElementsByTagName('a')->length
+                && ( $this->discovery->hasSubmenuSignal($child) || $this->isDeclaredPopupList($label, $child) ) ) {
                 $hasSubmenu = true;
                 continue;
             }
@@ -2017,7 +2055,13 @@ final class NavigationItemExtractor
             return $links[0];
         }
 
-        return '' !== trim($this->discovery->visibleText($label)) ? $label : null;
+        if ( '' === trim($this->discovery->visibleText($label)) ) {
+            return null;
+        }
+        // Beside an icon control, the control holding the text is the label.
+        $named = array_values(array_filter(self::popupControls($label), fn(DOMElement $control): bool => '' !== trim($this->discovery->visibleText($control))));
+
+        return 1 === count($named) ? $named[0] : $label;
     }
 
     private function containsNavigationAnchor(DOMElement $element, callable $innerHtml): bool

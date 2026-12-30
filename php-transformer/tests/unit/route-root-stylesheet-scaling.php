@@ -48,7 +48,8 @@ foreach (array('native', 'navigation') as $subject) {
         (new CssStylesheetTransformer())->visitStyleRules($compiled, static function (string $selector, string $body) use (&$rules, $samples): void {
             if (preg_match('/--sample-(listing|detail)-(' . implode('|', $samples) . '):/', $body, $sample)) $rules[$sample[1] . '-' . $sample[2]][] = $selector;
         });
-        $writes = json_encode($plan['writes']);
+        $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'] ?? '';
+        $published = implode('', array_column($plan['assets'], 'content'));
         foreach ($plan['pages'] as $page) {
             if (!preg_match('/^page-(\d+)\.html$/', $page['source_path'], $match)) continue;
             $i = (int) $match[1];
@@ -75,7 +76,7 @@ foreach (array('native', 'navigation') as $subject) {
                 $dom->getElementsByTagName('body')->item(0)->appendChild($nav);
             }
             foreach (preg_split('/\s+/', $page['document_metadata']['root_attributes']['class']) as $class) {
-                if (str_starts_with($class, 'be-rs-')) $assert(str_contains($writes, $class), 'Materialized runtime root registry retains set membership');
+                if (str_starts_with($class, 'be-rs-') && str_contains($published, $class)) $assert(str_contains($bootstrap, $class), 'Materialized runtime root registry retains set membership');
             }
             foreach (array('listing', 'detail') as $variant) {
                 foreach ($samples as $sample) {

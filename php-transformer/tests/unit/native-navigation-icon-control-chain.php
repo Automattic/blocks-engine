@@ -23,8 +23,13 @@ if (str_contains($markup, '/layout-shell') || !str_contains($markup, '<!-- wp:im
 $document = new DOMDocument();
 @$document->loadHTML($markup);
 $xpath = new DOMXPath($document);
-if (1 !== $xpath->query('//nav[contains(@class,"opener")]/div[contains(@class,"slot")]/figure[contains(@class,"icon")]/img')->length) {
-    throw new RuntimeException('Native wrappers must retain the landmark and icon carrier without redundant artwork groups.');
+if (1 !== $xpath->query('//nav[contains(@class,"opener")]/div[contains(@class,"slot")]/div/figure[contains(@class,"icon")]/img')->length) {
+    throw new RuntimeException('Native wrappers must retain the landmark, the control and the icon carrier without redundant artwork groups.');
+}
+// The control publishes as the button it was, so it takes keyboard focus and
+// keeps the button's own font and line height.
+if (!str_contains($markup, '"blocksEngineControlTagName":"button"')) {
+    throw new RuntimeException('A menu button whose icon sits in boxes must publish as a button: ' . $markup);
 }
 if ('pass' !== ($result['source_reports']['wp_block_validity']['status'] ?? '')) {
     throw new RuntimeException('Native landmark chain must serialize valid core blocks.');

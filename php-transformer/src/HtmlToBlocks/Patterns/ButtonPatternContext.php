@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
+use DOMNode;
 
 /** Button recognition evidence, backed by real collaborators. */
 final class ButtonPatternContext
@@ -639,16 +640,24 @@ final class ButtonPatternContext
             'tag'          => strtolower($element->tagName),
             'declarations' => array_map(
                 fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
-                $viewport->atViewport($element, array( 'width', 'height', 'flex-direction', 'flex-flow', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
+                $viewport->atViewport($element, array( 'width', 'height', ...ButtonLabelInset::ITEM_PLACEMENT_PROPERTIES, ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
             ),
         );
         $starts = array( 0.0 );
         foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
             array_push($starts, $breakpoint, $breakpoint + 0.02);
         }
+        $icon = $this->isIconLabel($boxes[0], $labelHtml);
+        $last = $boxes[count($boxes) - 1];
+        $items = array_values(array_filter(iterator_to_array($last->childNodes), static fn (DOMNode $node): bool => $node instanceof DOMElement));
         $steps = array();
         foreach ( $starts as $start ) {
-            $rule = ButtonLabelInset::alignment($read($control, $start), array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes));
+            $outer = $read($control, $start);
+            $inner = array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes);
+            $rule = $icon ? ButtonLabelInset::iconPlacement($outer, $inner) : '';
+            $rule = '' === $rule
+                ? ButtonLabelInset::alignment($outer, $inner, array_map(static fn (DOMElement $item): array => $read($item, $start), $items))
+                : $rule;
             if ( array() === $steps || end($steps) !== $rule ) {
                 $steps[(string) $start] = $rule;
             }
@@ -704,7 +713,10 @@ final class ButtonPatternContext
                 }
                 $child = $node;
             }
-            if ( null === $child || '' === trim($child->textContent ?? '') || $this->labelRendersDescendant($child, $labelHtml) ) {
+            // A label can be only an icon, which the saved label holds as a bare image.
+            if ( null === $child || in_array(strtolower($child->tagName), array( 'svg', 'img', 'picture' ), true)
+                || ( '' === trim($child->textContent ?? '') && ! $this->isIconLabel($child, $labelHtml) )
+                || $this->labelRendersDescendant($child, $labelHtml) ) {
                 break;
             }
             $class = trim($child->getAttribute('class'));
@@ -718,6 +730,13 @@ final class ButtonPatternContext
         }
 
         return $declares ? $boxes : array();
+    }
+
+    /** Whether the box holds the one image that is the whole saved label. */
+    private function isIconLabel(DOMElement $box, string $labelHtml): bool
+    {
+        return 1 === preg_match('/^\s*<img\b[^>]*>\s*$/i', $labelHtml)
+            && 1 === $box->getElementsByTagName('svg')->length + $box->getElementsByTagName('img')->length;
     }
 
     private function isNeverDisplayed(DOMElement $element): bool

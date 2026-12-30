@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextStylingHookNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -21,7 +22,8 @@ final class StandaloneBreakLowering
 
     public function __construct(
         private readonly SourceBlockCreator $blocks,
-        private readonly StyleResolver $styleResolver
+        private readonly StyleResolver $styleResolver,
+        private readonly RichTextStylingHookNormalizer $richText
     ) {
     }
 
@@ -66,6 +68,13 @@ final class StandaloneBreakLowering
         if ( $atomic ) --$count;
         if ( 0 === $count ) return array();
 
+        if ( 1 === $count && $this->hasOwnFont($break, $parent) ) {
+            // The line holds two fonts, the parent's and the span's. Their
+            // baselines can make it taller than its line height, by an amount
+            // only the fonts' metrics tell, so it stays a line of text.
+            return array($this->lineParagraph($this->richText->inlineContent($break, true)));
+        }
+
         $leading = $this->inheritedTypography($parent, 'line-height');
         $font = $this->inheritedTypography($parent, 'font-size');
         $root = $this->styleResolver->typography()->documentRootFontSize($parent) ?? 16.0;
@@ -78,11 +87,33 @@ final class StandaloneBreakLowering
         }
         $blocks = array();
         // These paragraphs stand for line boxes, not source paragraph boxes.
-        for ( $i = 0; $i < $count; ++$i ) $blocks[] = $this->blocks->createBlock('core/paragraph', array(
-            'content' => '<br>',
-            'style' => array('spacing' => array('margin' => array('top' => '0', 'bottom' => '0'))),
-        ));
+        for ( $i = 0; $i < $count; ++$i ) $blocks[] = $this->lineParagraph('<br>');
         return $blocks;
+    }
+
+    /**
+     * A paragraph for one line box, with every font its content sets kept inline.
+     *
+     * @return array<string, mixed>
+     */
+    private function lineParagraph(string $content): array
+    {
+        return $this->blocks->createBlock('core/paragraph', array(
+            'content' => $content,
+            'style' => array('spacing' => array('margin' => array('top' => '0', 'bottom' => '0'))),
+            'preserveInlineLayoutLeaf' => true,
+        ));
+    }
+
+    /** Whether the spans around a `<br>` set another font than the line it is on. */
+    private function hasOwnFont(DOMElement $break, DOMElement $line): bool
+    {
+        $inner = 'br' === strtolower($break->tagName) ? null : $break->getElementsByTagName('br')->item(0)?->parentNode;
+        if ( ! $inner instanceof DOMElement ) return false;
+        foreach ( array( 'font-size', 'font-family' ) as $property ) {
+            if ( CssValueInspector::comparable($this->inheritedTypography($inner, $property)) !== CssValueInspector::comparable($this->inheritedTypography($line, $property)) ) return true;
+        }
+        return false;
     }
 
     /**

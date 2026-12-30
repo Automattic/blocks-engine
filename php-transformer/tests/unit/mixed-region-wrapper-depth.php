@@ -31,15 +31,15 @@ foreach (array('section', 'div') as $tag) {
     }
 }
 // A band led by its region, section > padding div > container div, around
-// nested content columns that each hold a sibling paragraph. It uses the
-// document budget like a plain div chain: every box stays a native Group.
+// nested content columns that each hold a sibling paragraph. The region and
+// its container boxes stay native even when folding them would meet the depth budget.
 $depth = static function (array $blocks) use (&$depth): int {
     $max = 0;
     foreach ($blocks as $block) $max = max($max, 1 + $depth($block['innerBlocks'] ?? array()));
     return $max;
 };
 foreach (array('section', 'main', 'aside') as $tag) {
-    foreach (array(5, 7) as $levels) {
+    foreach (array(5, 7, 18) as $levels) {
         $inner = '<p>Leaf</p>';
         for ($i = 0; $i < $levels; ++$i) {
             $inner = '<div id="level-' . $i . '"><p>Sibling</p>' . $inner . '</div>';

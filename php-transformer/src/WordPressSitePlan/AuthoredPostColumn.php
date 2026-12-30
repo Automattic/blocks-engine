@@ -97,16 +97,17 @@ final class AuthoredPostColumn
      * @param array{width:float,gutters:array{float,float}}|null $column
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $templates, ?array $column, ?float $measured = null): array
+    public static function project(array $templates, ?array $column, ?float $measured = null, array &$declarations = array(), array &$records = array()): array
     {
-        if (null !== $measured) {
-            foreach ($templates as &$template) if ('single' === $template['slug']) $template = self::constrainNested($template, $measured);
-            unset($template);
-        }
-        if (null === $column) return $templates;
-        foreach ($templates as &$template) {
+        $edits = array();
+        foreach ($templates as $index => $template) {
             if ('single' !== $template['slug']) continue;
             $markup = $template['canonical_block_markup'];
+            if (null !== $measured) {
+                $nested = self::nestedEdits($markup, $measured);
+                if (array() !== $nested) $edits[$index] = $nested;
+            }
+            if (null === $column) continue;
             // A slot inside a captured box is already in the column that box
             // sets: the bodies left it there when the template took it over.
             if (1 !== preg_match_all('/<!-- wp:post-content\s[^\n]*?\/-->/', $markup, $slots, PREG_OFFSET_CAPTURE)) continue;
@@ -116,31 +117,25 @@ final class AuthoredPostColumn
             $padding = $column['gutters'];
             if ($padding[0] > 0 || $padding[1] > 0) $layout['style'] = array('spacing' => array('padding' => array('left' => self::px($padding[0]), 'right' => self::px($padding[1]))));
             $slot = '<!-- wp:post-content ' . BlockAttributes::encode(self::SLOTS[$source] + array('metadata' => array(self::MARKER => $layout))) . ' /-->';
-            $template['canonical_block_markup'] = substr_replace($markup, $slot, $offset, strlen($source));
-            $template['content_hash'] = WordPressSitePlan::contentHash($template['canonical_block_markup']);
+            $edits[$index][$offset] = array($slot, strlen($source));
         }
-        unset($template);
+        BindingAnchors::rewriteDocuments($templates, $edits, $declarations, $records);
         return $templates;
     }
 
-    /**
-     * @param array<string,mixed> $template
-     * @return array<string,mixed>
-     */
-    private static function constrainNested(array $template, float $width): array
+    /** @return array<int,array{string,int}> Slot edits by original byte offset. */
+    private static function nestedEdits(string $markup, float $width): array
     {
-        $markup = $template['canonical_block_markup'];
+        $edits = array();
         preg_match_all('/<!-- wp:post-content(?:\s[^\n]*?)?\/-->/', $markup, $slots, PREG_OFFSET_CAPTURE);
-        foreach (array_reverse($slots[0]) as [$source, $offset]) {
+        foreach ($slots[0] as [$source, $offset]) {
             $attrs = PostBlocks::sourceAttributes($source);
             if (isset($attrs['layout']) || !self::isNested($markup, $offset)) continue;
             // The box around the slot keeps the gutters.
             $attrs['metadata'][self::MARKER] = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($width)));
-            $markup = substr_replace($markup, '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', $offset, strlen($source));
+            $edits[$offset] = array('<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', strlen($source));
         }
-        $template['canonical_block_markup'] = $markup;
-        $template['content_hash'] = WordPressSitePlan::contentHash($markup);
-        return $template;
+        return $edits;
     }
 
     /**

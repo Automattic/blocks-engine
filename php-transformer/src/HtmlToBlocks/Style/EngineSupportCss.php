@@ -111,6 +111,7 @@ final class EngineSupportCss
         FormFieldFrame::PARAGRAPH_CLASS,
         UserAgentMarginBox::FIGURE_CLASS,
         UserAgentMarginBox::DESCRIPTION_LIST_CLASS,
+        UserAgentMarginBox::PLAIN_GALLERY_CLASS,
     );
 
     /**
@@ -658,6 +659,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS) ) {
+            $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS . '){display:inline}';
+        }
         foreach ( ButtonsPattern::HOST_FLOATS as $float ) {
             $class = ButtonsPattern::FLOATED_HOST_CLASS_PREFIX . $float;
             if ( str_contains($serializedBlocks, $class) ) {
@@ -942,6 +946,11 @@ final class EngineSupportCss
             $parts[] = 'html :is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
             $parts[] = ':root :where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . ':not(.' . FormFieldFrame::PARAGRAPH_CLASS . ')){margin-block-start:0;margin-block-end:0}';
         }
+        if ( str_contains($serializedBlocks, NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS) ) {
+            // Browsers indent a list at its start. Core's left-to-right
+            // stylesheet clears only the left side of the list a menu adds.
+            $parts[] = ':where(.wp-block-navigation.' . NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS . ' .wp-block-navigation__container){padding-right:0}';
+        }
         // These boxes have no source margins. Keep the selectors at the low
         // weight needed to cancel Core's defaults (including :where(figure)).
         foreach ( array(
@@ -1224,6 +1233,10 @@ final class EngineSupportCss
                 . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
+        }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS) ) {
+            // Above the hitbox, so the button still answers to the pointer.
+            $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS . '){position:relative;z-index:1}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
             // The overlay was part of the source link; now it covers it.

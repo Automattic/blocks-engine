@@ -25,7 +25,7 @@
             "added div [blocks-engine-layout-neutral-buttons]": 4,
             "added figure [blocks-engine-synthetic-image-figure]": 6,
             "added img": 7,
-            "added mark": 11,
+            "added mark": 12,
             "added p [blocks-engine-inline-layout-carrier]": 7,
             "added p [blocks-engine-synthetic-paragraph]": 5,
             "removed button": 1,
@@ -35,7 +35,7 @@
             "removed-wrapper div": 1,
             "retagged div>p [blocks-engine-lowered-paragraph]": 8,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 1,
-            "retagged footer>cite": 1,
+            "retagged footer>p [blocks-engine-synthetic-paragraph]": 1,
             "retagged span>div [blocks-engine-semantic]": 4,
             "retagged span>mark": 9,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 7
@@ -685,7 +685,7 @@
             "retagged a>div [blocks-engine-zero-core-group-padding]": 1,
             "retagged div>blockquote [blocks-engine-zero-core-quote-margin]": 1,
             "retagged div>p [blocks-engine-lowered-paragraph]": 6,
-            "retagged footer>cite": 1,
+            "retagged footer>p [blocks-engine-synthetic-paragraph]": 1,
             "retagged span>div [blocks-engine-semantic]": 2,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 24,
             "retagged svg>img": 1
@@ -839,13 +839,9 @@
             "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1
         },
         "48-desktop-os-sim": {
-            "added b": 1,
             "added div [blocks-engine-control]": 2,
-            "added div [wp-block-group]": 1,
             "added figure [blocks-engine-synthetic-image-figure]": 1,
-            "added h1 [wp-block-heading]": 1,
             "added img": 1,
-            "added p": 1,
             "removed svg": 1,
             "retagged span>mark": 4
         },

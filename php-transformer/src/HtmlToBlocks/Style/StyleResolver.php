@@ -3403,4 +3403,17 @@ final class StyleResolver implements ElementPresentationResolver
         $parent = $break->parentNode;
         return ! $parent instanceof DOMElement || ! $this->breakContinuesItem($parent);
     }
+
+    /** Whether the element's text runs right to left, by CSS or a `dir` attribute. */
+    public function isRightToLeft(DOMElement $element): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $authored = $this->authorViewport->collapsed($node, array('direction'))['direction'] ?? '';
+            foreach ( array(CssValueInspector::withoutImportant($authored), $node->getAttribute('dir')) as $direction ) {
+                $direction = strtolower(trim($direction));
+                if ( in_array($direction, array('ltr', 'rtl'), true) ) return 'rtl' === $direction;
+            }
+        }
+        return false;
+    }
 }

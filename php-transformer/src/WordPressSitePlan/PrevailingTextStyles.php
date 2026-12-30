@@ -48,8 +48,13 @@ final class PrevailingTextStyles
         'color' => array('elements', 'link', 'color', 'text'),
     );
 
-    /** Template parts of captured chrome; the generated title is a part too. */
-    private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
+    /**
+     * Template parts of captured chrome; the generated title is a part too.
+     * Only parts beside the content: one inside a captured block takes its
+     * text from that block, as on the frontend, which renders it without its
+     * wrapper. The editor keeps the wrapper and loads this rule on every page.
+     */
+    private const CHROME = '.wp-block-template-part:where(:where(.wp-site-blocks,.wp-site-blocks :has(main))>*):not(:has(>.wp-block-post-title))';
 
     /**
      * The outermost captured chrome of a shell frame: what stands beside the

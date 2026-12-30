@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\GalleryPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ScrollStripPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMElement;
@@ -72,6 +73,12 @@ final class MediaGalleryLowering
 
             foreach ( $layoutElements as $layoutElement ) {
                 $declarations = $this->styleResolver->structuralPresentationDeclarations($layoutElement);
+                // Core lays out every photo of a gallery itself, which shows
+                // the ones the author hides.
+                if ( 'none' === CssValueInspector::comparable((string) ($declarations['display'] ?? '')) ) {
+                    return false;
+                }
+
                 $position = strtolower(trim((string) ($declarations['position'] ?? '')));
                 if ( in_array($position, array( 'absolute', 'fixed', 'sticky' ), true) ) {
                     return false;

@@ -49,7 +49,8 @@ $hash   = hash('sha256', serialize($output));
 // New entries take a titled, padded column where no layout was captured (#10089).
 // Rules for the saved parts of native blocks fold in the support stylesheet.
 // Delivery factors equal-specificity selector arms; blocks are unchanged.
-if ('94fb29620da9b5efc4e8406f12d38abc9c91831d263b4d59fd50380627305faf' !== $hash) {
+// Navigation selectors no emitted menu can match are not delivered; blocks are unchanged.
+if ('f2f7a043c15974a71f62b2c073f86b88b29238304b720d170d2f122b6998a35f' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

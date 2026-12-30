@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 // Most documents share one stylesheet that paints the body. A standalone page
 // authoring its own body paint and font must not keep the shared body
@@ -257,6 +258,25 @@ foreach ($plan['assets'] as $asset) {
     if (!str_starts_with(basename($asset['target_path']), 'engine-support-source-text-')) continue;
     preg_match_all('/var\((--[\w-]+)/', $asset['content'], $reads);
     if (array() === $reads[1] || array() !== array_diff($reads[1], $defined) || 1 !== preg_match('/^(?:body|\.wp-block-template-part)[^{]*\{[^}]*font-family:/', $asset['content'])) throw new RuntimeException('the source base must read presets the theme defines and state its family: ' . $asset['content']);
+}
+// That base is for chrome beside the content. The editor loads it on captured
+// pages too, where a part inside a captured block keeps that block's text.
+$chrome = HeadlessChrome::find();
+if ('' !== $chrome) {
+    $base = implode('', array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_starts_with($asset['content'], '.wp-block-template-part')), 'content'));
+    foreach ($theme['settings']['typography']['fontFamilies'] as $preset) $base .= ":root{--wp--preset--font-family--{$preset['slug']}:{$preset['fontFamily']}}";
+    $part = static fn(string $id): string => "<div class=\"wp-block-template-part\"><p id=\"$id\">Text</p></div>";
+    $file = HeadlessChrome::tempDirectory() . '/template-part-text-' . bin2hex(random_bytes(6)) . '.html';
+    file_put_contents($file, "<!doctype html><style>$base</style><body style=\"font-family:Georgia\"><div class=\"wp-site-blocks\">" . $part('header') . '<div>' . $part('framed')
+        . '<aside style="font-family:Courier">' . $part('aside') . '</aside><main style="font-family:Courier">' . $part('content') . '</main></div></div>'
+        . '<script>document.body.dataset.fonts=[...document.querySelectorAll("p")].map((p)=>p.id+":"+getComputedStyle(p).fontFamily.split(",")[0]).join(" ")</script>');
+    try {
+        $dom = (string) shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    } finally {
+        unlink($file);
+    }
+    preg_match('/data-fonts="([^"]*)"/', $dom, $fonts);
+    if ('header:Arial framed:Arial aside:Courier content:Courier' !== ($fonts[1] ?? null)) throw new RuntimeException('only template parts beside the content take the source base: ' . ($fonts[1] ?? 'not measured'));
 }
 // Once the owner changes a value in Global Styles, the captured base lets go
 // of that value alone, on captured documents and in the chrome of the others.
