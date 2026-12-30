@@ -2845,13 +2845,26 @@ final class SourceDom
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            $descendants[] = $child;
-            foreach ( self::descendantElements($child) as $grandchild ) {
-                $descendants[] = $grandchild;
-            }
+            self::collectElements($child, $descendants);
         }
 
         return $descendants;
+    }
+
+    /**
+     * Append the element and its descendants, in document order, to one list:
+     * returning a list per level would copy deep elements once per ancestor.
+     *
+     * @param list<DOMElement> $elements
+     */
+    private static function collectElements(DOMElement $element, array &$elements): void
+    {
+        $elements[] = $element;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                self::collectElements($child, $elements);
+            }
+        }
     }
 
     /**

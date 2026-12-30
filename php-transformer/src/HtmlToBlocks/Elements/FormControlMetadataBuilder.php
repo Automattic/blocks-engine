@@ -1272,6 +1272,10 @@ final class FormControlMetadataBuilder
             if ( ! $node instanceof DOMElement ) {
                 continue;
             }
+            // First, because the checks below read the node's whole subtree.
+            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
+                continue;
+            }
             if ( $this->isValidationFeedbackCopy($node) ) {
                 continue;
             }
@@ -1282,9 +1286,6 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
-                continue;
-            }
-            if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
                 continue;
             }
             if ( $labelElement instanceof DOMElement ) {
