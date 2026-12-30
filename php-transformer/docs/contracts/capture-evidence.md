@@ -201,6 +201,12 @@ See [Verified editable collection filters](../collection-filters.md).
 | `data-blocks-engine-capture-no-match` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 | `data-blocks-engine-capture-finite-probe` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 
+### Comment composers
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | An open source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, one native `core/post-comments-form` in the single-post template replaces the captured boxes. On other pages, the marked box is omitted. The marker is not emitted. |
+
 ### Choice groups and native controls
 
 See [Native control state](../native-control-state.md).

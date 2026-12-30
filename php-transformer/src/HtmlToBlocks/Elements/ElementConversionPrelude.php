@@ -148,20 +148,27 @@ final class ElementConversionPrelude implements ElementConverter
             return ConversionOutcome::handled($this->createBlock->createBlock('core/' . $type, $attrs, array(), $element));
         }
         if (WordPressCommentForm::isReplyTitle($element)) return ConversionOutcome::handled(null);
-        if (WordPressCommentForm::matches($element)) {
+        $capturedComposer = WordPressCommentForm::isCapturedComposer($element);
+        if ($capturedComposer || WordPressCommentForm::matches($element)) {
             // This is a dynamic destination-site primitive. Source post IDs,
             // nonces, and form values must never become block attributes.
-            $title = WordPressCommentForm::replyTitle($element);
+            $title = $capturedComposer ? null : WordPressCommentForm::replyTitle($element);
             $form = $this->createBlock->createBlock('core/post-comments-form', null === $title ? array() : array('metadata' => array(RenderMetadataVocabulary::COMMENT_REPLY_TITLE => $title)));
-            $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
-            if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
-            for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                if (WordPressComments::hasClass($ancestor, 'wp-block-comments')) return ConversionOutcome::handled($form);
+            if (!$capturedComposer) {
+                $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
+                if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
+                if ($this->insideCommentsArea($element, 'wp-block-comments')) return ConversionOutcome::handled($form);
             }
             $comments = $this->createBlock->createBlock('core/comments', array(), array($form));
             $comments['innerHTML'] = '<div class="wp-block-comments"></div>';
             $comments['innerContent'] = array('<div class="wp-block-comments">', null, '</div>');
-            return ConversionOutcome::handled($comments);
+            if (!$capturedComposer) return ConversionOutcome::handled($comments);
+
+            // Only the outer box is evidence. Keep its presentation on a
+            // native carrier, not on the dynamic form or its new controls.
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $attrs['metadata'][RenderMetadataVocabulary::CAPTURED_COMMENT_FORM] = WordPressCommentForm::isDefaultComposer($element);
+            return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, array($comments), $element));
         }
 
         $collection = $this->capturedCollection?->convert($element, $tagName, $fallbacks);

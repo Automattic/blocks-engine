@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -144,6 +145,57 @@ final class PostChrome
             $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
         }
         return $pages;
+    }
+
+    /**
+     * Explicit evidence owns the box even when not every post has one. Remove
+     * every copy, preferring the default device for the shared template.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{pages: array<int,array<string,mixed>>, composer: array{markup:string,source_path:string,default:bool}|null}
+     */
+    public static function extractCapturedCommentForms(array $pages): array
+    {
+        $composer = null;
+        $key = RenderMetadataVocabulary::CAPTURED_COMMENT_FORM;
+        foreach ($pages as &$page) {
+            $markup = $page['canonical_block_markup'];
+            if (!str_contains($markup, $key)) continue;
+            $isPost = 'post' === ($page['post_type'] ?? null);
+            $index = new BlockMarkupIndex($markup);
+            $edits = array();
+            foreach ($index->ranges() as $range) {
+                $offset = $range['offset'];
+                $end = strpos($markup, '-->', $offset);
+                if (false === $end) continue;
+                $opening = substr($markup, $offset, $end + 3 - $offset);
+                if (!str_starts_with($opening, '<!-- wp:group ') || !str_contains($opening, $key)) continue;
+                $attrs = PostBlocks::sourceAttributes($opening);
+                $default = $attrs['metadata'][$key] ?? null;
+                if (!is_bool($default)) continue;
+                $edits[$offset] = $range['length'];
+                if (!$isPost || (null !== $composer && ($composer['default'] || !$default))) continue;
+                // A single shared replacement must not inherit the gate of
+                // the particular device copy that supplied its presentation.
+                unset($attrs['metadata'][$key], $attrs['metadata']['blockVisibility']['viewport']);
+                if (empty($attrs['metadata']['blockVisibility'])) unset($attrs['metadata']['blockVisibility']);
+                if (array() === $attrs['metadata']) unset($attrs['metadata']);
+                $box = '<!-- wp:group' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->'
+                    . substr($markup, $end + 3, $offset + $range['length'] - $end - 3);
+                $deviceClasses = array_filter(preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceIslandClass($class)
+                    || str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX) || str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX));
+                $composer = array(
+                    'markup' => UnreferencedEngineClasses::without($box, array_fill_keys($deviceClasses, true)),
+                    'source_path' => $page['source_path'],
+                    'default' => $default,
+                );
+            }
+            foreach (array_reverse($edits, true) as $offset => $length) $markup = substr_replace($markup, '', $offset, $length);
+            $page['canonical_block_markup'] = $markup;
+            $page['content_hash'] = WordPressSitePlan::contentHash($markup);
+        }
+        unset($page);
+        return array('pages' => $pages, 'composer' => $composer);
     }
 
     /**

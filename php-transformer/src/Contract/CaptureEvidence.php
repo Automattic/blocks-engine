@@ -272,6 +272,7 @@ final class CaptureEvidence
 
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
+    public const COMMENT_FORM = 'data-blocks-engine-capture-comment-form';
 
     /** Observed page-address copy, print, or media playback action on a button. */
     public const ACTION = 'data-blocks-engine-capture-action';

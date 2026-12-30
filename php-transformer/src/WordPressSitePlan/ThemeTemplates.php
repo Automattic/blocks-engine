@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -22,6 +23,55 @@ final class ThemeTemplates
      * while captured pages share page.html and keep their content-owned layout.
      */
     public const AUTHORED_PAGE = 'authored-page';
+
+    /**
+     * Place the box after the content frame, outside any individual device copy.
+     * Run after article factoring so it cannot become post content or a shared part.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     */
+    public static function insertCapturedCommentForm(array &$templates, string $composer, array &$declarations, array &$records): void
+    {
+        $edits = array();
+        foreach ($templates as $key => $template) {
+            $slug = $template['slug'];
+            $markup = $template['canonical_block_markup'];
+            if (('single' !== $slug && !str_starts_with($slug, 'single-')) || str_contains($markup, '<!-- wp:post-comments-form')) continue;
+            $index = new BlockMarkupIndex($markup);
+            foreach ($index->ranges() as $range) {
+                if (0 !== substr_compare($markup, '<!-- wp:post-content ', $range['offset'], strlen('<!-- wp:post-content '))) continue;
+                // Keep the composer in the article's frame, but place it after
+                // any device-gated ancestor so all devices see the one form.
+                $after = $range;
+                for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
+                    $attrs = PostBlocks::sourceAttributes(substr($markup, $parent['offset'], $parent['length']));
+                    $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+                    $wrappers = array_column($attrs['wrappers'] ?? array(), 'attributes');
+                    foreach ($wrappers as $wrapper) $runtime += $wrapper;
+                    $classes = (string) ($attrs['className'] ?? '') . ' ' . implode(' ', array_column($wrappers, 'class'));
+                    $visibility = PostDeviceDocuments::deviceVisibility($attrs);
+                    if (isset($runtime[CaptureEvidence::DEVICE_DOCUMENT]) || null !== $visibility['only'] || array() !== $visibility['hide']
+                        || array_filter(preg_split('/\s+/', $classes) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceDocumentClass($class) || CaptureEvidence::isDeviceIslandClass($class) || str_starts_with($class, 'site-document-variant-'))) {
+                        $after = $parent;
+                    }
+                }
+                // Article factoring can leave the discussion heading and
+                // divider in the template instead of inside the content slot.
+                $parent = $index->parent($after);
+                $siblings = null === $parent ? $index->topLevel() : $index->children($parent);
+                foreach ($siblings as $sibling) {
+                    if ($sibling['offset'] <= $after['offset']) continue;
+                    if (1 !== preg_match('~\G<!-- wp:(?:heading|separator)(?:\s|-->)~', $markup, $match, 0, $sibling['offset'])) break;
+                    $after = $sibling;
+                }
+                $edits[$key][$after['offset'] + $after['length']] = array("\n" . $composer, 0);
+                break;
+            }
+        }
+        BindingAnchors::rewriteDocuments($templates, $edits, $declarations, $records);
+    }
 
     /** The main captured pages share, around nothing but the content slot. */
     private const CAPTURED_MAIN = '~<!-- wp:group [^\n]*"tagName":"main"[^\n]* -->\s*<main[^\n]*>\s*<!-- wp:post-content \{"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"\} /-->\s*</main>\s*<!-- /wp:group -->~';

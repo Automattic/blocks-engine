@@ -176,6 +176,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceInterItemS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
 use DOMNode;
@@ -2260,7 +2261,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         if ($this->speculativeConversionDepth > 0) ++$this->speculativeElementVisits;
         $interactionHost = $element->hasAttribute(CaptureEvidence::INTERACTION_HOST);
-        $hookChild = $this->boxlessWrapperHookChild($element);
+        $capturedComposer = Elements\WordPressCommentForm::isCapturedComposer($element);
+        $hookChild = $capturedComposer ? null : $this->boxlessWrapperHookChild($element);
         if ( null !== $hookChild ) {
             $block = $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
             // A boxless interaction host folds onto its only child: its named
@@ -2282,7 +2284,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // attribute compounds onto the native carrier's selector classes.
         // Unlike transparent flattening, this path retains the host and child
         // boundaries, so descendant motion structure does not make it unsafe.
-        if ( str_contains($tagName, '-') && $this->runtimeIslands->isSafeTransparentCustomElement($element, true)
+        if ( str_contains($tagName, '-') && !$capturedComposer && $this->runtimeIslands->isSafeTransparentCustomElement($element, true)
             && ( $interactionHost || in_array($element, $this->retainedCustomWrapperHooks, true)
                 || 'contents' === strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? ''))) )
         ) {
@@ -2427,7 +2429,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Control boxes transport source attributes through runtime metadata.
         // Forms must also keep their core/group identity for provider substitution;
         // their hidden state travels through the generic runtime attributes.
-        if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
+        if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && !isset($attrs['metadata'][RenderMetadataVocabulary::CAPTURED_COMMENT_FORM]) && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
             return $this->layoutShells->scriptStateBlock($sourceElement, $innerBlocks);
         }
         // A tagged nav that needs no layout shell, and the landmark of a custom
