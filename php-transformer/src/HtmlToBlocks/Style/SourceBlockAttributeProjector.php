@@ -115,6 +115,8 @@ final class SourceBlockAttributeProjector
     public const IMAGE_OVERLAY_PANEL_CLASS = 'blocks-engine-image-overlay-panel';
     /** A layer the source pins to the viewport's bottom edge, which the canvas shows in flow. */
     public const BOTTOM_PINNED_LAYER_CLASS = 'blocks-engine-bottom-pinned-layer';
+    /** An unpositioned wrapper of nothing but absolute layers, which an element around it contains. */
+    public const LAYER_WRAPPER_CLASS = 'blocks-engine-layer-wrapper';
     /** The editable label of a native control whose source width fills its containing block. */
     public const FULL_WIDTH_CONTROL_LABEL_CLASS = 'blocks-engine-full-width-control-label';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
@@ -1072,9 +1074,48 @@ final class SourceBlockAttributeProjector
         if ( 'fixed' === $this->declaredPosition($sourceElement)
             && in_array($this->declaredStructuralValue($sourceElement, 'top'), array( '', 'auto' ), true)
             && 1 === preg_match('/^[^-a]/', $this->declaredStructuralValue($sourceElement, 'bottom')) ) {
-            $attrs['className'] = SourceDom::mergeClassNames($className, self::BOTTOM_PINNED_LAYER_CLASS);
+            $attrs['className'] = $className = SourceDom::mergeClassNames($className, self::BOTTOM_PINNED_LAYER_CLASS);
+        }
+        if ( $this->wrapsOnlyAbsoluteLayers($sourceElement) && $this->hasPositionedAncestor($sourceElement) ) {
+            $attrs['className'] = SourceDom::mergeClassNames($className, self::LAYER_WRAPPER_CLASS);
         }
         return $attrs;
+    }
+
+    /**
+     * Whether the element is unpositioned and holds absolute layers and
+     * nothing in flow, directly or in wrappers of the same kind. Its own box
+     * is empty, and its layers size to a positioned element around it.
+     */
+    private function wrapsOnlyAbsoluteLayers(DOMElement $element): bool
+    {
+        if ( 0 === $element->childElementCount || ! in_array($this->declaredPosition($element), array( '', 'static' ), true) ) {
+            return false;
+        }
+        $layers = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+            if ( ! $child instanceof DOMElement || 'none' === $this->declaredStructuralValue($child, 'display') ) {
+                continue;
+            }
+            if ( 'absolute' !== $this->declaredPosition($child) && ! $this->wrapsOnlyAbsoluteLayers($child) ) {
+                return false;
+            }
+            $layers = true;
+        }
+        return $layers;
+    }
+
+    private function hasPositionedAncestor(DOMElement $element): bool
+    {
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( ! in_array($this->declaredPosition($ancestor), array( '', 'static' ), true) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether the layer is pinned over its parent, or shares a grid area, with an image before it. */
