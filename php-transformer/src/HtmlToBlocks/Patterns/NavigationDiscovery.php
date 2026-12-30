@@ -1945,8 +1945,31 @@ final class NavigationDiscovery
         return true;
     }
 
+    /**
+     * A list in the page's own content, outside any menu landmark. Linked
+     * headings in it are entries the author listed (downloads, articles), with
+     * the list's markers, indent and heading boxes; their shape alone does not
+     * make them a menu.
+     */
+    private function isContentList(DOMElement $element): bool
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'ul', 'ol' ), true) || ! $this->isInContentRegion($element) ) {
+            return false;
+        }
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( MenuVocabulary::isMenuLandmark($node) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function hasRepeatedLinkItems(DOMElement $element): bool
     {
+        if ( $this->isContentList($element) ) {
+            return false;
+        }
         $items = 0;
         foreach ( $element->childNodes as $child ) {
             if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
