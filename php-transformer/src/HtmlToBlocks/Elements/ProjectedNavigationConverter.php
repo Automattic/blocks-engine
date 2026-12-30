@@ -558,6 +558,10 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // Core's word takes the menu's type, not the button's.
                 ...( $isWord ? array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform') : array() )))
             : array();
+        // The control's own word is the opener's label, in the author's type.
+        $labelType = ! $always && ! $isJumpMenu && null === $source && NavigationOpenerPresentation::isTextOnly($toggle)
+            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, NavigationOpenerPresentation::LABEL_TYPE)
+            : null;
         $offsetPanel = $this->offsetPanel($navigation);
         $offsetPanelPaint = $offsetClose = '';
         if ( null !== $offsetPanel ) {
@@ -565,7 +569,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $offsetPanelPaint = '' !== $offsetPanelPaint ? $offsetPanelPaint : ( $this->opaqueSurfaceBehind($navigation) ?: '#fff' );
             $offsetClose = $this->offsetPanelCloseCss($toggle, $source, $fontGlyph);
         }
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -615,6 +619,13 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
             if (!$mixed) $extraRules .= $presentation->css($open, $buttonPresentation, $toggle);
         }
+        if ( null !== $labelType ) {
+            $open = $host . '>.wp-block-navigation__responsive-container-open';
+            if ( 'button' === strtolower($toggle->tagName) ) {
+                $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
+            }
+            $extraRules .= $presentation->css($open, $labelType, $toggle);
+        }
         // The opener's own box, without the artwork inside it.
         $openerBoxRules = $openRule . $extraRules;
         if (null !== $source) {
@@ -661,6 +672,17 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // Core repeats the panel's classes, and so its closed box, on the list.
                 $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;padding:0!important;visibility:visible!important;opacity:1!important;overflow:visible!important}';
             }
+        } elseif ( null !== $labelType && 'button' === strtolower($toggle->tagName) ) {
+            // The same control closes the source menu, so Core's own close
+            // button repeats it. Its colour is only known to show on its own
+            // background; without one the panel's colour stays.
+            $surface = $this->styleResolver->authorViewport->collapsed($toggle, array('background', 'background-color'));
+            $ownsSurface = CssColor::opaque($this->portableCollapsedPaint($toggle, $this->backgroundColorLayer($toggle, (string) ($surface['background-color'] ?? $surface['background'] ?? ''))));
+            $closeStyles = array_map(static fn (array $values): array => $ownsSurface ? $values : array_diff_key($values, array('color' => true)), $labelType);
+            $close = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) .wp-block-navigation__responsive-container-close';
+            $extraRules .= $close . '{font:revert!important;letter-spacing:normal!important;padding:1px 6px!important}'
+                . $presentation->css($close, $buttonPresentation, $toggle)
+                . $presentation->css($close, $closeStyles, $toggle);
         } elseif (null !== $source && !$mixed && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
             $paint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
             if ('' !== $paint) {
@@ -809,8 +831,13 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
             $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = $metadata;
         } elseif (NavigationOpenerPresentation::isTextOnly($toggle)) {
-            // A text-only opener uses Core's "Menu" and "Close" labels.
+            // A text-only opener has no icon. Core's own word for it is "Menu",
+            // and "Close" for the button that closes it.
             $attrs['hasIcon'] = false;
+            $label = (new NavigationOpenerPresentation($this->styleResolver))->textLabel($toggle);
+            if (! in_array($label, array('', 'Menu'), true)) {
+                $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = array('label' => $label);
+            }
         }
         return $attrs;
     }

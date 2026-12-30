@@ -185,6 +185,27 @@ $assert(2 === substr_count($tileMarkup, 'class="wp-block-group tile'), 'each car
 $assert(str_contains($tileMarkup, '>01<') && str_contains($tileMarkup, '>First service<'), 'the card number and label stay visible text', $tileMarkup);
 $assert('pass' === ( $tileCards['source_reports']['wp_block_validity']['status'] ?? null ), 'the tile cards keep canonical block validity', $tileMarkup);
 
+// The painted tile can be the whole control: a picture placeholder draws a
+// filled box around one centred icon and has no label. The tile sets the size
+// and colour of the picture, so without it only the bare icon would be left.
+$pictureButton = static fn (string $background): array => ( new HtmlTransformer() )->transform(
+    '<style>.stage{width:240px}.open{display:block;width:100%;padding:0;border:0;background:none}'
+    . '.tile{display:flex;align-items:center;justify-content:center;width:100%;height:240px;' . $background . '}</style>'
+    . '<main><div class="stage"><button type="button" class="open"><div><div class="tile">'
+    . '<svg viewBox="0 0 100 100" width="100" height="100" fill="currentColor" style="width:60%;max-width:100px"><path d="M0 0h100v100H0z"/></svg>'
+    . '</div></div></button></div></main>'
+)->toArray();
+$picture = $pictureButton('background-color:#e8e6e6');
+$pictureMarkup = (string) ( $picture['serialized_blocks'] ?? '' );
+$controlShapes = array();
+$collectControls($picture['blocks'] ?? array());
+$assert(1 === preg_match('/class="wp-block-group[^"]*\btile\b/', $pictureMarkup), 'an unlabelled button keeps the painted tile around its picture', $pictureMarkup);
+$assert(1 === count($controlShapes) && 'open' === $controlShapes[0]['class'] && in_array('core/image', $controlShapes[0]['names'], true), 'the picture stays an editable image inside one native control', $pictureMarkup);
+$assert('pass' === ( $picture['source_reports']['wp_block_validity']['status'] ?? null ), 'the picture button keeps canonical block validity', $pictureMarkup);
+// Without paint there is no box to lose: the icon button lowers as before.
+$plain = $pictureButton('');
+$assert(in_array('core/button', $blockNames($plain['blocks'] ?? array()), true), 'an unpainted wrapper does not change an icon button', (string) ( $plain['serialized_blocks'] ?? '' ));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "block-content-button-not-richtext tests: {$failures} failed, {$passes} passed\n");
     exit(1);
