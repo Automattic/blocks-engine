@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Core paints an opened menu's text black unless the block states a colour.
  * Links that inherit theirs carry it on the menu, so they stay readable on
- * the source's panel (#10422).
+ * the source's panel (#10422), also beside a link with its own (#10609).
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -25,7 +25,9 @@ foreach ( array(
     'links that inherit'              => array( 'a{color:inherit}', '#eef4f1' ),
     'links that inherit from a nearer element' => array( 'a{color:inherit}header{color:#ffd03b}', '#ffd03b' ),
     'links with the browser colour'   => array( '', null ),
-    'links that differ'               => array( 'a{color:inherit}a[href="#how"]{color:#ffd03b}', null ),
+    'one link with its own'           => array( 'a{color:inherit}a[href="#how"]{color:#ffd03b}', '#eef4f1' ),
+    'every link with its own'         => array( 'a{color:#ffd03b}', '#eef4f1' ),
+    'every link with its own, surroundings unreadable on the panel' => array( 'header{color:#111}a{color:#ffd03b}', null ),
 ) as $case => [ $css, $expected ] ) {
     $attrs = $overlay($css);
     if ( '#0d2b29' !== ( $attrs['customOverlayBackgroundColor'] ?? null ) || $expected !== ( $attrs['customOverlayTextColor'] ?? null ) ) {
