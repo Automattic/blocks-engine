@@ -11,7 +11,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /**
- * Gives a disclosure control's icon the one the capture saw replace it.
+ * Gives a disclosure control's icon the one the capture saw replace it, and
+ * the control the classes script gave it while its panel was open.
  *
  * The page only holds the icon of the state it was saved in. A page can hold a
  * copy of the control per device, and the captured addresses belong to the live
@@ -33,13 +34,19 @@ final class CapturedDisclosureIconProjector
             $index = $routes->pathIndex($routes->path((string) ($page['sourceUrl'] ?? '')));
             if (null === $index || ! str_contains((string) $files[$index]['content'], CaptureEvidence::COMPONENT_DISCLOSURE . '=')) continue;
             $observed = self::observedIcons($page['components'] ?? array());
-            if (array() === $observed) continue;
+            $classes = self::observedClasses($page['components'] ?? array());
+            if (array() === $observed && array() === $classes) continue;
             $document = HtmlSerialization::parseDocument((string) $files[$index]['content']);
             $attached = false;
             foreach ($document->getElementsByTagName('*') as $control) {
                 if (! $control->hasAttribute(CaptureEvidence::COMPONENT_DISCLOSURE)) continue;
                 $open = 'true' === strtolower(trim($control->getAttribute('aria-expanded')));
                 $svgs = SvgDisclosureIndicator::svgs($control);
+                $state = $open ? array() : $classes[self::key($control, false)] ?? array();
+                if (array() !== $state) {
+                    CapturedDisclosureIcon::attachStateClasses($control, $state['open'], $state['focus']);
+                    $attached = true;
+                }
                 foreach ($observed[self::key($control, $open)] ?? array() as $position => $markup) {
                     CapturedDisclosureIcon::attach($svgs[$position], $open ? 'closed' : 'open', $markup);
                     $attached = true;
@@ -62,16 +69,7 @@ final class CapturedDisclosureIconProjector
     private static function observedIcons(mixed $components): array
     {
         $observed = array();
-        foreach (is_array($components) ? $components : array() as $component) {
-            if (! is_array($component) || 'disclosure' !== ($component['kind'] ?? null) || 'captured' !== ($component['status'] ?? null)) continue;
-            $controls = array();
-            foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
-                if (! is_array($state) || ! in_array($state['id'] ?? null, array('closed', 'open'), true) || ! is_string($state['html'] ?? null)) continue;
-                $body = HtmlSerialization::parseDocument($state['html'])->getElementsByTagName('body')->item(0);
-                $control = $body?->firstElementChild;
-                if ($control instanceof DOMElement) $controls[$state['id']] = $control;
-            }
-            if (! isset($controls['closed'], $controls['open'])) continue;
+        foreach (self::observedControls($components) as $controls) {
             foreach (array(false, true) as $open) {
                 $shown = SvgDisclosureIndicator::svgs($controls[$open ? 'open' : 'closed']);
                 $other = SvgDisclosureIndicator::svgs($controls[$open ? 'closed' : 'open']);
@@ -85,6 +83,51 @@ final class CapturedDisclosureIconProjector
         }
 
         return array_map(static fn (array $all): array => 1 === count(array_unique($all, SORT_REGULAR)) ? $all[0] : array(), $observed);
+    }
+
+    /**
+     * The classes each observed closed control gained when it was opened, by
+     * what the closed control shows. A press also focuses the control: a class
+     * named for that belongs to the focus, which leaves while the panel stays.
+     *
+     * @return array<string, array{open: list<string>, focus: list<string>}>
+     */
+    private static function observedClasses(mixed $components): array
+    {
+        $observed = array();
+        foreach (self::observedControls($components) as $controls) {
+            $gained = array_values(array_diff(SourceDom::tokens($controls['open']->getAttribute('class')), SourceDom::tokens($controls['closed']->getAttribute('class'))));
+            $focus = array_values(preg_grep('/(?:^|[-_])focus(?:ed)?(?:$|[-_])/i', $gained) ?: array());
+            $observed[self::key($controls['closed'], false)][] = array('open' => array_values(array_diff($gained, $focus)), 'focus' => $focus);
+        }
+
+        return array_filter(array_map(
+            static fn (array $all): array => 1 === count(array_unique($all, SORT_REGULAR)) ? $all[0] : array(),
+            $observed
+        ), static fn (array $classes): bool => array() !== array_merge(...array_values($classes)));
+    }
+
+    /**
+     * Each captured disclosure's control in its closed and its open state.
+     *
+     * @return list<array{closed: DOMElement, open: DOMElement}>
+     */
+    private static function observedControls(mixed $components): array
+    {
+        $observed = array();
+        foreach (is_array($components) ? $components : array() as $component) {
+            if (! is_array($component) || 'disclosure' !== ($component['kind'] ?? null) || 'captured' !== ($component['status'] ?? null)) continue;
+            $controls = array();
+            foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
+                if (! is_array($state) || ! in_array($state['id'] ?? null, array('closed', 'open'), true) || ! is_string($state['html'] ?? null)) continue;
+                $body = HtmlSerialization::parseDocument($state['html'])->getElementsByTagName('body')->item(0);
+                $control = $body?->firstElementChild;
+                if ($control instanceof DOMElement) $controls[$state['id']] = $control;
+            }
+            if (isset($controls['closed'], $controls['open'])) $observed[] = $controls;
+        }
+
+        return $observed;
     }
 
     /** What a control shows in a state: its label and its icons. */

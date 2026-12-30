@@ -58,6 +58,9 @@ final class HtmlTransformerSession
     private ?\SplObjectStorage $capturedGlyphColors = null;
     /** @var \SplObjectStorage<DOMElement, array{open: bool, svg: DOMElement}>|null */
     private ?\SplObjectStorage $capturedDisclosureIcons = null;
+
+    /** @var \SplObjectStorage<DOMElement, array{open: list<string>, focus: list<string>}>|null */
+    private ?\SplObjectStorage $capturedDisclosureClasses = null;
     /** @var \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>|null */
     private ?\SplObjectStorage $capturedButtonActions = null;
     private readonly PresentationResolutionCache $presentationResolutionCache;
@@ -326,6 +329,22 @@ final class HtmlTransformerSession
     public function installCapturedDisclosureIcons(\SplObjectStorage $icons): void
     {
         $this->capturedDisclosureIcons = $icons;
+    }
+
+    /** @param \SplObjectStorage<DOMElement, array{open: list<string>, focus: list<string>}> $classes */
+    public function installCapturedDisclosureClasses(\SplObjectStorage $classes): void
+    {
+        $this->capturedDisclosureClasses = $classes;
+    }
+
+    /**
+     * The classes a disclosure control was observed to have only while its panel is open, and only while it holds the focus.
+     *
+     * @return array{open: list<string>, focus: list<string>}
+     */
+    public function capturedDisclosureClasses(DOMElement $control): array
+    {
+        return null !== $this->capturedDisclosureClasses && isset($this->capturedDisclosureClasses[$control]) ? $this->capturedDisclosureClasses[$control] : array( 'open' => array(), 'focus' => array() );
     }
 
     /**

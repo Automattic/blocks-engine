@@ -40,8 +40,14 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $disclosureSummaryContentCarrierPresentation = array();
 
-    /** @var array<string, array{icons: list<array{index: int, path: string, states: array<string, string>}>, hasCarrier: bool}> */
+    /** @var array<string, array{icons: list<array{index: int, path: string, states: array<string, string>, artwork?: bool}>, hasCarrier: bool}> */
     private array $disclosureSummaryIcons = array();
+
+    /** @var array<string, true> */
+    private array $disclosurePanelFirst = array();
+
+    /** @var array<string, string> */
+    private array $disclosureSummaryFocus = array();
 
     /** @var array<string, array<string, string>> */
     private array $disclosureControlConditionalDisplay = array();
@@ -436,10 +442,22 @@ final class GeneratedSupportStylesheetState
         $this->disclosureSummaryMarkerSuppression[$className] = $suppressMarker;
     }
 
-    /** @param list<array{index: int, path: string, states: array<string, string>}> $icons {@see SvgDisclosureIndicator::replacedIcons()} */
+    /** @param list<array{index: int, path: string, states: array<string, string>, artwork?: bool}> $icons {@see SvgDisclosureIndicator::replacedIcons()} */
     public function registerDisclosureSummaryIcons(string $className, array $icons, bool $hasCarrier): void
     {
         $this->disclosureSummaryIcons[$className] = array('icons' => $icons, 'hasCarrier' => $hasCarrier);
+    }
+
+    /** The source shows the panel before the control that opens it. */
+    public function registerDisclosurePanelFirst(string $className): void
+    {
+        $this->disclosurePanelFirst[$className] = true;
+    }
+
+    /** What the control's content carrier declares while the summary holds the focus. */
+    public function registerDisclosureSummaryFocus(string $className, string $declarations): void
+    {
+        $this->disclosureSummaryFocus[$className] = $declarations;
     }
 
     public function registerDisclosureSummaryContentCarrierPresentation(string $className, string $declarations): void
@@ -755,9 +773,26 @@ final class GeneratedSupportStylesheetState
                 foreach ($icon['states'] as $state => $declarations) {
                     $box = '.wp-block-details.' . $className . ( 'open' === $state ? '[open]' : ':not([open])' ) . $path;
                     // The icon's own artwork gives way in its box: an image's moves out of view, an SVG's is not displayed.
+                    if (false === ($icon['artwork'] ?? true)) {
+                        $parts[] = $box . '{' . $declarations . '}';
+                        continue;
+                    }
                     $parts[] = $box . '{' . $declarations . ';object-position:-99999px 0}';
                     $parts[] = $box . '>*{display:none}';
                 }
+            }
+        }
+        foreach (array_keys($this->disclosurePanelFirst) as $className) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            // The opened content is one box beside the summary, so a column
+            // can state their order. A browser that lays details out itself
+            // keeps the summary first.
+            $parts[] = '.wp-block-details.' . $className . '{display:flex;flex-direction:column}';
+            $parts[] = '.wp-block-details.' . $className . '>summary{order:1}';
+        }
+        foreach ($this->disclosureSummaryFocus as $className => $declarations) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = '.wp-block-details.' . $className . '>summary:focus>.' . DisclosureControlPresentation::SUMMARY_CONTENT_CARRIER_CLASS . '{' . $declarations . '}';
             }
         }
         foreach ($this->disclosureSummaryContentCarrierPresentation as $className => $declarations) {

@@ -108,14 +108,15 @@ final class SvgDisclosureIndicator
      * saw replaced in the other state. The artwork is painted in the icon's own
      * box, so its place and size stay the source's and nothing is added to the label.
      *
-     * @return list<array{index: int, path: string, states: array<string, string>}> `path` leads from the control to
+     * @return list<array{index: int, path: string, states: array<string, string>, artwork?: bool}> `path` leads from the control to
      *     the icon; `states` holds the declarations of the `open` and `closed` states the icon itself does not show.
      */
     public function replacedIcons(DOMElement $control): array
     {
         $svgs = self::svgs($control);
         $icons = array_filter(array_map($this->svg->capturedDisclosureIcon(...), $svgs));
-        if ( array() === $icons ) return array();
+        $turns = array() !== $this->svg->capturedDisclosureClasses($control)['open'];
+        if ( array() === $icons && ! $turns ) return array();
         $read = fn (DOMElement $control): array => array_map(fn (DOMElement $svg): array => $this->read($svg, $control), self::svgs($control));
         $states = array('closed' => $this->inState($control, false, $read), 'open' => $this->inState($control, true, $read));
         $replaced = array();
@@ -132,6 +133,12 @@ final class SvgDisclosureIndicator
             if ( ( $seen['size'] ?? '' ) !== ( $shown['size'] ?? '' ) ) $css[ $other ] .= ';' . ( $seen['size'] ?? '' );
             if ( $seen['motion'][0] !== $shown['motion'][0] ) $css[ $other ] .= ';' . $seen['motion'][0];
             $replaced[] = array('index' => $index, 'path' => 1 === count($svgs) ? '' : self::path($svgs[ $index ], $control), 'states' => array_map(static fn (string $declarations): string => trim($declarations, ';'), $css));
+        }
+        // The same artwork, turned or moved by a class the open control gains.
+        foreach ( $turns ? array_diff_key($svgs, $icons) : array() as $index => $svg ) {
+            $motion = $states['open'][ $index ]['motion'][0] ?? '';
+            if ( '' === $motion || $motion === ( $states['closed'][ $index ]['motion'][0] ?? '' ) ) continue;
+            $replaced[] = array('index' => $index, 'artwork' => false, 'path' => 1 === count($svgs) ? '' : self::path($svg, $control), 'states' => array('open' => trim($motion, ';')));
         }
 
         return $replaced;
@@ -416,7 +423,9 @@ final class SvgDisclosureIndicator
     private function inState(DOMElement $control, bool $open, \Closure $read): array
     {
         $icons = array_map($this->svg->capturedDisclosureIcon(...), self::svgs($control));
-        $recorded = static function (DOMElement $copy) use ($open, $read, $icons): array {
+        $gained = $open ? $this->svg->capturedDisclosureClasses($control)['open'] : array();
+        $recorded = static function (DOMElement $copy) use ($open, $read, $icons, $gained): array {
+            if ( array() !== $gained ) $copy->setAttribute('class', SourceDom::mergeClassNames($copy->getAttribute('class'), ...$gained));
             $prefix = $open ? CaptureEvidence::DISCLOSURE_OPEN_PREFIX : CaptureEvidence::DISCLOSURE_CLOSED_PREFIX;
             foreach ( $copy->getElementsByTagName('*') as $element ) {
                 foreach ( array('class', 'style') as $attribute ) {

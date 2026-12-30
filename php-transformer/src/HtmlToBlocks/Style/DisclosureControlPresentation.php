@@ -363,11 +363,12 @@ final class DisclosureControlPresentation
      * markup: adding attributes to `<summary>` would diverge from core's save
      * shape and invalidate the block.
      *
-     * @param DOMElement|null $header The source element the summary replaces, when it wraps the control.
+     * @param DOMElement|null $header     The source element the summary replaces, when it wraps the control.
+     * @param bool            $panelFirst Whether the source shows the panel before the control.
      */
-    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null, bool $panelFirst = false): string
     {
-        return $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header)['className'];
+        return $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header, $panelFirst)['className'];
     }
 
     /**
@@ -381,7 +382,7 @@ final class DisclosureControlPresentation
      *
      * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, drawings: list<DOMElement>, generatedIcon: bool}
      */
-    private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
+    private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null, bool $panelFirst = false): array
     {
         $conditionalDisplay = $this->styles->conditionalStyle()->conditionalDisplayRules($control);
         $isSummary = str_starts_with($prefix, self::SUMMARY_MARKER_PREFIX);
@@ -411,6 +412,7 @@ final class DisclosureControlPresentation
         $openCss = '';
         // A summary keeps the source's own icon, which shows one state only.
         $replacedIcons = $isSummary ? ( new SvgDisclosureIndicator($this->styles, $this->svg) )->replacedIcons($control) : array();
+        $focusCss = $hasContentCarrier ? $this->focusedCarrierCss($control) : '';
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
             if ( array() === $icon && $row instanceof DOMElement && ! $row->isSameNode($control) ) {
@@ -520,14 +522,14 @@ final class DisclosureControlPresentation
                 $carrierCss .= ( '' !== $carrierCss ? ';' : '' ) . 'box-sizing:border-box';
             }
         }
-        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss && array() === $replacedIcons ) {
+        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss && array() === $replacedIcons && '' === $focusCss && ! $panelFirst ) {
             return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => false);
         }
 
         // Core's own `+` stands in for a source indicator that cannot be painted.
         $showsSlot = ( array() !== $icon && null === $generated ) || ( $unpainted && true !== $summaryHasMarker );
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' ) . ( $showsSlot && array() === $icon ? '|core-icon' : '' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss ) . ( array() === $replacedIcons ? '' : '|icons:' . serialize($replacedIcons) )), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss ) . ( array() === $replacedIcons ? '' : '|icons:' . serialize($replacedIcons) ) . ( '' === $focusCss ? '' : '|focus:' . $focusCss ) . ( $panelFirst ? '|panel-first' : '' )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -537,6 +539,12 @@ final class DisclosureControlPresentation
         }
         if ( '' !== $openCss ) {
             $this->support->registerAccordionToggleOpenPresentation($marker, $openCss);
+        }
+        if ( $panelFirst ) {
+            $this->support->registerDisclosurePanelFirst($marker);
+        }
+        if ( '' !== $focusCss ) {
+            $this->support->registerDisclosureSummaryFocus($marker, $focusCss);
         }
         if ( array() !== $replacedIcons ) {
             $this->support->registerDisclosureSummaryIcons($marker, $replacedIcons, $hasContentCarrier);
@@ -567,6 +575,20 @@ final class DisclosureControlPresentation
         }
 
         return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements, 'lostIcons' => $lostIcons, 'drawings' => $drawings, 'generatedIcon' => null !== $generated);
+    }
+
+    /**
+     * How the control fades while it holds the focus, stated by classes script
+     * gives it then. The summary takes the focus in its place.
+     */
+    private function focusedCarrierCss(DOMElement $control): string
+    {
+        $classes = $this->svg->capturedDisclosureClasses($control)['focus'];
+        if ( array() === $classes ) return '';
+        $at = fn (array $stateClasses): array => $this->styles->authorViewport->atViewport($control, array( 'opacity' ), StyleResolver::DESKTOP_REFERENCE_WIDTH, stateClasses: $stateClasses);
+        $focused = $at($classes);
+
+        return $focused === $at(array()) ? '' : $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($focused);
     }
 
     /**

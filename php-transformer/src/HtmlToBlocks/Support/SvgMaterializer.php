@@ -52,6 +52,12 @@ final class SvgMaterializer implements SvgElementMaterializer
         return $this->session->capturedDisclosureIcon($svg);
     }
 
+    /** @return array{open: list<string>, focus: list<string>} {@see HtmlTransformerSession::capturedDisclosureClasses()} */
+    public function capturedDisclosureClasses(DOMElement $control): array
+    {
+        return $this->session->capturedDisclosureClasses($control);
+    }
+
     /** Product evidence uses the same sanitized payload and asset identity as blocks. */
     public function inlineSvgImageReference(DOMElement $element): ?array
     {
