@@ -481,15 +481,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * control is replaced by a native control with different markup.
      * @param list<string> $properties
      * @param bool $typeRulesOnly Keep only what unlayered rules without a class or id decide.
+     * @param string $state Interaction state the element itself is in, such as `hover`.
+     * @param ?callable(string): bool $excludeSelector Rules whose selector it accepts do not apply.
      * @return array<string, array<string, string>> Empty key is the base rule.
      */
-    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false): array
+    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false, string $state = '', ?callable $excludeSelector = null): array
     {
         $groups = array('' => array());
         $requested = array_flip($properties);
         $author = $this->session->authorStyleAnalysis();
         $order = 0;
-        foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+        $rules = $author->subjectRuleCandidates($element, attributeValues: true);
+        // Rules for an interaction state are kept apart from the resting ones.
+        if ('' !== $state) foreach ($this->session->sourceStyleResolutionState()->navigationStateRules() as $rule) {
+            if (1 === preg_match('/:' . $state . '(?![\w-])[^\s>+~]*$/i', (string) $rule['selector'])
+                && $this->session->sourceStyleResolutionState()->matches($element, (string) $rule['base_selector'])) $rules[] = array('state' => true, 'selectors' => array(array('selector' => $rule['selector']))) + $rule;
+        }
+        foreach ($rules as $rule) {
             $key = self::conditionKey($rule['conditions'] ?? array());
             $declarations = array_intersect_key($rule['declarations'] ?? array(), $requested);
             // A matching rule can establish the order of a condition even
@@ -498,9 +506,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $specificity = null;
             foreach ($rule['selectors'] ?? array() as $record) {
                 $selector = (string) ($record['selector'] ?? '');
-                if ('' === $selector || StyleResolver::selectorCarriesPseudoState($selector)) continue;
-                $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array());
-                if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
+                if ('' === $selector || (null !== $excludeSelector && $excludeSelector($selector))) continue;
+                if (true !== ($rule['state'] ?? null)) {
+                    if (StyleResolver::selectorCarriesPseudoState($selector)) continue;
+                    $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array());
+                    if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
+                }
                 $candidate = $this->cascade->specificity($selector);
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }

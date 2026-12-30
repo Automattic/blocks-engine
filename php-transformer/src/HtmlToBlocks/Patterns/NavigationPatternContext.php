@@ -1627,8 +1627,8 @@ final class NavigationPatternContext
      * {@see self::navigationLinkBoxMarker()} applies to a carried side. A
      * router that marks the current link with a weight utility
      * (`font-semibold`) adds its font weight the same way; weight is not a
-     * box side, so it resets nothing on the item. A fill keeps its corners and
-     * its shadow. Borders follow {@see self::currentItemBorder()}.
+     * box side, so it resets nothing on the item. Borders follow
+     * {@see self::currentItemBorder()}.
      *
      * @param ?DOMElement $sourceItem The source element core's item stands in for.
      * @return array{content: string, item_reset: string}
@@ -1641,11 +1641,7 @@ final class NavigationPatternContext
             if ( isset($declarations['padding']) ) {
                 $declarations += array_combine($sides, CssValueInspector::expandBoxShorthand((string) $declarations['padding']));
             }
-            $fill = $this->solidFill($declarations);
-            if ( '' !== $fill ) $declarations += array( 'background-color' => $fill );
-            // A shorthand that states more than a colour paints as a whole.
-            if ( '' !== $fill || 0 === preg_match('/gradient\(/i', (string) ($declarations['background'] ?? '')) ) unset($declarations['background']);
-            return array_intersect_key($declarations, array_flip(array_merge(array( 'background', 'background-color', 'border-radius', 'box-shadow', 'font-weight' ), $sides)));
+            return array_intersect_key($declarations, array_flip(array_merge(array( 'background-color', 'font-weight' ), $sides)));
         };
         $resting = $box($this->restingStyle($anchor));
         $content = array();
@@ -1655,14 +1651,13 @@ final class NavigationPatternContext
             $value = trim((string) $value);
             if ( $value === trim((string) ($resting[$property] ?? '')) || ! $this->safeNavigationBoxValue($property, $value) ) continue;
             $content[] = $property . ':' . $value;
+            if ( ! str_starts_with($property, 'padding') ) continue;
             if ( null === $sourceItem ) {
                 // Core's item wears the classes of a link directly in the menu,
-                // so the link's own rule paints and pads the item as well.
-                $itemReset = str_starts_with($property, 'padding') ? '0' : array( 'background' => 'none', 'background-color' => 'transparent', 'box-shadow' => 'none' )[$property] ?? '';
-                if ( '' !== $itemReset ) $reset[] = $property . ':' . $itemReset;
+                // so the link's own rule pads the item as well.
+                $reset[] = $property . ':0';
                 continue;
             }
-            if ( ! str_starts_with($property, 'padding') ) continue;
             $itemValue = trim((string) ($item[$property] ?? ''));
             $reset[] = $property . ':' . ( $this->safeNavigationBoxValue($property, $itemValue) ? $itemValue : '0' );
         }
@@ -1708,17 +1703,60 @@ final class NavigationPatternContext
     }
 
     /**
+     * The fill, corners and shadow a current link directly in its menu gets
+     * from its own classes. Those classes name route state, so they stay off
+     * the rendered link, and Core clears the fill of the item that wears them.
+     * Rules that reach the link without a class of its own are left alone.
+     *
+     * @return list<array{condition: string, state: string, declarations: string}>
+     */
+    public function currentItemPaint(DOMElement $anchor): array
+    {
+        $properties = array( 'background', 'background-color', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius', 'box-shadow' );
+        // The padding at rest travels with the item's reset ({@see self::currentItemBox()}).
+        $padding = array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
+        $asked = array_merge($properties, $padding);
+        $conditional = $this->styleResolver->conditionalStyle();
+        $projections = $this->session->authorSelectorProjectionState();
+        $namesOwnClass = static fn (string $selector): bool => 1 === preg_match('/\.[^\s>+~]*$/', $selector);
+        $resting = $conditional->authoredControlPresentation($anchor, $asked, excludeSelector: static fn (string $selector): bool => $projections->selectsCurrentNavigationState($selector, $anchor));
+        $base = array();
+        $paint = array();
+        foreach ( array( '', 'hover', 'focus', 'focus-visible', 'active' ) as $state ) {
+            $shown = $conditional->authoredControlPresentation($anchor, $asked, state: $state);
+            $reaches = $conditional->authoredControlPresentation($anchor, $asked, state: $state, excludeSelector: $namesOwnClass);
+            foreach ( $shown as $condition => $declarations ) {
+                $carried = array();
+                foreach ( $declarations as $property => $value ) {
+                    if ( in_array($property, $padding, true) && ( '' === $condition || '' !== $state ) ) continue;
+                    $known = '' === $state ? ( $resting[$condition][$property] ?? null ) : ( $base[$condition][$property] ?? $base[''][$property] ?? null );
+                    // A rule that reaches the link is still outranked by the paint it overrides.
+                    $overrides = $value !== ( $reaches[$condition][$property] ?? null ) || ( ( '' !== $state || '' !== $condition ) && array() !== $paint );
+                    $value = trim(CssValueInspector::withoutImportant($value));
+                    if ( $overrides && $value !== trim(CssValueInspector::withoutImportant((string) $known)) && $this->safeNavigationBoxValue('border-radius', $value) ) $carried[] = $property . ':' . $value;
+                }
+                if ( array() !== $carried ) $paint[] = array( 'condition' => $condition, 'state' => $state, 'declarations' => implode(';', $carried) );
+            }
+            if ( '' === $state ) $base = $shown;
+        }
+
+        return $paint;
+    }
+
+    /**
      * Marker for what an authored current item adds to its resting
      * presentation. It only locates the item's level for
      * {@see self::recordNavigationSubjects()}, which lifts it off the item.
      *
      * @param int $stateMask Interaction states the item's resting colour rule excludes.
      * @param array<string, string> $conditionalColors Text colours the current state has per condition.
+     * @param list<array{condition: string, state: string, declarations: string}> $paint {@see self::currentItemPaint()}
      */
-    public function currentItemPresentationMarker(string $content, string $reset, int $stateMask = 0, array $conditionalColors = array()): string
+    public function currentItemPresentationMarker(string $content, string $reset, int $stateMask = 0, array $conditionalColors = array(), array $paint = array()): string
     {
-        $marker = 'blocks-engine-navigation-current-item-' . substr(NavigationStyleProjector::navigationColorHash($content . "\0" . $reset, $stateMask, $conditionalColors), 0, 16);
-        $this->currentItemPresentation[$marker] = array('content' => $content, 'reset' => $reset, 'state_mask' => $stateMask, 'conditional' => $conditionalColors);
+        $identity = $content . "\0" . $reset . ( array() === $paint ? '' : "\0" . json_encode($paint) );
+        $marker = 'blocks-engine-navigation-current-item-' . substr(NavigationStyleProjector::navigationColorHash($identity, $stateMask, $conditionalColors), 0, 16);
+        $this->currentItemPresentation[$marker] = array('content' => $content, 'reset' => $reset, 'state_mask' => $stateMask, 'conditional' => $conditionalColors, 'paint' => $paint);
         return $marker;
     }
 
@@ -1727,7 +1765,7 @@ final class NavigationPatternContext
      * route serializes the same menu and navigation markup.
      *
      * @param array<string, mixed> $navigation
-     * @return array<string, array{content: list<string>, reset: string, state_mask: int, conditional: array<string, string>}> Presentation by item level.
+     * @return array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string}>, reset: string, state_mask: int, conditional: array<string, string>}> Presentation by item level.
      */
     private function withoutCurrentItemPresentation(array &$navigation): array
     {
@@ -1739,7 +1777,8 @@ final class NavigationPatternContext
                 foreach ($classes as $index => $class) {
                     if (!isset($this->currentItemPresentation[$class])) continue;
                     unset($classes[$index]);
-                    $presentation[$level]['content'][] = $this->currentItemPresentation[$class]['content'];
+                    if ('' !== $this->currentItemPresentation[$class]['content']) $presentation[$level]['content'][] = $this->currentItemPresentation[$class]['content'];
+                    if (array() !== $this->currentItemPresentation[$class]['paint']) $presentation[$level]['paint'] = $this->currentItemPresentation[$class]['paint'];
                     if ('' !== $this->currentItemPresentation[$class]['reset']) $presentation[$level]['reset'] = $this->currentItemPresentation[$class]['reset'];
                     $presentation[$level]['state_mask'] = ($presentation[$level]['state_mask'] ?? 0) | $this->currentItemPresentation[$class]['state_mask'];
                     $presentation[$level]['conditional'] = array_replace($presentation[$level]['conditional'] ?? array(), $this->currentItemPresentation[$class]['conditional']);
@@ -1750,7 +1789,7 @@ final class NavigationPatternContext
             unset($item);
         };
         $strip($navigation['innerBlocks'], 'top');
-        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'])), 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0, 'conditional' => $level['conditional'] ?? array()), $presentation);
+        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'] ?? array())), 'paint' => $level['paint'] ?? array(), 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0, 'conditional' => $level['conditional'] ?? array()), $presentation);
     }
 
     /**
@@ -1763,7 +1802,7 @@ final class NavigationPatternContext
      * the interaction states those resting rules exclude: it outranks them as
      * the source's current-state rule outranks its resting rule.
      *
-     * @param array<string, array{content: list<string>, reset: string, state_mask: int, conditional: array<string, string>}> $presentation
+     * @param array<string, array{content: list<string>, paint: list<array{condition: string, state: string, declarations: string}>, reset: string, state_mask: int, conditional: array<string, string>}> $presentation
      */
     private function recordCurrentItemPresentation(array $presentation, string $scope, DOMElement $source): void
     {
@@ -1772,7 +1811,12 @@ final class NavigationPatternContext
             $states = NavigationStyleProjector::navigationColorRestingSuffix($declarations['state_mask']);
             $anchor = '>.wp-block-navigation-item__content[aria-current="page"]';
             $content = $item . '.current-menu-item>.wp-block-navigation-item__content' . $states . ',' . $item . $anchor . $states;
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, implode(';', $declarations['content']));
+            if ( array() !== $declarations['content'] ) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, implode(';', $declarations['content']));
+            foreach ($declarations['paint'] as $paint) {
+                $state = '' === $paint['state'] ? '' : ':' . $paint['state'];
+                $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item>.wp-block-navigation-item__content' . $state . ',' . $item . $anchor . $state, $paint['declarations'], '' === $paint['condition'] ? array() : explode('{', $paint['condition']));
+                if ( str_contains($paint['declarations'], 'padding') ) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item,' . $item . ':has(' . $anchor . ')', 'padding:0', explode('{', $paint['condition']));
+            }
             foreach ($declarations['conditional'] as $condition => $color) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, 'color:' . $color, explode('{', $condition));
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item,' . $item . ':has(' . $anchor . ')', $declarations['reset']);
         }

@@ -1574,6 +1574,7 @@ final class NavigationItemExtractor
         $currentPresentation = array();
         $currentConditionalColors = array();
         $currentReset = '';
+        $currentPaint = array();
         $restingBox = null;
         $atRest = $hasAuthoredCurrentState && null !== $navigationContext && ( '' === $subjectMarker || array() !== $decorations );
         if ( $atRest ) {
@@ -1604,6 +1605,8 @@ final class NavigationItemExtractor
             $currentBox = $navigationContext->currentItemBox($anchor, $sourceItem);
             if ( '' !== $currentBox['content'] ) $currentPresentation[] = $currentBox['content'];
             $currentReset = $currentBox['item_reset'];
+            if ( null === $sourceItem && null === $submenuContainer ) $currentPaint = $navigationContext->currentItemPaint($anchor);
+            if ( array() !== $currentPaint ) $currentReset = trim('background:none;box-shadow:none;' . $currentReset, ';');
             $currentDecoration = $navigationContext->defaultLinkPresentation()->currentDecoration($anchor, $item);
             if ( '' !== $currentDecoration ) $currentPresentation[] = $currentDecoration;
             $textColor = $restingColor;
@@ -1656,8 +1659,8 @@ final class NavigationItemExtractor
 
         if ( $isCurrentNavigationItem ) {
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' blocks-engine-current-navigation-item');
-            if ( array() !== $currentPresentation ) {
-                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask, $currentConditionalColors);
+            if ( array() !== $currentPresentation || array() !== $currentPaint ) {
+                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask, $currentConditionalColors, $currentPaint);
             } elseif ( '' !== $textColor && ! $atRest ) {
                 // The navigation-link block cannot serialize its text color in
                 // current metadata. Keep an opaque shared marker on both the

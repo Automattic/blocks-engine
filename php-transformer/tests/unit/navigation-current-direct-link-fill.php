@@ -12,26 +12,31 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
+$box = 'padding:12px 24px;border-radius:60px';
 $cases = array(
-    'any class' => array( 'button', 'background:#ffcf52', 'background-color:#ffcf52', 'background-color:transparent' ),
-    'state class' => array( 'active', 'background:#ffcf52', 'background-color:#ffcf52', 'background-color:transparent' ),
-    'gradient' => array( 'button', 'background:linear-gradient(#ffcf52,#f80)', 'background:linear-gradient(#ffcf52,#f80)', 'background:none' ),
+    'any class' => array( 'button', ".button{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
+    'state class' => array( 'active', ".active{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
+    'gradient and shadow' => array( 'button', ".button{background:linear-gradient(#ffcf52,#f80);box-shadow:0 1px #000;$box}", array( '|' => 'background:linear-gradient(#ffcf52,#f80);box-shadow:0 1px #000;border-radius:60px' ) ),
+    'a corner of its own' => array( 'button', ".button{background:#ffcf52;$box;border-top-left-radius:0}", array( '|' => 'background:#ffcf52;border-radius:60px;border-top-left-radius:0' ) ),
+    'hover and phones' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@media (max-width:600px){.button{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '(max-width:600px)|' => 'background:#0a0', '|:hover' => 'background:#111' ) ),
+    'phones only' => array( 'button', "@media (max-width:600px){.button{background:#0a0;$box}}", array( '(max-width:600px)|' => 'background:#0a0;padding:12px 24px;border-radius:60px' ) ),
+    // These rules reach the link by themselves.
+    'no class of its own' => array( '', 'a[aria-current]{background:red;border-radius:20px;border-top-left-radius:0}a:hover{background:blue}', array() ),
 );
-foreach ( $cases as $name => list($class, $fill, $carried, $cleared) ) {
-    $html = '<!doctype html><html><head><style>nav{display:flex;gap:30px}.' . $class . '{' . $fill . ';padding:12px 24px;border-radius:60px}</style></head><body>'
-        . '<header><nav><a href="#visit">Visit</a><a class="' . $class . '" href="donate.html" aria-current="page">Donate</a></nav></header><main><p>Text</p></main></body></html>';
-    $css = implode('', array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
-    preg_match('/>\.wp-block-navigation-item__content\[aria-current="page"\]\{([^}]*)\}/', $css, $link);
-    preg_match('/:has\(>\.wp-block-navigation-item__content\[aria-current="page"\]\)\{([^}]*)\}/', $css, $item);
-    foreach ( array( $carried, 'padding-left:24px', 'border-radius:60px' ) as $declaration ) {
-        if ( ! in_array($declaration, explode(';', $link[1] ?? ''), true) ) {
-            throw new RuntimeException("$name: the current link carries $declaration, got: " . ( $link[1] ?? 'no rule' ));
-        }
+foreach ( $cases as $name => list($class, $style, $expected) ) {
+    $html = '<!doctype html><html><head><style>nav{display:flex;gap:30px}' . $style . '</style></head><body>'
+        . '<header><nav><a href="#visit">Visit</a><a' . ( '' === $class ? '' : ' class="' . $class . '"' ) . ' href="donate.html" aria-current="page">Donate</a></nav></header><main><p>Text</p></main></body></html>';
+    $css = implode("\n", array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
+    preg_match_all('/(?:@media ([^{]*)\{)?[^{}]*>\.wp-block-navigation-item__content\[aria-current="page"\](:hover)?\{([^}]*(?:background|border-radius)[^}]*)\}/', $css, $rules, PREG_SET_ORDER);
+    $paint = array();
+    foreach ( $rules as $rule ) $paint[ $rule[1] . '|' . $rule[2] ] = $rule[3];
+    if ( $expected !== $paint ) {
+        throw new RuntimeException("$name: the current link paints " . json_encode($expected) . ', got ' . json_encode($paint));
     }
-    foreach ( array( $cleared, 'padding-left:0' ) as $declaration ) {
-        if ( ! in_array($declaration, explode(';', $item[1] ?? ''), true) ) {
-            throw new RuntimeException("$name: its item states $declaration, got: " . ( $item[1] ?? 'no rule' ));
-        }
+    preg_match_all('/:has\(>\.wp-block-navigation-item__content\[aria-current="page"\]\)\{([^}]*)\}/', $css, $item);
+    $reset = implode(';', $item[1]);
+    if ( array() !== $expected && ( ! str_contains($reset, 'background:none') || ! preg_match('/padding(?:-left)?:0/', $reset) ) ) {
+        throw new RuntimeException("$name: its item drops the fill and padding, got $reset");
     }
 }
 echo "Navigation current direct link fill passed\n";
