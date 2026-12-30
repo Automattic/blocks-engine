@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
@@ -719,11 +720,78 @@ final class PresetCascade
             }
         }
         if (array() === $families) return;
-        $compound = self::subjectCompound($selector);
-        // A reader on an ancestor, or an unrecognised subject, keeps the
-        // conservative fallback. When it has a type token the fallback
-        // requires it; otherwise it requires any one of the loose tokens.
-        $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
+        // `[style*="padding-top"]` cannot see another side being added.
+        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
+        $tested = self::styleTestedCompounds($selector);
+        $compounds = null === $tested ? array() : $tested['others'];
+        if (isset($tested['subject'])) $compounds[] = $tested['subject'];
+        // When no compound is known to hold the test, any block may be read.
+        foreach (array_unique($compounds) ?: array(null) as $compound) $this->indexStyleTestedCompound($compound, $families, $side);
+    }
+
+    /**
+     * The compounds whose own element has its style text tested, or null when
+     * that is not known. A test in an `:is()`, `:where()` or `:not()` argument
+     * is on the element of the compound around it when it stands in the
+     * argument's last compound. In an earlier one, or in `:has()`, it is on
+     * another element.
+     *
+     * @return array{subject:?string,others:list<string>}|null
+     */
+    private static function styleTestedCompounds(string $selector): ?array
+    {
+        $tokens = CssSelectorTokenizer::tokenize(trim($selector));
+        if (!$tokens['supported']) return null;
+        $subject = null;
+        $others = array();
+        $last = count($tokens['compounds']) - 1;
+        foreach ($tokens['compounds'] as $index => $compound) {
+            if (1 !== preg_match('/\[\s*style\b/i', $compound)) continue;
+            $tested = false;
+            $state = CssSyntaxScanner::state();
+            for ($offset = 0, $length = strlen($compound); $offset < $length;) {
+                if (CssSyntaxScanner::isTopLevel($state)) {
+                    if (1 === preg_match('/\G\[\s*style\b/i', $compound, $match, 0, $offset)) $tested = true;
+                    if (1 === preg_match('/\G:([\w-]+)\(/', $compound, $match, 0, $offset)) {
+                        $open = $offset + strlen($match[0]) - 1;
+                        $close = CssSyntaxScanner::matchingClose($compound, $open);
+                        if (null === $close) return null;
+                        $argument = substr($compound, $open + 1, $close - $open - 1);
+                        $offset = $close + 1;
+                        if (1 !== preg_match('/\[\s*style\b/i', $argument)) continue;
+                        $function = strtolower($match[1]);
+                        if (!in_array($function, array('is', 'where', 'not', 'has'), true)) return null;
+                        foreach (CssStylesheetTransformer::splitSelectorList($argument) ?? array('') as $alternative) {
+                            $nested = self::styleTestedCompounds('has' === $function ? (string) preg_replace('/^\s*[>+~]/', '', $alternative) : $alternative);
+                            if (null === $nested) return null;
+                            array_push($others, ...$nested['others']);
+                            if (null === $nested['subject']) continue;
+                            if ('has' === $function) $others[] = $nested['subject'];
+                            else $tested = true;
+                        }
+                        continue;
+                    }
+                }
+                $offset = CssSyntaxScanner::consume($compound, $offset, $state);
+                if (null === $offset) return null;
+            }
+            if (!$tested) continue;
+            if ($index === $last) $subject = $compound;
+            else $others[] = $compound;
+        }
+        return array('subject' => $subject, 'others' => $others);
+    }
+
+    /**
+     * @param string|null $compound The compound whose element is read; null when it is not known.
+     * @param array<string,bool> $families Whether each family is tested for presence only.
+     */
+    private function indexStyleTestedCompound(?string $compound, array $families, ?string $side): void
+    {
+        // An unrecognised compound keeps the conservative fallback. When it
+        // has a type token the fallback requires it; otherwise it requires
+        // any one of the loose tokens.
+        $subject = null === $compound ? null : self::subjectTokens($compound);
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
         // `:where(p,h1)` names the only types an untyped subject can have.
@@ -737,8 +805,6 @@ final class PresetCascade
         // after the selector matcher's shared parse cache evicts them.
         $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
         $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
-        // `[style*="padding-top"]` cannot see another side being added.
-        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
         foreach ($families as $family => $presenceOnly) {
             $index = count($this->styleTextRules[$family] ?? array());
             $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly, 'side' => $side);
@@ -755,8 +821,11 @@ final class PresetCascade
     /** @return array<string,mixed>|null */
     private static function parseStyleReader(string $compound): ?array
     {
-        if (!preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers) || 1 !== count(array_unique($readers[0]))) return null;
-        $compound = str_replace($readers[0][0], '[data-be-style-reader]', $compound);
+        if (!preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers)) return null;
+        $compound = str_replace($readers[0], '[data-be-style-reader]', $compound);
+        // The element is matched with every test holding and with none. Tests
+        // that differ are covered by that only when none is negated.
+        if (1 < count(array_unique($readers[0])) && 1 === preg_match('/:not\(/i', $compound)) return null;
         // Start-tag tokens keep attribute values lowercased only.
         if (1 === preg_match('/\[[^\]]*=/', $compound)) return null;
         $parsed = CssSelectorMatcher::parse($compound, cache: false);
