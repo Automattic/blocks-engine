@@ -471,6 +471,13 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_IMAGE_LINK_CLASS) ) {
             $parts[] = 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::INLINE_IMAGE_LINK_CLASS . ') > a{display:inline}';
         }
+        $keptButton = NativeButtonChrome::KEPT_BUTTON_CLASS;
+        $hasKeptButton = str_contains($serializedBlocks, $keptButton);
+        if ( $hasKeptButton ) {
+            // The editor Group is a div, so it needs the button's browser
+            // defaults. Keep the weight at zero so authored rules still win.
+            $parts[] = ':where(.editor-styles-wrapper .' . $keptButton . '){display:inline-block;width:fit-content;box-sizing:border-box;padding:2px 6px;border:2px outset ButtonBorder;font:400 13.3333px Arial;text-align:center;color:ButtonText;background:ButtonFace}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS) ) {
             // This figure has no source box. Remove its layout box so image
             // percentages keep the source containing block, rather than a
@@ -494,7 +501,8 @@ final class EngineSupportCss
                 // now in-flow images, rather than covering them with later blocks.
                 // Captured geometry can emit important fixed heights; this
                 // editor-only override must also outrank those source carriers.
-                . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
+                // A kept button is the image's sizing box, not a source stack.
+                . ':root .editor-styles-wrapper .wp-block-group' . ($hasKeptButton ? ':where(:not(.' . $keptButton . '))' : '') . ':has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
                 . $inlineFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
                 // image, linked or not, sits on the source baseline. The box-less

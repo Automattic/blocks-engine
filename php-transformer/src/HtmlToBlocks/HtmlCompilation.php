@@ -2778,7 +2778,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if (!isset($attributes['type'])) $attributes['type'] = 'submit';
         return $this->createBlock('core/group', array(
             'tagName' => 'button',
-            'className' => SourceDom::attr($button, 'class'),
+            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class'), NativeButtonChrome::KEPT_BUTTON_CLASS),
             'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
         ), $children, $button);
     }
