@@ -475,7 +475,11 @@ final class DesignSystem
         foreach (array('background' => 'colorSlug', 'color' => 'colorSlug', 'font_family' => 'fontFamilySlug', 'font_size' => 'fontSizeSlug') as $field => $method) {
             if (isset($buttonLook[$field]) && null === $system->{$method}($buttonLook[$field])) unset($buttonLook[$field]);
         }
-        return new self($colors, $fontSizes, $fontFamilies, $spacing, $layout, $root, array_replace(self::unanimousElements($usageBySource, $system, $unstyledSources), array() === $buttonLook ? array() : array('button' => $buttonLook)), $system->rootPx, $system->documentCount, $literalColors, array(), $nearShades);
+        $elements = self::unanimousElements($usageBySource, $system, $unstyledSources);
+        // A look one to two buttons set completes what every button renders;
+        // a majority look stands alone.
+        if (array() !== $buttonLook) $elements['button'] = $buttonLook + (self::ownButtonCount($usageBySource) < 3 ? $elements['button'] ?? array() : array());
+        return new self($colors, $fontSizes, $fontFamilies, $spacing, $layout, $root, $elements, $system->rootPx, $system->documentCount, $literalColors, array(), $nearShades);
     }
 
     /** Preserve the primary palette's stylesheet scope when adding block-only tokens. */
@@ -2373,7 +2377,7 @@ final class DesignSystem
     private static function dominantButtonLook(array $usageBySource): array
     {
         $looks = array_map(static fn(array $usage): array => ArrayField::array($usage, 'button_looks'), $usageBySource);
-        if (array_sum(array_map('count', $looks)) < 3) foreach ($usageBySource as $source => $usage) array_push($looks[$source], ...ArrayField::array($usage, 'submit_looks'));
+        if (self::ownButtonCount($usageBySource) < 3) foreach ($usageBySource as $source => $usage) array_push($looks[$source], ...ArrayField::array($usage, 'submit_looks'));
         $looks = array_sum(array_map('count', $looks)) < 3 ? self::agreedButtonLooks($looks)
             : array_map(static fn(array $rows): array => array_map(static fn(array $look): array => array_diff_key($look, array('border' => true)), $rows), $looks);
         $weights = array();
@@ -2400,6 +2404,12 @@ final class DesignSystem
         if (array() === preg_grep('/^0(?:\.0+)?(?:[a-z]+|%)?$/i', array($sides[0], $sides[2] ?? $sides[0]), PREG_GREP_INVERT)) unset($look['padding']);
         ksort($look, SORT_STRING);
         return $look;
+    }
+
+    /** @param array<string,array<string,mixed>> $usageBySource */
+    private static function ownButtonCount(array $usageBySource): int
+    {
+        return array_sum(array_map(static fn(array $usage): int => count(ArrayField::array($usage, 'button_looks')), $usageBySource));
     }
 
     /**
