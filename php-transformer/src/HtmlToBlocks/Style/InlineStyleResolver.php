@@ -125,7 +125,8 @@ final class InlineStyleResolver
         array $forcedProperties = array(),
         array $forcedDeclarations = array(),
         bool $carrierOwnsInlineGeometry = false,
-        bool $buttonLinkShadow = false
+        bool $buttonLinkShadow = false,
+        bool $imageLeaf = false
     ): string {
         $carrier = ($this->inlineGeometry)()->className(
             $element,
@@ -133,7 +134,7 @@ final class InlineStyleResolver
             $forcedProperties,
             $forcedDeclarations,
             $carrierOwnsInlineGeometry,
-            false,
+            $imageLeaf,
             $buttonLinkShadow
         );
 

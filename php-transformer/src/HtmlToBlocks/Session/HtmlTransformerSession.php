@@ -56,6 +56,8 @@ final class HtmlTransformerSession
     private array $declaredDocumentHosts = array();
     /** @var \SplObjectStorage<DOMElement, string>|null Captured `data-blocks-engine-capture-glyph-color` values keyed by glyph element. */
     private ?\SplObjectStorage $capturedGlyphColors = null;
+    /** @var \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>|null */
+    private ?\SplObjectStorage $capturedButtonActions = null;
     private readonly PresentationResolutionCache $presentationResolutionCache;
     private readonly SourceStyleResolutionState $sourceStyleResolutionState;
     private ?LayoutGeometryState $layoutGeometryState = null;
@@ -316,6 +318,18 @@ final class HtmlTransformerSession
     public function capturedGlyphColor(DOMElement $glyph): string
     {
         return null !== $this->capturedGlyphColors && isset($this->capturedGlyphColors[$glyph]) ? $this->capturedGlyphColors[$glyph] : '';
+    }
+
+    /** @param \SplObjectStorage<DOMElement, array{action: string, mediaToken: string}> $actions */
+    public function installCapturedButtonActions(\SplObjectStorage $actions): void
+    {
+        $this->capturedButtonActions = $actions;
+    }
+
+    /** @return array{action: string, mediaToken: string}|null */
+    public function capturedButtonAction(DOMElement $button): ?array
+    {
+        return $this->capturedButtonActions[$button] ?? null;
     }
 
     public function configurePolicy(bool $preserveShellLandmarks, bool $fallbackReductionMode): void

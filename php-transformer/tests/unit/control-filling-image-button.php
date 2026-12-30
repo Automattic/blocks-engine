@@ -51,4 +51,11 @@ if ( 2 !== preg_match_all('/"blocksEngineControlBox":\{"type":"button","class":"
     $fail('each tile must keep its native button and accessible name');
 }
 
+// #10516: a photo in a plain wrapper fills the control too; an icon's holder does not.
+$holders = array( '.holder{display:block}' => true, '.holder{display:block;width:240px}' => true, '.holder{display:block;width:24px}' => false );
+foreach ( $holders as $css => $kept ) {
+    $markup = (string) ( new HtmlTransformer() )->transform('<style>img{width:100%;height:auto}' . $css . '</style><main><h1>Shop</h1><button type="button"><span class="holder"><img src="bag.png" width="400" height="300" alt="Leather bag"></span><span>The Marlow</span></button></main>')->toArray()['serialized_blocks'];
+    if ( $kept !== str_contains($markup, 'src="bag.png"') ) $fail(( $kept ? 'the photo must survive in ' : 'the icon stays a label part in ' ) . $css);
+}
+
 echo "Control-filling image button passed\n";

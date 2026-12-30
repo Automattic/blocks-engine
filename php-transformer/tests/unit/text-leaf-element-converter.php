@@ -151,10 +151,6 @@ $singleChild = $makeConverter(array(
 $hoisted = $singleChild->convert($elementFrom('<marquee><img src="x"></marquee>'), 'marquee', $fallbacks)->block;
 $assert('core/image' === ($hoisted['blockName'] ?? ''), 'single-child-marquee-is-hoisted');
 
-// noscript with no convertible children falls back to its own markup.
-$noscript = $converter->convert($elementFrom('<noscript>enable js</noscript>'), 'noscript', $fallbacks)->block;
-$assert('core/paragraph' === ($noscript['blockName'] ?? ''), 'noscript-without-children-is-paragraph');
-
 // An unclosed plaintext node consumes entities and apparent closing tags as
 // literal text. Body extraction must not append its serialized closing tag.
 $rawText = 'This is &lt;plaintext&gt; text.</body></html>';

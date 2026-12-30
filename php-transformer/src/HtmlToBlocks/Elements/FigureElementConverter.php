@@ -68,6 +68,14 @@ final class FigureElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->convertGeneric($element, $fallbacks));
         }
 
+        $caption = SourceDom::firstChildElement($element, 'figcaption');
+        if ( $caption instanceof DOMElement
+            && null === SourceDom::firstChildElement($element, 'blockquote')
+            && GenericFigureLowering::captionStacksLines($caption)
+        ) {
+            return ConversionOutcome::handled($this->context->convertGeneric($element, $fallbacks));
+        }
+
         $linkedMedia = $this->context->linkedMediaAnchor($element);
         if ( $linkedMedia instanceof DOMElement ) {
             if ( $this->context->hasPaintedOverlay($linkedMedia) ) {

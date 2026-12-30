@@ -288,6 +288,41 @@ $attrs = array(
     'copiedAnnouncement' => 'Copied',
 );
 $assert($generator->markup($attrs) === $saveMarkup($attrs), 'save() round-trips the serialized markup Gutenberg validates');
+foreach ( array( 'copy-page-address' => true, 'print' => false ) as $action => $copies ) {
+    $style = 'width:40px;height:40px;padding:6px;margin:2px;background:#abc;color:#123';
+    $result = (new HtmlTransformer())->transform(
+        '<main><span id="action-name">Share</span><button class="share-action" aria-labelledby="action-name"'
+        . ' style="' . $style . '" data-blocks-engine-capture-action="' . $action . '"'
+        . ( $copies ? ' data-clipboard-text="https://example.test/source/"' : '' ) . '>'
+        . '<svg width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M0 0h12v12z"/></svg></button></main>'
+    )->toArray();
+    $block = $findCopy($result['blocks']);
+    $attrs = $block['attrs'] ?? array();
+    $markup = $block['innerHTML'] ?? '';
+    $assert($action === ($attrs['buttonAction'] ?? null) && !isset($attrs['copyText']), "$action: the captured press alone supplies behavior, not text or a copy-like name");
+    $assert(str_starts_with($markup, '<button type="button"') && str_contains($markup, 'aria-label="Share"'), "$action: the icon button remains keyboard-activatable and named");
+    $assert(str_contains($markup, '<svg') && str_contains($markup, 'data-blocks-engine-action-icon-only="true"'), "$action: the original icon is retained and marked for centering");
+    $assert('share-action' === ($attrs['className'] ?? null) && $style === ($attrs['style'] ?? null), "$action: class, size, spacing and colors stay on the button");
+    $assert($copies === str_contains($markup, 'aria-live="polite"') && !str_contains($markup, 'data-blocks-engine-copy-text'), "$action: only copy announces; neither action embeds a payload");
+    // This Node save harness has no DOMParser for the passive-icon sanitizer.
+    unset($attrs['iconHtml']);
+    $attrs['label'] = 'Share';
+    $assert($generator->markup($attrs) === $saveMarkup($attrs), "$action: the PHP and editor serializers agree on action markup");
+}
+
+$deviceCopies = (new HtmlTransformer())->transform(
+    '<main><div class="data-blocks-engine-capture-desktop-document"><button data-blocks-engine-capture-action="copy-page-address">Share</button></div>'
+    . '<div class="data-blocks-engine-capture-mobile-document"><button data-blocks-engine-capture-action="copy-page-address">Share</button></div></main>'
+)->toArray();
+$assert(2 === substr_count($deviceCopies['serialized_blocks'], 'data-blocks-engine-button-action="copy-page-address"'), 'Both captured device copies keep the action');
+
+// The linked-button save shape can retain raw source attributes, so this
+// also tests that unknown evidence is stripped before any converter saves it.
+$unknownSource = '<main><a href="/details"><button class="other" onclick="doSomething()" data-blocks-engine-capture-action="unknown">Other</button></a></main>';
+$unknown = (new HtmlTransformer())->transform($unknownSource)->toArray();
+$ordinary = (new HtmlTransformer())->transform(str_replace(' data-blocks-engine-capture-action="unknown"', '', $unknownSource))->toArray();
+$assert(null === $findCopy($unknown['blocks']) && $ordinary['serialized_blocks'] === $unknown['serialized_blocks'], 'Unknown evidence neither adds behavior nor survives conversion');
+
 $unsafe = $generator->markup(array( 'label' => 'Copy', 'copyText' => 'Safe', 'iconHtml' => '<img src="javascript:alert(1)" onload="alert(1)">' ));
 $assert(! str_contains($unsafe, 'javascript:') && ! str_contains($unsafe, 'onload='), 'PHP serialization rejects hostile icon markup');
 

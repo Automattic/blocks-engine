@@ -1352,9 +1352,11 @@ final class PostChrome
                 $dates[$owner] = true;
             } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
-                && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
+                && !ListingQueryLoops::isShareTrigger($slice, $local, $range)
+                && !str_starts_with((string) (PostBlocks::sourceAttributes($slice)['anchor'] ?? ''), 'blocks-engine-dialog-trigger-')) {
                 // A share trigger is part of the authored footer's layout,
-                // even if its source ID differs from post to post.
+                // even if its source ID differs from post to post. So is the
+                // button of a captured dialog, whose id is generated.
                 $omissions[] = $range + array('markup' => '');
             }
         }
@@ -1362,8 +1364,11 @@ final class PostChrome
         $authored = array_merge($edits, $omissions);
         if (null !== $numbers) {
             $names = self::ownNameEdits($copy, $post, $numbers);
-            $authored = array_merge($authored, self::outsideEdits($names, $authored));
-            $edits = array_merge($edits, self::outsideEdits($names, $edits));
+            usort($names, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
+            foreach (array(&$authored, &$edits) as &$replacements) {
+                $replacements = array_merge($replacements, self::outsideEdits($names, $replacements), self::triggerNameEdits($copy, $local, $names, $replacements));
+            }
+            unset($replacements);
         }
         $apply = static function (array $replacements) use ($copy): string {
             usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
@@ -1421,13 +1426,22 @@ final class PostChrome
                 }
             }
         }
+        // Beside a number of its own, a document prints another's only where its
+        // author pasted that post's markup. The post printing it alone owns it.
+        foreach ($patterns as $members) {
+            $sole = array();
+            foreach ($members as $numbers) if (1 === count($numbers)) $sole[(string) array_key_first($numbers)] = true;
+            foreach ($members as $index => $numbers) {
+                if (count($numbers) > 1) foreach (array_intersect_key($sole, $numbers) as $number => $true) unset($owners[$number][$index]);
+            }
+        }
         $own = array();
         foreach ($patterns as $members) {
             // A repeated widget numbers its items in every post alike.
             if (count($members) < 2) continue;
             foreach ($members as $index => $numbers) {
                 $number = (string) array_key_first($numbers);
-                if (1 === count($numbers) && 1 === count($owners[$number])) $own[$index][$number] = $number;
+                if (1 === count($numbers) && array($index => true) === $owners[$number]) $own[$index][$number] = $number;
             }
         }
         return array_map(array_values(...), $own);
@@ -1463,6 +1477,41 @@ final class PostChrome
             }
         }
         return $edits;
+    }
+
+    /**
+     * Edits that name each captured dialog's generated trigger ids after the
+     * dialog as this template stores it. The captured hash covers the panel's
+     * source ids, so it still differs per post once their number is gone. A
+     * name used inside a taken edit is bound there and stays.
+     *
+     * @param list<array{offset:int,length:int,markup:string}> $names The template's ownNameEdits().
+     * @param list<array{offset:int,length:int,markup:string}> $taken
+     * @return list<array{offset:int,length:int,markup:string}>
+     */
+    private static function triggerNameEdits(string $copy, BlockMarkupIndex $index, array $names, array $taken): array
+    {
+        if (!preg_match_all('/\bblocks-engine-dialog-trigger-\K[0-9a-f]{16}(?=-\d+\b)/', $copy, $found, PREG_OFFSET_CAPTURE)) return array();
+        $edits = $dialogs = $named = array();
+        foreach ($found[0] as [$hash, $offset]) $edits[$hash][] = array('offset' => $offset, 'length' => strlen($hash), 'markup' => $hash);
+        foreach ($index->ranges() as $range) {
+            $opening = substr($copy, $range['offset'], (int) strpos($copy, '-->', $range['offset']) - $range['offset']);
+            if (preg_match('/"data-blocks-engine-triggers":"[^"]*\bblocks-engine-dialog-trigger-([0-9a-f]{16})-/', $opening, $match)) $dialogs[$match[1]][] = $range;
+        }
+        $result = array();
+        foreach ($edits as $hash => $uses) {
+            $hash = (string) $hash;
+            // The dialog and its buttons must both be here to be renamed together.
+            if (1 !== count($dialogs[$hash] ?? array()) || !preg_match('/"(?:id|anchor)":"blocks-engine-dialog-trigger-' . $hash . '-/', $copy) || count($uses) !== count(self::outsideEdits($uses, $taken))) continue;
+            // A dialog also names buttons outside it, so the names are the document's.
+            ['offset' => $start, 'length' => $length] = $dialogs[$hash][0];
+            $dialog = substr($copy, $start, $length);
+            foreach ($names as $edit) if ($edit['offset'] >= $start && $edit['offset'] + $edit['length'] <= $start + $length) $dialog = substr_replace($dialog, $edit['markup'], $edit['offset'] - $start, $edit['length']);
+            $dialog = str_replace($hash, '', $dialog);
+            $name = substr(hash('sha256', $dialog . "\0" . ($named[$dialog] = ($named[$dialog] ?? 0) + 1)), 0, 16);
+            foreach ($uses as $use) $result[] = array('markup' => $name) + $use;
+        }
+        return $result;
     }
 
     /**
@@ -1590,7 +1639,8 @@ final class PostChrome
                 $part = $copies === $whole ? $index : new BlockMarkupIndex(substr($index->markup, $copy['offset'], $copy['length']));
                 $body = $this->articleBodyRange($part, $post, $route, $shared);
                 if (null === $body) continue 2;
-                $children = $part->children($body);
+                // A body of one paragraph is that paragraph.
+                $children = $part->children($body) ?: array($body);
                 $last = $children[count($children) - 1];
                 $bodies[] = $copy + array('start' => $copy['offset'] + $children[0]['offset'], 'end' => $copy['offset'] + $last['offset'] + $last['length']);
             }
@@ -1637,8 +1687,9 @@ final class PostChrome
     {
         $bodies = array();
         foreach ($index->ranges() as $range) {
-            if (array() === $index->children($range)) continue;
-            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length']));
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (array() === $index->children($range) && '' === ListingExcerptProjection::text($slice)) continue;
+            $attrs = PostBlocks::sourceAttributes($slice);
             if (!in_array('entry-content', explode(' ', (string) ($attrs['className'] ?? '')), true)) continue;
             for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
                 $attrs = PostBlocks::sourceAttributes(substr($index->markup, $parent['offset'], $parent['length']));

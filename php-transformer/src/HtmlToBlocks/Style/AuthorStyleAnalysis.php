@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -16,8 +17,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
@@ -79,6 +82,9 @@ final class AuthorStyleAnalysis
     private ?array $captureDevices = null;
     /** @var array<string, list<array{parsed: array<string, mixed>, weight: list<int>}>>|null */
     private ?array $typeSubjectSelectors = null;
+
+    /** @var array<string, true>|null */
+    private ?array $namedTypes = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
     private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
     private const READS_BEFORE = 1;
@@ -117,6 +123,9 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $siblingPositions = null;
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
+
+    /** Elements tested against position- and neighbour-reading selectors by {@see positionalParents()} and {@see isUnreadByOtherElements()}; exposed for a performance test. */
+    public static int $neighbourCandidateReads = 0;
     /** @var list<array{0: list<string>, 1: list<string>}>|null */
     private ?array $neighbourReaders = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
@@ -180,6 +189,35 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+    /** The authored sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return array() === $this->stylesheetAssets
+            ? $this->combinedCss
+            : self::canvasCssOf($this->stylesheetAssets, array_column($this->stylesheetAssets, 'content'));
+    }
+
+    /**
+     * Joins the sheets the editor canvas loads, each under its own media. The
+     * canvas shows the default device, so a sheet captured only for other
+     * devices never applies there.
+     *
+     * @param list<array<string, mixed>> $stylesheetAssets
+     * @param list<string> $contents One text per asset, in the same order.
+     */
+    public static function canvasCssOf(array $stylesheetAssets, array $contents): string
+    {
+        $sheets = array();
+        foreach ( $stylesheetAssets as $index => $asset ) {
+            $devices = $asset['capture_devices'] ?? array();
+            if ( ! StylesheetActivation::active($asset) || ( array() !== $devices && ! in_array('desktop', $devices, true) ) ) {
+                continue;
+            }
+            $sheets[] = MediaCondition::wrap(CssSyntaxScanner::closedAtEnd($contents[$index]), array( (string) ( $asset['media'] ?? '' ) ));
+        }
+        return implode("\n\n", $sheets);
+    }
+
     public function sourceBody(): DOMElement { return $this->sourceBody; }
 
     /** Whole-site subject evidence, never stylesheet inventory. */
@@ -292,6 +330,7 @@ final class AuthorStyleAnalysis
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
+        $this->namedTypes = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
         $this->observableIdentities = null;
@@ -543,12 +582,13 @@ final class AuthorStyleAnalysis
         return $this->hasDisclosureControl;
     }
 
-    /** @return list<string> Classes the document's captured panels gain by opening. */
+    /** @return list<string> Classes the document's captured panels gain by opening, and its menu items on the pages of their section. */
     private function openedPanelClasses(): array
     {
         if ( null === $this->openedPanelClasses ) {
             $this->openedPanelClasses = array();
             foreach ( $this->sourceElements as $element ) {
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
                 if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
                 $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
                 array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));
@@ -694,6 +734,21 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->subjectVariantProperties[$key] = $properties;
+    }
+
+    /** Whether any author selector names this element type, at any place in it. */
+    public function namesType(string $tag): bool
+    {
+        if ( null === $this->namedTypes ) {
+            $this->namedTypes = array();
+            foreach ( $this->styleRules as $rule ) {
+                foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
+                    $parsed = CssSelectorMatcher::pseudoElementHost((string) ( $candidate['selector'] ?? '' ))['parsed'] ?? $candidate['parsed'] ?? array();
+                    foreach ( $parsed['type_spans'] ?? array() as $span ) $this->namedTypes[strtolower((string) $span['name'])] = true;
+                }
+            }
+        }
+        return isset($this->namedTypes[$tag]);
     }
 
     /**
@@ -1237,6 +1292,8 @@ final class AuthorStyleAnalysis
             return $this->positionalParents;
         }
         $parents = new \SplObjectStorage();
+        $cache = new CssSelectorMatchCache();
+        $read = array();
         foreach ( $this->styleRules as $rule ) {
             foreach ( $rule['selectors'] as $selector ) {
                 $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
@@ -1251,9 +1308,17 @@ final class AuthorStyleAnalysis
                         continue;
                     }
                     $prefix = array('supported' => true, 'compounds' => array_slice($compounds, 0, $index + 1), 'combinators' => array_slice($combinators, 0, $index));
-                    foreach ( $this->selectorCandidates($prefix) as $candidate ) {
+                    // Rules sharing the part up to here find the same elements.
+                    $key = serialize($prefix);
+                    if ( isset($read[$key]) ) {
+                        continue;
+                    }
+                    $read[$key] = true;
+                    $walks = array();
+                    foreach ( $this->positionedCandidates($prefix) as $candidate ) {
+                        ++self::$neighbourCandidateReads;
                         $parent = $candidate->parentNode;
-                        if ( $parent instanceof DOMElement && ! isset($parents[$parent]) && CssSelectorMatcher::matches($candidate, $prefix)['matches'] ) {
+                        if ( $parent instanceof DOMElement && ! isset($parents[$parent]) && CssSelectorMatcher::matches($candidate, $prefix, false, $cache, $walks)['matches'] ) {
                             $parents[$parent] = true;
                         }
                     }
@@ -1261,6 +1326,40 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->positionalParents = $parents;
+    }
+
+    /**
+     * Elements that can match a selector, in no particular order. A subject
+     * with no name of its own (`.list > :nth-child(3)`) is read from the
+     * children of its named parent instead of from the whole page.
+     *
+     * @param array<string, mixed> $parsed
+     * @return list<DOMElement>
+     */
+    private function positionedCandidates(array $parsed): array
+    {
+        $compounds = $parsed['compounds'];
+        $own = $this->compoundCandidates(CssSelectorCompoundInspector::rightmost($compounds));
+        $holders = null === $own && '>' === ($parsed['combinators'][count($compounds) - 2] ?? null)
+            ? $this->compoundCandidates($compounds[count($compounds) - 2])
+            : null;
+        if ( null === $holders ) {
+            return $own ?? $this->sourceElements;
+        }
+        // The indexes hold the body's descendants; the body and its ancestors
+        // are parents too.
+        for ( $holder = $this->sourceBody; $holder instanceof DOMElement; $holder = $holder->parentNode ) {
+            $holders[] = $holder;
+        }
+        $children = array();
+        foreach ( $holders as $holder ) {
+            foreach ( $holder->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    $children[] = $child;
+                }
+            }
+        }
+        return $children;
     }
 
     /** @var list<array<string, mixed>>|null */
@@ -1274,11 +1373,11 @@ final class AuthorStyleAnalysis
             foreach ( $rule['selectors'] as $selector ) {
                 $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
                 if ( ($parsed['supported'] ?? false) && ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed) && $this->selectorCanMatch($parsed) ) {
-                    $reading[] = $parsed;
+                    $reading[serialize($parsed)] = $parsed;
                 }
             }
         }
-        return $reading;
+        return array_values($reading);
     }
 
     /**
@@ -1295,10 +1394,21 @@ final class AuthorStyleAnalysis
         foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
             $own[$node] = true;
         }
+        // A selector reading only ancestors and siblings can tell just inside
+        // the parent that one of its children is gone.
+        $near = new \SplObjectStorage();
+        if ( $parent instanceof DOMElement ) {
+            foreach ( SourceDom::descendantElements($parent) as $node ) {
+                $near[$node] = true;
+            }
+        }
         $watched = array();
         foreach ( $this->neighbourReadingSelectors ??= $this->neighbourReadingSelectors() as $parsed ) {
-            $others = array_filter($this->selectorCandidates($parsed), static fn (DOMElement $candidate): bool => ! isset($own[$candidate]));
+            $local = $parent instanceof DOMElement && CssSelectorMatcher::readsOnlyAncestorsAndSiblings($parsed);
+            $candidates = $local ? $this->positionedCandidates($parsed) : $this->selectorCandidates($parsed);
+            $others = array_filter($candidates, static fn (DOMElement $candidate): bool => ! isset($own[$candidate]) && ( ! $local || isset($near[$candidate]) ));
             if ( array() !== $others ) {
+                self::$neighbourCandidateReads += count($others);
                 $watched[] = array( $parsed, $others, CssSelectorMatcher::filterMatching($others, $parsed, true) );
             }
         }

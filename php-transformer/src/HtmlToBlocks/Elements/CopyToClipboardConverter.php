@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
@@ -11,11 +12,14 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
+use Closure;
 use DOMDocument;
 use DOMElement;
 use DOMText;
 use LogicException;
+use SplObjectStorage;
 
 /**
  * Keeps a copy-to-clipboard control's behavior. A control core/button can
@@ -55,8 +59,70 @@ final class CopyToClipboardConverter implements ElementConverter
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
-        private readonly ?PatternTreeConverter $tree = null
+        private readonly ?PatternTreeConverter $tree = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
+    }
+
+    /**
+     * Strip capture-only markup before even fallback islands can serialize it.
+     *
+     * @return SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>
+     */
+    public static function detachActions(DOMElement $root): SplObjectStorage
+    {
+        /** @var SplObjectStorage<DOMElement, array{action: string, mediaToken: string}> $actions */
+        $actions = new SplObjectStorage();
+        $targets = $buttons = $covers = array();
+        $attributes = CaptureEvidence::buttonActionAttributes();
+        foreach ( $attributes as $attribute ) {
+            $root->removeAttribute($attribute);
+        }
+        foreach ( $root->getElementsByTagName('*') as $element ) {
+            $tag = strtolower($element->tagName);
+            $action = $element->getAttribute(CaptureEvidence::ACTION);
+            $key = $element->getAttribute(CaptureEvidence::MEDIA_KEY);
+            $reference = $element->getAttribute(CaptureEvidence::ACTION_MEDIA);
+            $cover = $element->getAttribute(CaptureEvidence::MEDIA_COVER);
+            foreach ( $attributes as $attribute ) {
+                $element->removeAttribute($attribute);
+            }
+            if ( 'button' === $tag ) {
+                if ( in_array($action, array( 'copy-page-address', 'print' ), true) ) {
+                    $actions[$element] = array( 'action' => $action, 'mediaToken' => '' );
+                } elseif ( 'play-media' === $action && '' !== $reference ) {
+                    $buttons[$reference][] = $element;
+                }
+            }
+            if ( '' !== $key && in_array($tag, array( 'video', 'audio' ), true) && '' !== MediaLowering::sourceUrl($element) ) {
+                $targets[$key][] = $element;
+            }
+            if ( '' !== $cover ) {
+                $covers[$cover][] = $element;
+            }
+        }
+        foreach ( $buttons as $key => $controls ) {
+            if ( ! isset($targets[$key]) ) {
+                continue;
+            }
+            // An opaque capture key need not be a CSS identifier. Encode it
+            // losslessly so it is safe as a class token and in a selector.
+            $token = bin2hex((string) $key);
+            foreach ( $controls as $control ) {
+                $actions[$control] = array( 'action' => 'play-media', 'mediaToken' => $token );
+            }
+            foreach ( array( 'target' => $targets[$key], 'cover' => $covers[$key] ?? array() ) as $role => $elements ) {
+                foreach ( $elements as $element ) {
+                    $className = EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX . $role . '-' . $token;
+                    if ( 'target' === $role && 'audio' === strtolower($element->tagName) && ! $element->hasAttribute('controls') ) {
+                        $className .= ' ' . MediaLowering::DORMANT_AUDIO_CLASS;
+                    }
+                    $element->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($element, 'class'), $className));
+                }
+            }
+        }
+
+        return $actions;
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
@@ -64,6 +130,11 @@ final class CopyToClipboardConverter implements ElementConverter
     {
         if ( ! $this->isCopyControlElement($element, $tagName) ) {
             return ConversionOutcome::unhandled();
+        }
+
+        $action = $this->session->capturedButtonAction($element);
+        if ( null !== $action ) {
+            return ConversionOutcome::handled($this->block($element, '', $action['action'], $action['mediaToken']));
         }
 
         if ( ! $this->hasCopyAffordance($element) ) {
@@ -155,7 +226,7 @@ final class CopyToClipboardConverter implements ElementConverter
     }
 
     /** @return array<string, mixed> */
-    private function block(DOMElement $element, string $copyText): array
+    private function block(DOMElement $element, string $copyText, string $action = '', string $mediaToken = ''): array
     {
         $generator = new CopyToClipboardBlockGenerator();
         $registry = $this->session->generatedBlockRegistry()
@@ -166,6 +237,23 @@ final class CopyToClipboardConverter implements ElementConverter
         if ( '' === $ariaLabel ) {
             $ariaLabel = trim(SourceDom::attr($element, 'title'));
         }
+        $iconHtml = $this->iconHtml($element);
+        if ( '' !== $action ) {
+            // SVG titles are part of the icon's name, not a visible button label.
+            $label = $this->visibleTextExcluding($element, null, array( 'svg' => true, 'img' => true ));
+            $ariaLabel = $this->recordedActionName($element, $label);
+            if ( '' === $iconHtml ) {
+                $icon = $element->getElementsByTagName('svg')->item(0) ?? $element->getElementsByTagName('img')->item(0);
+                $iconHtml = $icon instanceof DOMElement ? SourceDom::outerHtml($icon) : '';
+            }
+            // The generated block retains the button and its icon as source
+            // boxes, so their author rules should still target those boxes.
+            $selectors = $this->session->authorSelectorProjectionState();
+            $selectors->markRetainedSourcePath($element->getNodePath() ?? '');
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                $selectors->markRetainedSourcePath($descendant->getNodePath() ?? '');
+            }
+        }
         $attrs = array_filter(array(
             'id' => SourceDom::attr($element, 'id'),
             'ariaLabel' => $ariaLabel,
@@ -173,9 +261,15 @@ final class CopyToClipboardConverter implements ElementConverter
             'style' => SourceDom::attr($element, 'style'),
             'label' => $label,
             'copyText' => $copyText,
-            'iconHtml' => $generator->safeIcon($this->iconHtml($element)),
-            'copiedAnnouncement' => 'Copied',
+            // Not named `action`: site plan steps resolve that name as a form's URL.
+            'buttonAction' => $action,
+            'mediaToken' => $mediaToken,
+            'iconHtml' => $generator->safeIcon($iconHtml),
+            'copiedAnnouncement' => in_array($action, array( 'print', 'play-media' ), true) ? '' : 'Copied',
         ), static fn (mixed $value): bool => '' !== $value);
+        if ( 'play-media' === $action && null !== $this->withDeviceVisibility ) {
+            $attrs = ($this->withDeviceVisibility)($attrs, $element);
+        }
         $markup = $generator->markup($attrs);
 
         return BlockFactory::leaf($registry->blockName(CopyToClipboardBlockGenerator::LOCAL_NAME), $attrs, $markup);
@@ -562,6 +656,29 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         return null;
+    }
+
+    private function recordedActionName(DOMElement $element, string $label): string
+    {
+        $names = array();
+        foreach ( SourceDom::tokens(SourceDom::attr($element, 'aria-labelledby')) as $id ) {
+            $target = $this->elementBySelector($element, '#' . $id);
+            if ( null !== $target ) {
+                $names[] = $this->normalizeText($target->textContent ?? '');
+            }
+        }
+        $referencedName = trim(implode(' ', $names));
+        $ariaLabel = trim(SourceDom::attr($element, 'aria-label'));
+        foreach ( array( $referencedName, $ariaLabel, $label ) as $name ) {
+            if ( '' !== $name ) {
+                return $name;
+            }
+        }
+
+        $image = $element->getElementsByTagName('img')->item(0);
+        $alt = $image instanceof DOMElement ? trim(SourceDom::attr($image, 'alt')) : '';
+
+        return '' !== $alt ? $alt : $this->accessibleName($element);
     }
 
     private function accessibleName(DOMElement $element): string

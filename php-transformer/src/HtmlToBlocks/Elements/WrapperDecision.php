@@ -2031,14 +2031,17 @@ final class WrapperDecision
      * of {@see AnchorLowering::convertLinkWrapperGroup()}.
      *
      * @param Closure(): bool $isStretchedLinkCard
+     * @param (Closure(DOMElement): bool)|null $followsLink Whether a nested button does nothing but follow the link.
      */
-    public static function linkWrapper(DOMElement $anchor, Closure $isStretchedLinkCard): WrapperDisposition
+    public static function linkWrapper(DOMElement $anchor, Closure $isStretchedLinkCard, ?Closure $followsLink = null): WrapperDisposition
     {
         return self::firstMatch(array(
-            array(self::STAGE_IDENTITY, 'interactive_descendant', static function () use ($anchor): bool {
+            array(self::STAGE_IDENTITY, 'interactive_descendant', static function () use ($anchor, $followsLink): bool {
                 foreach ( array( 'a', 'button', 'input', 'select', 'textarea' ) as $tag ) {
-                    if ( 0 < $anchor->getElementsByTagName($tag)->length ) {
-                        return true;
+                    foreach ( $anchor->getElementsByTagName($tag) as $control ) {
+                        if ( 'button' !== $tag || null === $followsLink || ! $followsLink($control) ) {
+                            return true;
+                        }
                     }
                 }
                 return false;
@@ -2519,7 +2522,7 @@ final class WrapperDecision
         $absent = '/^(?:0|none)\s*[a-z%]*\s*$/';
         $firstPaints = static function (array $properties, string $negation) use ($style): bool {
             $first = CssRuleAnalyzer::declarations($style, $properties)[0] ?? null;
-            return null !== $first && 1 !== preg_match($negation, $first['value']);
+            return null !== $first && 1 !== preg_match($negation, CssValueInspector::withoutImportant($first['value']));
         };
 
         return self::firstMatch(array(
@@ -2531,7 +2534,7 @@ final class WrapperDecision
                 }
                 return false;
             }),
-            array(self::STAGE_GEOMETRY, 'paints_border', fn (): bool => $firstPaints(array_merge(array( 'border' ), $sides('border', array( 'width', 'style', 'color' ))), $absent)),
+            array(self::STAGE_GEOMETRY, 'paints_border', fn (): bool => $firstPaints(array_merge(array( 'border', 'border-style', 'border-top', 'border-right', 'border-bottom', 'border-left' ), $sides('border', array( 'width', 'style', 'color' ))), $absent)),
             array(self::STAGE_GEOMETRY, 'paints_box_shadow', fn (): bool => $firstPaints(array( 'box-shadow' ), '/^none\s*$/')),
             array(self::STAGE_GEOMETRY, 'paints_outline', fn (): bool => $firstPaints(array( 'outline', 'outline-width', 'outline-style', 'outline-color' ), $absent)),
         ), WrapperDisposition::preserve(...))

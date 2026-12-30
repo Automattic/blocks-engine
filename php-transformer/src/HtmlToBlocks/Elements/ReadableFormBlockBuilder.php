@@ -645,7 +645,9 @@ final class ReadableFormBlockBuilder
             if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, ...BlockMaterializer::RESTORED_CAPTURE_ATTRIBUTES), true)
                 // Names a RichText run, which a wrapper around a block is not.
                 || 'data-blocks-engine-richtext-marker' === $name
-                || ('style' === $name && '' === trim($attribute->value))) {
+                || ('style' === $name && '' === trim($attribute->value))
+                // The lowered control carries its own label association.
+                || ('for' === $name && 'label' === strtolower($element->tagName))) {
                 continue;
             }
             if ('style' === $name && $this->inlineStyleHandsLayoutToCoreGrid($element)) {
@@ -1098,6 +1100,11 @@ final class ReadableFormBlockBuilder
     {
         $shell = array() === $frames ? null : ($this->nativeControlBox($annotation, $frames) ?? ($this->fieldBoxShell)($frames));
         if ( null !== $shell ) {
+            // A Group replacing a one-element field box renders these from its
+            // runtime metadata ({@see FormFallbackFindingBuilder::encloseInBox()}).
+            if ( '_form_field_box' === $annotation && 1 === count($frames) ) {
+                $shell['_form_box_attributes'] = $this->renderedContainerAttributes($frames[0]);
+            }
             $block[$annotation] = $shell;
         } else {
             unset($block[$annotation]);

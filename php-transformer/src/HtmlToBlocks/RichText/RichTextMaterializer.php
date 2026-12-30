@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -22,6 +23,72 @@ use DOMNode;
 /** Materializes source inline markup into content accepted by block RichText. */
 final class RichTextMaterializer implements RichTextMaterialization
 {
+    /** Presentation a RichText carrier states in its own style. */
+    private const INLINE_VISUAL_PROPERTIES = array(
+        '-webkit-background-clip',
+        '-webkit-text-fill-color',
+        'background',
+        'background-clip',
+        'background-color',
+        'background-image',
+        'border',
+        'border-bottom',
+        'border-color',
+        'border-left',
+        'border-radius',
+        'border-right',
+        'border-top',
+        // Utility CSS paints a border through longhands (`.border` is
+        // `border-style` + `border-width`) over a `border:0 solid` reset:
+        // the shorthand alone would carry the reset and drop the box.
+        'border-style',
+        'border-width',
+        'border-top-width',
+        'border-right-width',
+        'border-bottom-width',
+        'border-left-width',
+        'border-top-style',
+        'border-right-style',
+        'border-bottom-style',
+        'border-left-style',
+        'border-top-color',
+        'border-right-color',
+        'border-bottom-color',
+        'border-left-color',
+        'box-shadow',
+        'color',
+        'display',
+        // Keep pending shorthands (including var() and system fonts) intact.
+        // Filtering these loses all of their font resets and values; parsing
+        // them here would also change their ordering against longhands.
+        'font',
+        'font-family',
+        'font-size',
+        'font-style',
+        'font-weight',
+        'letter-spacing',
+        'line-height',
+        'height',
+        'max-height',
+        'max-width',
+        'margin',
+        'margin-bottom',
+        'margin-left',
+        'margin-right',
+        'margin-top',
+        'padding',
+        'padding-bottom',
+        'padding-left',
+        'padding-right',
+        'padding-top',
+        'place-items',
+        'text-decoration',
+        'text-transform',
+        'white-space',
+        'white-space-collapse',
+        'width',
+    );
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly SvgMaterializer $svgMaterializer,
@@ -305,7 +372,7 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
-            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
+            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->isSpaceInOwnFont($sourceInline, $element) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
                 // Drop the empty wrapper, not its text: a whitespace-only span still separates words.
                 $text = $targetInline->textContent;
                 if ( '' === $text ) {
@@ -316,6 +383,14 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
+            // A list item comes through again with the marks its first pass added,
+            // which have role="none".
+            $markMarker = 'mark' === strtolower($sourceInline->tagName) && 'none' !== SourceDom::attr($sourceInline, 'role') ? $this->session->authorSelectorProjectionState()->tagMarker('mark') : '';
+            if ( '' !== $markMarker ) {
+                // Author rules for `mark` are written onto this marker, so they
+                // never reach the marks the conversion adds.
+                $targetInline->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($targetInline, 'class'), $markMarker));
+            }
             $inline = $this->inlineVisualDeclarations($sourceInline);
             $inline = $this->withoutKeptFormatTagDeclarations($sourceInline, $inline);
             $marker = $this->inlinePolicy->richTextMarker($sourceInline);
@@ -383,6 +458,11 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $targetInline->removeAttribute('style');
             } else {
                 $targetInline->setAttribute('style', $style);
+                if ( '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS) && $this->rulesOutreachCarrierStyle($sourceInline) ) {
+                    // A styled span becomes a mark. A rule written for `span`
+                    // still reaches that mark by this tag class.
+                    $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
+                }
             }
         }
 
@@ -461,6 +541,31 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $this->preservesInlineSpaces($element)
             ? SourceDom::innerHtmlPreservingWhitespace($serialized, $inlineStyleFor)
             : SourceDom::innerHtml($serialized, $inlineStyleFor);
+    }
+
+    /** A space between words is as wide as its own font makes it. */
+    private function isSpaceInOwnFont(DOMElement $inline, DOMElement $block): bool
+    {
+        if ( '' === $inline->textContent || array() === array_intersect_key(
+            $this->styleResolver->resolvedPresentationDeclarations($inline),
+            array( 'font' => true, 'font-family' => true, 'font-size' => true, 'font-weight' => true, 'font-style' => true, 'letter-spacing' => true, 'word-spacing' => true )
+        ) ) {
+            return false;
+        }
+        return self::hasTextBeside($inline, $block, 'previousSibling') && self::hasTextBeside($inline, $block, 'nextSibling');
+    }
+
+    /** Whether a block holds words on one side of an inline element. */
+    private static function hasTextBeside(DOMElement $inline, DOMElement $block, string $side): bool
+    {
+        for ( $node = $inline; $node instanceof DOMElement && ! $node->isSameNode($block); $node = $node->parentNode ) {
+            for ( $sibling = $node->$side; null !== $sibling; $sibling = $sibling->$side ) {
+                if ( XML_COMMENT_NODE !== $sibling->nodeType && '' !== trim($sibling->textContent ?? '') ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */
@@ -676,73 +781,31 @@ final class RichTextMaterializer implements RichTextMaterialization
             : array( 'vertical-align' => $value );
     }
 
+    /**
+     * Whether a rule written for `span` styles this one beyond what its carrier
+     * states in its own style: a position, an opacity, a drawn `::after`.
+     */
+    private function rulesOutreachCarrierStyle(DOMElement $span): bool
+    {
+        $styles = $this->session->sourceStyleResolutionState();
+        // `*` reaches the mark as it is, and a class rule has its own marker.
+        $namesSpan = static function (array $rule) use ($styles): bool {
+            $compounds = $styles->parsedSelector((string) ($rule['selector'] ?? ''))['compounds'] ?? array();
+            return 'span' === strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? ''));
+        };
+        foreach ( $styles->pseudoElementRules() as $rule ) {
+            if ( $namesSpan($rule) && $styles->matches($span, (string) ($rule['selector'] ?? '')) ) {
+                return true;
+            }
+        }
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($span, null, $namesSpan);
+        return array() !== array_diff(array_keys($declared), self::INLINE_VISUAL_PROPERTIES, array( 'vertical-align' ));
+    }
+
     /** @return array<string, string> */
     public function inlineVisualDeclarations(DOMElement $element): array
     {
-        $allowed = array_flip(array(
-            '-webkit-background-clip',
-            '-webkit-text-fill-color',
-            'background',
-            'background-clip',
-            'background-color',
-            'background-image',
-            'border',
-            'border-bottom',
-            'border-color',
-            'border-left',
-            'border-radius',
-            'border-right',
-            'border-top',
-            // Utility CSS paints a border through longhands (`.border` is
-            // `border-style` + `border-width`) over a `border:0 solid` reset:
-            // the shorthand alone would carry the reset and drop the box.
-            'border-style',
-            'border-width',
-            'border-top-width',
-            'border-right-width',
-            'border-bottom-width',
-            'border-left-width',
-            'border-top-style',
-            'border-right-style',
-            'border-bottom-style',
-            'border-left-style',
-            'border-top-color',
-            'border-right-color',
-            'border-bottom-color',
-            'border-left-color',
-            'box-shadow',
-            'color',
-            'display',
-            // Keep pending shorthands (including var() and system fonts) intact.
-            // Filtering these loses all of their font resets and values; parsing
-            // them here would also change their ordering against longhands.
-            'font',
-            'font-family',
-            'font-size',
-            'font-style',
-            'font-weight',
-            'letter-spacing',
-            'line-height',
-            'height',
-            'max-height',
-            'max-width',
-            'margin',
-            'margin-bottom',
-            'margin-left',
-            'margin-right',
-            'margin-top',
-            'padding',
-            'padding-bottom',
-            'padding-left',
-            'padding-right',
-            'padding-top',
-            'place-items',
-            'text-decoration',
-            'text-transform',
-            'white-space',
-            'white-space-collapse',
-            'width',
-        ));
+        $allowed = array_flip(self::INLINE_VISUAL_PROPERTIES);
 
         $declarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element));
         if ( 'font' === strtolower($element->tagName) ) {

@@ -64,6 +64,10 @@ final class GenericFigureLowering
                 }
                 continue;
             }
+            if ( self::captionStacksLines($child) ) {
+                $children[] = $this->blocks->createBlock('core/group', $this->styleResolver->presentationAttributes($child), $this->tree->children($child, $fallbacks, true), $child);
+                continue;
+            }
             $captionHtml = $this->styleResolver->innerHtml($child);
             $disposition = WrapperDecision::figureCaption(
                 $this->runtime->hasVisibleText($captionHtml),
@@ -95,6 +99,30 @@ final class GenericFigureLowering
         }
 
         return $this->blocks->createBlock('core/group', UserAgentMarginBox::withClass($this->styleResolver->presentationAttributes($figure), $figure), $children, $figure);
+    }
+
+    /**
+     * Whether a caption sets several lines with block tags (a heading over a
+     * paragraph). A block's caption is one run of inline text, so its lines
+     * would join into one.
+     */
+    public static function captionStacksLines(DOMElement $caption): bool
+    {
+        $filled = array_values(array_filter(
+            iterator_to_array($caption->childNodes, false),
+            static fn (\DOMNode $node): bool => ( $node instanceof DOMElement || $node instanceof \DOMText ) && '' !== trim($node->textContent)
+        ));
+        foreach ( $filled as $node ) {
+            $tag = $node instanceof DOMElement ? strtolower($node->tagName) : '';
+            if ( in_array($tag, array( 'dl', 'ol', 'table', 'ul' ), true) ) {
+                return true;
+            }
+            if ( 1 === preg_match('/^(?:address|article|blockquote|div|footer|h[1-6]|header|p|pre|section)$/', $tag) ) {
+                return count($filled) > 1 || self::captionStacksLines($node);
+            }
+        }
+
+        return false;
     }
 
     /**

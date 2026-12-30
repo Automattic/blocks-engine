@@ -84,4 +84,26 @@ $render('<figure class="wp-block-image blocks-engine-image"><img src="' . $famil
 if (true !== $srcset(true, '<img src="' . $family . '" class="wp-image-9"/>', 'the_content', 9)) {
     $fail('an authored srcset family is left to its selection renderer');
 }
+// Authored loading hints ride in the same metadata, but the image still has one file.
+foreach (array('fetchpriority="high"', 'loading="lazy"') as $index => $hint) {
+    $hinted = (new HtmlTransformer())->transform('<img src="hinted.jpg" alt="Hinted" ' . $hint . '>')->toArray()['blocks'][0];
+    $hintedUrl = 'https://example.test/wp-content/uploads/hinted-' . $index . '.jpg';
+    $hinted['attrs']['metadata']['blocksEngineImageSelection']['src'] = $hintedUrl;
+    $render(str_replace('src="hinted.jpg"', 'src="' . $hintedUrl . '"', (string) $hinted['innerHTML']), $hinted);
+    if (false !== $srcset(true, '<img src="' . $hintedUrl . '"/>', 'the_content', 10)) {
+        $fail('a single-source image with ' . $hint . ' must not gain attachment renditions');
+    }
+    // The owner replaced the image: the new attachment's own renditions apply.
+    $replaced = 'https://example.test/wp-content/uploads/replaced-' . $index . '.jpg';
+    $render(str_replace('src="hinted.jpg"', 'src="' . $replaced . '"', (string) $hinted['innerHTML']), $hinted);
+    if (true !== $srcset(true, '<img src="' . $replaced . '"/>', 'the_content', 11)) {
+        $fail('a replaced image keeps core srcset');
+    }
+}
+// A family sized from its observed widths replays no candidates of its own, so core's stay.
+$observed = 'https://example.test/wp-content/uploads/observed.jpg';
+$render('<figure class="wp-block-image blocks-engine-image"><img src="' . $observed . '"/></figure>', array('blockName' => 'core/image', 'attrs' => array('metadata' => array('blocksEngineImageSelection' => array('src' => $observed, 'loading' => 'lazy', 'generatedCandidates' => true)))));
+if (true !== $srcset(true, '<img src="' . $observed . '"/>', 'the_content', 12)) {
+    $fail('an observed family keeps core srcset');
+}
 echo "Single-source image srcset passed\n";

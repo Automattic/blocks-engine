@@ -670,7 +670,8 @@ final class FormPresentationGraphBuilder
         $this->unrepresentable = array();
         $isPurchaseForm = 'form' === strtolower($form->tagName) && ('commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) || FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form));
         $groupCaptions = $this->captionElements($form);
-        $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
+        // Line breaks, and what stands between two choices, decide whether controls share a line.
+        $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements'], iterator_to_array($form->getElementsByTagName('br'), false), $this->elementsBetweenChoices($form));
         if ( null !== $this->controlCaption ) $controlsForCustomProperties[] = $this->controlCaption['caption'];
         $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
@@ -1883,7 +1884,7 @@ final class FormPresentationGraphBuilder
                 return array() !== array_filter($owned, FormControlClassifier::isDataEntryControl(...)) && array() === array_filter($owned, FormControlClassifier::isQuantityStepLink(...));
             });
             if (!$layout && $isNearest) {
-                if ('form' !== strtolower($element->tagName)) $flow = $this->blockFlow($element, $members, $rules, $customRules);
+                if ('form' !== strtolower($element->tagName)) $flow = $this->blockFlow($element, $members, $rules, $customRules, $controls);
                 elseif ($isPurchaseForm && !$inputHasRow && $this->membersKeepOwnLines($members, $rules, $customRules)) $flow = 'stacked';
             }
             if (!$layout && null === $flow) continue;
@@ -2018,12 +2019,15 @@ final class FormPresentationGraphBuilder
 
     /**
      * A block container lays its children out line by line: one block-level
-     * member breaks the shared line, so the controls are stacked. Otherwise,
-     * inline-level members share a line in a plain block container.
+     * member or a line break between two members ends the shared line, so the
+     * controls are stacked. So does a block box anywhere between two choices,
+     * such as a description under each. Otherwise, inline-level members share a
+     * line in a plain block container.
      *
      * @param array<int, DOMElement> $members
+     * @param array<int, DOMElement> $controls The members' controls, by the same index.
      */
-    private function blockFlow(DOMElement $element, array $members, array $rules, array $customRules): ?string
+    private function blockFlow(DOMElement $element, array $members, array $rules, array $customRules, array $controls = array()): ?string
     {
         $own = $this->styles(array_intersect_key($this->matched($element, $rules, true)['base'], array('display' => true)), $element, null, $customRules)['display'] ?? null;
         if (null !== $own && !in_array($own, array('block', 'flow-root', 'list-item'), true)) return null;
@@ -2031,8 +2035,114 @@ final class FormPresentationGraphBuilder
             $display = $this->styles(array_intersect_key($this->matched($item, $rules, true)['base'], array('display' => true)), $item, null, $customRules)['display'] ?? null;
             if (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, self::BLOCK_DISPLAYS, true)) return 'stacked';
         }
+        $previous = null;
+        $previousIndex = null;
+        foreach ($members as $index => $item) {
+            // Two controls can share one member, with nothing between them here.
+            if (null !== $previous && !$previous->isSameNode($item)) {
+                for ($node = $previous->nextSibling; null !== $node && !$node->isSameNode($item); $node = $node->nextSibling) {
+                    if ($node instanceof DOMElement && $this->breaksLine($node, $element, $rules, $customRules)) return 'stacked';
+                }
+                $pair = array($controls[$previousIndex] ?? null, $controls[$index] ?? null);
+                if ($pair[0] instanceof DOMElement && $pair[1] instanceof DOMElement && self::isChoiceControl($pair[0]) && self::isChoiceControl($pair[1])
+                    && $this->blockBetween($pair[0], $pair[1], $element, $rules, $customRules)) return 'stacked';
+            }
+            $previous = $item;
+            $previousIndex = $index;
+        }
         // With no block-level member, a plain block container shares an inline line.
         return null !== $own || in_array(strtolower($element->tagName), self::BLOCK_FLOW_TAGS, true) ? 'inline' : null;
+    }
+
+    /** Whether an element between two members is, or holds, a line break the source shows. */
+    private function breaksLine(DOMElement $between, DOMElement $container, array $rules, array $customRules): bool
+    {
+        $breaks = 'br' === strtolower($between->tagName) ? array($between) : iterator_to_array($between->getElementsByTagName('br'));
+        foreach ($breaks as $break) {
+            for ($node = $break; $node instanceof DOMElement && !$node->isSameNode($container); $node = $node->parentNode) {
+                $display = $this->styles(array_intersect_key($this->matched($node, $rules, true)['base'], array('display' => true)), $node, null, $customRules)['display'] ?? null;
+                if ('none' === $display || (null === $display && $node->hasAttribute('hidden'))) continue 2;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Whether a block box opens or closes between two choices, in source order, inside a block container. */
+    private function blockBetween(DOMElement $from, DOMElement $to, DOMElement $container, array $rules, array $customRules): bool
+    {
+        foreach (array(array($from, 'nextSibling', $to), array($to, 'previousSibling', $from)) as list($control, $direction, $other)) {
+            $ends = false;
+            for ($node = $control; $node instanceof DOMElement && !$node->isSameNode($container); $node = $node->parentNode) {
+                $box = $this->lineBox($node, $rules, $customRules);
+                // An atomic box is one item on its line, whatever it holds.
+                if ('atomic' === $box) $ends = false;
+                if ('block' === $box) $ends = true;
+                for ($sibling = $node->$direction; null !== $sibling && !$ends; $sibling = $sibling->$direction) {
+                    // The other choice's member ends the search; its own side is walked from there.
+                    if ($sibling->isSameNode($other) || str_starts_with($other->getNodePath(), $sibling->getNodePath() . '/')) break;
+                    $ends = $sibling instanceof DOMElement && $this->holdsBlock($sibling, $rules, $customRules);
+                }
+            }
+            if ($ends) return true;
+        }
+        return false;
+    }
+
+    /** Whether an element is a block box, or an inline one that holds a block box or a line break. */
+    private function holdsBlock(DOMElement $element, array $rules, array $customRules): bool
+    {
+        $box = $this->lineBox($element, $rules, $customRules);
+        if ('inline' !== $box) return 'block' === $box;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && $this->holdsBlock($child, $rules, $customRules)) return true;
+        }
+        return false;
+    }
+
+    /** How an element takes part in its line: `block` ends it, `atomic` and `inline` sit on it, null takes no place. */
+    private function lineBox(DOMElement $element, array $rules, array $customRules): ?string
+    {
+        $tag = strtolower($element->tagName);
+        $styles = $this->styles(array_intersect_key($this->matched($element, $rules, true)['base'], array('display' => true, 'position' => true)), $element, null, $customRules);
+        $display = $styles['display'] ?? null;
+        if ('none' === $display || (null === $display && $element->hasAttribute('hidden'))) return null;
+        if (in_array($styles['position'] ?? null, array('absolute', 'fixed'), true)) return 'atomic';
+        if ('br' === $tag || (null === $display ? in_array($tag, self::BLOCK_FLOW_TAGS, true) : in_array($display, self::BLOCK_DISPLAYS, true))) return 'block';
+        if (str_starts_with($display ?? '', 'inline-') || FormControlClassifier::isControlElement($element) || 'svg' === $tag) return 'atomic';
+        return 'inline';
+    }
+
+    /**
+     * The elements whose display decides whether two neighbouring choices share
+     * a line: the ones around each choice and between the two.
+     *
+     * @return list<DOMElement>
+     */
+    private function elementsBetweenChoices(DOMElement $form): array
+    {
+        $elements = array();
+        $previous = null;
+        foreach (array_slice($this->controls($form), 0, self::MAX_CONTROLS) as $control) {
+            $choice = self::isChoiceControl($control) ? $control : null;
+            if (null !== $previous && null !== $choice && ($shared = $this->lowestCommonAncestor(array($previous, $choice))) instanceof DOMElement && !$shared->isSameNode($form)) {
+                $between = array();
+                foreach (array(array($previous, 'nextSibling', $choice), array($choice, 'previousSibling', $previous)) as list($from, $direction, $other)) {
+                    for ($node = $from; $node instanceof DOMElement && !$node->isSameNode($shared); $node = $node->parentNode) {
+                        $between[] = $node;
+                        for ($sibling = $node->$direction; null !== $sibling && count($between) <= self::MAX_CARRIER_CANDIDATES; $sibling = $sibling->$direction) {
+                            if (!$sibling instanceof DOMElement) continue;
+                            if ($sibling->isSameNode($other) || str_starts_with($other->getNodePath(), $sibling->getNodePath() . '/')) break;
+                            array_push($between, $sibling, ...iterator_to_array($sibling->getElementsByTagName('*'), false));
+                        }
+                    }
+                }
+                // Choices this far apart are not one row of labels.
+                if (count($between) <= self::MAX_CARRIER_CANDIDATES) array_push($elements, ...$between);
+            }
+            $previous = $choice;
+        }
+        return $elements;
     }
 
     private function rowRole(DOMElement $element, array $properties, string $role, int $rowIndex, ?int $memberIndex, array $rules, array $customRules, array &$variants): array

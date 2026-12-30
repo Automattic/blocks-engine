@@ -62,7 +62,24 @@ foreach (array('<img src="a.jpg" alt="">', '<a href="a.jpg"><img src="a.jpg" alt
     }
 }
 
-// So does a wrapper that folds into its only image, however it states the alignment.
+// A paragraph that states no font or margin adds none to the figure, nor does
+// one whose image floats off the line.
+foreach (array(
+    '<p style="color:red"><img src="a.jpg" alt=""></p>',
+    '<p style="font-size:30px;margin:0 0 1.5em"><img src="a.jpg" alt="" align="left"></p>',
+    '<p style="font-size:30px;margin:0 0 1.5em"><img src="a.jpg" alt="" style="float:right"></p>',
+    '<p style="font-size:30px;margin:0 0 1.5em"><img class="f" src="a.jpg" alt=""></p>',
+    '<p style="font-size:30px;margin:0 0 1.5em"><a class="f" href="b.html"><img src="a.jpg" alt=""></a></p>',
+) as $html) {
+    $result = (new HtmlTransformer())->transform('<style>p{font-size:20px;margin:0 0 9px}.f{float:right}</style>' . $html)->toArray();
+    $css = implode('', array_column($result['assets'] ?? array(), 'content'));
+    if (1 === preg_match('/\.be-inline-geometry-\w+\{[^}]*(?:font-size:30px|margin[^:}]*:[^;}]*1\.5em)/', $css)) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image block takes type from its paragraph: ' . $html . PHP_EOL);
+    }
+}
+
+// A wrapper that folds into its only image passes its alignment on too, however it states the alignment.
 foreach (array(
     '<div style="text-align:center"><img src="a.jpg" alt=""></div>' => 'center',
     '<div style="text-align:right"><a href="b.html"><img src="a.jpg" alt=""></a></div>' => 'right',
@@ -105,6 +122,17 @@ $css = implode('', array_column($result['assets'] ?? array(), 'content'));
 if (1 !== preg_match('/ > a > img[^{}]*\{[^}]*vertical-align:middle/', $css)) {
     ++$failures;
     fwrite(STDERR, 'FAIL: linked image keeps its vertical alignment' . PHP_EOL);
+}
+
+// The image's own paint stays on the image: the figure can be wider, or have no box.
+foreach (array('<p>%s</p>', '<div>%s</div>', '<a href="b.html">%s</a>') as $frame) {
+    $result = (new HtmlTransformer())->transform(sprintf($frame, '<img src="a.jpg" alt="" style="background-color:white;padding:8px">'))->toArray();
+    $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+    preg_match_all('/([^{}]+)\{[^{}]*(?:background-color:white|padding[^:;}]*:8px)[^{}]*\}/', $css, $rules);
+    if (array() === $rules[1] || array() !== preg_grep('/> img\s*$/', $rules[1], PREG_GREP_INVERT)) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image keeps its own background and padding: ' . $frame . PHP_EOL);
+    }
 }
 
 if (0 < $failures) {

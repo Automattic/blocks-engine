@@ -103,9 +103,12 @@ final class RouteStylesheetDeliveries
     /**
      * Classes WordPress or the engine can put on rendered markup that the
      * block markup does not spell out (body and post classes, alignment,
-     * navigation and pagination state): never pruned by absence.
+     * navigation and pagination state): never pruned by absence. Where core
+     * uses a common word for a closed set of classes (`format-image`,
+     * `menu-item-12`, `page-id-7`, `avatar-96`), only that set is listed:
+     * `.format-card` or `.menu-toggle` is an author's own class.
      */
-    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu|sub-menu|page|post|type-|status-|format-|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar|emoji|children$|sticky|hentry|nav-)/i';
+    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu(?:$|-item|-.+-container$)|sub-menu|page(?:$|d$|d-\d|-(?:id|item|paged)-|-(?:parent|child|template|numbers|links|title)|_item)|post|type-|status-|format-(?:standard|aside|chat|gallery|link|image|quote|status|video|audio)$|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar(?:$|-\d+$|-default$)|emoji|children$|sticky|hentry|nav-)/i';
     /**
      * Engine classes the compiler mints from a content hash for the elements
      * it styles (`blocks-engine-subject-class-<hash>`,
@@ -269,8 +272,9 @@ final class RouteStylesheetDeliveries
      * @param AbsentClasses $required Readings of $css, shared by its routes.
      * @param AbsentClasses $unmatched The same with comments left out.
      * @param AbsentClasses $printed The same for ids.
+     * @param bool $inPlace Whether the content replaces $css instead of becoming a further file, so any saving is worth it.
      */
-    private static function routeCopyContent(string $css, array $decision, bool $specialized, array $spelled, ?array $rootTokens, AbsentClasses $required, AbsentClasses $unmatched, AbsentClasses $printed): string|false|null
+    private static function routeCopyContent(string $css, array $decision, bool $specialized, array $spelled, ?array $rootTokens, AbsentClasses $required, AbsentClasses $unmatched, AbsentClasses $printed, bool $inPlace = false): string|false|null
     {
         $present = array_map('strval', array_keys($decision['present']));
         $absent = array_map('strval', array_keys($decision['absent']));
@@ -294,11 +298,11 @@ final class RouteStylesheetDeliveries
         if ('' !== trim($content)) {
             // Apply the compiled-class proof to the CSS this route
             // would otherwise receive, not to an undelivered copy.
-            if (!self::worthCopying($css, $content)) $content = $unprinted($css);
+            if (!$inPlace && !self::worthCopying($css, $content)) $content = $unprinted($css);
             $content = self::withoutRequiredClasses($content, $decision['unmatched'], $unmatched, false);
         }
         if ('' === trim($content) && '' !== trim($css)) return false;
-        return self::worthCopying($css, $content) ? $content : null;
+        return $inPlace || self::worthCopying($css, $content) ? $content : null;
     }
 
     /**
@@ -671,7 +675,7 @@ final class RouteStylesheetDeliveries
             $absent = array_diff_key($named, ...$roots);
             if (array() === $absent) continue;
             $decision = array('required' => $absent, 'apart' => array(), 'excluded' => array(), 'unmatched' => array(), 'markers' => array(), 'ids' => array(), 'present' => array_intersect_key($named, ...$roots), 'absent' => $absent);
-            $content = self::routeCopyContent($asset['content'], $decision, true, array(), null, new AbsentClasses(self::CLASS_SPELLING, false), new AbsentClasses(self::CLASS_SPELLING, true), new AbsentClasses(self::ID_SPELLING, true));
+            $content = self::routeCopyContent($asset['content'], $decision, true, array(), null, new AbsentClasses(self::CLASS_SPELLING, false), new AbsentClasses(self::CLASS_SPELLING, true), new AbsentClasses(self::ID_SPELLING, true), true);
             if (null !== $content) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, (string) $content);
         }
         return $assets;
