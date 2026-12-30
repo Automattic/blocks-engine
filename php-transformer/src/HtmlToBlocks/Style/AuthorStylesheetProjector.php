@@ -4204,7 +4204,9 @@ final class AuthorStylesheetProjector
             return '';
         }
 
-        return str_replace('.wp-block-image', '.wp-block-image:where(' . implode(',', $figures) . ')', implode(',', $linked))
+        // The class names the block without weight, as on the figure itself:
+        // `.pic img` must still lose to `.pic .shown` on a linked image.
+        return str_replace('.wp-block-image', ':where(.wp-block-image):where(' . implode(',', $figures) . ')', implode(',', $linked))
             . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($paint) . '}';
     }
 

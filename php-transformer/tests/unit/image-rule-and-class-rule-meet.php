@@ -30,4 +30,10 @@ if ( 1 !== preg_match('/([^{}]*)\{[^{}]*opacity:0[;}]/', $css, $hidden) || str_c
     throw new RuntimeException('The rule that hides the slides gained weight: ' . ( $hidden[1] ?? 'no rule' ));
 }
 
+// A linked photo gets the `img` rule replayed on it, with no weight added for the block.
+$css = implode('', array_column(( new HtmlTransformer() )->transform('<html><head><style>.pic img{opacity:.2}.pic .main{opacity:.9}</style></head><body><main><h1>Shop</h1><div class="pic"><a href="/x/"><img class="main" src="a.png" width="400" height="300" alt="A"></a></div></main></body></html>')->toArray()['assets'], 'content'));
+if ( 1 !== preg_match('/([^{}]*)a>img\{opacity:\.2[;}]/', $css, $replayed) || str_contains((string) preg_replace('/:where\([^()]*\)/', '', $replayed[1]), '.wp-block-image') ) {
+    throw new RuntimeException('The rule replayed on the linked photo gained weight: ' . ( $replayed[1] ?? 'no rule' ));
+}
+
 echo "Image rule and class rule meet passed\n";
