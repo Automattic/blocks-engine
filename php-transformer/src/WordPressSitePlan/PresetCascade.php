@@ -72,6 +72,8 @@ final class PresetCascade
 
     /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
     private array $deviceClassColors = array();
+    /** @var list<array{plain:list<string>,functional:string,value:string}> Rules that give an element with these classes a font family. */
+    private array $classFamilyRules = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -245,6 +247,45 @@ final class PresetCascade
         return false;
     }
 
+    private function indexClassFamily(string $selector, string $value): void
+    {
+        $functional = '';
+        $plain = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $match) use (&$functional): string {
+            $functional .= $match[0];
+            return '';
+        }, self::subjectCompound($selector));
+        preg_match_all('/\.((?:\\\\.|[\w-])+)/', $plain, $classes);
+        if (array() !== $classes[1] || '' !== $functional) $this->classFamilyRules[] = array('plain' => array_map(stripslashes(...), $classes[1]), 'functional' => $functional, 'value' => trim($value));
+    }
+
+    /**
+     * Whether the classes an element takes on every captured device give it
+     * one font family: a rule all devices match states it, and no rule that
+     * only some of them match states another.
+     *
+     * @param string $evidence The element's recorded classes by device ({@see CaptureEvidence::DEVICE_CLASS}).
+     */
+    public function devicesShareFamily(string $evidence): bool
+    {
+        $record = json_decode($evidence, true);
+        if (!is_array($record) || array() === $record || $record !== array_filter($record, is_string(...))) return false;
+        $devices = array_values(array_map(static fn(string $classes): array => preg_split('/\s+/', trim($classes)) ?: array(), $record));
+        $common = 1 < count($devices) ? array_intersect(...$devices) : $devices[0];
+        $swapped = array_diff(array_merge(...$devices), $common);
+        $values = array();
+        $isShared = false;
+        foreach ($this->classFamilyRules as $rule) {
+            foreach ($swapped as $class) {
+                // Alternatives and exclusions are not read, only noticed.
+                if (1 === preg_match('/\.' . preg_quote($class, '/') . '(?![\w-])/', $rule['functional'])) return false;
+            }
+            if (array() === $rule['plain'] || array() === array_filter($devices, static fn(array $classes): bool => array() === array_diff($rule['plain'], $classes))) continue;
+            $values[$rule['value']] = true;
+            $isShared = $isShared || array() === array_diff($rule['plain'], $common);
+        }
+        return $isShared && 1 === count($values);
+    }
+
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
     {
         $finalClasses = $tokens;
@@ -413,6 +454,7 @@ final class PresetCascade
             if (preg_match_all('/\[\s*style\s*[*^$~|]?=\s*["\']?([^"\'\]]*)/i', $selector, $matches)) {
                 $this->indexStyleReader($selector, $matches[1]);
             }
+            if (isset($declared['font-family'])) $this->indexClassFamily($selector, (string) end($declared['font-family']));
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
             if ($paintsBackground) {
                 $subject = self::subjectTokens($selector);

@@ -99,10 +99,12 @@ final class PresetBlockBinding
         $className = is_string($attributes->className ?? null) ? $attributes->className : '';
         // What these classes give is one device's value where the capture
         // overlay swaps them; bound inline it would outrank the other device's.
-        $observed = isset($attributes->metadata->blocksEngineRuntimeAttributes->{CaptureEvidence::DEVICE_CLASS}) ? array()
-            : $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        // A family every device's classes state is still the block's own.
+        $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        $deviceClasses = $attributes->metadata->blocksEngineRuntimeAttributes->{CaptureEvidence::DEVICE_CLASS} ?? null;
+        if (null !== $deviceClasses) $observed = isset($observed['font-family']) && is_string($deviceClasses) && $this->cascade->devicesShareFamily($deviceClasses) ? array('font-family' => $observed['font-family']) : array();
         $paintedBy = $className;
-        if (array() === $observed && in_array($name, array('paragraph', 'heading', 'group'), true) && str_contains($className, 'be-inline-geometry-') && !isset($attributes->metadata->blocksEngineRuntimeAttributes->{CaptureEvidence::DEVICE_CLASS})) {
+        if (array() === $observed && in_array($name, array('paragraph', 'heading', 'group'), true) && str_contains($className, 'be-inline-geometry-') && null === $deviceClasses) {
             // A geometry carrier states a block's box, never its colour or
             // family, so those are still what its authored classes render.
             $authored = preg_replace('/(?<!\S)be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?(?!\S)/', '', $className) ?? $className;
