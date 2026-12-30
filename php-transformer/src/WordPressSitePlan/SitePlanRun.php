@@ -517,7 +517,8 @@ final class SitePlanRun
         }
         unset($part);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme']] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme']);
-        ['pages' => $pages, 'composer' => $composer] = PostChrome::extractCapturedCommentForms($pages);
+        PostChrome::withoutCommentAreas($pages, $runtimeDeclarations, $runtimeEntityRecords, posts: false);
+        $composer = PostChrome::sharedCommentArea($pages);
         // Detached template chrome still needs the source box's styles.
         $composerPart = null === $composer ? array() : array(array(
             'canonical_block_markup' => $composer['markup'],
@@ -658,6 +659,7 @@ final class SitePlanRun
         // Chrome the front page repeats leaves its content for its template,
         // where it can be shared with the templates that render it too.
         ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = FrontPageChrome::extract($pages, $templates, $parts, $articleTemplates, $runtimeDeclarations, $runtimeEntityRecords);
+        PostChrome::withoutCommentAreas($pages, $runtimeDeclarations, $runtimeEntityRecords, posts: true);
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
@@ -856,7 +858,7 @@ final class SitePlanRun
         // Template markup is final: the slot now holds what each post keeps.
         $templates = AuthoredPostColumn::project($templates, $authoredPostColumn, $measuredPostColumn, $runtimeDeclarations, $runtimeEntityRecords);
         if (null !== $composer) {
-            ThemeTemplates::insertCapturedCommentForm($templates, $composer['markup'], $runtimeDeclarations, $runtimeEntityRecords);
+            ThemeTemplates::insertCommentArea($templates, $parts, $composer['markup'], $runtimeDeclarations, $runtimeEntityRecords);
         }
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);

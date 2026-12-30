@@ -6,6 +6,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CommentAreaRuntime;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void {
@@ -34,8 +36,11 @@ $plan = $compile($marker);
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
 $single = $templates['single'];
 $form = '<!-- wp:post-comments-form /-->';
-$assert(1 === substr_count($single, $form), 'The single template renders one dynamic native form for both device copies.');
-$assert(strpos($single, '<!-- wp:post-content') < strpos($single, $form), 'The composer still follows the post content.');
+$copies = preg_split('~(?=<!-- wp:group \{"className":"data-blocks-engine-capture-desktop-document)~', $single);
+$assert(2 === count($copies) && 1 === substr_count($copies[0], $form) && 1 === substr_count($copies[1], $form), 'Each device copy of the single template holds the form, so one shows on every device.');
+$assert(1 === preg_match('~Reader discussion.*?<!-- wp:separator\b.*?<!-- wp:post-comments-form /-->~s', $copies[0]), 'The form stands where the source had its composer.');
+$assert(strpos($copies[1], '<!-- wp:post-content') < strpos($copies[1], $form), 'A copy that renders the content slot gets the form after it.');
+$assert(2 === preg_match_all('~<!-- wp:post-comments-form /--><!-- wp:comment-template -->.*?<!-- wp:comment-content /-->.*?<!-- /wp:comment-template -->~s', $single), 'A submitted comment has a list to appear in.');
 $pages = array_column($plan['pages'], null, 'source_path');
 $assert('post' === $pages['field-notes/index.html']['post_type'] && 'post' === $pages['stone-notes/index.html']['post_type'], 'Both entries are posts.');
 $entry = $pages['field-notes/index.html'];
@@ -44,17 +49,51 @@ $placed = preg_replace_callback('~<!-- wp:post-content(?: \{.*?\})? /-->~', stat
 $assert(1 === preg_match('~Reader discussion.*?<!-- wp:separator\b.*?<!-- wp:post-comments-form /-->~s', $placed), 'The heading and divider still precede the form.');
 $all = implode("\n", array_column(array_merge($plan['pages'], $plan['templates'], $plan['template_parts']), 'canonical_block_markup'));
 foreach (array_merge($pages, $plan['template_parts']) as $unit) $assert(!str_contains($unit['canonical_block_markup'], $form), 'Only single-post templates own the form.');
-foreach ($templates as $slug => $markup) $assert((str_starts_with((string) $slug, 'single') ? 1 : 0) === substr_count($markup, $form), 'Each single-post layout gets one form; no other template gets one.');
+foreach ($templates as $slug => $markup) $assert(str_starts_with((string) $slug, 'single') === str_contains($markup, $form), 'Every single-post layout has the form; no other template does.');
 $assert(!str_contains($all, 'Draft a note') && !str_contains($all, 'wp:html'), 'No dead composer or raw fallback is emitted.');
 $published = json_encode($plan, JSON_THROW_ON_ERROR);
-$assert(!str_contains($published, 'data-blocks-engine-capture-comment-form') && !str_contains($published, 'blocksEngineCapturedCommentForm'), 'No composer evidence is published.');
+$assert(!str_contains($published, 'data-blocks-engine-capture-comment-form'), 'No composer evidence is published.');
 $assert(!str_contains($single, 'blockVisibility'), 'The shared form is not hidden on the phone by its source device gate.');
 $assert('pass' === (new Runtime())->validateBlockSerialization($single)['status'], 'The published single template uses editor-valid blocks.');
-$assert(1 === preg_match('~<!-- wp:group (\{[^\n]*?"className":"[^"\n]*notebook-wide-composer[^"\n]*"[^\n]*?\}) -->\s*<div class="wp-block-group[^>]*>\s*<!-- wp:comments -->\s*<div class="wp-block-comments">\s*<!-- wp:post-comments-form /-->\s*</div>\s*<!-- /wp:comments -->\s*</div>\s*<!-- /wp:group -->~', $single), 'The form retains its published layout Group and valid saved block wrappers.');
+$area = '<!-- wp:comments \{"metadata":\{"blocksEngineCommentArea":(?:true|false)\}\} -->\s*<div class="wp-block-comments">.*?</div>\s*<!-- /wp:comments -->';
+$assert(1 === preg_match('~<!-- wp:group \{"className":"narrow-composer"\} --><div class="wp-block-group narrow-composer">' . $area . '</div><!-- /wp:group -->~s', $single)
+    && 1 === preg_match('~<!-- wp:group \{[^\n]*?"className":"[^"\n]*notebook-wide-composer[^"\n]*"[^\n]*?\} --><div class="wp-block-group[^>]*>' . $area . '</div><!-- /wp:group -->~s', $single), 'The form keeps the source box around it as a native Group.');
 $globalCss = implode("\n", array_column(array_filter($plan['assets'], static fn (array $asset): bool => in_array('global', array_column($asset['scopes'] ?? array(), 'kind'), true)), 'content'));
 $assert(1 === preg_match('~\.notebook-wide-composer\{width:80%[^}]*\}~', $globalCss)
-    && 1 === preg_match('~\.(?:notebook-)?wide-composer[^{}]*\{max-width:38rem[^}]*\}~', $globalCss)
-    && 1 === preg_match('~\.notebook-wide-composer\{margin-left:auto[^;]*;margin-right:auto[^}]*\}~', $globalCss), 'The source width and centering reach the form even on a new post without capture stylesheets.');
+    && 1 === preg_match('~\.notebook-wide-composer\{margin-left:auto[^;]*;margin-right:auto[^}]*\}~', $globalCss), 'The source width and centering reach the form on a new post.');
+
+// Core's form and comments print fixed ids, so a post renders one area and the
+// other device copy only its place.
+$bootstrap = ThemeBootstrap::functionsPhp(array(), pages: $plan['pages'], templates: $plan['templates'], parts: $plan['template_parts']);
+$assert(str_contains($bootstrap, "'blocks-engine-comment-area'"), 'The theme ships the runtime that keeps one comments area.');
+$filters = array();
+function add_filter(string $hook, callable $callback): void { $GLOBALS['filters'][$hook][] = $callback; }
+function get_the_ID(): int { return 7; }
+function wp_register_script(): void {}
+function wp_enqueue_script(): void {}
+function wp_add_inline_script(): void {}
+function wp_scripts(): object { return new class { public function get_data(): bool { return false; } }; }
+final class WP_HTML_Tag_Processor
+{
+    private string $attributes = '';
+    public function __construct(private readonly string $html) {}
+    public function next_tag(): bool { return true; }
+    public function set_attribute(string $name, string $value): void { $this->attributes .= " {$name}=\"{$value}\""; }
+    public function get_updated_html(): string { return (string) preg_replace('/^<div/', '<div' . $this->attributes, $this->html); }
+}
+eval(CommentAreaRuntime::bootstrap());
+$render = static function (array $block, string $html): string {
+    $early = null;
+    foreach ($GLOBALS['filters']['pre_render_block'] as $filter) $early = $filter($early, $block);
+    if (null !== $early) return $early;
+    foreach ($GLOBALS['filters']['render_block_core/comments'] as $filter) $html = $filter($html, $block);
+    return $html;
+};
+$marked = array('blockName' => 'core/comments', 'attrs' => array('metadata' => array('blocksEngineCommentArea' => false)));
+$rendered = '<div class="wp-block-comments"><form id="commentform"></form></div>';
+$assert('<div data-blocks-engine-comment-area="7" class="wp-block-comments"><form id="commentform"></form></div>' === $render($marked, $rendered), 'The first copy renders the area.');
+$assert('<div class="wp-block-comments" data-blocks-engine-comment-area="7"></div>' === $render($marked, $rendered), 'The next copy renders its empty place, without a second form or repeated ids.');
+$assert($rendered === $render(array('blockName' => 'core/comments', 'attrs' => array()), $rendered), 'Other comments blocks are left alone.');
 
 $ordinary = $compile('');
 foreach (array($ordinary, $compile(str_replace('true', 'false', $marker))) as $unmarked) {

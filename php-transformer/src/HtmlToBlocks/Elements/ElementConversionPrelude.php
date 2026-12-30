@@ -49,6 +49,18 @@ final class ElementConversionPrelude implements ElementConverter
         return $attrs;
     }
 
+    /** @return array<string, mixed> */
+    private function commentList(): array
+    {
+        $list = $this->createBlock->createBlock('core/comment-template', array(), array_map(
+            fn (string $name): array => $this->createBlock->createBlock('core/' . $name),
+            array('comment-author-name', 'comment-date', 'comment-content', 'comment-reply-link')
+        ));
+        $list['innerContent'] = array_fill(0, count($list['innerBlocks']), null);
+
+        return $list;
+    }
+
     private function insideCommentsArea(DOMElement $element, string $areaClass): bool
     {
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
@@ -159,16 +171,22 @@ final class ElementConversionPrelude implements ElementConverter
                 if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
                 if ($this->insideCommentsArea($element, 'wp-block-comments')) return ConversionOutcome::handled($form);
             }
-            $comments = $this->createBlock->createBlock('core/comments', array(), array($form));
+            $area = array($form);
+            $areaAttrs = array();
+            if ($capturedComposer) {
+                // The source lists comments with its own runtime. Core's list
+                // shows a visitor the comment this form has just taken.
+                $area[] = $this->commentList();
+                $areaAttrs = array('metadata' => array(RenderMetadataVocabulary::COMMENT_AREA => WordPressCommentForm::isDefaultComposer($element)));
+            }
+            $comments = $this->createBlock->createBlock('core/comments', $areaAttrs, $area);
             $comments['innerHTML'] = '<div class="wp-block-comments"></div>';
-            $comments['innerContent'] = array('<div class="wp-block-comments">', null, '</div>');
+            $comments['innerContent'] = array_merge(array('<div class="wp-block-comments">'), array_fill(0, count($area), null), array('</div>'));
             if (!$capturedComposer) return ConversionOutcome::handled($comments);
 
             // Only the outer box is evidence. Keep its presentation on a
             // native carrier, not on the dynamic form or its new controls.
-            $attrs = $this->styleResolver->presentationAttributes($element);
-            $attrs['metadata'][RenderMetadataVocabulary::CAPTURED_COMMENT_FORM] = WordPressCommentForm::isDefaultComposer($element);
-            return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, array($comments), $element));
+            return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), array($comments), $element));
         }
 
         $collection = $this->capturedCollection?->convert($element, $tagName, $fallbacks);

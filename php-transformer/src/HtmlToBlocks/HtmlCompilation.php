@@ -2436,7 +2436,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Control boxes transport source attributes through runtime metadata.
         // Forms must also keep their core/group identity for provider substitution;
         // their hidden state travels through the generic runtime attributes.
-        if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && !isset($attrs['metadata'][RenderMetadataVocabulary::CAPTURED_COMMENT_FORM]) && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
+        if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && !isset($innerBlocks[0]['attrs']['metadata'][RenderMetadataVocabulary::COMMENT_AREA]) && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
             return $this->layoutShells->scriptStateBlock($sourceElement, $innerBlocks);
         }
         // A tagged nav that needs no layout shell, and the landmark of a custom

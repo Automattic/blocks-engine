@@ -148,54 +148,75 @@ final class PostChrome
     }
 
     /**
-     * Explicit evidence owns the box even when not every post has one. Remove
-     * every copy, preferring the default device for the shared template.
+     * The captured composer's box and what stands in for it: every range is a
+     * comments area with the native box that holds only it.
+     *
+     * @return list<array{offset:int,length:int,default:bool}>
+     */
+    private static function commentAreas(string $markup): array
+    {
+        if (!str_contains($markup, RenderMetadataVocabulary::COMMENT_AREA)) return array();
+        $areas = array();
+        $index = new BlockMarkupIndex($markup);
+        foreach ($index->ranges() as $range) {
+            if (0 !== substr_compare($markup, '<!-- wp:comments ', $range['offset'], strlen('<!-- wp:comments '))) continue;
+            $default = PostBlocks::sourceAttributes(substr($markup, $range['offset'], $range['length']))['metadata'][RenderMetadataVocabulary::COMMENT_AREA] ?? null;
+            if (!is_bool($default)) continue;
+            $box = $index->parent($range);
+            if (null === $box || 1 !== count($index->children($box))) $box = $range;
+            $areas[] = array('offset' => $box['offset'], 'length' => $box['length'], 'default' => $default);
+        }
+        return $areas;
+    }
+
+    /**
+     * Take the areas out of the given pages. A post keeps its areas while its
+     * chrome is factored, so they reach the single template in the place each
+     * device copy gives them; what is left in a post's content is not chrome.
      *
      * @param array<int,array<string,mixed>> $pages
-     * @return array{pages: array<int,array<string,mixed>>, composer: array{markup:string,source_path:string,default:bool}|null}
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
      */
-    public static function extractCapturedCommentForms(array $pages): array
+    public static function withoutCommentAreas(array &$pages, array &$declarations, array &$records, bool $posts): void
     {
-        $composer = null;
-        $key = RenderMetadataVocabulary::CAPTURED_COMMENT_FORM;
-        foreach ($pages as &$page) {
-            $markup = $page['canonical_block_markup'];
-            if (!str_contains($markup, $key)) continue;
-            $isPost = 'post' === ($page['post_type'] ?? null);
-            $index = new BlockMarkupIndex($markup);
-            $edits = array();
-            foreach ($index->ranges() as $range) {
-                $offset = $range['offset'];
-                $end = strpos($markup, '-->', $offset);
-                if (false === $end) continue;
-                $opening = substr($markup, $offset, $end + 3 - $offset);
-                if (!str_starts_with($opening, '<!-- wp:group ') || !str_contains($opening, $key)) continue;
-                $attrs = PostBlocks::sourceAttributes($opening);
-                $default = $attrs['metadata'][$key] ?? null;
-                if (!is_bool($default)) continue;
-                $edits[$offset] = $range['length'];
-                if (!$isPost || (null !== $composer && ($composer['default'] || !$default))) continue;
-                // A single shared replacement must not inherit the gate of
-                // the particular device copy that supplied its presentation.
-                unset($attrs['metadata'][$key], $attrs['metadata']['blockVisibility']['viewport']);
+        $edits = array();
+        foreach ($pages as $key => $page) {
+            if (!$posts && 'post' === ($page['post_type'] ?? null)) continue;
+            foreach (self::commentAreas((string) ($page['canonical_block_markup'] ?? '')) as $area) $edits[$key][$area['offset']] = array('', $area['length']);
+        }
+        BindingAnchors::rewriteDocuments($pages, $edits, $declarations, $records);
+    }
+
+    /**
+     * The area a single template takes when factoring left none in it: the
+     * default device's, without the gate of that copy.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{markup:string,source_path:string}|null
+     */
+    public static function sharedCommentArea(array $pages): ?array
+    {
+        $shared = null;
+        foreach ($pages as $page) {
+            if ('post' !== ($page['post_type'] ?? null)) continue;
+            foreach (self::commentAreas((string) $page['canonical_block_markup']) as $area) {
+                if (null !== $shared && !$area['default']) continue;
+                $box = substr($page['canonical_block_markup'], $area['offset'], $area['length']);
+                $end = (int) strpos($box, '-->') + 3;
+                $attrs = PostBlocks::sourceAttributes($box);
+                unset($attrs['metadata']['blockVisibility']['viewport']);
                 if (empty($attrs['metadata']['blockVisibility'])) unset($attrs['metadata']['blockVisibility']);
-                if (array() === $attrs['metadata']) unset($attrs['metadata']);
-                $box = '<!-- wp:group' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->'
-                    . substr($markup, $end + 3, $offset + $range['length'] - $end - 3);
+                if (empty($attrs['metadata'])) unset($attrs['metadata']);
+                $name = PostBlocks::sourceBlockName($box);
+                $box = '<!-- wp:' . $name . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->' . substr($box, $end);
                 $deviceClasses = array_filter(preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceIslandClass($class)
                     || str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX) || str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX));
-                $composer = array(
-                    'markup' => UnreferencedEngineClasses::without($box, array_fill_keys($deviceClasses, true)),
-                    'source_path' => $page['source_path'],
-                    'default' => $default,
-                );
+                $shared = array('markup' => UnreferencedEngineClasses::without($box, array_fill_keys($deviceClasses, true)), 'source_path' => $page['source_path']);
+                if ($area['default']) return $shared;
             }
-            foreach (array_reverse($edits, true) as $offset => $length) $markup = substr_replace($markup, '', $offset, $length);
-            $page['canonical_block_markup'] = $markup;
-            $page['content_hash'] = WordPressSitePlan::contentHash($markup);
         }
-        unset($page);
-        return array('pages' => $pages, 'composer' => $composer);
+        return $shared;
     }
 
     /**

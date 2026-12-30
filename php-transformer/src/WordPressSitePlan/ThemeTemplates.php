@@ -25,52 +25,70 @@ final class ThemeTemplates
     public const AUTHORED_PAGE = 'authored-page';
 
     /**
-     * Place the box after the content frame, outside any individual device copy.
-     * Run after article factoring so it cannot become post content or a shared part.
+     * Give a single template without a comments area one after each device
+     * copy of its content slot, behind the heading and divider that follow it.
+     * Run after article factoring so it cannot become post content.
      *
      * @param array<int,array<string,mixed>> $templates
+     * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $records
      */
-    public static function insertCapturedCommentForm(array &$templates, string $composer, array &$declarations, array &$records): void
+    public static function insertCommentArea(array &$templates, array $parts, string $area, array &$declarations, array &$records): void
     {
+        $partMarkup = array_column($parts, 'canonical_block_markup', 'slug');
+        $holdsForm = static function (string $markup, array $seen = array()) use (&$holdsForm, $partMarkup): bool {
+            if (str_contains($markup, '<!-- wp:post-comments-form')) return true;
+            preg_match_all('/<!-- wp:template-part \{[^\n]*?"slug":"([^"]+)"/', $markup, $slugs);
+            foreach ($slugs[1] as $slug) {
+                if (!isset($seen[$slug]) && isset($partMarkup[$slug]) && $holdsForm($partMarkup[$slug], $seen + array($slug => true))) return true;
+            }
+            return false;
+        };
         $edits = array();
         foreach ($templates as $key => $template) {
             $slug = $template['slug'];
             $markup = $template['canonical_block_markup'];
-            if (('single' !== $slug && !str_starts_with($slug, 'single-')) || str_contains($markup, '<!-- wp:post-comments-form')) continue;
+            if ('single' !== $slug && !str_starts_with($slug, 'single-')) continue;
             $index = new BlockMarkupIndex($markup);
+            $places = array_filter($index->ranges(), static fn (array $range): bool => array() === $index->children($range) && $holdsForm(substr($markup, $range['offset'], $range['length'])));
             foreach ($index->ranges() as $range) {
                 if (0 !== substr_compare($markup, '<!-- wp:post-content ', $range['offset'], strlen('<!-- wp:post-content '))) continue;
-                // Keep the composer in the article's frame, but place it after
-                // any device-gated ancestor so all devices see the one form.
+                foreach ($places as $place) if (self::shownBeside($index, $place, $range)) continue 2;
                 $after = $range;
-                for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
-                    $attrs = PostBlocks::sourceAttributes(substr($markup, $parent['offset'], $parent['length']));
-                    $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
-                    $wrappers = array_column($attrs['wrappers'] ?? array(), 'attributes');
-                    foreach ($wrappers as $wrapper) $runtime += $wrapper;
-                    $classes = (string) ($attrs['className'] ?? '') . ' ' . implode(' ', array_column($wrappers, 'class'));
-                    $visibility = PostDeviceDocuments::deviceVisibility($attrs);
-                    if (isset($runtime[CaptureEvidence::DEVICE_DOCUMENT]) || null !== $visibility['only'] || array() !== $visibility['hide']
-                        || array_filter(preg_split('/\s+/', $classes) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceDocumentClass($class) || CaptureEvidence::isDeviceIslandClass($class) || str_starts_with($class, 'site-document-variant-'))) {
-                        $after = $parent;
-                    }
-                }
-                // Article factoring can leave the discussion heading and
-                // divider in the template instead of inside the content slot.
                 $parent = $index->parent($after);
-                $siblings = null === $parent ? $index->topLevel() : $index->children($parent);
-                foreach ($siblings as $sibling) {
+                foreach (null === $parent ? $index->topLevel() : $index->children($parent) as $sibling) {
                     if ($sibling['offset'] <= $after['offset']) continue;
                     if (1 !== preg_match('~\G<!-- wp:(?:heading|separator)(?:\s|-->)~', $markup, $match, 0, $sibling['offset'])) break;
                     $after = $sibling;
                 }
-                $edits[$key][$after['offset'] + $after['length']] = array("\n" . $composer, 0);
-                break;
+                $edits[$key][$after['offset'] + $after['length']] = array("\n" . $area, 0);
             }
         }
         BindingAnchors::rewriteDocuments($templates, $edits, $declarations, $records);
+    }
+
+    /**
+     * Whether a block shows wherever another does: no box around it, up to the
+     * one that holds both, belongs to a device copy.
+     *
+     * @param array{offset:int,length:int} $block
+     * @param array{offset:int,length:int} $other
+     */
+    private static function shownBeside(BlockMarkupIndex $index, array $block, array $other): bool
+    {
+        for ($box = $block; null !== $box; $box = $index->parent($box)) {
+            if ($box['offset'] <= $other['offset'] && $box['offset'] + $box['length'] >= $other['offset'] + $other['length']) return true;
+            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $box['offset'], $box['length']));
+            $wrappers = array_column($attrs['wrappers'] ?? array(), 'attributes');
+            $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+            foreach ($wrappers as $wrapper) $runtime += $wrapper;
+            $visibility = PostDeviceDocuments::deviceVisibility($attrs);
+            if (isset($runtime[CaptureEvidence::DEVICE_DOCUMENT]) || null !== $visibility['only'] || array() !== $visibility['hide']) return false;
+            $classes = preg_split('/\s+/', ($attrs['className'] ?? '') . ' ' . implode(' ', array_column($wrappers, 'class'))) ?: array();
+            foreach ($classes as $class) if (CaptureEvidence::isDeviceDocumentClass($class) || CaptureEvidence::isDeviceIslandClass($class) || str_starts_with($class, 'site-document-variant-')) return false;
+        }
+        return true;
     }
 
     /** The main captured pages share, around nothing but the content slot. */

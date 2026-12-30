@@ -1121,6 +1121,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_REPLY_TITLE)) {
             $lines[] = CommentReplyTitleRuntime::source();
         }
+        if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_AREA)) {
+            $lines[] = CommentAreaRuntime::bootstrap();
+        }
         self::serve($lines, $served, $units, 'comment_reply_title');
         foreach (EditorRestingStateRuntime::MARKERS as $marker) {
             if (!self::markupContains($documentsWithForms, $marker)) continue;
