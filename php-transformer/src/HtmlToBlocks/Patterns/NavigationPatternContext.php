@@ -1248,6 +1248,7 @@ final class NavigationPatternContext
      */
     private function submenuIconCellMarker(DOMElement $item, DOMElement $anchor, DOMElement $svg): string
     {
+        if ( ! $this->svgMaterializer instanceof SvgMaterializer ) return '';
         $width = StyleResolver::MOBILE_REFERENCE_WIDTH;
         $read = function (DOMElement $box, array $properties) use ($width): array {
             return array_map(

@@ -6,6 +6,22 @@ commit. A package whose tests fail is not released. Commits that land meanwhile
 ship in the next run; Homeboy merges the release commit back into `trunk`. The
 release jobs are serialized because each one pushes to `trunk`.
 
+## Import corpus
+
+`php-transformer` also waits for the import corpus: real sites, imported with
+the exact commit and compared with the last release. The `corpus` job asks for
+it by setting the commit status `import-loop/corpus` to `pending` with a
+description that starts with `release:`. The
+[import loop](https://github.com/Automattic/static-site-importer/blob/main/docs/lab/import-loop.md)
+measures the commit on its Lab machine and answers with the same status.
+
+- **A site got worse:** nothing is released. Fix it on `trunk`; the next run
+  measures the new tip.
+- **No verdict within 90 minutes:** the job fails. The request stays open, so
+  re-run the job once the Lab has answered.
+- **The Lab is down and a release can't wait:** run the workflow by hand with
+  `dry-run` off and `skip-corpus` on.
+
 ## Native Publication
 
 - `@automattic/blocks-engine` is released through the Node.js Homeboy extension;
