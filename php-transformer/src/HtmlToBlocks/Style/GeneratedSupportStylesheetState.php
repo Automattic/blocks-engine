@@ -141,6 +141,26 @@ final class GeneratedSupportStylesheetState
         if ('' !== $marker) $this->navigationEditorFilledSubmenus[$marker] = true;
     }
 
+    /** @var array<string, array<string, list<string>>> Classes of the text elements inside a link, by the link's marker. */
+    private array $navigationEditorLabels = array();
+
+    /** Remember which source element the editor's plain label of a link stands for. */
+    public function registerNavigationEditorLabel(string $marker, string $classes): void
+    {
+        if ('' !== $marker) $this->navigationEditorLabels[$marker][$classes] = preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+    }
+
+    /**
+     * Markers of the links whose text element has all these classes.
+     *
+     * @param list<string> $classes
+     * @return list<string>
+     */
+    public function navigationEditorLabelMarkers(array $classes): array
+    {
+        return array_map(strval(...), array_keys(array_filter($this->navigationEditorLabels, static fn (array $labels): bool => array() !== array_filter($labels, static fn (array $own): bool => array() === array_diff($classes, $own)))));
+    }
+
     /** @return list<string> */
     public function navigationEditorItemStyleRules(): array
     {

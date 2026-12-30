@@ -2365,7 +2365,10 @@ final class NavigationPatternContext
         // A shared saved menu holds plain labels, and each reference restores
         // its own label markup at render time only.
         $label = self::soleTextElement($anchor);
-        if (!$label->isSameNode($anchor)) $this->registerEditorTypography($anchor, $label);
+        if (!$label->isSameNode($anchor)) {
+            $this->registerEditorTypography($anchor, $label);
+            $this->session->generatedSupportStylesheetState()->registerNavigationEditorLabel($this->navigationSubjectMarker($anchor, 'anchor'), $label->getAttribute('class'));
+        }
         if ($submenuParent && $this->fillsItsRow($anchor)) $this->session->generatedSupportStylesheetState()->registerNavigationEditorFilledSubmenu($this->navigationSubjectMarker($anchor, 'anchor'));
         $node = $anchor->parentNode;
         foreach ($boxes as $box) {

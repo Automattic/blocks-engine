@@ -47,6 +47,14 @@ $assert(str_contains($blocks, 'wp:navigation-submenu') && 1 === preg_match($butt
 [, $css] = $compile($submenu('padding:4px'));
 $assert(0 === preg_match($button, $css), 'a link that keeps to its text is not widened', $css);
 
+$item = static fn (string $label, string $class, string $submenu = ''): string => '<li><div class="row"><a class="link' . $class . '" href="/' . strtolower($label) . '/"' . ( '' !== $class ? ' aria-current="page"' : '' ) . '><div class="box"><span class="text">' . $label . '</span></div></a></div>' . $submenu . '</li>';
+$sub = '<ul class="sub"><li><div class="row"><a class="link" href="/a/"><span class="small">Alpha</span></a></div></li><li><div class="row"><a class="link" href="/b/"><span class="small">Beta</span></a></div></li></ul>';
+[, $css] = $compile('<style>.menu{display:flex;list-style:none}.link{display:block}.text{color:#444}.link.is-current .text{color:#222;padding:1px}.link.is-current .small{text-decoration:underline}.sub{position:absolute;display:none}</style><nav><ul class="menu">' . $item('Home', ' is-current') . $item('Work', '', $sub) . $item('Contact', '') . '</ul></nav>');
+$current = '/\[aria-current="page"\][^{}]*>\.wp-block-navigation-item__label\[contenteditable\]:not\(:has\(\*\)\):where\(([^{}]*)\)\{';
+$assert(1 === preg_match($current . 'color:#222\}/', $css, $text), 'the editor label of the current item takes its text colour alone', $css);
+$assert(1 !== preg_match($current . 'text-decoration:underline\}/', $css, $small) || array() === array_intersect(explode(',', $text[1] ?? ''), explode(',', $small[1])), 'the paint of a submenu label stays with the submenu', $css);
+
+
 if ( 0 < $failures ) {
     fwrite(STDERR, $failures . ' failed, ' . $passes . ' passed' . PHP_EOL);
     exit(1);
