@@ -555,6 +555,14 @@ final class GeneratedSupportStylesheetState
         $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content, 'drawn' => $drawn);
     }
 
+    /** @var array<string, string> */
+    private array $navigationPanelBoxes = array();
+
+    public function registerNavigationPanelBox(string $className, string $box): void
+    {
+        $this->navigationPanelBoxes[$className] = $box;
+    }
+
     /** @var array<string, array{paint: string, below: bool}> */
     private array $navigationOpenSections = array();
 
@@ -699,7 +707,7 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
-                $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( '' !== $geometry['glyph'] ) $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
                 if ( $geometry['drawn'] ) {
                     $parts[] = $selector . '>svg>*{display:none}';
                     $parts[] = $item . '>.wp-block-navigation__submenu-container{grid-area:2/1/3/-1}';
@@ -731,6 +739,15 @@ final class GeneratedSupportStylesheetState
                     . ($below ? ':has(>.wp-block-navigation__submenu-container [aria-current="page"])' : '');
                 $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
+            }
+        }
+        // Closed on its parent's own page, such a panel has no box there either.
+        $below = array() !== array_filter(array_column($this->navigationOpenSections, 'below'))
+            ? ':where(:not([class*="blocks-engine-navigation-section-open-below-"]),:has(>.wp-block-navigation__submenu-container [aria-current="page"]))' : '';
+        foreach ($this->navigationPanelBoxes as $className => $box) {
+            if (str_contains($serializedBlocks, $className)) {
+                // Closed, Core gives the panel no size; its box there would widen the page.
+                $parts[] = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . ':is(:hover,:focus-within,:has(>[aria-expanded="true"]),[class*="blocks-engine-navigation-section-open-"].current-menu-item' . $below . ')>.wp-block-navigation__submenu-container{' . $box . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {

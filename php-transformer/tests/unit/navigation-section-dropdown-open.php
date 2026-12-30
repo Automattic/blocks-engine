@@ -31,6 +31,7 @@ $check(0 === preg_match($open, $styles('.dropdown.open{background:#c40}')), 'a c
 $below = $styles('.dropdown.open .panel{display:block}', array('dropdown p2" aria-current="page', ''), array('dropdown p2 open', 'p2" aria-current="page'));
 $check(0 === preg_match($open, $below), "the parent's own page keeps the panel closed");
 $check(1 === preg_match('/section-open-below-[a-f0-9]+\.current-menu-item:has\(>\.wp-block-navigation__submenu-container \[aria-current=[^\]]*\]\)>\.wp-block-navigation__submenu-container\{visibility:visible/', $below), 'the panel shows on the pages it names');
+$check(1 === preg_match('/panel-box-[a-f0-9]+:is\([^{]*section-open-\W+\.current-menu-item:where\(:not\(\[class\*=\W+blocks-engine-navigation-section-open-below-\W+\),:has\(>\.wp-block-navigation__submenu-container \[aria-current=/', $below), "closed on its parent's own page, it has no box there");
 
 if ($failures) exit(1);
 echo "Navigation section dropdown open passed\n";

@@ -15,8 +15,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  */
 final class NavigationInFlowSubmenuRuntime
 {
-    public const MARKER = 'blocks-engine-navigation-in-flow-submenu';
-
     public static function source(): string
     {
         return <<<'PHP'

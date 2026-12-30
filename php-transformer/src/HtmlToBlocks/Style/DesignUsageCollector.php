@@ -211,6 +211,8 @@ final class DesignUsageCollector
             'conditional' => array(),
         );
         $htmlContext = null !== $html ? $this->inherit($rootContext, $html, $htmlDeclarations) : $rootContext;
+        // The root size is already html's own: a relative one applies once.
+        if (null !== $resolvedRootPx) $htmlContext['size'] = $this->rootPx;
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
         $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);

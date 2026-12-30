@@ -53,7 +53,7 @@ $check = static function (bool $ok, string $message) use (&$failures): void {
     if (!$ok) { ++$failures; fwrite(STDERR, "FAIL: $message\n"); }
 };
 $structure = static function (string $classes): array {
-    $found = preg_grep('/^blocks-engine-(?:navigation-(?:in-flow|panel-place|submenu-background)-|submenu-icon-)/', explode(' ', $classes)) ?: array();
+    $found = preg_grep('/^blocks-engine-(?:navigation-(?:in-flow|panel-place|panel-box|submenu-background)-|submenu-icon-)/', explode(' ', $classes)) ?: array();
     sort($found);
     return $found;
 };

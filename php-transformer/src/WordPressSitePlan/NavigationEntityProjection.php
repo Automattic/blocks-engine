@@ -15,7 +15,7 @@ final class NavigationEntityProjection
     public const REFERENCE_CONTRACT = 'explicit_refs/v1';
 
     /** The generated classes that place, box and colour a submenu and its arrow. */
-    private const SUBMENU_STRUCTURE = '/^blocks-engine-(?:submenu-icon-|clipped-submenu$|navigation-(?:panel-place-|submenu-background-|in-flow-|section-open-))/D';
+    private const SUBMENU_STRUCTURE = '/^blocks-engine-(?:submenu-icon-|clipped-submenu$|navigation-(?:panel-(?:place|box)-|submenu-background-|in-flow-|section-open-))/D';
 
     /** Reference metadata: each item's own presentation, in document order. */
     public const ITEMS_KEY = 'blocksEngineNavigationItems';
@@ -105,6 +105,7 @@ final class NavigationEntityProjection
                 'token' => $token, 'reconciliation_identity' => $identity,
             );
             $shared = self::itemPresentation($markup);
+            $sharedSections = self::currentSections($markup);
             $recorded = false;
             foreach ($references as $reference => $occurrence) {
                 $attrs = $occurrence['block']['attrs'];
@@ -113,13 +114,19 @@ final class NavigationEntityProjection
                 // reference whose items present differently renders its own.
                 $own = self::itemPresentation($occurrence['inner']);
                 $ownTypography = array_filter(array_map(static fn(?array $item, ?array $common): array => array_diff_key($item ?? array(), $common ?? array()), $typography[$reference], $sharedTypography));
-                if ($own !== $shared || isset($occurrence['folded']) || array() !== $ownTypography) {
+                // One placement can paint a submenu's parent on the pages the
+                // submenu holds (a phone menu) where another leaves it at rest.
+                $ownSections = self::currentSections($occurrence['inner']);
+                if (isset($occurrence['folded'])) $ownSections = self::subsetPresentation($ownSections, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
+                $ownSections = array_filter($ownSections, static fn(array $item, int $position): bool => isset($item['section']) && $item !== ($sharedSections[$position] ?? null), ARRAY_FILTER_USE_BOTH);
+                if ($own !== $shared || isset($occurrence['folded']) || array() !== $ownTypography || array() !== $ownSections) {
                     $own = self::withCapturedCurrentState($own, $occurrence['captured_inner'], 'page' === $occurrence['kind']);
                     if (isset($occurrence['folded'])) $own = self::subsetPresentation($own, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
                     elseif ($replacedItems) $own = self::withUnfoldedEntityState($own, $unfolded);
                     $own = self::withEntityLabels($own, $occurrence['inner'], $markup);
                     $own = self::withSubmenuStructure($own);
                     foreach ($ownTypography as $position => $item) $own[$position]['typography'] = $item;
+                    foreach ($ownSections as $position => $item) $own[$position] += $item;
                     $attrs['metadata'][self::ITEMS_KEY] = $own;
                     $recorded = true;
                 }
@@ -509,6 +516,17 @@ final class NavigationEntityProjection
                 + (is_array($anchor) ? array('blocksEngineNavigationAnchor' => $anchor) : array())
                 + (null === $label ? array() : array('label' => $label));
         }, $matches[1]);
+    }
+
+    /**
+     * Whether each item is current while its submenu holds the served page.
+     *
+     * @return list<array{section: bool}>
+     */
+    private static function currentSections(string $markup): array
+    {
+        preg_match_all(self::ITEM_PATTERN, $markup, $matches);
+        return array_map(static fn(string $json): array => array('section' => !empty((json_decode($json, true) ?: array())['metadata']['blocksEngineCurrentSection'])), $matches[1]);
     }
 
     /**

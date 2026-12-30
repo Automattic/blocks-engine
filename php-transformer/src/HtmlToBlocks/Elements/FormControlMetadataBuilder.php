@@ -757,10 +757,13 @@ final class FormControlMetadataBuilder
         if ( '' !== ($metadata['required_text'] ?? '') ) {
             unset($metadata['required_indicator']);
         }
-        foreach ( array( 'disabled', 'readonly', 'checked', 'multiple' ) as $attribute ) {
+        foreach ( array( 'readonly', 'checked', 'multiple' ) as $attribute ) {
             if ( $control->hasAttribute($attribute) ) {
                 $metadata[$attribute] = true;
             }
+        }
+        if ( self::isDisabled($control) ) {
+            $metadata['disabled'] = true;
         }
 
         $value = SourceDom::attr($control, 'value');
@@ -1561,6 +1564,24 @@ final class FormControlMetadataBuilder
         return null;
     }
 
+    /** Whether the control is disabled itself or by a fieldset around it, whose first legend stays enabled. */
+    private static function isDisabled(DOMElement $control): bool
+    {
+        if ( $control->hasAttribute('disabled') ) {
+            return true;
+        }
+        for ( $child = $control, $node = $control->parentNode; $node instanceof DOMElement; $child = $node, $node = $node->parentNode ) {
+            if ( 'fieldset' !== strtolower($node->tagName) || ! $node->hasAttribute('disabled') ) {
+                continue;
+            }
+            for ( $first = $node->firstElementChild; null !== $first && 'legend' !== strtolower($first->tagName); $first = $first->nextElementSibling );
+            if ( null === $first || ! $first->isSameNode($child) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function options(DOMElement $select): array
     {
@@ -1579,10 +1600,17 @@ final class FormControlMetadataBuilder
             if ( $option->hasAttribute('selected') ) {
                 $optionMetadata['selected'] = true;
             }
-            if ( $option->hasAttribute('disabled') ) {
+            $group = $option->parentNode;
+            $disabled = $option->hasAttribute('disabled')
+                || ( $group instanceof DOMElement && 'optgroup' === strtolower($group->tagName) && $group->hasAttribute('disabled') );
+            if ( $disabled ) {
                 $optionMetadata['disabled'] = true;
             }
-            if ( '' === trim($value) && ( $option->hasAttribute('disabled') || $option->hasAttribute('selected') ) ) {
+            // The select's prompt: an empty answer shown at first or not offered,
+            // or a text shown at first that can't be chosen again. An option
+            // without a `value` answers with its text.
+            $selected = $option->hasAttribute('selected');
+            if ( $option->hasAttribute('value') ? '' === trim($value) && ( $disabled || $selected ) : $disabled && $selected ) {
                 $optionMetadata['placeholder'] = true;
             }
 

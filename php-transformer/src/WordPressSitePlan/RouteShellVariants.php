@@ -148,10 +148,14 @@ final class RouteShellVariants
                 if (isset($part['provenance']['sources'][$page['source_path']])) continue;
                 $excluded = array_filter($diagnostics, static fn(array $d): bool => $area === ($d['area'] ?? null) && (bool) array_filter($d['exclusions'] ?? array(), static fn(array $e): bool => $page['source_path'] === ($e['source_path'] ?? null) && 'non_equivalent' === ($e['reason'] ?? null)));
                 if (array() === $excluded) continue;
-                $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, $captureEdges);
+                $pageIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
+                $rows = $this->discovery->nestedLandmarkCandidates($pageIndex, $page['source_path'], $area, $captureEdges);
                 // Without a landmark block, the route's own chrome edge is its
                 // shell, as it is for the routes the shared part came from.
                 $edgeRow = array() === $rows && array() !== ($rows = self::routeEdgeRows($page, $area));
+                // Nor need the shared part have come from a landmark: the route's
+                // version is then found the same way, by its place and its menu.
+                $unlabeled = array() === $rows && array() !== ($rows = $this->discovery->unlabeledChromeRows($pageIndex, $page['source_path'], $area));
                 $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell, $stylesheetIds['markers'] ?? array());
                 if (null !== $bundle) {
                     [$pages, $parts, $diagnostic, $runtimeDeclarations] = $bundle;
@@ -183,7 +187,7 @@ final class RouteShellVariants
                 // headers menu items alone do not prove chrome.
                 // A section or div named footer that ends the page is that
                 // route's footer as a contentinfo landmark is.
-                $pageChrome = $edgeRow || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || self::sharesChrome($row['markup'], $partLandmark, 'footer' === $area));
+                $pageChrome = $edgeRow || $unlabeled && self::sharesChrome($row['markup'], $partLandmark, 'footer' === $area) || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || self::sharesChrome($row['markup'], $partLandmark, 'footer' === $area));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -197,7 +201,7 @@ final class RouteShellVariants
                     && self::descendantShellLayout($row['markup']) === self::descendantShellLayout($part['canonical_block_markup'])) continue;
                 $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $row + array('template_part_markup' => $row['markup']), $area);
                 if (array() !== $bindings['refs'] && null === $hoist) continue;
-                $edges = array($index => array($row + array('identity' => $row['identity_markup'], 'nested' => true)));
+                $edges = array($index => array($row + array('identity' => $row['identity_markup'], 'nested' => true, 'unlabeled' => $unlabeled)));
                 $slug = $area . '-' . substr(hash('sha256', $page['source_path']), 0, 12);
                 $partSourcePath = 'wordpress-site-plan/shared/' . $slug . '#' . $area;
                 $variantDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $partSourcePath);
@@ -727,7 +731,7 @@ final class RouteShellVariants
             $sourceMarkup = ChromeIdentity::sharingSourceTagMarkers($copies)[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
-            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
+            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? (empty($edges[$copy][0]['unlabeled']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup($sourceMarkup, $area)) : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
             $first = $group['indexes'][0];
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             // Replace from the end of each page so earlier offsets stay valid.

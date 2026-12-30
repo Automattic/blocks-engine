@@ -75,5 +75,17 @@ foreach (array(390, 700, 1440) as $width) {
         $failures[] = "$width: one mobile opener must reveal the panel; desktop must stay inline without an opener.";
     }
 }
+// The same binding on a link: the menu's own opener replaces it too.
+$linkHtml = str_replace(array('<button type="button"', '</button>', '<span class="sr-only">Menu</span>'), array('<a', '</a>', '<span>Menu</span>'), $html);
+$linkBlocks = (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'content' => $linkHtml))))->toArray()['serialized_blocks'];
+if (1 !== substr_count($linkBlocks, '<!-- wp:navigation ') || str_contains($linkBlocks, 'navbar-toggle')) {
+    $failures[] = 'A link bound to the menu must not stay beside the native opener.';
+}
+// A link bound to a panel without a menu is not the menu's opener.
+$otherHtml = str_replace(array('data-target=".navbar-ex1-collapse"', '</body>'), array('data-target=".details"', '<div class="details collapse"><p>Details</p></div></body>'), $linkHtml);
+$otherBlocks = (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'content' => $otherHtml))))->toArray()['serialized_blocks'];
+if (!str_contains($otherBlocks, 'navbar-toggle')) {
+    $failures[] = 'A link bound to another panel must stay.';
+}
 foreach ($failures as $failure) fwrite(STDERR, 'FAIL: ' . $failure . PHP_EOL);
 exit(array() === $failures ? 0 : 1);

@@ -63,7 +63,7 @@ $routes = 48;
 $css = '';
 for ($i = 0; $i < 300; ++$i) {
     $list = array();
-    for ($k = 0; $k < 20; ++$k) $list[] = '.nav-item-' . $k . ':where(.shared-' . ($i + $k) . ',.shared-' . $k . ' h' . ($k % 6 + 1) . ')';
+    for ($k = 0; $k < 20; ++$k) $list[] = '.menu-item-' . $k . ':where(.shared-' . ($i + $k) . ',.shared-' . $k . ' h' . ($k % 6 + 1) . ')';
     $css .= '.shared-' . $i . ':is(' . implode(',', $list) . '):not(:where(.shared-0,.shared-1)) p,.own-' . ($i % $routes) . '-' . $i . ' .shared-' . $i . '{padding:' . $i . 'px;border:1px solid #c9a24d;letter-spacing:.1em}';
 }
 $shared = '';

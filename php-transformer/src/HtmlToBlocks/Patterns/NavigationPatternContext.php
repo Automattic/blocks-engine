@@ -6,8 +6,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CoreBlockCapabilityMatrix;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\NavigationInFlowSubmenuRuntime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -508,9 +508,6 @@ final class NavigationPatternContext
      * wrapper and the padded list inside it, so the closed list must drop its
      * block-axis padding and border to keep the source's zero footprint.
      */
-    /** The width the wide menu's panel is read at. */
-    private const PANEL_PLACEMENT_WIDTH = 1440.0;
-
     public const CLIPPED_SUBMENU_CLASS = 'blocks-engine-clipped-submenu';
 
     /**
@@ -546,13 +543,20 @@ final class NavigationPatternContext
     public const OPEN_SECTION_CLASS_PREFIX = 'blocks-engine-navigation-section-open-';
 
     /** Marks a submenu that opens inside the menu, as the source's does, instead of over it. The generated theme reads it. */
-    public const IN_FLOW_SUBMENU_CLASS = NavigationInFlowSubmenuRuntime::MARKER;
+    public const IN_FLOW_SUBMENU_CLASS = RenderMetadataVocabulary::NAVIGATION_IN_FLOW_SUBMENU;
 
     /** Marks such a submenu that starts open on the pages of its section; `-below` leaves out the parent's own page. */
     public const IN_FLOW_SECTION_CLASS = 'blocks-engine-navigation-in-flow-section';
 
     /** @var array<string, true> Items whose submenu opens inside the menu, by path. */
     private array $inFlowSubmenus = array();
+
+    /**
+     * Marks a navigation whose source shows no submenu icon although a parent
+     * in it links nowhere. Nothing but core's toggle can open that submenu from
+     * a keyboard or by touch, so the toggle renders, unseen until it has focus.
+     */
+    public const UNSEEN_SUBMENU_TOGGLE_CLASS = 'blocks-engine-navigation-unseen-submenu-toggle';
 
     /**
      * Whether a block-level element inside a navigation link declares its own
@@ -915,6 +919,16 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /** Carry the colour of a wordless toggle link, whose glyph is a font character or a border, onto core's icon. */
+    public function submenuToggleLinkColorMarker(DOMElement $item, DOMElement $toggle): string
+    {
+        $color = 'a' === strtolower($toggle->tagName) ? ($this->submenuIconColor($item, $toggle)['color'] ?? '') : '';
+        if ( '' === $color ) return '';
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $color), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, 'color:' . $color . ';', '');
+        return $marker;
+    }
+
     /**
      * The box that paints a submenu panel: the panel itself, or the list
      * that alone fills an unpainted panel (`.panel>ul{background:#c40}`).
@@ -932,17 +946,16 @@ final class NavigationPatternContext
     }
 
     /**
-     * Carry the place of a panel the source stretches across the menu bar
+     * Carry the place of a panel the source places in the menu bar
      * (`.bar{position:relative}.panel{position:absolute;left:0;right:0}`).
-     * Core positions every item, so its panel starts at the item and is 200px
-     * wide. The boxes below the source's containing block lose their position
+     * Core positions every item, so its panel starts at the item. The boxes below the source's containing block lose their position
      * outside the open overlay, and the panel takes the author's offsets.
      */
     public function submenuPanelPlacementMarker(DOMElement $item, DOMElement $submenu): string
     {
         $values = function (DOMElement $box, array $properties): array {
             $values = array();
-            foreach ( $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH) as $property => $value ) $values[$property] = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+            foreach ( $this->styleResolver->authorViewport->atViewport($box, $properties, SubmenuPanelBox::WIDTH) as $property => $value ) $values[$property] = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
             return $values;
         };
         $positioned = static fn (array $style): bool => ! in_array($style['position'] ?? 'static', array( 'static', 'initial', 'unset' ), true);
@@ -950,7 +963,7 @@ final class NavigationPatternContext
             if ( ! $panel->parentNode instanceof DOMElement || $panel->parentNode->isSameNode($item) ) return '';
         }
         $offset = static fn (string $side): bool => 1 === preg_match('/^-?(?:\d+|\d*\.\d+)(?:px|%)?$/D', $style[$side] ?? '');
-        if ( 'absolute' !== $style['position'] || ! $offset('left') || ! $offset('right') || ! in_array($style['width'] ?? 'auto', array( 'auto', '100%' ), true) ) return '';
+        if ( 'absolute' !== $style['position'] || ( ! $offset('left') && ! $offset('right') ) ) return '';
 
         $menu = null;
         for ( $box = $panel->parentNode; $box instanceof DOMElement && ! $positioned($values($box, array( 'position' ))); $box = $box->parentNode ) {
@@ -959,22 +972,12 @@ final class NavigationPatternContext
         if ( ! $box instanceof DOMElement || $box->isSameNode($item) || SourceDom::elementContains($item, $box) ) return '';
 
         $place = '';
-        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) if ( $offset($side) ) $place .= $side . ':' . $style[$side] . '!important;';
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) if ( $offset($side) || in_array($side, array( 'left', 'right' ), true) ) $place .= $side . ':' . ( $offset($side) ? $style[$side] : 'auto' ) . '!important;';
         $list = strtolower($submenu->tagName) === 'ul' ? $submenu : ( $submenu->getElementsByTagName('ul')->item(0) ?? $submenu );
         $flow = $values($list, array( 'display', 'flex-direction' ));
         $entry = $list->firstElementChild instanceof DOMElement ? $values($list->firstElementChild, array( 'display', 'float' )) : array();
         if ( ( in_array($flow['display'] ?? '', array( 'flex', 'inline-flex' ), true) && ! str_starts_with($flow['flex-direction'] ?? 'row', 'column') )
             || in_array($entry['float'] ?? '', array( 'left', 'right' ), true) || str_starts_with($entry['display'] ?? '', 'inline') ) $place .= 'flex-direction:row!important;';
-
-        // The boxes between the panel and its list become core's one list: it
-        // takes their padding and the list's own columns.
-        $padding = $this->nestedPadding($panel, $list, $values);
-        if ( array() !== array_filter($padding) ) $place .= 'padding:' . implode(' ', array_map(static fn (float $length): string => self::px($length), $padding)) . '!important;';
-        $place .= $this->listColumns($list);
-
-        // Core draws a border the source panel does not have.
-        $borders = array( 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-style' );
-        if ( array() === array_filter(array_merge($values($panel, $borders), $values($this->submenuPaintBox($submenu), $borders)), static fn (string $value): bool => 1 !== preg_match('/^(?:0(?:px)?|none)\b/', $value)) ) $place .= 'border-width:0!important;';
 
         $marker = 'blocks-engine-navigation-panel-place-' . substr(hash('sha256', $place . ( $menu ? 'nav' : '' )), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationPanelPlacement($marker, $place, null !== $menu);
@@ -982,43 +985,20 @@ final class NavigationPatternContext
         return $marker;
     }
 
-    /**
-     * The padding between a panel's edge and the entries of its list, summed
-     * over the boxes that each hold only the next one. Empty when a side is not
-     * a px length, or a box holds more than the list.
-     *
-     * @param callable(DOMElement, list<string>): array<string, string> $values
-     * @return list<float> Top, right, bottom and left, or an empty list.
-     */
-    private function nestedPadding(DOMElement $panel, DOMElement $list, callable $values): array
+    /** Carry the open panel's own box: its size, spacing, frame and side ({@see SubmenuPanelBox}). */
+    public function submenuPanelBoxMarker(DOMElement $item, DOMElement $submenu, bool $placedAboveItem): string
     {
-        $sum = array( 0.0, 0.0, 0.0, 0.0 );
-        for ( $box = $list; $box instanceof DOMElement; $box = $box->parentNode ) {
-            $sides = $this->pxSides($values($box, array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' )), 'padding');
-            if ( null === $sides || ( ! $box->isSameNode($list) && 1 !== $box->childElementCount ) ) return array();
-            foreach ( $sides as $index => $length ) $sum[$index] += $length;
-            if ( $box->isSameNode($panel) ) return $sum;
-        }
+        $box = (new SubmenuPanelBox($this->styleResolver, $this->session->sourceStyleResolutionState(), $item))->declarations($submenu, $placedAboveItem);
+        if ( '' === $box ) return '';
+        $marker = 'blocks-engine-navigation-panel-box-' . substr(hash('sha256', $box), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationPanelBox($marker, $box);
 
-        return array();
+        return $marker;
     }
 
     private static function px(float $length): string
     {
         return 0.0 === $length ? '0' : rtrim(rtrim(number_format($length, 4, '.', ''), '0'), '.') . 'px';
-    }
-
-    /** The columns a source list flows its entries in (`column-count:3`). Core's flex column would ignore them. */
-    private function listColumns(DOMElement $list): string
-    {
-        $declared = $this->styleResolver->authorViewport->atViewport($list, array( 'columns', 'column-count', 'column-width', 'column-gap', 'gap' ), self::PANEL_PLACEMENT_WIDTH);
-        $columns = '';
-        foreach ( $declared as $property => $value ) {
-            $value = trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $list, self::PANEL_PLACEMENT_WIDTH));
-            if ( 1 === preg_match('/^[a-z0-9.%+*\/() -]+$/iD', $value) && ! str_contains($value, 'var(') ) $columns .= $property . ':' . $value . '!important;';
-        }
-
-        return 1 === preg_match('/(?:^|;)(?:columns|column-count|column-width):(?!auto!)/', $columns) ? 'display:block!important;' . $columns : '';
     }
 
     /**
@@ -1035,7 +1015,7 @@ final class NavigationPatternContext
         $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
             return array_map(
                 static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
-                $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH, stateClasses: $classes, stateElement: $item)
+                $this->styleResolver->authorViewport->atViewport($box, $properties, SubmenuPanelBox::WIDTH, stateClasses: $classes, stateElement: $item)
             );
         };
         $hides = static function (array $style): bool {
@@ -1078,6 +1058,9 @@ final class NavigationPatternContext
         $list = $submenu->parentNode?->isSameNode($item) ? $item->parentNode : null;
         if ( ! $toggle instanceof DOMElement || ! $list instanceof DOMElement || ! in_array(strtolower($submenu->tagName), array( 'ul', 'ol' ), true) || $this->revealsSubmenuOnItemState($item, $submenu) ) return '';
         $panel = $read($submenu, array( 'display', 'position', 'float' ));
+        // Laid over the page in the wide menu, it is a flyout there.
+        $wide = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->atViewport($submenu, array( 'position' ), SubmenuPanelBox::WIDTH)['position'] ?? 'static'));
+        if ( in_array($wide, array( 'absolute', 'fixed' ), true) ) return '';
         $menu = $read($list, array( 'display', 'flex-direction' ));
         $entry = $read($item, array( 'display', 'float' ));
         if ( 'none' !== ($panel['display'] ?? '') || ! in_array($panel['position'] ?? 'static', array( 'static', 'relative' ), true)
@@ -1421,7 +1404,7 @@ final class NavigationPatternContext
             if ( $child instanceof DOMElement ) $targets[] = $child;
         }
         foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
-            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
+            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! MediaCondition::allTargetScreen((array) ($rule['conditions'] ?? array())) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
             foreach ( $targets as $target ) {
                 if ( $this->session->sourceStyleResolutionState()->matches($target, (string) ($rule['selector'] ?? '')) ) {
                     $this->submenuToggleIndicators[$toggle->getNodePath() ?? ''] = true;
@@ -1433,6 +1416,25 @@ final class NavigationPatternContext
             $this->unindicatedSubmenuParents[$toggle->getNodePath() ?? ''] = true;
         }
         $this->submenuParentLabels[$toggle->getNodePath() ?? ''] = $isLabelToggle;
+    }
+
+    /** @var array<string, true> Submenu parents whose label links nowhere. */
+    private array $linklessSubmenuParents = array();
+
+    public function recordLinklessSubmenuParent(DOMElement $item): void
+    {
+        $this->linklessSubmenuParents[$item->getNodePath() ?? ''] = true;
+    }
+
+    /** Whether a submenu parent under this source element has a label that links nowhere. */
+    public function hasLinklessSubmenuParentWithin(DOMElement $source): bool
+    {
+        $root = $source->getNodePath() ?? '';
+        if ( '' === $root ) return false;
+        foreach ( $this->linklessSubmenuParents as $path => $_ ) {
+            if ( $path === $root || str_starts_with((string) $path, $root . '/') ) return true;
+        }
+        return false;
     }
 
     /** A submenu parent core's own submenu icon stands in for (a separate source glyph, or the item itself). */
@@ -3385,8 +3387,8 @@ final class NavigationPatternContext
     /**
      * The space the source placed between an icon and its label: its own
      * margin and the space character in a line of text, or the gap of the
-     * nearest ancestor (up to the anchor) that declares one. Falls back to a
-     * small default so a source that expressed the gap only as component
+     * nearest ancestor (up to the anchor) that declares one. A flex box with
+     * neither has none. Falls back to a small default elsewhere, so a source that expressed the gap only as component
      * internals (not CSS) still gets a readable, non-zero separation.
      */
     private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
@@ -3423,6 +3425,12 @@ final class NavigationPatternContext
                 break;
             }
             $node = $node->parentNode;
+        }
+
+        $box = $svg->parentNode;
+        if ( $box instanceof DOMElement && 1 === preg_match('/^(?:inline-)?flex$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($box)['display'] ?? ''))) ) {
+            // The label carries its own margin and padding.
+            return '0';
         }
 
         return '0.375rem';

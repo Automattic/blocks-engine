@@ -35,6 +35,7 @@ $check(in_array('blocks-engine-navigation-in-flow-section-below', $classes, true
 $check(str_contains($site, "['submenuOpenedBy']['click'] = true"), "the theme opens it through core's own state");
 $check(in_array('blocks-engine-navigation-in-flow-section', $compile('', ' z9')[0], true), "a parent open on its own page too starts open there");
 $check(!in_array('blocks-engine-navigation-in-flow-submenu', $compile('.s1{position:absolute}')[0], true), 'a flyout stays a flyout');
+$check(!in_array('blocks-engine-navigation-in-flow-submenu', $compile('@media (min-width:800px){.s1{position:absolute}}')[0], true), 'so does one that is a flyout in the wide menu only');
 $check(!in_array('blocks-engine-navigation-in-flow-submenu', $compile('.menu{display:flex}')[0], true), 'a submenu of a row of items is no part of the row');
 
 if ($failures) exit(1);

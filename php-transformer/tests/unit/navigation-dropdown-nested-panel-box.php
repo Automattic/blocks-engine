@@ -19,13 +19,16 @@ $css = static function (string $rules) use ($link): string {
     return implode("\n", array_column($result['assets'], 'content'));
 };
 $place = static fn (string $styles): string => 1 === preg_match('/([^{},]*panel-place-[a-f0-9]+>\.wp-block-navigation__submenu-container)\{([^}]*)\}/', $styles, $match) ? $match[0] : '';
+$box = static fn (string $styles): string => 1 === preg_match('/panel-box-[a-f0-9]+:is\([^{]*__submenu-container\{([^}]*)\}/', $styles, $match) ? $match[1] : '';
 
 $columns = $css('.list{--n:3;width:100%;column-count:var(--n);column-gap:calc(2px * 4)}');
 $check(1 === preg_match('/submenu-background-[a-f0-9]+>\.wp-block-navigation__submenu-container\{background-color:#ffc\}/', $columns), 'the panel has the colour of the box that paints it');
-$check(str_contains($place($columns), 'padding:10px 12px 10px 12px!important;'), "the entries keep the painted box's padding: " . $place($columns));
-$check(str_contains($place($columns), 'display:block!important;column-count:3!important;column-gap:calc(2px * 4)!important;'), 'the list keeps its columns');
+$check(str_contains($box($columns), 'padding:10px 12px;'), "the entries keep the painted box's padding: " . $box($columns));
+$check(str_contains($box($columns), 'display:block!important;column-count:3;column-gap:calc(2px * 4);'), 'the list keeps its columns: ' . $box($columns));
 $check(str_contains($place($columns), '.wp-block-navigation-item.wp-block-navigation-item.'), 'the place outranks the reset for submenus that leave a clipping landmark');
-$check(!str_contains($place($css('')), 'column-'), 'a list without columns gets none');
+$check(str_contains($box($css('.bar .fit{padding:0 3px 4px}')), 'padding:10px 15px 14px 15px;'), 'the padding of nested boxes adds up: ' . $box($css('.bar .fit{padding:0 3px 4px}')));
+$check(str_contains($box($css('.bar .list{width:200px;padding:5px}')), 'padding:10px 12px;'), 'not into a list with a width of its own');
+$check(!str_contains($box($css('')), 'column-'), 'a list without columns gets none');
 
 if ($failures) exit(1);
 echo "Navigation dropdown nested panel box passed\n";
