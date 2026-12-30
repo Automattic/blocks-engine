@@ -273,6 +273,9 @@ final class CaptureEvidence
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
 
+    /** Observed page-address copy or print action on a button. */
+    public const ACTION = 'data-blocks-engine-capture-action';
+
     /** Config key of a choice group the capture's choice runtime replays. */
     public const CHOICE_GROUP = 'data-blocks-engine-capture-choice-group';
     /** Capture-internal option index; stripped from projected choice markup. */

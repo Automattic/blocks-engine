@@ -32,6 +32,7 @@ if ( 'data-blocks-engine-capture-inert-control' !== ($constants['INERT_CONTROL']
     $failures[] = 'CaptureEvidence::INERT_CONTROL must publish the capture-proven inert control attribute';
 }
 $producerSignals = array(
+    'ACTION' => 'data-blocks-engine-capture-action',
     'RUNTIME_STATE_CLASSES' => 'data-blocks-engine-capture-runtime-state-classes',
     'INTERACTION_HOST' => 'data-blocks-engine-capture-interaction-host',
     'ORIGINAL_SRC' => 'data-blocks-engine-capture-original-src',
