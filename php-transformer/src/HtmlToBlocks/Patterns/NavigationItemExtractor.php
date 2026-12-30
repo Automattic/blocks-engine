@@ -1721,7 +1721,7 @@ final class NavigationItemExtractor
      * item is route-current state, and carrying it would make this document's
      * markup differ from its siblings that share the same shell.
      */
-    public function sharedReplacedWrapperClassNames(DOMElement $navigation): string
+    public function sharedReplacedWrapperClassNames(DOMElement $navigation, NavigationPatternContext $navigationContext): string
     {
         $sets = array();
         foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
@@ -1746,7 +1746,7 @@ final class NavigationItemExtractor
             // so a route-current state expressed on just one item's wrapper
             // (inner or outer) is still excluded, same as today.
             $descendant = $this->discovery->soleMeaningfulChild($anchor);
-            if ( $descendant instanceof DOMElement && $this->hasElementChild($descendant) ) {
+            if ( $descendant instanceof DOMElement && $this->hasElementChild($descendant) && ! self::isFillingTextBox($descendant, $navigationContext) ) {
                 foreach ( SourceDom::tokens(SourceDom::attr($descendant, 'class')) as $candidate ) {
                     if ( SourceDom::isBoundedClassToken($candidate) ) {
                         $classes[$candidate] = true;
@@ -1819,6 +1819,24 @@ final class NavigationItemExtractor
         }
 
         return false;
+    }
+
+    /**
+     * Whether a wrapper of nothing but text fills its link (`width:100%`). The
+     * label keeps it at that size; on the item the same width would be the
+     * whole row's.
+     */
+    private static function isFillingTextBox(DOMElement $element, NavigationPatternContext $navigationContext): bool
+    {
+        $width = $navigationContext->styleResolver()->authorViewport->reference($element, array( 'width' ))['width'] ?? '';
+        if ( ! str_ends_with(CssValueInspector::withoutImportant($width), '%') ) {
+            return false;
+        }
+        while ( 1 === $element->childElementCount && trim($element->textContent) === trim($element->firstElementChild->textContent) ) {
+            $element = $element->firstElementChild;
+        }
+
+        return 0 === $element->childElementCount;
     }
 
     private function navigationTextColorFromStyle(string $style): string

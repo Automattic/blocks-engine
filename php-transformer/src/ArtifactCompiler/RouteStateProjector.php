@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -95,6 +96,7 @@ final class RouteStateProjector
         $files = self::withEquivalentProjectionHooksNamedOnce($files);
         // Route bindings record class names, so they read the aligned ones.
         $files = self::withRouteAlignedChromeClasses($files);
+        $files = self::withMarkedMenuRowItem($files, $entryPath);
         $files = self::bindNavigationRuns(self::bindRetainedLabels($files, $entryPath));
         $files = self::bindCurrentNavigationSources($files);
         $files = self::withRestingChrome($files);
@@ -126,6 +128,44 @@ final class RouteStateProjector
         unset($file);
 
         return array('files' => $files);
+    }
+
+    /**
+     * A plain row of links that a captured menu panel repeats is a menu, but
+     * nothing in it names the served page: at most a class that says nothing
+     * by itself. Mark the item that links to its own page, so what only that
+     * item wears reads as current state, as in any other menu.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<int, array<string, mixed>>
+     */
+    private static function withMarkedMenuRowItem(array $files, string $entryPath): array
+    {
+        foreach ($files as $index => $file) {
+            $html = $file['content'] ?? null;
+            if ('html' !== ($file['kind'] ?? null) || !is_string($html) || !str_contains($html, CaptureEvidence::DIALOG_TRIGGER) || 1 !== preg_match('/\saria-haspopup\s*=\s*["\']?menu\b/i', $html)) continue;
+            $path = (string) ($file['path'] ?? '');
+            $document = HtmlSerialization::parseFragment($html);
+            $changed = false;
+            foreach ((new DOMXPath($document))->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']/../*') ?: array() as $row) {
+                if (!$row instanceof DOMElement || !NavigationDiscovery::isCapturedMenuRow($row)) continue;
+                $own = array();
+                foreach ($row->childNodes as $item) {
+                    if (!$item instanceof DOMElement) continue;
+                    if (self::marksCurrent($item)) continue 2;
+                    $link = 'a' === strtolower($item->tagName) ? $item : $item->getElementsByTagName('a')->item(0);
+                    $href = trim((string) $link?->getAttribute('href'));
+                    if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//') || 1 === preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
+                    $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : $path);
+                    if (self::labelRoute($target) === self::labelRoute($path)) $own[] = $item;
+                }
+                if (1 !== count($own)) continue;
+                $own[0]->setAttribute('aria-current', 'page');
+                $changed = true;
+            }
+            if ($changed) $files[$index]['content'] = HtmlSerialization::documentHtml($document);
+        }
+        return $files;
     }
 
     /**
