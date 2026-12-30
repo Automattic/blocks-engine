@@ -33,4 +33,7 @@ final class RenderMetadataVocabulary
 
     /** Group metadata holding the class list of a dialog state envelope rendered around it. */
     public const DIALOG_STATE_WRAPPER = 'blocksEngineDialogStateWrapper';
+
+    /** Original block depth of a shell used solely to fit native Groups into the depth budget. */
+    public const DEPTH_FOLD = 'blocksEngineDepthFold';
 }

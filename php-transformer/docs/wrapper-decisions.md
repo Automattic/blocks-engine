@@ -79,6 +79,12 @@ All of these tables run in the same order, and with the same short-circuiting an
 side-effect gates (`StyleResolver::presentationAttributes()` registers style
 carriers), as the predicates they replaced.
 
+After template extraction, `DepthFoldedGroups` checks the depth of the
+saved page rather than the source document. A plain div chain folded solely
+for depth can become native Groups again if it moved closer to the page root
+and the expanded branch fits the budget. The rewrite keeps the wrapper HTML
+unchanged and leaves runtime-bound markup alone.
+
 ## Why a kept wrapper was kept (#8239)
 
 Each fold path records its refusal once, where it refuses, in the session's
