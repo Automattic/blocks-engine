@@ -54,8 +54,9 @@ final class ParagraphImageUnwrapping
             $projections->recordUnwrappedImageCarrier($image->getNodePath() ?? '', $marker);
         }
         $attrs = $block['attrs'];
-        // An image floated by its `align` attribute is not on the paragraph's line.
-        $floats = $image instanceof DOMElement && in_array(strtolower(trim($image->getAttribute('align'))), array( 'left', 'right' ), true);
+        // A floated image is not on the paragraph's line, and the paragraph's margins are not the float's.
+        $floats = $image instanceof DOMElement && ( in_array(strtolower(trim($image->getAttribute('align'))), array( 'left', 'right' ), true)
+            || $this->declaresFloat($image) || $this->declaresFloat($child) );
         $attrs['className'] = SourceDom::mergeClassNames(
             (string) ( $attrs['className'] ?? '' ),
             $this->styleResolver->inlineStyle()->inlineGeometryClassName($paragraph, array(), $floats ? array( 'text-align' ) : self::LINE_PROPERTIES),
@@ -78,6 +79,14 @@ final class ParagraphImageUnwrapping
         }
 
         return $this->blockFactory->rebuild($block, $attrs);
+    }
+
+    /** Whether the element's style floats it at any viewport. */
+    private function declaresFloat(DOMElement $element): bool
+    {
+        $floats = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array();
+
+        return array() !== array_diff(array_map(static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $floats), array( 'none' ));
     }
 
     /** An unpositioned image: a box-less figure has no placement to carry for it. */
