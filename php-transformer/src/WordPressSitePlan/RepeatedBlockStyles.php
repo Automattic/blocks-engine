@@ -12,66 +12,39 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /**
- * Moves a block style value that repeats across the blocks of one type into
- * a theme.json block-type style (`styles.blocks.<block>.spacing.margin`) and
- * drops it from those blocks' inline style (#7120).
+ * States a block style that repeats across blocks once, in theme.json, and
+ * drops it from those blocks' inline style (#7120, #7274). Two forms:
  *
- * A captured route keeps the vertical margins of its paragraphs, headings,
- * list items, images, details and groups even when zero, since the user agent
- * and WordPress would otherwise set them (#7099). Under a global reset every
- * such block carries the same `margin-top:0px;margin-bottom:0px`. WordPress
- * prints the block-type style as `:root :where(<selector>){…}` in the global
- * styles, on the frontend and in the editor canvas, after the root layout
- * rules (`:root :where(.is-layout-flow) > *`) at the same 0-1-0 specificity,
- * so it wins over those as the inline value did.
+ * - Block-type style (`styles.blocks.<block>`): only the declarations every
+ *   block of the type carries on the whole site, so it restyles no block and
+ *   a block an owner adds looks like the others. Limited to types with one
+ *   job (DEFAULT_TYPES); a general container or text block never gets one.
+ * - Block style variation (`styles.blocks.<block>.variations.<slug>`): an
+ *   identical style set on several blocks, which get `is-style-<slug>`. It is
+ *   opt-in, so it reaches only the blocks that carry its class.
  *
- * theme.json is site-wide, so a value is hoisted only when it cannot restyle
- * anything else:
- *
- * - Every element the block type's style selector reaches in the emitted
- *   documents is a block of that type, and every one of them carries its own
- *   value for the side (a box with no user-agent margin counts as carrying
- *   zero). A block with a different value keeps it inline, which still wins.
- * - Blocks lose the value only on engine-owned routes, whose stylesheets the
- *   engine writes, and only where nothing else competes for the side: no
- *   matching delivered class rule sets a different margin, its parent has
- *   no nonzero block gap (core's per-container gap rule is printed after
- *   global styles), alignment does not float the box, no device runtime
- *   rewrites its style, and no runtime binding anchors on its markup.
- * - At least two blocks lose it: a value one block carries is not repeated.
- *
- * The same pass generalizes this to opt-in looks: identical style sets on two
- * or more paragraphs, headings, details, groups, lists, list items or image
- * figures (margins only) become `styles.blocks.<block>.variations.<slug>` and
- * the blocks get `is-style-<slug>`. Core prints those as
- * `:root :where(.wp-block-x.is-style-slug)`; a variation is used only when no
- * delivered rule sets one of its longhands to another value on the block, and
- * margin sets only where the block's layout cannot override the variation
- * (see hoistVariations()).
+ * WordPress prints both at specificity 0-1-0, in Global Styles and after it,
+ * on the frontend and in the editor canvas, behind the source sheets. An
+ * inline value moves only when no delivered rule that reaches the block could
+ * win over that with another value (see candidates()); a block with its own
+ * value keeps it inline, which still wins.
  *
  * @internal
  */
 final class RepeatedBlockStyles
 {
     /**
-     * The elements each hoistable block type's theme.json selector reaches:
-     * `p` for core/paragraph, the block class for the others
-     * (`.wp-block-list > li` is approximated by every `li`).
+     * Block types that may get a block-type style. Each is one part of one
+     * widget, so a value all of them share is that widget's design.
      */
-    private const MEMBERS = array(
-        'core/paragraph' => array('tag' => 'p'),
-        'core/heading' => array('class' => 'wp-block-heading'),
-        'core/list-item' => array('tag' => 'li'),
-        'core/image' => array('class' => 'wp-block-image'),
-        'core/group' => array('class' => 'wp-block-group'),
-        'core/details' => array('class' => 'wp-block-details'),
-    );
+    private const DEFAULT_TYPES = array('core/accordion-item', 'core/accordion-heading', 'core/details');
 
     /**
-     * The root tag each variation-capable block type's selector reaches
-     * (`p`, `.wp-block-list > li`, the block class for the others), and the
-     * style families a type's root selector carries when its other supports
-     * target an inner element (image borders and dimensions style the `img`).
+     * The root tag each block type's selector reaches (`p`,
+     * `.wp-block-list > li`, the block class for the others), and the style
+     * families a type's root selector carries when its other supports target
+     * an inner element (image borders and dimensions style the `img`, an
+     * accordion heading's padding its toggle).
      */
     private const VARIATION_ROOTS = array(
         'core/paragraph' => array('tag' => 'p'),
@@ -81,26 +54,17 @@ final class RepeatedBlockStyles
         'core/image' => array('class' => 'wp-block-image', 'families' => array('spacing' => array('margin'))),
         'core/group' => array('class' => 'wp-block-group'),
         'core/details' => array('class' => 'wp-block-details'),
+        'core/accordion-item' => array('class' => 'wp-block-accordion-item'),
+        'core/accordion-heading' => array('class' => 'wp-block-accordion-heading', 'families' => array('typography' => array('fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'lineHeight', 'textTransform'))),
     );
-
-    /** Dynamic blocks whose server render is a bare `<p>` the paragraph style would reach. */
-    private const DYNAMIC_PARAGRAPHS = array('core/site-title', 'core/site-tagline', 'core/post-excerpt', 'core/comment-content', 'core/term-description', 'core/tag-cloud', 'core/latest-comments', 'core/rss');
 
     /** Group tags with no user-agent margin. */
     public const MARGINLESS_GROUP_TAGS = array('div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav');
 
-    /** Declarations that set each physical margin side (horizontal, left-to-right writing). */
-    private const SIDE_PROPERTIES = array(
-        'top' => array('margin', 'margin-top', 'margin-block', 'margin-block-start'),
-        'bottom' => array('margin', 'margin-bottom', 'margin-block', 'margin-block-end'),
-        'left' => array('margin', 'margin-left', 'margin-inline', 'margin-inline-start'),
-        'right' => array('margin', 'margin-right', 'margin-inline', 'margin-inline-end'),
-    );
-
     private const MIN_REPEATS = 2;
 
     /**
-     * @param array<string,array{markup:string,strippable:bool}> $documents Emitted documents by key.
+     * @param array<string,array{markup:string}> $documents Emitted documents by key.
      * @param list<string> $observed Other emitted markup the theme renders, read but never rewritten.
      * @param list<array<string,mixed>> $assets Delivered stylesheet assets.
      * @param list<string> $anchors Block markup runtime bindings search for.
@@ -109,73 +73,98 @@ final class RepeatedBlockStyles
      */
     public static function hoist(array $documents, array $observed, array $assets, array $anchors = array(), array $theme = array()): array
     {
-        // The unrestricted block-type margin is the all-members special case.
-        // Resolve it first, retaining its exposure and layout guards, then group
-        // the remaining exact style sets behind opt-in variation selectors.
-        $result = self::hoistMargins($documents, $observed, $assets, $anchors);
-        foreach ($result['markup'] as $key => $markup) $documents[$key]['markup'] = $markup;
-        $variations = self::hoistVariations($documents, $assets, $anchors, $theme);
-        return array('markup' => array_replace($result['markup'], $variations['markup']), 'blocks' => array_replace_recursive($result['blocks'], $variations['blocks']));
-    }
-
-    private static function hoistMargins(array $documents, array $observed, array $assets, array $anchors): array
-    {
-        $blocks = array();
-        $exposure = array();
-        foreach ($documents as $key => $document) {
-            foreach (self::blocks($document['markup']) as $block) $blocks[] = $block + array('document' => $key, 'strippable' => $document['strippable']);
-            self::countMembers($document['markup'], $exposure);
-        }
-        foreach ($observed as $markup) {
-            foreach (self::blocks($markup) as $block) $blocks[] = $block + array('document' => null, 'strippable' => false);
-            self::countMembers($markup, $exposure);
-        }
-        $classRules = self::classRules($assets);
-        $protected = array();
-        foreach ($documents as $key => $document) $protected[$key] = self::protectedRanges($document['markup'], $anchors);
-
-        $theme = array();
+        [$rules, $styleTests, $constants] = self::rules($assets);
+        $candidates = self::candidates($documents, $rules, $styleTests, $constants, $anchors, $theme);
+        $defaults = self::defaults($documents, $observed, $candidates, $theme);
+        foreach ($candidates as $index => $block) $candidates[$index]['moved'] = self::withoutPaths($block['moved'], $defaults[$block['name']] ?? array());
+        [$variations, $slugs] = self::variations($candidates);
         $edits = array();
-        foreach (self::MEMBERS as $type => $_) {
-            $typed = array_values(array_filter($blocks, static fn(array $block): bool => $block['name'] === $type || ('core/paragraph' === $type && in_array($block['name'], self::DYNAMIC_PARAGRAPHS, true))));
-            $statics = count(array_filter($typed, static fn(array $block): bool => $block['name'] === $type && $block['member']));
-            // An element the selector reaches that is no block of the type.
-            if (($exposure[$type] ?? 0) > $statics) continue;
-            foreach (array_keys(self::SIDE_PROPERTIES) as $side) {
-                $value = self::dominant($typed, $side);
-                if (null === $value || !self::everyCarries($typed, $side, $value, $classRules)) continue;
-                $stripped = array();
-                foreach ($typed as $block) {
-                    if ($block['name'] !== $type || $value !== ($block['margin'][$side] ?? null) || !$block['strippable']) continue;
-                    if (!self::strippable($block, $side, $classRules, $protected[$block['document']] ?? array())) continue;
-                    $stripped[] = $block;
-                }
-                if (count($stripped) < self::MIN_REPEATS) continue;
-                $theme[$type]['spacing']['margin'][$side] = $value;
-                foreach ($stripped as $block) $edits[$block['document']][$block['offset']]['sides'][$side] = self::declaration($side, $value);
-                foreach ($stripped as $block) $edits[$block['document']][$block['offset']]['block'] = $block;
-            }
+        foreach ($candidates as $index => $block) {
+            $slug = $slugs[$index] ?? null;
+            $shared = array_replace_recursive($defaults[$block['name']] ?? array(), null === $slug ? array() : $block['moved']);
+            if (array() !== $shared) $edits[$block['document']][$block['offset']] = array($block, $slug, $shared);
         }
-
         $markup = array();
-        foreach ($edits as $key => $byOffset) {
-            krsort($byOffset);
-            $text = $documents[$key]['markup'];
-            foreach ($byOffset as $edit) $text = self::withoutSides($text, $edit['block'], $edit['sides']);
-            $markup[$key] = $text;
+        foreach ($edits as $key => $changes) {
+            krsort($changes);
+            $markup[$key] = $documents[$key]['markup'];
+            foreach ($changes as [$block, $slug, $shared]) $markup[$key] = self::withSharedStyle($markup[$key], $block, $slug, $shared);
         }
-        return array('markup' => $markup, 'blocks' => $theme);
+        return array('markup' => $markup, 'blocks' => array_replace_recursive($defaults, $variations));
     }
 
     /**
-     * Exact remaining style sets (colours aside), never partial intersections. Only root style
+     * Block-type styles: the declarations every block of a type carries.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    private static function defaults(array $documents, array $observed, array $candidates, array $theme): array
+    {
+        $blocks = array();
+        $exposed = array();
+        foreach (array_merge(array_column($documents, 'markup'), $observed) as $markup) {
+            foreach (self::DEFAULT_TYPES as $type) {
+                $class = self::VARIATION_ROOTS[$type]['class'];
+                if (!str_contains($markup, $class)) continue;
+                $exposed[$type] = ($exposed[$type] ?? 0) + (int) preg_match_all('/\sclass="(?:[^"]*\s)?' . $class . '(?:\s[^"]*)?"/', $markup);
+            }
+            if (array() === $exposed) continue;
+            foreach (self::blocks($markup) as $block) if (in_array($block['name'], self::DEFAULT_TYPES, true)) $blocks[$block['name']][] = $block;
+        }
+        $styles = array();
+        foreach ($blocks as $type => $typed) {
+            // An element the selector reaches that is no block of the type.
+            if (count($typed) !== ($exposed[$type] ?? 0)) continue;
+            $shared = null;
+            foreach ($typed as $block) {
+                $style = self::partition(self::styleOf($block))[0];
+                $shared = null === $shared ? $style : self::commonStyle($shared, $style);
+            }
+            $shared = self::withoutPaths($shared ?? array(), $theme['styles']['blocks'][$type] ?? array());
+            $moving = array_filter($candidates, static fn(array $block): bool => $block['name'] === $type);
+            if (array() !== $shared && count($moving) >= self::MIN_REPEATS && null !== self::styleDeclarations($shared)) $styles[$type] = $shared;
+        }
+        return $styles;
+    }
+
+    /** @return array<string,mixed> A block's `style` attribute. */
+    private static function styleOf(array $block): array
+    {
+        return json_decode(json_encode($block['attributes']->style ?? new \stdClass(), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** The style values both sets hold. */
+    private static function commonStyle(array $a, array $b): array
+    {
+        $common = array();
+        foreach ($a as $key => $value) {
+            if (is_array($value)) $value = is_array($b[$key] ?? null) ? self::commonStyle($value, $b[$key]) : array();
+            elseif ($value !== ($b[$key] ?? null)) continue;
+            if (array() !== $value) $common[$key] = $value;
+        }
+        return $common;
+    }
+
+    /** The style without every path another style sets. */
+    private static function withoutPaths(array $style, array $dropped): array
+    {
+        foreach ($style as $key => $value) {
+            if (!array_key_exists($key, $dropped)) continue;
+            $style[$key] = is_array($value) && is_array($dropped[$key]) ? self::withoutPaths($value, $dropped[$key]) : array();
+            if (array() === $style[$key]) unset($style[$key]);
+        }
+        return $style;
+    }
+
+    /**
+     * The blocks whose inline style set (colours aside) a theme.json style
+     * renders the same. Only root style
      * supports with a proven inline serialization are eligible, and only on
-     * blocks whose root tag the variation selector reaches. Colours stay on the
+     * blocks whose root tag the type's selector reaches. Colours stay on the
      * block (their `has-*` marker classes are part of its saved markup), and an
      * unknown property leaves the entire set inline.
      *
-     * A variation is opt-in, so its exposure is only the blocks that carry its
-     * class. Core prints it as `:root :where(<block selector>.is-style-slug)`
+     * Core prints a variation as `:root :where(<block selector>.is-style-slug)`
      * (0-1-0) after the block type's own style, so it wins over:
      *
      * - top-level element styles, which core prints bare (`h2{…}`,
@@ -192,40 +181,17 @@ final class RepeatedBlockStyles
      * and can outrank the variation blocks the set only when it sets a moved
      * longhand to a different value. Delivered route CSS follows global styles:
      * equal specificity competes, but non-important rules below 0-1-0 cannot.
+     * A rule that tests the `style` attribute itself must match as before.
      *
      * @param array<string,mixed> $theme
+     * @return list<array<string,mixed>> Blocks with their `document` and `moved` style.
      */
-    private static function hoistVariations(array $documents, array $assets, array $anchors, array $theme): array
+    private static function candidates(array $documents, array $rules, array $styleTests, array $constants, array $anchors, array $theme): array
     {
-        $groups = array();
-        // A rule can block a set only through a property a variation moves:
-        // one of the style map's declarations or the longhands they expand
-        // to. Every other declaration of every delivered sheet (layout,
-        // custom properties, each device's gated copy) is never compared, so
-        // it is not collected or parsed.
-        $movable = array_fill_keys(self::styleMap(), true);
-        $movedLonghands = $movable;
-        foreach ($movable as $property => $_) $movedLonghands += self::longhands($property, '0') ?? array();
-        $rules = self::classRules($assets, false, static function (string $property, string $value) use ($movable, $movedLonghands): bool {
-            $longhands = self::longhands($property, $value);
-            if (null !== $longhands) return array() !== array_intersect_key($longhands, $movedLonghands);
-            foreach ($movable as $moved => $_) if (self::competes((string) $moved, $property)) return true;
-            return false;
-        });
-        foreach ($rules as $index => $rule) {
-            $rules[$index]['longhands'] = self::longhands($rule['property'], $rule['value']);
-            // Unsupported selectors remain competitors; their zero counts are
-            // not proof of low specificity. Conditional/layered rules remain
-            // conservative too (important layers reverse cascade order).
-            $counts = CssSelectorMatcher::specificityCounts($rule['parsed']);
-            $rules[$index]['loses'] = $rule['unconditional'] && ($rule['parsed']['supported'] ?? false)
-                && 0 === $counts['ids'] && 0 === $counts['classes']
-                && 1 !== preg_match('/!\s*important\s*$/i', $rule['value']);
-        }
+        $candidates = array();
         $margins = false === ($theme['styles']['spacing']['blockGap'] ?? null);
         $headingCompetitors = self::headingCompetitors($theme);
         foreach ($documents as $key => $document) {
-            if (!$document['strippable']) continue;
             $protected = self::protectedRanges($document['markup'], $anchors);
             foreach (self::blocks($document['markup']) as $block) {
                 $root = self::VARIATION_ROOTS[$block['name']] ?? null;
@@ -238,8 +204,7 @@ final class RepeatedBlockStyles
                 if ($blocked) continue;
                 // Preset attributes stay on the block: they serialize as `has-*`
                 // classes, not inline declarations a variation could replace.
-                $style = json_decode(json_encode($attrs->style ?? new \stdClass(), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
-                [$moved, $kept] = self::partition($style);
+                $moved = self::partition(self::styleOf($block))[0];
                 if (array() === $moved) continue;
                 if (isset($root['families']) && array() !== array_diff_key($moved, $root['families'])) continue;
                 foreach ($root['families'] ?? array() as $family => $keys) if (array() !== array_diff_key($moved[$family] ?? array(), array_flip($keys))) $blocked = true;
@@ -253,11 +218,13 @@ final class RepeatedBlockStyles
                     if (array(array('name' => $property, 'value' => $value)) !== $matches) $blocked = true;
                     if (str_starts_with($property, 'margin-') && (!$margins || !self::layoutAllows($block, substr($property, 7)))) $blocked = true;
                     // `:root :where(p.has-background)` and
-                    // `h2:where(.wp-block-heading).has-background` set padding.
-                    if (str_starts_with($property, 'padding-') && in_array('has-background', $classes, true)) $blocked = true;
-                    // Core scopes list borders to non-nested lists.
-                    if (str_starts_with($property, 'border-') && in_array($block['name'], array('core/list', 'core/list-item'), true) && $block['list_depth'] > ('core/list' === $block['name'] ? 0 : 1)) $blocked = true;
-                    if ('core/heading' === $block['name'] && isset($headingCompetitors[$property])) $blocked = true;
+                    // `h2:where(.wp-block-heading).has-background` set padding;
+                    // a group's `:where(.wp-block-group.has-background)` always loses.
+                    if (str_starts_with($property, 'padding-') && !in_array($block['name'], array('core/group', 'core/accordion-item'), true) && in_array('has-background', $classes, true)) $blocked = true;
+                    // Core scopes list borders and shadows to non-nested lists.
+                    if ((str_starts_with($property, 'border-') || 'box-shadow' === $property) && in_array($block['name'], array('core/list', 'core/list-item'), true) && $block['list_depth'] > ('core/list' === $block['name'] ? 0 : 1)) $blocked = true;
+                    if (in_array($block['name'], array('core/heading', 'core/accordion-heading'), true) && isset($headingCompetitors[$property])) $blocked = true;
+                    $value = strtr($value, $constants);
                     $longhands += self::longhands($property, $value) ?? array($property => $value);
                 }
                 foreach ($rules as $rule) {
@@ -274,44 +241,142 @@ final class RepeatedBlockStyles
                         break;
                     }
                 }
-                if ($blocked) continue;
-                self::sortStyle($moved);
-                $signature = $block['name'] . ':' . json_encode($moved, JSON_THROW_ON_ERROR);
-                $groups[$signature]['style'] = $moved;
-                $groups[$signature]['declarations'] = $declarations;
-                $groups[$signature]['blocks'][] = $block + array('document' => $key, 'kept' => $kept);
+                if ($blocked || self::testsStyle($block, $styleTests, $declarations)) continue;
+                $candidates[] = array('document' => $key, 'moved' => $moved) + $block;
             }
         }
-        $theme = array();
-        $edits = array();
+        return $candidates;
+    }
+
+    /**
+     * Whether a delivered selector testing the `style` attribute would match
+     * another set of elements once the declarations leave the block.
+     */
+    private static function testsStyle(array $block, array $styleTests, array $declarations): bool
+    {
+        if (!isset($block['element']) || array() === $styleTests) return false;
+        $element = $block['element'];
+        $style = $element->getAttribute('style');
+        $kept = self::styleWithout($style, $declarations);
+        foreach ($styleTests as [$selector, $subject]) {
+            // The type and classes alone rule out an element whose state
+            // pseudo-classes cannot be evaluated here.
+            if (null !== $subject && !CssSelectorMatcher::matches($element, $subject)['matches']) continue;
+            $before = CssSelectorMatcher::matches($element, $selector);
+            '' === $kept ? $element->removeAttribute('style') : $element->setAttribute('style', $kept);
+            $after = CssSelectorMatcher::matches($element, $selector);
+            $element->setAttribute('style', $style);
+            if (!$before['supported'] || !$after['supported'] || $before['matches'] !== $after['matches']) return true;
+        }
+        return false;
+    }
+
+    /** @param array<string,string> $declarations */
+    private static function styleWithout(string $style, array $declarations): string
+    {
+        $kept = array_filter(CssRuleAnalyzer::declarationList($style), static fn(array $d): bool => !isset($declarations[$d['name']]));
+        return implode(';', array_map(static fn(array $d): string => $d['name'] . ':' . $d['value'], $kept));
+    }
+
+    /**
+     * Block style variations for the exact style sets that repeat.
+     *
+     * @return array{0:array<string,array<string,mixed>>,1:array<int,string>} Styles by block, and each moved candidate's slug.
+     */
+    private static function variations(array $candidates): array
+    {
+        $groups = array();
+        foreach ($candidates as $index => $block) {
+            if (array() === $block['moved']) continue;
+            self::sortStyle($block['moved']);
+            $signature = $block['name'] . ':' . json_encode($block['moved'], JSON_THROW_ON_ERROR);
+            $groups[$signature]['style'] = $block['moved'];
+            $groups[$signature]['blocks'][$index] = $block;
+        }
+        $styles = array();
+        $slugs = array();
         $used = array();
         // Allocate site-wide names in type/signature order, independent of
         // route traversal order (including types such as list/list-item).
         uksort($groups, static fn(string $a, string $b): int => strcmp(explode(':', $a, 2)[0], explode(':', $b, 2)[0]) ?: strcmp($a, $b));
         foreach ($groups as $group) {
             if (count($group['blocks']) < self::MIN_REPEATS) continue;
-            $shared = null;
-            foreach ($group['blocks'] as $block) {
-                $classes = array_values(array_filter(self::classes($block['tag']['html']), static fn(string $class): bool => !str_starts_with($class, 'be-') && !str_starts_with($class, 'wp-') && !str_starts_with($class, 'has-') && !str_starts_with($class, 'is-') && !str_starts_with($class, 'blocks-engine-') && 1 === preg_match('/^[a-z][a-z0-9-]{0,39}$/', $class)));
-                $shared = null === $shared ? $classes : array_values(array_intersect($shared, $classes));
-            }
-            $type = $group['blocks'][0]['name'];
-            $base = $shared[0] ?? substr($type, 5);
+            $type = reset($group['blocks'])['name'];
+            $base = self::sharedClass($group['blocks'], static fn(array $block): array => self::classes($block['tag']['html']))
+                ?? self::sharedClass($group['blocks'], static fn(array $block): array => ($block['element'] ?? null)?->parentNode instanceof \DOMElement ? preg_split('/\s+/', $block['element']->parentNode->getAttribute('class')) ?: array() : array())
+                ?? substr($type, 5);
             $slug = $base;
             $suffix = 2;
             while (isset($used[$type][$slug])) $slug = $base . '-' . $suffix++;
+            if (!self::shrinks($group['blocks'], $slug, self::styleDeclarations($group['style']) ?? array())) continue;
             $used[$type][$slug] = true;
-            $theme[$type]['variations'][$slug] = $group['style'];
-            foreach ($group['blocks'] as $block) $edits[$block['document']][$block['offset']] = array($block, $slug, $group['declarations']);
+            $styles[$type]['variations'][$slug] = $group['style'];
+            $slugs += array_fill_keys(array_keys($group['blocks']), $slug);
         }
-        $markup = array();
-        foreach ($edits as $key => $changes) {
-            krsort($changes);
-            $text = $documents[$key]['markup'];
-            foreach ($changes as [$block, $slug, $declarations]) $text = self::withVariation($text, $block, $slug, $declarations);
-            $markup[$key] = $text;
+        return array($styles, $slugs);
+    }
+
+    /** The first authored class every block of the group reads. */
+    private static function sharedClass(array $blocks, callable $read): ?string
+    {
+        $shared = null;
+        foreach ($blocks as $block) {
+            $classes = array_values(array_filter($read($block), static fn(string $class): bool => 1 === preg_match('/^(?!be-|wp-|has-|is-|blocks-engine-)[a-z][a-z0-9-]{0,39}$/', $class)));
+            $shared = null === $shared ? $classes : array_values(array_intersect($shared, $classes));
         }
-        return array('markup' => $markup, 'blocks' => $theme);
+        return $shared[0] ?? null;
+    }
+
+    /**
+     * Whether the documents get lighter. WordPress prints a variation's rule
+     * once in each view that uses it, and marks every block with the
+     * variation's class and that rule's own instance class.
+     */
+    private static function shrinks(array $blocks, string $slug, array $declarations): bool
+    {
+        $css = 0;
+        foreach ($declarations as $property => $value) $css += strlen($property . ':' . $value . ';');
+        $classes = 2 * strlen(' is-style-' . $slug) + strlen('--00');
+        $rule = strlen(':root :where(.wp-block-.){}') + strlen(reset($blocks)['name']) + $classes + $css;
+        $documents = array_unique(array_column($blocks, 'document'));
+        return count($blocks) * ($css - $classes) > count($documents) * $rule;
+    }
+
+    /**
+     * Delivered rules that can set a property a style moves, and the selectors
+     * that test the `style` attribute.
+     *
+     * @return array{0:list<array<string,mixed>>,1:list<array{0:array<string,mixed>,1:?array<string,mixed>}>,2:array<string,string>}
+     */
+    private static function rules(array $assets): array
+    {
+        // A rule can block a set only through a property a variation moves:
+        // one of the style map's declarations or the longhands they expand
+        // to. Every other declaration of every delivered sheet (layout,
+        // custom properties, each device's gated copy) is never compared, so
+        // it is not collected or parsed.
+        $movable = array_fill_keys(self::styleMap(), true);
+        $movedLonghands = $movable;
+        foreach ($movable as $property => $_) $movedLonghands += self::longhands($property, '0') ?? array();
+        $styleTests = array();
+        $constants = self::constants($assets);
+        $rules = self::deliveredRules($assets, $styleTests, $constants, static function (string $property, string $value) use ($movable, $movedLonghands): bool {
+            $longhands = self::longhands($property, $value);
+            if (null !== $longhands) return array() !== array_intersect_key($longhands, $movedLonghands);
+            foreach ($movable as $moved => $_) if (self::competes((string) $moved, $property)) return true;
+            return false;
+        });
+        foreach ($rules as $index => $rule) {
+            $rules[$index]['longhands'] = self::longhands($rule['property'], $rule['value']);
+            // Unsupported selectors remain competitors; their zero counts are
+            // not proof of low specificity. Conditional/layered rules remain
+            // conservative too (important layers reverse cascade order).
+            $counts = CssSelectorMatcher::specificityCounts($rule['parsed']);
+            $rules[$index]['loses'] = $rule['unconditional'] && ($rule['parsed']['supported'] ?? false)
+                && 0 === $counts['ids'] && 0 === $counts['classes']
+                && 1 !== preg_match('/!\s*important\s*$/i', $rule['value']);
+        }
+        return array($rules, array_values($styleTests), $constants);
     }
 
     /** Whether the variation selector (`<block selector>.is-style-x`) reaches the block's root tag. */
@@ -389,6 +454,7 @@ final class RepeatedBlockStyles
             'typography.fontSize' => 'font-size', 'typography.fontFamily' => 'font-family',
             'typography.lineHeight' => 'line-height', 'typography.letterSpacing' => 'letter-spacing',
             'typography.textTransform' => 'text-transform', 'typography.textDecoration' => 'text-decoration',
+            'shadow' => 'box-shadow',
             'color.text' => 'color', 'color.background' => 'background-color',
             'border.color' => 'border-color', 'border.style' => 'border-style', 'border.width' => 'border-width', 'border.radius' => 'border-radius',
         );
@@ -536,22 +602,25 @@ final class RepeatedBlockStyles
         return $value;
     }
 
-    private static function withVariation(string $markup, array $block, string $slug, array $declarations): string
+    /** The document with a shared style gone from one block, which names the variation holding it, if one does. */
+    private static function withSharedStyle(string $markup, array $block, ?string $slug, array $shared): string
     {
         $attrs = $block['attributes'];
+        $kept = self::withoutPaths(self::styleOf($block), $shared);
         unset($attrs->style);
-        if (array() !== $block['kept']) $attrs->style = json_decode(json_encode($block['kept'], JSON_THROW_ON_ERROR), false, 512, JSON_THROW_ON_ERROR);
-        $class = 'is-style-' . $slug;
-        $attrs->className = trim(($attrs->className ?? '') . ' ' . $class);
-        $html = $block['tag']['html'];
-        $classes = trim(HtmlTagScanner::attribute($html, 'class') . ' ' . $class);
-        $tag = str_contains($html, 'class="')
-            ? (string) preg_replace_callback('/class="[^"]*"/', static fn(): string => 'class="' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8') . '"', $html, 1)
-            : substr_replace($html, ' class="' . $class . '"', strlen($block['tag']['name']) + 1, 0);
-        $kept = array_filter(CssRuleAnalyzer::declarationList(HtmlTagScanner::attribute($html, 'style')), static fn(array $d): bool => !isset($declarations[$d['name']]));
-        $style = implode(';', array_map(static fn(array $d): string => $d['name'] . ':' . $d['value'], $kept));
+        if (array() !== $kept) $attrs->style = json_decode(json_encode($kept, JSON_THROW_ON_ERROR), false, 512, JSON_THROW_ON_ERROR);
+        $html = $tag = $block['tag']['html'];
+        if (null !== $slug) {
+            $class = 'is-style-' . $slug;
+            $attrs->className = trim(($attrs->className ?? '') . ' ' . $class);
+            $classes = trim(HtmlTagScanner::attribute($html, 'class') . ' ' . $class);
+            $tag = str_contains($html, 'class="')
+                ? (string) preg_replace_callback('/class="[^"]*"/', static fn(): string => 'class="' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8') . '"', $html, 1)
+                : substr_replace($html, ' class="' . $class . '"', strlen($block['tag']['name']) + 1, 0);
+        }
+        $style = self::styleWithout(HtmlTagScanner::attribute($html, 'style'), self::styleDeclarations($shared) ?? array());
         $tag = (string) preg_replace_callback('/\sstyle="[^"]*"/i', static fn(): string => '' === $style ? '' : ' style="' . htmlspecialchars($style, ENT_QUOTES, 'UTF-8') . '"', $tag, 1);
-        $delimiter = '<!-- wp:' . substr($block['name'], 5) . ' ' . BlockAttributes::encode($attrs) . ' -->';
+        $delimiter = '<!-- wp:' . substr($block['name'], 5) . (array() === get_object_vars($attrs) ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->';
         $between = substr($markup, $block['offset'] + strlen($block['delimiter']), $block['tag']['offset'] - $block['offset'] - strlen($block['delimiter']));
         return substr($markup, 0, $block['offset']) . $delimiter . $between . $tag . substr($markup, $block['tag']['offset'] + strlen($html));
     }
@@ -586,7 +655,6 @@ final class RepeatedBlockStyles
                 'json' => $json,
                 'attributes' => $attributes instanceof \stdClass ? $attributes : null,
                 'tag' => $tag,
-                'member' => null !== $tag && self::isMember($name, $tag),
                 'margin' => $margin,
                 'parent_gap' => null === $parent ? null : ($parent['attributes']->style->spacing->blockGap ?? null),
                 'list_depth' => count(array_filter($stack, static fn(int $index): bool => 'core/list' === $blocks[$index]['name'])),
@@ -608,82 +676,10 @@ final class RepeatedBlockStyles
         return $blocks;
     }
 
-    /** @param array{name:string,html:string} $tag */
-    private static function isMember(string $type, array $tag): bool
-    {
-        $member = self::MEMBERS[$type] ?? null;
-        if (null === $member) return false;
-        return isset($member['tag']) ? $member['tag'] === $tag['name'] : in_array($member['class'], self::classes($tag['html']), true);
-    }
-
     /** @return list<string> */
     private static function classes(string $tag): array
     {
         return preg_split('/\s+/', trim(HtmlTagScanner::attribute($tag, 'class')), -1, PREG_SPLIT_NO_EMPTY) ?: array();
-    }
-
-    /** @param array<string,int> $exposure Elements each block type's selector reaches. */
-    private static function countMembers(string $markup, array &$exposure): void
-    {
-        if (!preg_match_all('/<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/', $markup, $matches, PREG_SET_ORDER)) return;
-        foreach ($matches as $match) {
-            $tag = array('name' => strtolower($match[1]), 'html' => $match[0]);
-            foreach (array_keys(self::MEMBERS) as $type) if (self::isMember($type, $tag)) $exposure[$type] = ($exposure[$type] ?? 0) + 1;
-        }
-    }
-
-    /** The value most blocks of the type carry for a side, the first one on a tie. */
-    private static function dominant(array $blocks, string $side): ?string
-    {
-        $counts = array();
-        foreach ($blocks as $block) if (isset($block['margin'][$side])) $counts[$block['margin'][$side]] = ($counts[$block['margin'][$side]] ?? 0) + 1;
-        if (array() === $counts) return null;
-        arsort($counts);
-        return (string) array_key_first($counts);
-    }
-
-    /**
-     * Whether the block-type value leaves every block the selector reaches
-     * as it renders now: each carries its own value, or has no margin on that
-     * side for the user agent to set and the value is zero.
-     */
-    private static function everyCarries(array $blocks, string $side, string $value, array $rules): bool
-    {
-        $zero = 1 === preg_match('/^0(?:\.0+)?(?:px|em|rem|%)?$/', $value);
-        foreach ($blocks as $block) {
-            if (isset($block['margin'][$side])) continue;
-            if (self::deliveredValue($block, $side, $value, $rules)) continue;
-            if ($zero && 'core/list-item' === $block['name']) continue;
-            if ($zero && 'core/group' === $block['name'] && in_array(strtolower((string) ($block['attributes']->tagName ?? 'div')), self::MARGINLESS_GROUP_TAGS, true)) continue;
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * Whether the block-type style alone renders this block's side as its
-     * inline value does.
-     *
-     * @param list<array<string,mixed>> $classRules
-     * @param list<array{0:int,1:int}> $protected
-     */
-    private static function strippable(array $block, string $side, array $classRules, array $protected): bool
-    {
-        $attributes = $block['attributes'];
-        if (!$attributes instanceof \stdClass || null === $block['tag'] || !$block['member']) return false;
-        if (!self::layoutAllows($block, $side)) return false;
-        if (BlockAttributes::encode($attributes) !== $block['json']) return false;
-        if (isset($attributes->metadata->blocksEngineRuntimeAttributes)) return false;
-        foreach ($protected as [$start, $end]) if ($block['offset'] >= $start && $block['offset'] < $end) return false;
-        foreach ($classRules as $rule) {
-            if (!in_array($rule['property'], self::SIDE_PROPERTIES[$side], true)) continue;
-            if (self::sameValue($rule['value'], $block['margin'][$side])) continue;
-            if (self::ruleReaches($block, $rule)) return false;
-        }
-        $declarations = CssRuleAnalyzer::declarationList(HtmlTagScanner::attribute($block['tag']['html'], 'style'));
-        $expected = self::declaration($side, $block['margin'][$side]);
-        $matching = array_filter($declarations, static fn(array $declaration): bool => in_array($declaration['name'], self::SIDE_PROPERTIES[$side], true));
-        return array(array('name' => $expected[0], 'value' => $expected[1])) === array_values($matching);
     }
 
     /**
@@ -708,13 +704,14 @@ final class RepeatedBlockStyles
     }
 
     /**
-     * Delivered margin rules, retaining selectors and values for conservative matching.
+     * Delivered rules, retaining selectors and values for conservative matching.
      *
-     * @param null|callable(string,string):bool $relevant Declarations to keep, by property and value.
+     * @param array<string,array{0:array<string,mixed>,1:?array<string,mixed>}> $styleTests Selectors that test the `style` attribute, with their plain subject.
+     * @param array<string,string> $constants Values to read `var(--name)` as.
+     * @param callable(string,string):bool $relevant Declarations to keep, by property and value.
      */
-    private static function classRules(array $assets, bool $marginsOnly = true, ?callable $relevant = null): array
+    private static function deliveredRules(array $assets, array &$styleTests, array $constants, callable $relevant): array
     {
-        $margins = array_fill_keys(array_merge(...array_values(self::SIDE_PROPERTIES)), true);
         $rules = array();
         // One parse per distinct selector, shared by every declaration row and
         // every sheet repeating it. The matcher's own cache is bounded and may
@@ -722,21 +719,58 @@ final class RepeatedBlockStyles
         $parsed = array();
         $visitor = new CssStylesheetTransformer();
         foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || ($marginsOnly && !str_contains($asset['content'], 'margin'))) continue;
-            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body, array $ancestors) use (&$rules, &$parsed, $margins, $marginsOnly, $relevant): void {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body, array $ancestors) use (&$rules, &$parsed, &$styleTests, $constants, $relevant): void {
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
-                    // Type/universal resets were already resolved by the capture.
-                    // Only class rules can compete with the block-type style.
-                    if ($marginsOnly && !str_contains($selector, '.')) continue;
+                    if (str_contains($selector, '[style')) $styleTests[$selector] = array($parsed[$selector] ??= CssSelectorMatcher::parse($selector), self::plainSubject($selector));
                     foreach (CssRuleAnalyzer::declarationList($body) as $declaration) {
-                        if ($marginsOnly && !isset($margins[$declaration['name']])) continue;
-                        if (null !== $relevant && !$relevant($declaration['name'], $declaration['value'])) continue;
+                        $declaration['value'] = strtr($declaration['value'], $constants);
+                        if (!$relevant($declaration['name'], $declaration['value'])) continue;
                         $rules[] = array('selector' => $selector, 'parsed' => $parsed[$selector] ??= CssSelectorMatcher::parse($selector), 'property' => $declaration['name'], 'value' => $declaration['value'], 'unconditional' => array() === $ancestors);
                     }
                 }
             });
         }
         return $rules;
+    }
+
+    /**
+     * Custom properties that hold one literal everywhere: set on `:root`, and
+     * to nothing else by any rule.
+     *
+     * @return array<string,string> Values by their `var(--name)` reference.
+     */
+    private static function constants(array $assets): array
+    {
+        $values = array();
+        $rooted = array();
+        $visitor = new CssStylesheetTransformer();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || !str_contains($asset['content'], '--')) continue;
+            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body, array $ancestors) use (&$values, &$rooted): void {
+                if (!str_contains($body, '--')) return;
+                foreach (CssRuleAnalyzer::declarationList($body) as $declaration) {
+                    if (!str_starts_with($declaration['name'], '--')) continue;
+                    $values[$declaration['name']][$declaration['value']] = true;
+                    if (':root' === trim($prelude) && array() === $ancestors) $rooted[$declaration['name']] = true;
+                }
+            });
+        }
+        $constants = array();
+        foreach (array_intersect_key($values, $rooted) as $name => $set) {
+            $value = (string) array_key_first($set);
+            if (1 === count($set) && !str_contains($value, 'var(')) $constants['var(' . $name . ')'] = $value;
+        }
+        return $constants;
+    }
+
+    /** A selector's rightmost type and classes, which match at least every element it matches. */
+    private static function plainSubject(string $selector): ?array
+    {
+        // A single compound in `:where()` or `:is()` is part of the subject.
+        $plain = (string) preg_replace('/:(?:where|is)\((\.[\w.-]+)\)/i', '$1', $selector);
+        $plain = (string) preg_replace(array('/\[[^\]]*\]/', '/::?[a-z-]+(\((?:[^()]++|(?1))*\))?/i'), '', $plain);
+        return 1 === preg_match('/[\w-]*(?:\.[\w-]+)*$/', rtrim($plain), $match) && '' !== $match[0] ? CssSelectorMatcher::parse($match[0]) : null;
     }
 
     /** Equivalent zero units are safe even for a shorthand with several sides. */
@@ -755,23 +789,9 @@ final class RepeatedBlockStyles
         if (1 === preg_match('/::?(?:before|after|marker|placeholder|selection|backdrop|first-line|first-letter|file-selector-button)\s*$/i', (string) ($rule['selector'] ?? ''))) return false;
         if (!isset($block['element'])) return true;
         $match = CssSelectorMatcher::matches($block['element'], $rule['parsed']);
-        return !$match['supported'] || $match['matches'];
-    }
-
-    /**
-     * Only an unconditional, direct engine reset proves a marginless block
-     * carries zero. Conditional rules and ancestor-dependent selectors cannot
-     * establish a value across viewport/state changes.
-     */
-    private static function deliveredValue(array $block, string $side, string $value, array $rules): bool
-    {
-        $found = false;
-        foreach ($rules as $rule) {
-            if (!in_array($rule['property'], self::SIDE_PROPERTIES[$side], true) || !self::ruleReaches($block, $rule)) continue;
-            if (!self::sameValue($rule['value'], $value)) return false;
-            if ($rule['unconditional'] && in_array($rule['selector'], array(':root :where(.blocks-engine-synthetic-paragraph)', '.blocks-engine-synthetic-image-figure'), true)) $found = true;
-        }
-        return $found;
+        if ($match['supported']) return $match['matches'];
+        $subject = self::plainSubject((string) $rule['selector']);
+        return null === $subject || CssSelectorMatcher::matches($block['element'], $subject)['matches'];
     }
 
     /**
@@ -788,34 +808,5 @@ final class RepeatedBlockStyles
             for ($offset = strpos($markup, $anchor); false !== $offset; $offset = strpos($markup, $anchor, $offset + 1)) $ranges[] = array($offset, $offset + strlen($anchor));
         }
         return $ranges;
-    }
-
-    /**
-     * The document with the sides dropped from one block's attributes and
-     * root tag's inline style.
-     *
-     * @param array<string,array{0:string,1:string}> $sides
-     */
-    private static function withoutSides(string $markup, array $block, array $sides): string
-    {
-        $attributes = $block['attributes'];
-        $margin = $attributes->style->spacing->margin;
-        foreach (array_keys($sides) as $side) unset($margin->{$side});
-        if (array() === get_object_vars($margin)) unset($attributes->style->spacing->margin);
-        if (array() === get_object_vars($attributes->style->spacing)) unset($attributes->style->spacing);
-        if (array() === get_object_vars($attributes->style)) unset($attributes->style);
-        $name = str_starts_with($block['name'], 'core/') ? substr($block['name'], 5) : $block['name'];
-        $delimiter = '<!-- wp:' . $name . (array() === get_object_vars($attributes) ? '' : ' ' . BlockAttributes::encode($attributes)) . ' -->';
-
-        $html = $block['tag']['html'];
-        $dropped = array_map(static fn(array $declaration): string => $declaration[0], $sides);
-        $kept = array_filter(CssRuleAnalyzer::declarationList(HtmlTagScanner::attribute($html, 'style')), static fn(array $declaration): bool => !in_array($declaration['name'], $dropped, true));
-        $style = implode(';', array_map(static fn(array $declaration): string => $declaration['name'] . ':' . $declaration['value'], $kept));
-        $tag = '' === $style
-            ? (string) preg_replace('/\sstyle="[^"]*"/i', '', $html, 1)
-            : (string) preg_replace_callback('/\sstyle="[^"]*"/i', static fn(): string => ' style="' . htmlspecialchars($style, ENT_QUOTES, 'UTF-8') . '"', $html, 1);
-
-        $between = substr($markup, $block['offset'] + strlen($block['delimiter']), $block['tag']['offset'] - $block['offset'] - strlen($block['delimiter']));
-        return substr($markup, 0, $block['offset']) . $delimiter . $between . $tag . substr($markup, $block['tag']['offset'] + strlen($html));
     }
 }

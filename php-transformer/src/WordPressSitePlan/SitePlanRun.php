@@ -1221,10 +1221,9 @@ final class SitePlanRun
         return $pages;
     }
     /**
-     * Moves block margins that repeat across a block type into theme.json
-     * block styles (RepeatedBlockStyles). It runs once shared chrome sits in
-     * its parts, so a part's blocks are read once, and before templates copy
-     * any markup. Parts lose values only when every route is engine-owned.
+     * States block styles that repeat once, in theme.json
+     * (RepeatedBlockStyles). It runs once shared chrome sits in its parts, so
+     * a part's blocks are read once, and before templates copy any markup.
      *
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:array<int,array<string,mixed>>,theme:array<string,mixed>}
      */
@@ -1234,7 +1233,7 @@ final class SitePlanRun
         foreach (array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts) as $set => $rows) {
             foreach ($rows as $index => $row) {
                 if (!is_string($row['canonical_block_markup'] ?? null)) continue;
-                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup'], 'strippable' => false);
+                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup']);
             }
         }
         $anchors = array();
