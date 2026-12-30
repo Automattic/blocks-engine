@@ -552,6 +552,12 @@ final class PresetThemeStyles
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                } elseif (!isset($raised['body']['font-family']) && $this->restatesBodyFontOnStandIn($selector, $rawValue)) {
+                    // Nothing sits between body and the group that stands
+                    // for a captured document's body, so it inherits the
+                    // font. Its own rule would stop a Global Styles edit
+                    // above everything the document holds.
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif ($this->mayYieldRootFont($selector, $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
@@ -614,6 +620,24 @@ final class PresetThemeStyles
             $rules[] = array('prelude' => $selector, 'body' => $kept);
         }
         return $yields ? $rules : $prelude;
+    }
+
+    /**
+     * Whether a selector is only the gate of a captured device document and
+     * the font it states there is the body's. The group carrying that gate
+     * stands for the captured `<body>`, so a capture copies the body rule
+     * onto it. It keeps the font where another rule states a different one
+     * there, which the yield would expose. Its fallbacks may differ from the
+     * theme's, as they may on `body`, whose rule yields the same way.
+     */
+    private function restatesBodyFontOnStandIn(string $selector, string $value): bool
+    {
+        if ('' === trim($selector) || '' !== EngineMarker::withoutDeviceDocumentGate($selector) || !$this->rendersDefaultTypeface('body', $value)) return false;
+        foreach ($this->fontRules as $rule) {
+            if ($rule['inherits'] || '' !== EngineMarker::withoutDeviceDocumentGate($rule['selector'])) continue;
+            if (null === $rule['value'] || !$this->rendersDefaultTypeface('body', $rule['value'])) return false;
+        }
+        return true;
     }
 
     /** Whether a selector restating the root font styles elements that can inherit it instead. */
