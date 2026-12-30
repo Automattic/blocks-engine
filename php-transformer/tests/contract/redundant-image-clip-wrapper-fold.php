@@ -144,6 +144,26 @@ foreach (array(
     'around an image that does not clip' => array('height:167px', array(0, 100, 300, 167), array('overflow-x' => 'visible', 'overflow-y' => 'visible')),
 ) as $case => $input) $assert($own($thumb(...$input), 'frame', 'photo'), 'a one-axis clip ' . $case . ' keeps a box of its own');
 
+// A listing of such cards, each picture painted by a class of its own. WordPress
+// prints nothing for an image block without a source, so a picture the source
+// could not load stays an empty box and every other card keeps its picture.
+foreach (array('one card' => array('a'), 'one lost card' => array('lost'), 'the first lost' => array('lost', 'a', 'b'), 'a later one lost' => array('a', 'lost', 'b')) as $case => $cards) {
+    $html = '<html lang="en"><head><link rel="stylesheet" href="s.css"></head><body><main>';
+    $clips = array();
+    foreach ($cards as $index => $name) {
+        $html .= '<article><div class="frame" data-blocks-engine-node-id="w' . $index . '"><div class="photo pic-' . $name . '" data-blocks-engine-node-id="c' . $index . '"></div></div><h2>Post ' . $name . '</h2></article>';
+        $clip = array('box' => array(0, 300 * $index, 300, 167), 'styles' => array('overflow-x' => 'auto', 'overflow-y' => 'hidden'));
+        $clips += array('w' . $index => $clip, 'c' . $index => $clip);
+    }
+    $markup = $compile($html . '</main></body></html>', 'article{width:300px}.frame,.photo{height:167px;overflow-y:hidden}.photo{background-size:cover}'
+        . '.pic-a{background-image:url(/a.jpg)}.pic-b{background-image:url(/b.jpg)}.pic-lost{background-image:url(about:blank#source-failed)}', $clips);
+    foreach ($cards as $name) {
+        $block = 'lost' === $name ? '/<div class="[^"]*\bframe\b[^"]*\bpic-lost\b[^"]*"><\/div>/' : '/<figure class="[^"]*\bpic-' . $name . '\b[^"]*"><img[^>]* src="[^"]*' . $name . '\.jpg"/';
+        $assert(1 === preg_match($block, $markup), $case . ': card ' . $name . ' keeps its box: ' . $markup);
+    }
+    $assert(0 === preg_match('/<img(?![^>]* src=)/', $markup), $case . ': no image without a source: ' . $markup);
+}
+
 if (array() !== $failures) {
     fwrite(STDERR, "redundant-image-clip-wrapper-fold:\n- " . implode("\n- ", $failures) . "\n");
     exit(1);
