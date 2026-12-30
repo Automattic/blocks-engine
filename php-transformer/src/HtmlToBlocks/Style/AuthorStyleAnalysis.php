@@ -17,8 +17,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
@@ -184,6 +186,35 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+    /** The authored sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return array() === $this->stylesheetAssets
+            ? $this->combinedCss
+            : self::canvasCssOf($this->stylesheetAssets, array_column($this->stylesheetAssets, 'content'));
+    }
+
+    /**
+     * Joins the sheets the editor canvas loads, each under its own media. The
+     * canvas shows the default device, so a sheet captured only for other
+     * devices never applies there.
+     *
+     * @param list<array<string, mixed>> $stylesheetAssets
+     * @param list<string> $contents One text per asset, in the same order.
+     */
+    public static function canvasCssOf(array $stylesheetAssets, array $contents): string
+    {
+        $sheets = array();
+        foreach ( $stylesheetAssets as $index => $asset ) {
+            $devices = $asset['capture_devices'] ?? array();
+            if ( ! StylesheetActivation::active($asset) || ( array() !== $devices && ! in_array('desktop', $devices, true) ) ) {
+                continue;
+            }
+            $sheets[] = MediaCondition::wrap(CssSyntaxScanner::closedAtEnd($contents[$index]), array( (string) ( $asset['media'] ?? '' ) ));
+        }
+        return implode("\n\n", $sheets);
+    }
+
     public function sourceBody(): DOMElement { return $this->sourceBody; }
 
     /** Whole-site subject evidence, never stylesheet inventory. */
