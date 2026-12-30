@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommen
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMarkerSelector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializationState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -411,6 +412,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         $arms = $this->withoutOwnImageLeaves($selector, $arms, $context);
+        $arms = $this->throughCoverContainers($arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         $arms = $this->withoutRenderedLoginForm($arms, $context);
@@ -447,6 +449,106 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /**
+     * Lead a child selector through the boxes core/cover puts between a source
+     * panel and its children.
+     *
+     * The panel's children sit in the cover's inner container, and in a layout
+     * group inside it when the panel was a flex or grid box. Neither box
+     * weighs anything in the selector. The container, the background image and
+     * the overlay are children no source rule named: a rule that would
+     * reach them (`.hero > *`, `.hero > :first-child`) steps aside.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function throughCoverContainers(array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( ! $context->emits('wp-block-cover__inner-container') ) {
+            return $arms;
+        }
+        $container = '>:where(.wp-block-cover__inner-container)>';
+        $layout = ':where(.' . CoverPattern::LAYOUT_CLASS . ')';
+        $guards = array( ':where(.wp-block-cover__image-background,.wp-block-cover__background,.wp-block-cover__inner-container)', $layout );
+        $matches = fn (string $target): bool => $this->matchesEmittedMarkup(self::restingSelector($target), $context);
+        $projected = array();
+        foreach ( $arms as $arm ) {
+            foreach ( str_contains($arm, '>') ? CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) : array( $arm ) as $selector ) {
+                // Each path resumes after the edge it was led through, so a
+                // cover inside a cover is followed too.
+                $paths = array( array( $selector, 0, false ) );
+                while ( array() !== $paths ) {
+                    list( $target, $from, $led ) = array_shift($paths);
+                    $tokens = CssSelectorTokenizer::tokenize($target);
+                    for ( $index = $from; $index < count($tokens['combinators']); ++$index ) {
+                        $host = substr($target, 0, (int) $tokens['compound_spans'][$index]['end']);
+                        $child = $tokens['compounds'][$index + 1];
+                        if ( '>' !== $tokens['combinators'][$index] || str_contains($child, 'wp-block-cover__') || ! $matches($host . ':where(.wp-block-cover)') ) {
+                            continue;
+                        }
+                        $rest = substr($target, (int) $tokens['compound_spans'][$index + 1]['end']);
+                        foreach ( array( $container => 1, $container . $layout . '>' => 2 ) as $boxes => $steps ) {
+                            $item = self::unlessMatching($child, $guards, fn (string $guarded): bool => $matches($host . $boxes . $guarded));
+                            if ( $matches($host . $boxes . $item) ) {
+                                $paths[] = array( $host . $boxes . $item . $rest, $index + $steps + 1, true );
+                            }
+                        }
+                        $target = $host . '>' . self::unlessMatching($child, $guards, fn (string $guarded): bool => $matches($host . '>' . $guarded)) . $rest;
+                        $tokens = CssSelectorTokenizer::tokenize($target);
+                    }
+                    if ( ! $led || $matches($target) ) {
+                        $projected[] = $target;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($projected));
+    }
+
+    /**
+     * $compound without the elements each guard names, for the guards it reaches.
+     *
+     * @param array<int, string>     $guards
+     * @param callable(string): bool $matches
+     */
+    private static function unlessMatching(string $compound, array $guards, callable $matches): string
+    {
+        $end = CssStylesheetTransformer::pseudoElementOffset($compound) ?? strlen($compound);
+        $guarded = substr($compound, 0, $end);
+        foreach ( $guards as $guard ) {
+            if ( $matches($guarded . $guard) ) {
+                $guarded .= ':not(' . $guard . ')';
+            }
+        }
+
+        return $guarded . substr($compound, $end);
+    }
+
+    /** The elements $selector can name, whatever their state and whichever of their pseudo-elements it paints. */
+    private static function restingSelector(string $selector): string
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $resting = '';
+        foreach ( $tokens['compounds'] as $index => $compound ) {
+            $compound = substr($compound, 0, CssStylesheetTransformer::pseudoElementOffset($compound));
+            $state = CssSyntaxScanner::state();
+            $parts = array( '' );
+            for ( $offset = 0; $offset < strlen($compound); $offset = $next ) {
+                if ( CssSyntaxScanner::isTopLevel($state) && str_contains(':.#[', $compound[$offset]) ) {
+                    $parts[] = '';
+                }
+                $next = CssSyntaxScanner::consume($compound, $offset, $state) ?? strlen($compound);
+                $parts[count($parts) - 1] .= substr($compound, $offset, $next - $offset);
+            }
+            $parts = array_filter($parts, static fn (string $part): bool => ! str_starts_with($part, ':') || 1 !== preg_match(self::STATE_PSEUDO_CLASS_PATTERN, $part));
+            $compound = implode('', $parts);
+            $resting .= ( $index > 0 ? $tokens['combinators'][$index - 1] : '' ) . ( '' === $compound ? '*' : $compound );
+        }
+
+        return $tokens['supported'] ? $resting : $selector;
     }
 
     /**
@@ -779,7 +881,11 @@ final class AuthorSelectorProjector
         $parsed = $context->sourceStyles->parsedSelector($selector);
         if ( ! $parsed['supported'] ) {
             $projectedControls = $this->projectUnsupportedFunctionalControlSelector($selector, $context, $controlWrapper);
-            if ( array() === $projectedControls ) {
+            $dropdownItem = array() === $projectedControls ? $this->projectOwnerStateDropdownItemSelector($selector, $context) : null;
+            if ( array() === $projectedControls ) array_push($arms, ...$this->projectOwnerStateMenuLinkSelectors($selector, $context));
+            if ( null !== $dropdownItem ) {
+                $arms[] = $dropdownItem;
+            } elseif ( array() === $projectedControls ) {
                 $arms[] = $this->rewriteSourceTagTypes($this->projectImageLinkIdentitySelector($selector, $context), $parsed, $context);
             } else {
                 array_push($arms, ...$projectedControls);
@@ -823,19 +929,10 @@ final class AuthorSelectorProjector
         // The emitted tree is authoritative: add a zero-specificity hop
         // only when that topology actually exists, keeping the source arm
         // for matches that were not wrapped.
-        // A column cover inserts two neutral layout boxes between the
-        // source panel and its items. Keep a child selector's source weight
-        // while following that emitted edge (not arbitrary descendants).
         $rightmost = $parsed['rightmost_compound_span'] ?? null;
         $combinators = $parsed['combinators'] ?? array();
         if ( is_array($rightmost) && '>' === end($combinators) ) {
             $start = (int) $rightmost['start'];
-            $coverChild = substr($selector, 0, $start)
-                . ':where(.wp-block-cover__inner-container)>:where(.wp-block-group.' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>'
-                . substr($selector, $start);
-            if ( $this->matchesEmittedMarkup($coverChild, $context) ) {
-                $arms[] = $coverChild;
-            }
             // A card link pushed down into a block wraps all of that block's
             // source children in one layout-transparent `<a>`, so the child
             // edge now passes through it. Follow that one anchor only.
@@ -1246,6 +1343,7 @@ final class AuthorSelectorProjector
     {
         $otherSubjects = array();
         $navigationSubjects = array();
+        $positioned = array();
         // The subject and structural predicates belong to the selector, not
         // to one match, so they are read once per rule.
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
@@ -1257,6 +1355,7 @@ final class AuthorSelectorProjector
                 // existing structural predicates live rather than binding
                 // a captured first/last item to a permanent marker.
                 $otherSubjects[] = $element;
+                if ( NavigationLinkItemRules::isMenuLink($element, $context) ) $positioned[] = $element;
                 continue;
             }
             if (in_array(strtolower($element->tagName), array('li', 'ul', 'ol'), true) && null !== ($subject['type'] ?? null)) {
@@ -1307,6 +1406,9 @@ final class AuthorSelectorProjector
             }
             $navigationProjection = ':root ' . $target . $itemCondition . $this->selectorSpecificityShims($parsed, $context) . $suffix;
             $navigationSubjects[$navigationProjection] = true;
+        }
+        if ( array() !== $positioned && ! $context->selectorProjections->selectsCurrentNavigationState($selector) && ! $context->selectorProjections->selectsRestingNavigationState($selector) ) {
+            foreach ( NavigationLinkItemRules::arms($selector, $positioned, $context, $this->selectorSpecificityShims($parsed, $context)) as $arm ) $navigationSubjects[$arm] = true;
         }
         return array(array_keys($navigationSubjects), $otherSubjects);
     }
@@ -1826,7 +1928,11 @@ final class AuthorSelectorProjector
                 // A leaf kept verbatim inside another block's content (an
                 // icon span in a button label) has its authored classes but
                 // no marker, so only the authored arm reaches it.
-                $hasNonProjected = $hasNonProjected || self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup);
+                // One without classes (the caption of a linked photo) is found
+                // by the selector itself.
+                $hasNonProjected = $hasNonProjected || ( '' === trim(SourceDom::attr($element, 'class'))
+                    ? ! str_contains($context->emittedMarkup, $marker) && $this->matchesEmittedMarkup($selector, $context)
+                    : self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup) );
             } else {
                 $hasNonProjected = true;
             }
@@ -2719,6 +2825,7 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        $replacements += $this->siblingImageReplacements($parsed, $context);
         $bridgeLabels = null;
         foreach ( array_merge($typeSpans, CssSelectorMatcher::functionalTypeSpans($selector)) as $typeSpan ) {
             // A caller that already replaced the compound holding this type has
@@ -3483,6 +3590,33 @@ final class AuthorSelectorProjector
     }
 
     /**
+     * An `img` before `+` or `~` also names the figure the image became: the
+     * next sibling follows that figure, not the image inside it. A figure of
+     * the source keeps its own type, so only generated ones are named.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array<int, array{end: int, value: string}>
+     */
+    private function siblingImageReplacements(array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        $replacements = array();
+        foreach ( $parsed['type_spans'] as $span ) {
+            if ( 'img' !== strtolower((string) $span['name'])
+                || ! in_array($parsed['combinators'][$span['compound'] ?? -1] ?? '', array( '+', '~' ), true)
+                || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS)
+            ) {
+                continue;
+            }
+            $guard = $context->emits('assets/materialized-svg/inline-svg-') ? $this->sourceImageTypeGuard($context) : '';
+            $replacements[(int) $span['start']] = array(
+                'end' => (int) $span['end'],
+                'value' => ':is(img' . $guard . ',:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))',
+            );
+        }
+        return $replacements;
+    }
+
+    /**
      * An ancestor saved under another tag, such as a figure of several things
      * that became a group, still has its source tag's marker.
      *
@@ -3537,12 +3671,15 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        // On the figure the core class only names the block. Its weight would let
+        // `.slides img{opacity:0}` beat the author's stronger `.slides .shown`.
+        $imageBlock = $wrapperOnly ? ':where(.wp-block-image)' : '.wp-block-image';
         $ancestors = $this->loweredAncestorSpans($parsed, $context);
         foreach ( $wrapperOnly ? array( '' ) : NativeImageLeafPresentation::LEAF_PATHS as $leafPath ) {
             $replacements = array(
                 (int) $parsed['rightmost_rewrite_end'] => array(
                     'end' => (int) $parsed['rightmost_rewrite_end'],
-                    'value' => '.wp-block-image' . $leafPath . $imageGuard,
+                    'value' => $imageBlock . $leafPath . $imageGuard,
                 ),
             );
             $rightmostType = $parsed['compounds'][count($parsed['compounds']) - 1]['type'] ?? null;
@@ -3555,6 +3692,7 @@ final class AuthorSelectorProjector
                     );
                 }
             }
+            $replacements += $this->siblingImageReplacements($parsed, $context);
             // core/image absorbs the source anchor as its inner link. Move
             // that compound inside the figure, retaining the generated link's
             // baseline type weight as well as the authored compound's rank.
@@ -4088,7 +4226,138 @@ final class AuthorSelectorProjector
             . $trailingState;
         return $this->rewriteSourceTagTypes($selector, $parsed, $context, '', array(
             $start => array( 'end' => $end, 'value' => $subject ),
-        ) + $this->navigationListHostParentReplacements($selector, $parsed, $context, $matches));
+        ) + $this->navigationSubmenuBoxReplacements($selector, $context, $matches)
+            + $this->navigationListHostParentReplacements($selector, $parsed, $context, $matches));
+    }
+
+    /**
+     * Core renders one list, without the source's classes, for a dropdown's
+     * panel, the boxes in it and its list. A rule that names one of them on its
+     * way to an entry (`.sub li{border-bottom:1px solid}`) addresses Core's
+     * list instead, with the weight of the names it replaces. Core's class is
+     * on every dropdown, so the name has to be as well.
+     *
+     * @param list<DOMElement> $matches
+     * @return array<int, array{end: int, value: string}>
+     */
+    private function navigationSubmenuBoxReplacements(string $selector, AuthorStylesheetProjectionContext $context, array $matches): array
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        if ( ! $tokens['supported'] || array() === $matches ) return array();
+        $levels = null;
+        foreach ( $matches as $item ) {
+            $found = $this->submenuBoxLevels($item, $tokens, $context);
+            // One rule reaching a dropdown's entries and the bar's own through
+            // the same name has no single place to address.
+            if ( array() === $found || ( null !== $levels && $levels !== $found ) ) return array();
+            $levels = $found;
+        }
+
+        $runs = array();
+        foreach ( $levels as $index => $level ) $runs[$level][] = $index;
+        $replacements = array();
+        foreach ( $runs as $indexes ) {
+            $first = min($indexes);
+            $last = max($indexes);
+            $names = array_slice($tokens['compounds'], $first, $last - $first + 1);
+            if ( 1 === count($names) && in_array(strtolower($names[0]), array( 'ul', 'ol', '*' ), true) ) continue;
+            foreach ( $names as $name ) if ( ! $this->namesEveryDropdown($matches[0], $name, $context) ) return array();
+            $shims = '';
+            foreach ( $names as $name ) $shims .= $this->selectorSpecificityShims(CssSelectorMatcher::parse($name), $context);
+            $replacements[$tokens['compound_spans'][$first]['start']] = array(
+                'end' => $tokens['compound_spans'][$last]['end'],
+                'value' => ':where(.wp-block-navigation__submenu-container)' . $shims,
+            );
+        }
+
+        return $replacements;
+    }
+
+    /**
+     * A dropdown entry styled by a state of what holds it
+     * (`.dropdown:hover .sub li{opacity:1}`) follows the rule for the entry at
+     * rest onto Core's list; without it the entry stays as it rests.
+     */
+    private function projectOwnerStateDropdownItemSelector(string $selector, AuthorStylesheetProjectionContext $context): ?string
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $last = count($tokens['compounds']) - 1;
+        if ( ! $tokens['supported'] || $last < 2 || 1 !== preg_match('/^li(?![\w-])/i', $tokens['compounds'][$last]) ) return null;
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $selector) ?? $selector;
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! $parsed['supported'] || $resting === $selector ) return null;
+        $matches = $this->matchingSourceElements($resting, $parsed, $context);
+        if ( ! $this->matchesOnlyNavigationRole($matches, AuthorSelectorProjectionState::NAVIGATION_ITEM, $context) ) return null;
+        $boxes = $this->navigationSubmenuBoxReplacements($selector, $context, $matches);
+        if ( array() === $boxes ) return null;
+        $start = $tokens['compound_spans'][$last]['start'];
+        $shim = $context->authorStyles->classSpecificityShim();
+        $replacements = $boxes + array( $start => array( 'end' => $start + 2, 'value' => '.wp-block-navigation-item' . $this->typeSpecificityShim($context) . ( '' === $shim ? '' : str_repeat(':not(.' . $shim . ')', 3) ) ) );
+        krsort($replacements);
+        foreach ( $replacements as $offset => $replacement ) $selector = substr_replace($selector, $replacement['value'], $offset, $replacement['end'] - $offset);
+
+        return $selector;
+    }
+
+    /** @return list<string> */
+    private function projectOwnerStateMenuLinkSelectors(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $selector) ?? $selector;
+        if ( $resting === $selector ) return array();
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! $parsed['supported'] || $context->selectorProjections->selectsCurrentNavigationState($resting) || $context->selectorProjections->selectsRestingNavigationState($resting) ) return array();
+        $links = array_values(array_filter($this->matchingSourceElements($resting, $parsed, $context), static fn (DOMElement $element): bool => NavigationLinkItemRules::isMenuLink($element, $context)));
+        $states = preg_match_all(self::STATE_PSEUDO_CLASS_PATTERN, substr($selector, 0, (int) (CssSelectorTokenizer::tokenize($selector)['compound_spans'][count($parsed['compounds']) - 1]['start'] ?? 0)));
+
+        return NavigationLinkItemRules::arms($selector, $links, $context, $this->selectorSpecificityShims($parsed, $context) . str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', (int) $states));
+    }
+
+    private function namesEveryDropdown(DOMElement $item, string $compound, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( array( 'ul', 'ol' ) as $tag ) {
+            foreach ( $item->ownerDocument?->getElementsByTagName($tag) ?? array() as $list ) {
+                $named = false;
+                for ( $box = $list; $box instanceof DOMElement && ! $context->selectorProjections->isNavigationSourcePath($context->pathOf($box), AuthorSelectorProjectionState::NAVIGATION_ITEM); $box = $box->parentNode ) {
+                    $named = $named || $context->sourceStyles->matches($box, $compound);
+                }
+                if ( $box instanceof DOMElement && ! $named ) return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The selector's ancestor compounds that name a box of a dropdown around
+     * the item, each with how many dropdowns up from the item it is.
+     *
+     * @param array{compounds: list<string>, combinators: list<string>} $tokens
+     * @return array<int, int>
+     */
+    private function submenuBoxLevels(DOMElement $item, array $tokens, AuthorStylesheetProjectionContext $context): array
+    {
+        $isItem = static fn (DOMElement $element): bool => $context->selectorProjections->isNavigationSourcePath($context->pathOf($element), AuthorSelectorProjectionState::NAVIGATION_ITEM);
+        $levels = array();
+        $level = 0;
+        $element = $item;
+        for ( $index = count($tokens['compounds']) - 2; $index >= 0; --$index ) {
+            $combinator = $tokens['combinators'][$index];
+            $sibling = in_array($combinator, array( '+', '~' ), true);
+            do {
+                if ( ! $sibling && $isItem($element) ) ++$level;
+                $element = $sibling ? $element->previousElementSibling : $element->parentNode;
+                if ( ! $element instanceof DOMElement ) return $levels;
+                $matched = $context->sourceStyles->matches($element, $tokens['compounds'][$index]);
+            } while ( ! $matched && in_array($combinator, array( ' ', '~' ), true) );
+            if ( ! $matched ) return $levels;
+            if ( $sibling || $isItem($element) ) continue;
+            for ( $owner = $element->parentNode; $owner instanceof DOMElement && ! $isItem($owner); ) $owner = $owner->parentNode;
+            // Outside every item the menu itself carries the source's classes.
+            if ( ! $owner instanceof DOMElement ) return $levels;
+            $levels[$index] = $level;
+        }
+
+        return $levels;
     }
 
     /**

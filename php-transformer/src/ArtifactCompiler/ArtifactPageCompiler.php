@@ -24,7 +24,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ValidationException;
 use DOMElement;
 use DOMXPath;
@@ -553,14 +556,83 @@ final class ArtifactPageCompiler
             // whole-artifact driver does the same so both see one conversion.
             $documentFiles = $files;
             $this->assets->indexFiles($documentFiles);
-            try {
-                $documents[$path] = $this->compileHtmlDocumentBlocks((string) ($file['content'] ?? ''), $path, $documentFiles, 'artifact-document', $generatedBlockNamespace, true, $runtimeDeclarations);
-            } catch ( \InvalidArgumentException $error ) {
-                $omittedPages[$path] = self::omittedPageOrRethrow($path, $error);
-            }
+            $document = $this->compilePageDocument($file, $entryPath, $documentFiles, $generatedBlockNamespace, $runtimeDeclarations, $omittedPages);
+            if (null !== $document) $documents[$path] = $document;
         }
         $this->assets->indexFiles($files);
         return $documents;
+    }
+
+    /**
+     * Compile an owned HTML page, or record its omission before any reduction
+     * can claim the page's route, assets or other document output.
+     *
+     * @param array<string,mixed> $file
+     * @param array<int,array<string,mixed>> $files
+     * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<string,array{source_path:string,reason_code:string,message:string}> $omittedPages
+     * @return array<string,mixed>|null
+     */
+    public function compilePageDocument(array $file, string $entryPath, array $files, string $namespace, array $runtimeDeclarations, array &$omittedPages): ?array
+    {
+        $path = (string) ($file['path'] ?? '');
+        $html = (string) ($file['content'] ?? '');
+        $entry = $path === $entryPath;
+        try {
+            $document = $this->compileHtmlDocumentBlocks($html, $path, $files, $entry ? 'artifact-entry' : 'artifact-document', $namespace, true, $runtimeDeclarations);
+        } catch (\InvalidArgumentException $error) {
+            if ($entry) throw $error;
+            $omittedPages[$path] = self::omittedPageOrRethrow($path, $error);
+            return null;
+        }
+        if ($entry || '' !== trim($document['serialized_blocks']) || !self::canOmitEmptyPage($file, $entryPath, $files)) return $document;
+
+        // The compiled-site report gives a standalone conversion a chance to
+        // recover empty output. Preserve that result rather than omitting a
+        // page that the report would have kept.
+        $fallback = '' === $document['serialized_blocks'] ? $this->htmlDocumentBlockMarkup($html) : '';
+        if ('' !== $fallback) {
+            $document['fallback_block_markup'] = $fallback;
+            return $document;
+        }
+
+        $stylesheets = $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $path, $files), $files);
+        $boxTree = ($this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader))->forSource($files, $path, $this->localBoxTrees);
+        $omittedPages[$path] = array(
+            'source_path' => $path,
+            'reason_code' => 'page_compile_empty_block_markup',
+            'message' => EmptyPageSourceText::message($html, array_values($stylesheets), $boxTree),
+        );
+        // Import diagnostics belong to this document, not to the next page.
+        $this->stylesheets->takeImportDiagnostics();
+        return null;
+    }
+
+    /** @param array<string,mixed> $file @param array<int,array<string,mixed>> $files */
+    private static function canOmitEmptyPage(array $file, string $entryPath, array $files): bool
+    {
+        $path = $file['path'] ?? null;
+        if (!is_string($path) || !WordPressSitePlan::safePath($path)) return false;
+        $root = PageRoute::entryRoot(array(array('source_path' => $entryPath, 'entrypoint' => true)));
+        $route = $file['metadata']['route_path'] ?? null;
+        try {
+            if (is_string($route) && '' !== $route) {
+                PageRoute::canonical($route);
+            } elseif ('' !== $root && !str_starts_with($path, $root . '/')) {
+                return false;
+            }
+            PageRoute::fromSource($path, $root);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+        // Do not remove conflicting identities before site-plan validation.
+        $seen = false;
+        foreach ($files as $candidate) {
+            if ($path !== ($candidate['path'] ?? null)) continue;
+            if ($seen) return false;
+            $seen = true;
+        }
+        return !DocumentIdentity::allowsEmptyPageMarkup(array('html' => $file['content'] ?? ''));
     }
 
     /** @param array<int,array<string,mixed>> $runtimeDeclarations @return array<int,array<string,mixed>> */

@@ -104,6 +104,12 @@ final class PatternContext
         return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'lostIcons' => array(), 'drawings' => array(), 'drawsOwnIcon' => false);
     }
 
+    /** @return list<array{element: DOMElement, markup: string}> {@see DisclosureControlPresentation::replacedIconImages()} */
+    public function replacedIconImages(DOMElement $control): array
+    {
+        return $this->disclosure?->replacedIconImages($control) ?? array();
+    }
+
     /** An SVG of an accordion's label as the image that label can hold, or null when it cannot. */
     public function labelDrawingMarkup(DOMElement $svg): ?string
     {

@@ -21,7 +21,8 @@ final class NativeGetFormControlConverter implements ElementConverter
         private readonly AuthoredFormControlBlockConverter $authoredFormControlBlockConverter,
         private readonly FormControlMetadataBuilder $formControlMetadataBuilder,
         private readonly StyleResolver $styleResolver,
-        private readonly SourceBlockCreator $createBlock
+        private readonly SourceBlockCreator $createBlock,
+        private readonly RuntimeDomTargets $runtimeDomTargets
     ) {
     }
 
@@ -35,8 +36,13 @@ final class NativeGetFormControlConverter implements ElementConverter
             || ('output' === $tagName && 0 === $element->childElementCount)) {
             return ConversionOutcome::handled($this->authoredFormControlBlockConverter->input($element, null, true, true));
         }
+        // A hidden input with no form paints nothing and is never submitted.
+        // Only a script can read it, so it stays when a kept script does.
+        if (FormControlClassifier::isFormlessHiddenInput($element) && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+            return ConversionOutcome::handled(null);
+        }
         // Typed baseline facts are a native-control contract even without CSS,
-        // including hidden/file/readonly controls and controls outside a form.
+        // including file/readonly controls and other controls outside a form.
         if (null !== NativeControlState::attributes($element)) {
             $block = match ($tagName) {
                 'input' => $this->authoredFormControlBlockConverter->input($element, null, false, true),

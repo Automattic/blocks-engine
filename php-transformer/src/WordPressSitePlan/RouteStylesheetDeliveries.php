@@ -106,7 +106,9 @@ final class RouteStylesheetDeliveries
      * navigation and pagination state): never pruned by absence. Where core
      * uses a common word for a closed set of classes (`format-image`,
      * `menu-item-12`, `page-id-7`, `avatar-96`), only that set is listed:
-     * `.format-card` or `.menu-toggle` is an author's own class.
+     * `.format-card` or `.menu-toggle` is an author's own class. The prefixes
+     * {@see self::AUTHOR_NAMED_CLASS} splits stay whole here, so a class some
+     * markup names is still kept on every route.
      */
     private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu(?:$|-item|-.+-container$)|sub-menu|page(?:$|d$|d-\d|-(?:id|item|paged)-|-(?:parent|child|template|numbers|links|title)|_item)|post|type-|status-|format-(?:standard|aside|chat|gallery|link|image|quote|status|video|audio)$|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar(?:$|-\d+$|-default$)|emoji|children$|sticky|hentry|nav-)/i';
     /**
@@ -126,6 +128,14 @@ final class RouteStylesheetDeliveries
      * these.
      */
     private const RENDERED_CLASS = '/^(?:entry-|lightbox-|hidden-by-default$|disable-default-overlay$|always-shown$|photo$|fn$|url$|vcard$|says$|reply$|dots$|next$|prev$|cat-item|more-link$|edit-link$|gallery|pingback$|trackback$|rss-|widget|wpcf7|rich-text$|block-|interface-|edit-)/i';
+    /**
+     * Classes that only start like one WordPress prints: `.search-tray` or
+     * `.post-card`, unlike `.search-form`, `.post-7` or `.comment-body`. The
+     * names excluded here are those core, its widgets and blocks, the comment
+     * form and a store plugin print. A class of this shape that nothing on
+     * the site names is one conversion consumed.
+     */
+    private const AUTHOR_NAMED_CLASS = '/^(?!post(?:$|_|ed|-\d|id-|form$|s-navigation$|-(?:categories|comments|date|edit-link|format|meta|nav|page-numbers|password|revisions|state|template|type))|search(?:$|form$|submit$|-(?:results|no-results|field|submit|icon)$|-form|-paged-)|comments?(?:$|_|form|list$|metadata$|-(?:area|author|awaiting|body|content|date|edit-link|form|link|list|meta|navigation|notes|page|pagination|reply(?:$|-(?:link|login|title)$)|respond|subscription|template|text|title))|nav-(?:links|next|previous|menu|tab)|custom-(?:background|header|html|logo|size)|columns-(?:\d|default$))(?:posts?-|search-|comments?-|nav-|custom-|columns-)/i';
     /**
      * Blocks that print other posts' saved content, whose classes no markup
      * of the document spells: core/post-content, and core/latest-posts,
@@ -1134,8 +1144,8 @@ final class RouteStylesheetDeliveries
      * The sheet's class selectors (as spelled in it) naming an authored class
      * some document carries, or one conversion consumed (no emitted markup
      * names it, and WordPress does not render it), but nothing every route
-     * renders and no script. Compiled classes need positive document evidence
-     * and are returned separately so they never enter the authored proofs.
+     * renders and no script. Compiled classes are returned separately so they
+     * never enter the authored proofs.
      *
      * @param array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string} $carried
      * @return array{array<string,string>,array<string,true>} Authored spellings to classes, then compiled class set.
@@ -1151,13 +1161,16 @@ final class RouteStylesheetDeliveries
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
             if (isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
-            if ($spelling === $class && isset($carried['elsewhere'][$class]) && 1 === preg_match(self::COMPILED_CLASS, $class)) {
+            // Minted by the compiler for elements in the markup, so one no
+            // markup names lost its elements to conversion.
+            if ($spelling === $class && 1 === preg_match(self::COMPILED_CLASS, $class)) {
                 $compiled[$class] = true;
                 continue;
             }
-            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))) continue;
+            $named = isset($carried['elsewhere'][$class]);
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class) && ($named || 1 !== preg_match(self::AUTHOR_NAMED_CLASS, $class)))) continue;
             // Named by no document: consumed by conversion, unless WordPress renders it.
-            if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
+            if (!$named && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;
         }
         return array($classes, $compiled);

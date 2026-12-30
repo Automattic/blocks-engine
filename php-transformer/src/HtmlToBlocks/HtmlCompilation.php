@@ -168,6 +168,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\OwnSaveShapeInverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedDisclosureIcon;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\QuirksModeSource;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\RuntimeScriptProjections;
@@ -947,7 +948,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->authoredFormControlBlockConverter,
                 $formControlMetadataBuilder,
                 $this->styleResolver,
-                $this
+                $this,
+                $this->runtimeIslands
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
@@ -977,7 +979,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session, $this, $this->blockMaterializer->withDeviceVisibility(...)),
+            new CopyToClipboardConverter(
+                $this->session,
+                $this,
+                $this->blockMaterializer->withDeviceVisibility(...),
+                $this->authoredFormControlBlockConverter->inlineSvgButton(...)
+            ),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
@@ -1400,6 +1407,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         CapturedNavigationPanels::restoreRestingStates($body);
         // Capture evidence, not content: read before anything serializes the source.
         $this->session->installCapturedGlyphColors(CapturedGlyphColor::detach($body));
+        $this->session->installCapturedDisclosureIcons(CapturedDisclosureIcon::detach($body));
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
@@ -1465,6 +1473,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
+        (new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState()))->wrapPairs($body);
         // A menu row's "More" panel becomes the submenu of the item that opens it.
         if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -2268,6 +2277,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return $interactionHost && is_array($block) ? $this->withInteractionHooks($element, $block) : $block;
         }
         $tagName = strtolower($element->tagName);
+        // No block took this part as the panel its button opens.
+        if ( Elements\HiddenDisclosures::opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
+            $element->removeAttribute('hidden');
+        }
 
         // An adopted dialog panel's bindings belong to the panel before any
         // converter claims it; its shell then converts it as ordinary content.

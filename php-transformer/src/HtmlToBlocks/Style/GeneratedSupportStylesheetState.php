@@ -40,6 +40,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $disclosureSummaryContentCarrierPresentation = array();
 
+    /** @var array<string, array{icons: list<array{index: int, path: string, states: array<string, string>}>, hasCarrier: bool}> */
+    private array $disclosureSummaryIcons = array();
+
     /** @var array<string, array<string, string>> */
     private array $disclosureControlConditionalDisplay = array();
 
@@ -179,6 +182,9 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $navigationLinkLeadingIcons = array();
+
+    /** @var array<string, true> Icons whose margin already holds their link's gap. */
+    private array $navigationLinkIconsWithGap = array();
 
     /** @var array<string, string> */
     private array $navigationSubmenuBackgrounds = array();
@@ -430,6 +436,12 @@ final class GeneratedSupportStylesheetState
         $this->disclosureSummaryMarkerSuppression[$className] = $suppressMarker;
     }
 
+    /** @param list<array{index: int, path: string, states: array<string, string>}> $icons {@see SvgDisclosureIndicator::replacedIcons()} */
+    public function registerDisclosureSummaryIcons(string $className, array $icons, bool $hasCarrier): void
+    {
+        $this->disclosureSummaryIcons[$className] = array('icons' => $icons, 'hasCarrier' => $hasCarrier);
+    }
+
     public function registerDisclosureSummaryContentCarrierPresentation(string $className, string $declarations): void
     {
         $this->disclosureSummaryContentCarrierPresentation[$className] = $declarations;
@@ -518,9 +530,15 @@ final class GeneratedSupportStylesheetState
      * projected as a leading `::before` mark beside the kept label, unlike
      * {@see self::registerNavigationLinkIcon()}'s icon-only replacement.
      */
-    public function registerNavigationLinkLeadingIcon(string $className, string $declarations): void
+    public function registerNavigationLinkLeadingIcon(string $className, string $declarations, bool $holdsGap = false): void
     {
         $this->navigationLinkLeadingIcons[$className] = $declarations;
+        if ( $holdsGap ) $this->navigationLinkIconsWithGap[$className] = true;
+    }
+
+    public function navigationLinkIconHoldsGap(string $className): bool
+    {
+        return isset($this->navigationLinkIconsWithGap[$className]);
     }
 
     public function navigationLinkLeadingIcon(string $className): string
@@ -534,6 +552,14 @@ final class GeneratedSupportStylesheetState
     public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = ''): void
     {
         $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
+    }
+
+    /** @var array<string, string> */
+    private array $navigationPanelBoxes = array();
+
+    public function registerNavigationPanelBox(string $className, string $box): void
+    {
+        $this->navigationPanelBoxes[$className] = $box;
     }
 
     /** @var array<string, string> */
@@ -671,7 +697,7 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
-                $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( '' !== $geometry['glyph'] ) $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
             }
         }
         foreach ($this->navigationPanelPlacements as $className => $placement) {
@@ -687,6 +713,12 @@ final class GeneratedSupportStylesheetState
                 $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
                 $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
+            }
+        }
+        foreach ($this->navigationPanelBoxes as $className => $box) {
+            if (str_contains($serializedBlocks, $className)) {
+                // Closed, Core gives the panel no size; its box there would widen the page.
+                $parts[] = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . ':is(:hover,:focus-within,:has(>[aria-expanded="true"]),[class*="blocks-engine-navigation-section-open-"].current-menu-item)>.wp-block-navigation__submenu-container{' . $box . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {
@@ -713,6 +745,18 @@ final class GeneratedSupportStylesheetState
                     // summary rule already states would apply twice when relative.
                     $inheritSize = preg_match('/(?:^|;)font-size:/', $declarations) ? 'font-size:inherit!important;' : '';
                     $parts[] = $summary . $carrier . '{' . $inheritSize . 'display:inline!important;padding:0!important;border:0!important;margin:0!important;background:none!important;box-shadow:none!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;position:static!important;float:none!important}';
+                }
+            }
+        }
+        foreach ($this->disclosureSummaryIcons as $className => ['icons' => $icons, 'hasCarrier' => $hasCarrier]) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            foreach ($icons as $icon) {
+                $path = '>summary' . ( $hasCarrier && '' !== $icon['path'] ? '>*' : '' ) . ( '' === $icon['path'] ? ' :is(svg,img)' : $icon['path'] );
+                foreach ($icon['states'] as $state => $declarations) {
+                    $box = '.wp-block-details.' . $className . ( 'open' === $state ? '[open]' : ':not([open])' ) . $path;
+                    // The icon's own artwork gives way in its box: an image's moves out of view, an SVG's is not displayed.
+                    $parts[] = $box . '{' . $declarations . ';object-position:-99999px 0}';
+                    $parts[] = $box . '>*{display:none}';
                 }
             }
         }

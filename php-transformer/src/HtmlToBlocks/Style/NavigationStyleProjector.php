@@ -2040,10 +2040,10 @@ final class NavigationStyleProjector
     }
 
     /**
-     * Restore the source padding core resets on a submenu's parent link in the
-     * open overlay. The rule names the open container, so the closed row keeps
-     * the author's own cascade, and the item's direct content, so the links in
-     * its submenu are not reached.
+     * Restore the source padding core replaces on a submenu's parent link: in
+     * the open overlay, and on one inside another dropdown. The closed row
+     * keeps the author's own cascade, and the rule names the item's direct
+     * content, so the links in its submenu are not reached.
      *
      * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
      *
@@ -2057,7 +2057,8 @@ final class NavigationStyleProjector
 
         $rules = array();
         foreach ( array_unique($matches[0]) as $class ) {
-            $selector = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $label = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $selector = '.wp-block-navigation__responsive-container.is-menu-open ' . $label . ',.wp-block-navigation .has-child .wp-block-navigation__submenu-container>' . $label;
             $css = '';
             foreach ( $this->session->generatedSupportStylesheetState()->navigationParentLinkPadding($class) as $padding ) {
                 $declarations = array();
@@ -2167,7 +2168,10 @@ final class NavigationStyleProjector
                 }
                 $content = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
                 $icon = $content . ( isset($side[2]) ? '>.wp-block-navigation-item__label' : '' ) . ( 'trailing' === $side[1] ? '::after' : '::before' );
-                $rules[$class] = $icon . '{' . $declarations . '}'
+                // The author's rule can make this link a flex box too. Its gap would
+                // then come on top of the icon's margin.
+                $rules[$class] = ( $this->session->generatedSupportStylesheetState()->navigationLinkIconHoldsGap($class) ? $content . '{column-gap:0!important}' : '' )
+                    . $icon . '{' . $declarations . '}'
                     . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $icon);
             }
         }

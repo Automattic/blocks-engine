@@ -507,9 +507,6 @@ final class NavigationPatternContext
      * wrapper and the padded list inside it, so the closed list must drop its
      * block-axis padding and border to keep the source's zero footprint.
      */
-    /** The width the wide menu's panel is read at. */
-    private const PANEL_PLACEMENT_WIDTH = 1440.0;
-
     public const CLIPPED_SUBMENU_CLASS = 'blocks-engine-clipped-submenu';
 
     /**
@@ -540,6 +537,13 @@ final class NavigationPatternContext
 
     /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
     public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
+
+    /**
+     * Marks a navigation whose source shows no submenu icon although a parent
+     * in it links nowhere. Nothing but core's toggle can open that submenu from
+     * a keyboard or by touch, so the toggle renders, unseen until it has focus.
+     */
+    public const UNSEEN_SUBMENU_TOGGLE_CLASS = 'blocks-engine-navigation-unseen-submenu-toggle';
 
     /**
      * Whether a block-level element inside a navigation link declares its own
@@ -900,6 +904,16 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /** Carry the colour of a wordless toggle link, whose glyph is a font character or a border, onto core's icon. */
+    public function submenuToggleLinkColorMarker(DOMElement $item, DOMElement $toggle): string
+    {
+        $color = 'a' === strtolower($toggle->tagName) ? ($this->submenuIconColor($item, $toggle)['color'] ?? '') : '';
+        if ( '' === $color ) return '';
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $color), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, 'color:' . $color . ';', '');
+        return $marker;
+    }
+
     /**
      * The box that paints a submenu panel: the panel itself, or the list
      * that alone fills an unpainted panel (`.panel>ul{background:#c40}`).
@@ -917,17 +931,16 @@ final class NavigationPatternContext
     }
 
     /**
-     * Carry the place of a panel the source stretches across the menu bar
+     * Carry the place of a panel the source places in the menu bar
      * (`.bar{position:relative}.panel{position:absolute;left:0;right:0}`).
-     * Core positions every item, so its panel starts at the item and is 200px
-     * wide. The boxes below the source's containing block lose their position
+     * Core positions every item, so its panel starts at the item. The boxes below the source's containing block lose their position
      * outside the open overlay, and the panel takes the author's offsets.
      */
     public function submenuPanelPlacementMarker(DOMElement $item, DOMElement $submenu): string
     {
         $values = function (DOMElement $box, array $properties): array {
             $values = array();
-            foreach ( $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH) as $property => $value ) $values[$property] = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+            foreach ( $this->styleResolver->authorViewport->atViewport($box, $properties, SubmenuPanelBox::WIDTH) as $property => $value ) $values[$property] = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
             return $values;
         };
         $positioned = static fn (array $style): bool => ! in_array($style['position'] ?? 'static', array( 'static', 'initial', 'unset' ), true);
@@ -935,7 +948,7 @@ final class NavigationPatternContext
             if ( ! $panel->parentNode instanceof DOMElement || $panel->parentNode->isSameNode($item) ) return '';
         }
         $offset = static fn (string $side): bool => 1 === preg_match('/^-?(?:\d+|\d*\.\d+)(?:px|%)?$/D', $style[$side] ?? '');
-        if ( 'absolute' !== $style['position'] || ! $offset('left') || ! $offset('right') || ! in_array($style['width'] ?? 'auto', array( 'auto', '100%' ), true) ) return '';
+        if ( 'absolute' !== $style['position'] || ( ! $offset('left') && ! $offset('right') ) ) return '';
 
         $menu = null;
         for ( $box = $panel->parentNode; $box instanceof DOMElement && ! $positioned($values($box, array( 'position' ))); $box = $box->parentNode ) {
@@ -944,19 +957,26 @@ final class NavigationPatternContext
         if ( ! $box instanceof DOMElement || $box->isSameNode($item) || SourceDom::elementContains($item, $box) ) return '';
 
         $place = '';
-        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) if ( $offset($side) ) $place .= $side . ':' . $style[$side] . '!important;';
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) if ( $offset($side) || in_array($side, array( 'left', 'right' ), true) ) $place .= $side . ':' . ( $offset($side) ? $style[$side] : 'auto' ) . '!important;';
         $list = strtolower($submenu->tagName) === 'ul' ? $submenu : ( $submenu->getElementsByTagName('ul')->item(0) ?? $submenu );
         $flow = $values($list, array( 'display', 'flex-direction' ));
         $entry = $list->firstElementChild instanceof DOMElement ? $values($list->firstElementChild, array( 'display', 'float' )) : array();
         if ( ( in_array($flow['display'] ?? '', array( 'flex', 'inline-flex' ), true) && ! str_starts_with($flow['flex-direction'] ?? 'row', 'column') )
             || in_array($entry['float'] ?? '', array( 'left', 'right' ), true) || str_starts_with($entry['display'] ?? '', 'inline') ) $place .= 'flex-direction:row!important;';
 
-        // Core draws a border the source panel does not have.
-        $borders = array( 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-style' );
-        if ( array() === array_filter(array_merge($values($panel, $borders), $values($this->submenuPaintBox($submenu), $borders)), static fn (string $value): bool => 1 !== preg_match('/^(?:0(?:px)?|none)\b/', $value)) ) $place .= 'border-width:0!important;';
-
         $marker = 'blocks-engine-navigation-panel-place-' . substr(hash('sha256', $place . ( $menu ? 'nav' : '' )), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationPanelPlacement($marker, $place, null !== $menu);
+
+        return $marker;
+    }
+
+    /** Carry the open panel's own box: its size, spacing, frame and side ({@see SubmenuPanelBox}). */
+    public function submenuPanelBoxMarker(DOMElement $item, DOMElement $submenu, bool $placedAboveItem): string
+    {
+        $box = (new SubmenuPanelBox($this->styleResolver, $this->session->sourceStyleResolutionState(), $item))->declarations($submenu, $placedAboveItem);
+        if ( '' === $box ) return '';
+        $marker = 'blocks-engine-navigation-panel-box-' . substr(hash('sha256', $box), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationPanelBox($marker, $box);
 
         return $marker;
     }
@@ -974,7 +994,7 @@ final class NavigationPatternContext
         $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
             return array_map(
                 static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
-                $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH, stateClasses: $classes, stateElement: $item)
+                $this->styleResolver->authorViewport->atViewport($box, $properties, SubmenuPanelBox::WIDTH, stateClasses: $classes, stateElement: $item)
             );
         };
         $hides = static function (array $style): bool {
@@ -1229,7 +1249,7 @@ final class NavigationPatternContext
             if ( $child instanceof DOMElement ) $targets[] = $child;
         }
         foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
-            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
+            if ( ! in_array((string) ($rule['pseudo'] ?? ''), array( 'before', 'after' ), true) || ! MediaCondition::allTargetScreen((array) ($rule['conditions'] ?? array())) || ! $this->paintsGeneratedIndicator($rule['declarations'] ?? array()) ) continue;
             foreach ( $targets as $target ) {
                 if ( $this->session->sourceStyleResolutionState()->matches($target, (string) ($rule['selector'] ?? '')) ) {
                     $this->submenuToggleIndicators[$toggle->getNodePath() ?? ''] = true;
@@ -1241,6 +1261,25 @@ final class NavigationPatternContext
             $this->unindicatedSubmenuParents[$toggle->getNodePath() ?? ''] = true;
         }
         $this->submenuParentLabels[$toggle->getNodePath() ?? ''] = $isLabelToggle;
+    }
+
+    /** @var array<string, true> Submenu parents whose label links nowhere. */
+    private array $linklessSubmenuParents = array();
+
+    public function recordLinklessSubmenuParent(DOMElement $item): void
+    {
+        $this->linklessSubmenuParents[$item->getNodePath() ?? ''] = true;
+    }
+
+    /** Whether a submenu parent under this source element has a label that links nowhere. */
+    public function hasLinklessSubmenuParentWithin(DOMElement $source): bool
+    {
+        $root = $source->getNodePath() ?? '';
+        if ( '' === $root ) return false;
+        foreach ( $this->linklessSubmenuParents as $path => $_ ) {
+            if ( $path === $root || str_starts_with((string) $path, $root . '/') ) return true;
+        }
+        return false;
     }
 
     /** A submenu parent core's own submenu icon stands in for (a separate source glyph, or the item itself). */
@@ -3122,16 +3161,19 @@ final class NavigationPatternContext
 
         // One artwork colour that follows the link's text keeps following it,
         // on hover too, when the drawing is a mask over that colour.
-        if ( self::paintsOnlyInTextColor($svg, $markup) ) {
+        if ( self::paintsOnlyInTextColor($svg, $markup) && $this->takesLinkColor($svg, $element) ) {
             $size = 1.0 === $scale ? 'contain' : round($scale * 100, 4) . '% ' . round($scale * 100, 4) . '%';
             $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/' . $size . ' no-repeat';
             $background = ';background-color:currentColor;-webkit-mask:' . $image . ';mask:' . $image;
         }
         $trailing = self::followsLinkText($svg, $element);
-        // The author's own mark on that side of the link keeps its place; the
-        // icon then goes inside the label.
-        $side = $trailing ? 'after' : 'before';
-        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
+        // The author's own mark on that side of the link keeps its place, and one
+        // on the other side keeps the link's gap; the icon then goes inside the label.
+        $gapped = '' !== $this->declaredColumnGap($element);
+        $mark = $this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'before' : 'after');
+        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'after' : 'before')['content'])
+            || ( $gapped && isset($mark['content']) && ! in_array($mark['position'] ?? '', array( 'absolute', 'fixed' ), true) );
+        $holdsGap = $gapped && ! $inLabel;
         // In a line of text an icon stands where its own alignment puts it.
         $align = 'middle';
         if ( $this->sitsInLinkLine($svg, $element) ) {
@@ -3139,8 +3181,8 @@ final class NavigationPatternContext
             $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
         }
         $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
-        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
-        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
+        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes) . ( $holdsGap ? 'gap' : '' )), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations, $holdsGap);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
@@ -3169,6 +3211,16 @@ final class NavigationPatternContext
         return 1 === count(array_diff(array_unique(array_map(static fn (string $paint): string => strtolower(trim($paint)), $paints[1])), array( 'none', 'transparent' )));
     }
 
+    /** Whether a drawing and its shapes keep the text colour of their link. */
+    private function takesLinkColor(DOMElement $svg, DOMElement $anchor): bool
+    {
+        $color = $this->styleResolver->resolvedInheritedSvgPaintValue($anchor, 'color');
+        foreach ( SourceDom::subtreeElements($svg) as $shape ) {
+            if ( $color !== $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'color') ) return false;
+        }
+        return true;
+    }
+
     /** Whether an icon is set in the link's own line of text, not in a flex or grid box. */
     private function sitsInLinkLine(DOMElement $svg, DOMElement $anchor): bool
     {
@@ -3180,35 +3232,39 @@ final class NavigationPatternContext
     /**
      * The space the source placed between an icon and its label: its own
      * margin and the space character in a line of text, or the gap of the
-     * nearest ancestor (up to the anchor) that declares one. Falls back to a
-     * small default so a source that expressed the gap only as component
+     * nearest ancestor (up to the anchor) that declares one. A flex box with
+     * neither has none. Falls back to a small default elsewhere, so a source that expressed the gap only as component
      * internals (not CSS) still gets a readable, non-zero separation.
      */
     private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
     {
-        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing ? 'margin-left' : 'margin-right'] ?? ''));
-        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]+$/i', $margin) && 0.0 !== (float) $margin ? $margin : '';
+        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing === $this->styleResolver->isRightToLeft($anchor) ? 'margin-right' : 'margin-left'] ?? ''));
+        $length = '/^(?=.*[1-9])\d*\.?\d+[a-z]+$/i';
+        $margin = 1 === preg_match($length, $margin) ? $margin : '';
         $beside = $trailing ? $svg->previousSibling : $svg->nextSibling;
         $spaced = $beside instanceof \DOMText && 1 === preg_match($trailing ? '/\s$/' : '/^\s/', $beside->data);
         if ( $spaced && $this->sitsInLinkLine($svg, $anchor) ) {
             return '' === $margin ? '0.25em' : 'calc(0.25em + ' . $margin . ')';
         }
-        if ( '' !== $margin ) return $margin;
+        if ( '' !== $margin ) {
+            // The flex or grid box that holds both adds its gap to the margin.
+            $box = $svg->parentNode;
+            while ( $box !== $anchor && $box instanceof DOMElement && trim($box->textContent) === trim($svg->textContent) ) {
+                $box = $box->parentNode;
+            }
+            $layout = $box instanceof DOMElement ? $this->styleResolver->resolvedPresentationDeclarations($box) : array();
+            $gap = 1 === preg_match('/(?:flex|grid)$/i', trim((string) ($layout['display'] ?? '')))
+                && ! str_starts_with(strtolower(trim((string) ($layout['flex-direction'] ?? ''))), 'column')
+                ? $this->declaredColumnGap($box) : '';
+            return 1 === preg_match($length, $gap) ? 'calc(' . $gap . ' + ' . $margin . ')' : $margin;
+        }
         $node  = $svg->parentNode;
         $depth = 0;
         while ( $node instanceof DOMElement && $depth < 4 ) {
             ++$depth;
-            $declarations = $this->styleResolver->resolvedPresentationDeclarations($node);
-            foreach ( array( 'column-gap', 'gap' ) as $property ) {
-                $value = trim((string) ($declarations[$property] ?? ''));
-                if ( '' === $value || preg_match('/[{}<>;]/', $value) ) {
-                    continue;
-                }
-                $parts = preg_split('/\s+/', $value) ?: array( $value );
-                $columnGap = trim((string) end($parts));
-                if ( '' !== $columnGap && 1 === preg_match('/^\d/', $columnGap) ) {
-                    return $columnGap;
-                }
+            $columnGap = $this->declaredColumnGap($node);
+            if ( '' !== $columnGap ) {
+                return $columnGap;
             }
             if ( 'a' === strtolower($node->tagName) ) {
                 break;
@@ -3216,7 +3272,32 @@ final class NavigationPatternContext
             $node = $node->parentNode;
         }
 
+        $box = $svg->parentNode;
+        if ( $box instanceof DOMElement && 1 === preg_match('/^(?:inline-)?flex$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($box)['display'] ?? ''))) ) {
+            // The label carries its own margin and padding.
+            return '0';
+        }
+
         return '0.375rem';
+    }
+
+    /** The space an element's own gap puts between its columns, or an empty string. */
+    private function declaredColumnGap(DOMElement $element): string
+    {
+        $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
+        foreach ( array( 'column-gap', 'gap' ) as $property ) {
+            $value = trim((string) ($declarations[$property] ?? ''));
+            if ( '' === $value || preg_match('/[{}<>;]/', $value) ) {
+                continue;
+            }
+            $parts = preg_split('/\s+/', $value) ?: array( $value );
+            $columnGap = trim((string) end($parts));
+            if ( '' !== $columnGap && 1 === preg_match('/^\.?\d/', $columnGap) ) {
+                return $columnGap;
+            }
+        }
+
+        return '';
     }
 
     /**

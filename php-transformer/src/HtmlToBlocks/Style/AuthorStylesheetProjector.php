@@ -30,6 +30,9 @@ final class AuthorStylesheetProjector
     /** Leaves out links of a block with its own link colour, at no specificity. */
     public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
 
+    /** The same for a selector that also paints other elements, which keep its colour there. */
+    private const BLOCK_LINK_COLOR_SPARE_LINKS = ':where(:not([class~=has-link-color] a))';
+
     /** Leaves out text of a block with its own text colour, at no specificity. */
     public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
 
@@ -84,6 +87,9 @@ final class AuthorStylesheetProjector
     /** @var \WeakMap<DOMElement, LayoutParticipation>|null */
     private ?\WeakMap $passParticipation = null;
 
+    /** @var array<string, true>|null {@see self::contestedImagePaint()} */
+    private ?array $passContestedImagePaint = null;
+
     /** @var \WeakMap<DOMElement, bool>|null Form => whether a provider materializes it. */
     private ?\WeakMap $passProviderForms = null;
 
@@ -111,12 +117,14 @@ final class AuthorStylesheetProjector
         $providerForms = $this->passProviderForms;
         $this->passLayering = new \WeakMap();
         $this->passParticipation = new \WeakMap();
+        $this->passContestedImagePaint = null;
         $this->passProviderForms = new \WeakMap();
         try {
             return $this->projectPass($stylesheet, $context, $outerConditions);
         } finally {
             $this->passLayering = $layering;
             $this->passParticipation = $participation;
+            $this->passContestedImagePaint = null;
             $this->passProviderForms = $providerForms;
         }
     }
@@ -834,11 +842,12 @@ final class AuthorStylesheetProjector
      * link colour (`has-link-color`), so the one an owner sets in the editor
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
-     * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. Text and text links the block
-     * renders afresh, such as breadcrumbs, get their spare on their own arm
-     * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
-     * colour only has to stand in a rule of its own. Null when nothing splits.
+     * and none that paints a button, menu or social link, which takes its
+     * colour from another control. A selector that also paints other elements
+     * (`.title` on a wrapper and its link) gives way on its links alone.
+     * Text and text links the block renders afresh, such as breadcrumbs, get
+     * their spare on their own arm ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}),
+     * so its colour only has to stand in a rule of its own. Null when nothing splits.
      *
      * @return list<array{0: string, 1: string}>|null
      */
@@ -849,7 +858,11 @@ final class AuthorStylesheetProjector
             return null;
         }
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
-        $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
+        $arms = array_map(function (string $selector) use ($context): string {
+            $spare = $this->blockLinkColorSpare($selector, $context);
+
+            return '' === $spare ? $selector : rtrim($selector) . $spare;
+        }, $selectors);
         list( $kept, $colors ) = self::withoutColor($body);
         if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
@@ -860,32 +873,38 @@ final class AuthorStylesheetProjector
         return $rules;
     }
 
-    /** Whether a resting selector matches text links only, at core's link control's specificity or above. */
-    private function outranksLinkControl(string $selector, AuthorStylesheetProjectionContext $context): bool
+    /** The spare a resting selector needs: '' when it paints no text link, or ranks below core's link control. */
+    private function blockLinkColorSpare(string $selector, AuthorStylesheetProjectionContext $context): string
     {
         // An attribute the block cannot save is matched through a class of its
         // own, by projections that need the selector as authored.
         if ( str_contains($selector, '[') || str_contains($selector, '::')
             || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
             || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
-            return false;
+            return '';
         }
         $parsed = $context->sourceStyles->parsedSelector($selector);
         if ( ! ( $parsed['supported'] ?? false ) || array_values(CssSelectorMatcher::specificityCounts($parsed)) < ContainerLinkColorOwnership::LINK_CONTROL_SPECIFICITY ) {
-            return false;
+            return '';
         }
+        $links = 0;
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
             $path = $context->pathOf($element);
             if ( $context->selectorProjections->isInnerTextLink($path) ) {
+                ++$links;
                 continue;
             }
-            if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
-                return false;
+            if ( str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
+                return '';
             }
+            $links += (int) ( 'a' === strtolower($element->tagName) );
+        }
+        if ( 0 === $links ) {
+            return '';
         }
 
-        return array() !== $subjects;
+        return count($subjects) === $links ? self::BLOCK_LINK_COLOR_SPARE : self::BLOCK_LINK_COLOR_SPARE_LINKS;
     }
 
     /** @param array<int, string> $selectors */
@@ -1178,6 +1197,7 @@ final class AuthorStylesheetProjector
             }
             $imageRule .= $this->flexItemImageBoxRule($prelude, $imagePrelude, $declarations, $context);
             $imageRule .= $this->hiddenImageFigureDisplayRule($prelude, $declarations, $context);
+            $imageRule .= $this->sharedImagePaintRule($prelude, $declarations, $context);
         }
         // Keep the normal bridge defaults, then the authored replaced-box
         // declarations at this rule's cascade position. Do not promote them
@@ -1565,6 +1585,9 @@ final class AuthorStylesheetProjector
                     // specificity, not only copies of static-state repairs.
                     if ( '' !== $position ) {
                         $selector = ScopedAnchorSelectorProjection::selector($selector, $ids);
+                        // The engine's editor defaults for image figures carry the
+                        // core class. Give it its weight back to rank among them.
+                        $selector = str_replace(':where(.wp-block-image)', '.wp-block-image', $selector);
                     }
                     if ( 1 === preg_match('/^body(?=$|[.#:\[])/', $selector) ) {
                         $editorSelectors[] = preg_replace('/^body/', ':root body.editor-styles-wrapper', $selector, 1) ?? $selector;
@@ -3217,7 +3240,7 @@ final class AuthorStylesheetProjector
             foreach ( CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $leaf ) {
                 // Native transport contributes no weight. Dynamic state stays
                 // inside the target gate, so restore its authored weight too.
-                $leaves[] = ':where(' . $leaf . ')' . $this->selectors->selectorSpecificityShims($parsed, $context, true);
+                $leaves[] = $this->authoredWeightLeaf($leaf, $parsed, $context);
             }
         }
         $placed = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement);
@@ -3364,6 +3387,109 @@ final class AuthorStylesheetProjector
         }
 
         return array() === $arms ? '' : implode(',', array_unique($arms)) . '{display:' . $declarations['display'] . '}';
+    }
+
+    /**
+     * A rule naming the image by class or id paints its figure; one naming it
+     * as `img` paints the leaf. When both state the same paint for one image,
+     * as `.slides img{opacity:0}` and `.slides .shown{opacity:1}` do, neither
+     * overrides the other: the leaf keeps its own value inside the figure. Let
+     * them meet on the leaf at the weights the author gave them, and take the
+     * paint off the figure so it is not applied twice.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function sharedImagePaintRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $paint = array_filter($declarations, self::isImagePaint(...), ARRAY_FILTER_USE_KEY);
+        if ( array() === $paint ) {
+            return '';
+        }
+        $shared = array_intersect_key($paint, $this->contestedImagePaint($context));
+        $synthetic = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS;
+        $rules = '';
+        foreach ( array() === $shared ? array() : ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() ) as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || ! self::canMatchSyntheticImageFigure($selector) || $this->subjectStaysOnImage($selector, $context) ) {
+                continue;
+            }
+            $leaves = CssStylesheetTransformer::splitSelectorList($this->projectAuthorImageSelectorPrelude($selector, $context)) ?? array();
+            $figures = array_unique(array_filter(array_map(NativeImageLeafPresentation::figureSelector(...), $leaves)));
+            if ( array() === $figures ) {
+                continue;
+            }
+            $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
+            // A class can also sit on a figure of the source, whose image other rules reach.
+            $rules .= implode(',', array_map(static fn (string $figure): string => $figure . ':where(' . $synthetic . ')', $figures)) . '{' . $analyzer->cssDeclarationString(array_map(static fn (string $value): string => 'unset' . ( str_contains($value, '!important') ? '!important' : '' ), $shared)) . '}'
+                . implode(',', array_map(fn (string $leaf): string => $this->authoredWeightLeaf($leaf, $parsed, $context) . ':where(' . NativeImageLeafPresentation::selectors($synthetic) . ')', $leaves)) . '{' . $analyzer->cssDeclarationString($shared) . '}';
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Paint that some image gets from a rule on its figure and from one on its
+     * leaf. A class reaches images with different other rules, so the rules
+     * for one property move together on the whole page or not at all. None moves
+     * when an inline value or the image's own wrapper states it on the figure,
+     * or when a rule animates an image there.
+     *
+     * @return array<string, true>
+     */
+    private function contestedImagePaint(AuthorStylesheetProjectionContext $context): array
+    {
+        if ( null !== $this->passContestedImagePaint ) {
+            return $this->passContestedImagePaint;
+        }
+        $matcher = $context->authorStyles->selectorMatchCache();
+        $stated = static function (DOMElement $element) use ($matcher, $context): array {
+            $candidates = $matcher->styleRuleCandidates($element, 'author-structural', $context->authorStyles->styleRuleMatchIndex());
+            $paints = array();
+            foreach ( $matcher->matchingCandidates($element, 'author-structural', $candidates) as $rule ) {
+                $paints[] = array( (string) ($rule['selector'] ?? ''), array_filter($rule['declarations'] ?? array(), self::isImagePaint(...), ARRAY_FILTER_USE_KEY) );
+            }
+            return $paints;
+        };
+        $contested = array();
+        $fixed = array();
+        foreach ( $this->selectors->matchingSourceElements('img', $context->sourceStyles->parsedSelector('img'), $context) as $image ) {
+            $inline = SourceDeclarations::inline($image);
+            $fixed += $inline;
+            $paint = array( array(), array() );
+            foreach ( $stated($image) as [ $selector, $declarations ] ) {
+                if ( array() !== $declarations ) {
+                    $paint[ (int) $this->subjectStaysOnImage($selector, $context) ] += $declarations;
+                }
+            }
+            $contested += array_intersect_key($paint[0], $paint[1]);
+            // An animation on the figure would run there without the values it starts from.
+            if ( array() !== array_filter(array_keys($paint[0] + $inline), static fn (string $property): bool => str_contains($property, 'animation')) ) {
+                return $this->passContestedImagePaint = array();
+            }
+            // A wrapper around just this image can become the figure itself, and its rules with it.
+            $wrapper = $image->parentNode;
+            if ( $wrapper instanceof DOMElement && ( 'picture' === strtolower($wrapper->tagName) || 1 === SourceDom::childElementCount($wrapper) ) ) {
+                $fixed += array_merge(array(), ...array_column($stated($wrapper), 1));
+            }
+        }
+
+        return $this->passContestedImagePaint = array_fill_keys(array_keys(array_diff_key($contested, $fixed)), true);
+    }
+
+    /** Paint that applies to the figure and its leaf separately, so the two never override each other. */
+    private static function isImagePaint(string $property): bool
+    {
+        return 'visibility' === $property || str_contains($property, 'animation') || EngineSupportCss::isBoxlessFigureRelayedPaint($property);
+    }
+
+    /**
+     * A projected image arm at the weight of the selector it stands in for.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private function authoredWeightLeaf(string $leaf, array $parsed, AuthorStylesheetProjectionContext $context): string
+    {
+        return ':where(' . trim($leaf) . ')' . $this->selectors->selectorSpecificityShims($parsed, $context, true);
     }
 
     /**
@@ -4228,10 +4354,7 @@ final class AuthorStylesheetProjector
      */
     private function linkedBoxlessImagePaintRule(string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
-        $paint = array_filter($declarations, static fn (string $property): bool => array() !== array_filter(
-            EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT,
-            static fn (string $relayed): bool => $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed
-        ), ARRAY_FILTER_USE_KEY);
+        $paint = array_filter($declarations, EngineSupportCss::isBoxlessFigureRelayedPaint(...), ARRAY_FILTER_USE_KEY);
         if ( array() === $paint || ! $context->emits('blocks-engine-linked-image-figure') ) {
             return '';
         }
@@ -4344,6 +4467,7 @@ final class AuthorStylesheetProjector
             return '';
         }
         $arms = array();
+        $weighed = array();
         foreach ( $selectors as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported']
@@ -4363,10 +4487,20 @@ final class AuthorStylesheetProjector
             $leaves = CssValueSplitter::splitTopLevel($this->selectors->projectImageSelector($selector, $parsed, $context), array(','));
             foreach ( array_intersect_key($leaves, $paths) as $leaf ) {
                 $this->pushScopedImageArm($arms, $selector, trim($leaf), $context);
+                $this->pushScopedImageArm($weighed, $selector, $this->authoredWeightLeaf($leaf, $parsed, $context), $context);
             }
         }
+        if ( array() === $arms ) {
+            return '';
+        }
+        // Size and crop outrank core's own image rules. Paint has none to
+        // outrank, so it keeps the authored weight and other rules can win.
+        $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
+        $paint = array_filter($look, self::isImagePaint(...), ARRAY_FILTER_USE_KEY);
+        $look = array_diff_key($look, $paint);
 
-        return array() === $arms ? '' : implode(',', $arms) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($look) . '}';
+        return ( array() === $look ? '' : implode(',', $arms) . '{' . $analyzer->cssDeclarationString($look) . '}' )
+            . ( array() === $paint ? '' : implode(',', $weighed) . '{' . $analyzer->cssDeclarationString($paint) . '}' );
     }
 
     /**

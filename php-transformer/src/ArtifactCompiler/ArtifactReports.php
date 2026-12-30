@@ -566,7 +566,7 @@ final class ArtifactReports
             }
             $blockMarkup = (string) ($compiledBlocks['serialized_blocks'] ?? '');
             if ( '' === $blockMarkup && '' !== trim($content) ) {
-                $blockMarkup = $this->pages->htmlDocumentBlockMarkup($content);
+                $blockMarkup = $compiledBlocks['fallback_block_markup'] ?? $this->pages->htmlDocumentBlockMarkup($content);
             }
             $bodyFormat = '' !== trim($blockMarkup) ? 'blocks' : 'html';
             $pages[] = array_filter(
@@ -1029,6 +1029,8 @@ final class ArtifactReports
                 'unit' => 'page',
                 'source_path' => $page['source_path'],
                 'reason_code' => $page['reason_code'],
+                'pattern_family' => 'site_plan_document',
+                'repair_bucket' => 'restore_compiled_document_identity',
             );
         }
         return $diagnostics;

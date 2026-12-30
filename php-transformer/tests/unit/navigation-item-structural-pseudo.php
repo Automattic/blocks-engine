@@ -201,8 +201,8 @@ $listRules = $rules($listCss);
 $assert(str_contains((string) ($list['serialized_blocks'] ?? ''), '<!-- wp:navigation '), 'the list-backed menu becomes a core/navigation');
 $listBorder = $selectorsDeclaring($listRules, 'border:1px solid #999');
 $assert(
-    1 === count($listBorder) && str_ends_with($listBorder[0], ':last-child a') && ! str_contains($listBorder[0], '.wp-block-navigation-item'),
-    'li:last-child a keeps its structural pseudo-class on the source list item: ' . json_encode($listBorder)
+    2 === count($listBorder) && str_contains($listBorder[0], '.wp-block-navigation-item:last-child>.wp-block-navigation-item__content') && str_ends_with($listBorder[1], ':last-child a'),
+    'li:last-child a reaches the link of the last rendered item: ' . json_encode($listBorder)
 );
 $listAnchor = $selectorsDeclaring($listRules, 'text-decoration:none');
 $assert(

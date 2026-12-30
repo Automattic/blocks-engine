@@ -33,7 +33,12 @@ add_filter( 'render_block_core/button', static function ( string $content, array
     if ( ! preg_match( '/\saria-label\s*=/i', $parts[1] ) ) $opening .= ' aria-label="' . $attr( $named ) . '"';
     return $opening . '>' . $parts[4] . '<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"></span>' . $parts[5];
 }, 10, 2 );
-PHP)
-            . "\nadd_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-copy-to-clipboard', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-copy-to-clipboard' ); wp_add_inline_script( 'blocks-engine-copy-to-clipboard', " . var_export(CopyToClipboardScript::viewScript(), true) . " ); wp_register_style( 'blocks-engine-copy-to-clipboard', false, array(), null ); wp_enqueue_style( 'blocks-engine-copy-to-clipboard' ); wp_add_inline_style( 'blocks-engine-copy-to-clipboard', " . var_export(CopyToClipboardScript::STATUS_CSS, true) . " ); } );";
+PHP) . "\n" . self::assets();
+    }
+
+    /** Shared by core copy buttons and native media overlay controls. */
+    public static function assets(): string
+    {
+        return "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-copy-to-clipboard', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-copy-to-clipboard' ); wp_add_inline_script( 'blocks-engine-copy-to-clipboard', " . var_export(CopyToClipboardScript::viewScript(), true) . " ); wp_register_style( 'blocks-engine-copy-to-clipboard', false, array(), null ); wp_enqueue_style( 'blocks-engine-copy-to-clipboard' ); wp_add_inline_style( 'blocks-engine-copy-to-clipboard', " . var_export(CopyToClipboardScript::STATUS_CSS, true) . " ); } );";
     }
 }
