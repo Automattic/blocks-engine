@@ -24,6 +24,9 @@ $cases = array(
     'hover in a layer' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@layer theme{a:hover{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:hover' => 'background:#111' ) ),
     'hover that loses' => array( 'button', "a:hover{background:#111}nav .button{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
     'a stronger longhand' => array( 'button', ".button{background:#ffcf52;$box}a[aria-current]{background-color:#0a0}", array( '|' => 'background:#ffcf52;background-color:#0a0;border-radius:60px' ) ),
+    'a longhand stronger than the phone rule' => array( 'button', ".button{background:#ffcf52;$box}a[aria-current]{background-color:#00f}@media (max-width:600px){.button{background:#0a0}}", array( '|' => 'background:#ffcf52;background-color:#00f;border-radius:60px', '(max-width:600px)|' => 'background:#0a0;background-color:#00f' ) ),
+    'layers in their declared order' => array( 'button', "@layer b,a;.button{{$box}}@layer a{a:hover{background:#111}}@layer b{.button{background:#ffcf52}a:hover{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:hover' => 'background:#111' ) ),
+    'important padding on every side' => array( 'button', '.button{background:#ffcf52;padding:12px 24px!important}', array( '|' => 'background:#ffcf52' ), 'padding-top:0!important;padding-right:0!important;padding-bottom:0!important;padding-left:0!important' ),
     'important padding' => array( 'button', '.button{background:#ffcf52;padding-left:24px!important}', array( '|' => 'background:#ffcf52' ), 'padding-left:0!important' ),
     // These rules reach the link by themselves.
     'no class of its own' => array( '', 'a[aria-current]{background:red;border-radius:20px;border-top-left-radius:0}a:hover{background:blue}', array() ),

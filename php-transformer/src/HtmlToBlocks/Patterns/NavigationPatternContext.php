@@ -1639,7 +1639,8 @@ final class NavigationPatternContext
             $declarations = SourceDeclarations::parse($style);
             $sides = array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
             if ( isset($declarations['padding']) ) {
-                $declarations += array_combine($sides, CssValueInspector::expandBoxShorthand((string) $declarations['padding']));
+                $important = CssValueInspector::isImportant((string) $declarations['padding']) ? '!important' : '';
+                $declarations += array_map(static fn (string $value): string => $value . $important, array_combine($sides, CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant((string) $declarations['padding']))));
             }
             return array_intersect_key($declarations, array_flip(array_merge(array( 'background-color', 'font-weight' ), $sides)));
         };
@@ -1724,12 +1725,12 @@ final class NavigationPatternContext
         $conditional = $this->styleResolver->conditionalStyle();
         $projections = $this->session->authorSelectorProjectionState();
         $namesOwnClass = static fn (string $selector): bool => 1 === preg_match('/\.[^\s>+~]*$/', $selector);
-        $resting = $conditional->authoredControlPresentation($anchor, $properties, excludeSelector: static fn (string $selector): bool => $projections->selectsCurrentNavigationState($selector, $anchor));
+        $resting = $conditional->authoredControlPresentation($anchor, $properties, excludeSelector: static fn (string $selector): bool => $projections->selectsCurrentNavigationState($selector, $anchor), complete: true);
         $base = array();
         $paint = array();
         foreach ( array( '', 'hover', 'focus', 'focus-visible', 'active' ) as $state ) {
-            $shown = $conditional->authoredControlPresentation($anchor, $properties, state: $state);
-            $reaches = $conditional->authoredControlPresentation($anchor, $properties, state: $state, excludeSelector: $namesOwnClass);
+            $shown = $conditional->authoredControlPresentation($anchor, $properties, state: $state, complete: true);
+            $reaches = $conditional->authoredControlPresentation($anchor, $properties, state: $state, excludeSelector: $namesOwnClass, complete: true);
             foreach ( $shown as $condition => $declarations ) {
                 $carried = array();
                 foreach ( $families as $family ) {
