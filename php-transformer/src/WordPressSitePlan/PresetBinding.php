@@ -721,7 +721,7 @@ final class PresetBinding
         // The format saves a transparent background, which would hide a class's
         // own or the browser's highlight of the author's `<mark>`.
         if (null === PresetValues::declared($declarations, 'background-color') && null === PresetValues::declared($declarations, 'background')
-            && (('mark' === $name && !isset($values['role'])) || $this->cascade->paintsBackground($this->cascade->tagTokens('<' . $name . '>', implode(' ', $classes))))) return null;
+            && (('mark' === $name && !isset($values['role']) && null === PresetValues::declared($declarations, '--blocks-engine-richtext-marker')) || $this->cascade->paintsBackground($this->cascade->tagTokens('<' . $name . '>', implode(' ', $classes))))) return null;
         $added = null === $slug ? array() : array('has-inline-color', 'has-' . $slug . '-color');
         if (null === $slug || !$this->cascade->safe('color', $tokens, $added, false, false, $reason)) return null;
         $kept = array_values(array_filter($declarations, static fn(array $declaration): bool => !in_array($declaration[0], array('color', 'background-color'), true)));

@@ -883,8 +883,9 @@ $assert('heading' === $headingOnly?->fontFamilySlug('Fraunces, serif') && 'body'
 
 // Inline colours in rich text become core's text-colour format.
 $displayFirst = (string) ($displayPlan['pages'][0]['canonical_block_markup'] ?? '');
-$assert(3 === substr_count($displayFirst, '<mark style="background-color:rgba(0, 0, 0, 0)') && 3 === substr_count($displayFirst, 'class="has-inline-color has-primary-color') && !str_contains($displayFirst, 'color:#38bdf8'), 'system-stack-display-headings: class, inline-style and authored-mark colours become the text-colour format with no literal left');
-$assert(str_contains($displayFirst, 'class="has-inline-color has-primary-color text-sky"') && str_contains($displayFirst, '>a highlighted phrase</mark>') && str_contains($displayFirst, '>a marked one</mark>'), 'system-stack-display-headings: the format keeps the text and the author classes');
+$assert(2 === substr_count($displayFirst, '<mark style="background-color:rgba(0, 0, 0, 0)') && 2 === substr_count($displayFirst, 'class="has-inline-color has-primary-color') && !str_contains($displayFirst, 'color:#38bdf8'), 'system-stack-display-headings: class and inline-style colours become the text-colour format with no literal left');
+$assert(str_contains($displayFirst, '<mark class="text-sky" style="border-width:0;border-style:solid;color:var(--wp--preset--color--primary)">a marked one</mark>'), 'system-stack-display-headings: an authored mark binds in place and keeps the highlight browsers paint');
+$assert(str_contains($displayFirst, 'class="has-inline-color has-primary-color text-sky ') && str_contains($displayFirst, '>a highlighted phrase</mark>'), 'system-stack-display-headings: the format keeps the text and the author classes');
 $runtime = new Runtime();
 $assert($displayFirst === $runtime->serializeBlocks($runtime->parseBlocks($displayFirst)) && 'pass' === ($runtime->validateBlockSerialization($displayFirst)['status'] ?? null), 'system-stack-display-headings: the bound page survives parse_blocks/serialize_blocks and validates');
 $inlineBinding = new PresetBinding($bindSystem, array());
