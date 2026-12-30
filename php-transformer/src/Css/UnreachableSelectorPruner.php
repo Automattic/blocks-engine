@@ -31,7 +31,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  */
 final class UnreachableSelectorPruner
 {
-    private const MINTED = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-)/';
+    private const MINTED = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-|login-(?:username|password|remember|submit)$)/';
     /** Names WordPress mints as element state, which its own runtime scripts may add to WordPress output. */
     private const WORDPRESS_STATE = '/^(?:is|has)-/';
     /** A token only WordPress output spells: block classes, the site root or core asset paths. */

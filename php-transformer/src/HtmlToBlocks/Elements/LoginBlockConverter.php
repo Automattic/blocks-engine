@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -20,8 +22,17 @@ final class LoginBlockConverter
     private const REGISTRATION_URL = '/wp-login.php?action=register';
     private const SIGN_IN_LABEL = '/^(?:log|sign)[\s_-]*in$/i';
 
-    public function __construct(private readonly SourceBlockCreator $createBlock)
-    {
+    /**
+     * @param \Closure(DOMElement): array<string, mixed>        $boxAttributes The form's own box, as group attributes.
+     * @param \Closure(DOMElement): (array<string, mixed>|null) $convertButton
+     */
+    public function __construct(
+        private readonly SourceBlockCreator $createBlock,
+        private readonly HtmlTransformerSession $session,
+        private readonly StyleResolver $styleResolver,
+        private readonly \Closure $boxAttributes,
+        private readonly \Closure $convertButton
+    ) {
     }
 
     /** @return array<string, mixed>|null */
@@ -44,6 +55,7 @@ final class LoginBlockConverter
         $checkboxes = 0;
         $terms = false;
         $submits = 0;
+        $parts = array();
 
         // Count raw controls, including hidden-by-CSS and new-password fields.
         foreach ( $form->getElementsByTagName('*') as $control ) {
@@ -64,6 +76,7 @@ final class LoginBlockConverter
                         ++$confirmations;
                     } else {
                         ++$passwords;
+                        $parts['password'] = $control;
                     }
                     continue;
                 }
@@ -73,6 +86,10 @@ final class LoginBlockConverter
                         ++$hiddenIdentities;
                     } else {
                         ++$usernames;
+                        // Of a registration form's names, the account is the email.
+                        if ( ! isset($parts['identity']) || ('email' === $type && 'email' !== FormControlClassifier::controlType($parts['identity'])) ) {
+                            $parts['identity'] = $control;
+                        }
                     }
                     continue;
                 }
@@ -86,6 +103,7 @@ final class LoginBlockConverter
                         return null;
                     }
                     ++$checkboxes;
+                    $parts['remember'] = $control;
                     continue;
                 }
             }
@@ -95,6 +113,7 @@ final class LoginBlockConverter
                     $registrationText = $submitText;
                 }
                 ++$submits;
+                $parts['submit'] = $control;
                 continue;
             }
             if ( 'button' === $tag && 'button' === $type ) {
@@ -114,9 +133,12 @@ final class LoginBlockConverter
 
         // Source endpoints, field names, captured state and redirects are not
         // portable authentication contracts. WordPress supplies all of them.
-        $blocks = array( $this->createBlock->createBlock('core/loginout', array( 'displayLoginAsForm' => true ), array(), $form) );
+        $marker = WordPressLoginForm::bind($form, $parts, $this->session, $this->styleResolver);
+        $blocks = array( $this->createBlock->createBlock('core/loginout', array( 'displayLoginAsForm' => true )) );
         if ( $registration ) {
-            $blocks[] = $this->buttons($registrationText, self::REGISTRATION_URL);
+            // This control's rules reach WordPress's submit and its own block.
+            $this->session->authorSelectorProjectionState()->keepLoweredInnerSubject($parts['submit']->getNodePath() ?? '');
+            $blocks[] = $this->button($parts['submit'], $registrationText, self::REGISTRATION_URL);
         }
         // Collect prose after the submit, flushing it before the matching
         // secondary control. Credential labels remain owned by loginout.
@@ -147,9 +169,12 @@ final class LoginBlockConverter
                 $blocks[] = $this->createBlock->createBlock('core/paragraph', array( 'content' => htmlspecialchars($prose, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ));
             }
             $prose = '';
-            $blocks[] = $this->buttons($text, 1 === preg_match(self::REGISTRATION_LABEL, $text) ? self::REGISTRATION_URL : null);
+            $blocks[] = $this->button($node, $text, 1 === preg_match(self::REGISTRATION_LABEL, $text) ? self::REGISTRATION_URL : null);
         }
-        return 1 === count($blocks) ? $blocks[0] : $this->createBlock->createBlock('core/group', array(), $blocks, $form);
+        $attributes = ($this->boxAttributes)($form);
+        $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), $marker);
+
+        return $this->createBlock->createBlock('core/group', $attributes, $blocks, $form);
     }
 
     /** @return \Generator<int, DOMElement|DOMText> */
@@ -191,11 +216,23 @@ final class LoginBlockConverter
         return $element->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($element));
     }
 
-    /** @return array<string, mixed> */
-    private function buttons(string $text, ?string $url = null): array
+    /**
+     * The source control as a WordPress button, with its own look.
+     *
+     * @return array<string, mixed>
+     */
+    private function button(DOMElement $control, string $text, ?string $url): array
     {
-        $button = $this->createBlock->createBlock('core/button', array_filter(array( 'text' => HtmlSerialization::text($text), 'url' => $url ), static fn ($value): bool => null !== $value));
-        return $this->createBlock->createBlock('core/buttons', array(), array( $button ));
+        $buttons = ($this->convertButton)($control);
+        if ( 'core/buttons' !== ($buttons['blockName'] ?? '') || 1 !== count($buttons['innerBlocks'] ?? array()) ) {
+            $button = $this->createBlock->createBlock('core/button', array_filter(array( 'text' => HtmlSerialization::text($text), 'url' => $url )));
+            return $this->createBlock->createBlock('core/buttons', array(), array( $button ));
+        }
+        if ( null === $url ) {
+            return $buttons;
+        }
+        $button = $this->createBlock->createBlock('core/button', array( 'url' => $url ) + array_diff_key($buttons['innerBlocks'][0]['attrs'], array( 'tagName' => true, 'type' => true )));
+        return $this->createBlock->createBlock('core/buttons', $buttons['attrs'], array( $button ));
     }
 
     private function controlSignal(DOMElement $control): string

@@ -356,6 +356,33 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, true> Sources whose own block is emitted beside the inner part they style. */
+    private array $loweredInnerSubjects = array();
+
+    /** The source at `$path` styles an inner part of one block and is also lowered to a block of its own. */
+    public function keepLoweredInnerSubject(string $path): void
+    {
+        $this->loweredInnerSubjects[$path] = true;
+    }
+
+    public function isLoweredInnerSubject(string $path): bool
+    {
+        return isset($this->loweredInnerSubjects[$path]);
+    }
+
+    private bool $rendersLoginForm = false;
+
+    /** Rules for other source controls must stay off the login form WordPress prints. */
+    public function guardRenderedLoginForm(): void
+    {
+        $this->rendersLoginForm = true;
+    }
+
+    public function rendersLoginForm(): bool
+    {
+        return $this->rendersLoginForm;
+    }
+
     /** @var array<string, true> Inner parts that are text links, which the block's or an ancestor's link colour control reaches. */
     private array $innerTextLinks = array();
 

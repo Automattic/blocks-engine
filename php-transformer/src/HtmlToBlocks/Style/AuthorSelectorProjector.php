@@ -406,6 +406,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         $arms = $this->withLiveRestingClasses($selector, $arms, $context);
+        $arms = $this->withoutRenderedLoginForm($arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered[$key] = $arms;
         }
@@ -439,6 +440,31 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /**
+     * WordPress prints its login form with bare `p`, `label` and `input` tags
+     * and the classes `input` and `button`. The rules of the source form reach
+     * those parts through their own arms, so a rule left naming such a tag or
+     * class was written for other elements and stays off them.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutRenderedLoginForm(array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( ! $context->selectorProjections->rendersLoginForm() ) {
+            return $arms;
+        }
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $spans = CssSelectorTokenizer::tokenize($target)['compound_spans'];
+                $start = array() === $spans ? 0 : (int) $spans[count($spans) - 1]['start'];
+                $guarded[] = substr($target, 0, $start) . preg_replace('/^(?:(?:p|label|input)(?![\w-])|(?=[.\[])(?:[.][\w-]+)*?[.](?:input|button|button-primary)(?![\w-])|(?=\[))/i', '$0:not(:where(.wp-block-loginout *))', substr($target, $start), 1);
+            }
+        }
+        return $guarded;
     }
 
     /**
@@ -1356,6 +1382,9 @@ final class AuthorSelectorProjector
                 default => '',
             };
             $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
+            if ( $context->selectorProjections->isLoweredInnerSubject($path) ) {
+                $remainingSubjects[] = $element;
+            }
         }
         return array($innerArms, $remainingSubjects);
     }
