@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommen
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMarkerSelector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializationState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -410,6 +411,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
+        $arms = $this->throughCoverContainers($arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         $arms = $this->withoutRenderedLoginForm($arms, $context);
@@ -446,6 +448,106 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /**
+     * Lead a child selector through the boxes core/cover puts between a source
+     * panel and its children.
+     *
+     * The panel's children sit in the cover's inner container, and in a layout
+     * group inside it when the panel was a flex or grid box. Neither box
+     * weighs anything in the selector. The container, the background image and
+     * the overlay are children no source rule named: a rule that would
+     * reach them (`.hero > *`, `.hero > :first-child`) steps aside.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function throughCoverContainers(array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( ! $context->emits('wp-block-cover__inner-container') ) {
+            return $arms;
+        }
+        $container = '>:where(.wp-block-cover__inner-container)>';
+        $layout = ':where(.' . CoverPattern::LAYOUT_CLASS . ')';
+        $guards = array( ':where(.wp-block-cover__image-background,.wp-block-cover__background,.wp-block-cover__inner-container)', $layout );
+        $matches = fn (string $target): bool => $this->matchesEmittedMarkup(self::restingSelector($target), $context);
+        $projected = array();
+        foreach ( $arms as $arm ) {
+            foreach ( str_contains($arm, '>') ? CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) : array( $arm ) as $selector ) {
+                // Each path resumes after the edge it was led through, so a
+                // cover inside a cover is followed too.
+                $paths = array( array( $selector, 0, false ) );
+                while ( array() !== $paths ) {
+                    list( $target, $from, $led ) = array_shift($paths);
+                    $tokens = CssSelectorTokenizer::tokenize($target);
+                    for ( $index = $from; $index < count($tokens['combinators']); ++$index ) {
+                        $host = substr($target, 0, (int) $tokens['compound_spans'][$index]['end']);
+                        $child = $tokens['compounds'][$index + 1];
+                        if ( '>' !== $tokens['combinators'][$index] || str_contains($child, 'wp-block-cover__') || ! $matches($host . ':where(.wp-block-cover)') ) {
+                            continue;
+                        }
+                        $rest = substr($target, (int) $tokens['compound_spans'][$index + 1]['end']);
+                        foreach ( array( $container => 1, $container . $layout . '>' => 2 ) as $boxes => $steps ) {
+                            $item = self::unlessMatching($child, $guards, fn (string $guarded): bool => $matches($host . $boxes . $guarded));
+                            if ( $matches($host . $boxes . $item) ) {
+                                $paths[] = array( $host . $boxes . $item . $rest, $index + $steps + 1, true );
+                            }
+                        }
+                        $target = $host . '>' . self::unlessMatching($child, $guards, fn (string $guarded): bool => $matches($host . '>' . $guarded)) . $rest;
+                        $tokens = CssSelectorTokenizer::tokenize($target);
+                    }
+                    if ( ! $led || $matches($target) ) {
+                        $projected[] = $target;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($projected));
+    }
+
+    /**
+     * $compound without the elements each guard names, for the guards it reaches.
+     *
+     * @param array<int, string>     $guards
+     * @param callable(string): bool $matches
+     */
+    private static function unlessMatching(string $compound, array $guards, callable $matches): string
+    {
+        $end = CssStylesheetTransformer::pseudoElementOffset($compound) ?? strlen($compound);
+        $guarded = substr($compound, 0, $end);
+        foreach ( $guards as $guard ) {
+            if ( $matches($guarded . $guard) ) {
+                $guarded .= ':not(' . $guard . ')';
+            }
+        }
+
+        return $guarded . substr($compound, $end);
+    }
+
+    /** The elements $selector can name, whatever their state and whichever of their pseudo-elements it paints. */
+    private static function restingSelector(string $selector): string
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $resting = '';
+        foreach ( $tokens['compounds'] as $index => $compound ) {
+            $compound = substr($compound, 0, CssStylesheetTransformer::pseudoElementOffset($compound));
+            $state = CssSyntaxScanner::state();
+            $parts = array( '' );
+            for ( $offset = 0; $offset < strlen($compound); $offset = $next ) {
+                if ( CssSyntaxScanner::isTopLevel($state) && str_contains(':.#[', $compound[$offset]) ) {
+                    $parts[] = '';
+                }
+                $next = CssSyntaxScanner::consume($compound, $offset, $state) ?? strlen($compound);
+                $parts[count($parts) - 1] .= substr($compound, $offset, $next - $offset);
+            }
+            $parts = array_filter($parts, static fn (string $part): bool => ! str_starts_with($part, ':') || 1 !== preg_match(self::STATE_PSEUDO_CLASS_PATTERN, $part));
+            $compound = implode('', $parts);
+            $resting .= ( $index > 0 ? $tokens['combinators'][$index - 1] : '' ) . ( '' === $compound ? '*' : $compound );
+        }
+
+        return $tokens['supported'] ? $resting : $selector;
     }
 
     /**
@@ -776,19 +878,10 @@ final class AuthorSelectorProjector
         // The emitted tree is authoritative: add a zero-specificity hop
         // only when that topology actually exists, keeping the source arm
         // for matches that were not wrapped.
-        // A column cover inserts two neutral layout boxes between the
-        // source panel and its items. Keep a child selector's source weight
-        // while following that emitted edge (not arbitrary descendants).
         $rightmost = $parsed['rightmost_compound_span'] ?? null;
         $combinators = $parsed['combinators'] ?? array();
         if ( is_array($rightmost) && '>' === end($combinators) ) {
             $start = (int) $rightmost['start'];
-            $coverChild = substr($selector, 0, $start)
-                . ':where(.wp-block-cover__inner-container)>:where(.wp-block-group.' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>'
-                . substr($selector, $start);
-            if ( $this->matchesEmittedMarkup($coverChild, $context) ) {
-                $arms[] = $coverChild;
-            }
             // A card link pushed down into a block wraps all of that block's
             // source children in one layout-transparent `<a>`, so the child
             // edge now passes through it. Follow that one anchor only.
