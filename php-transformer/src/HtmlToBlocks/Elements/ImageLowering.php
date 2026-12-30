@@ -1436,10 +1436,15 @@ final class ImageLowering
     private function imageLinkAttributes(DOMElement $link, bool $positionsImage): array
     {
         // The synthetic figure is display:contents; the link still owns its
-        // source box, including spacing that core/image cannot serialize and
-        // the float or clear that places it.
+        // source box, including spacing that core/image cannot serialize, the
+        // font size its `em` lengths use, and the float or clear that places it.
         $inline = SourceDeclarations::inline($link);
         $boxProperties = array_keys(array_filter($inline, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
+        // A size relative to its parent would count twice where the figure
+        // carries it as well.
+        if ( 1 === preg_match('/^(?:[\d.]+(?:px|pt|rem)|(?:xx?-)?small|medium|(?:x{1,3}-)?large)$/', CssValueInspector::comparable((string) ($inline['font-size'] ?? ''))) ) {
+            $boxProperties[] = 'font-size';
+        }
         $attrs = array(
             'href'            => LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href')),
             'linkDestination' => 'custom',
