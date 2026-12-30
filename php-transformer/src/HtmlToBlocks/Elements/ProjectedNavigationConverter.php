@@ -1109,7 +1109,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $list = $chain[count($chain) - 1];
         if ( ! $list->isSameNode($chain[0]) && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) ) {
             // The toggle's host reset also lands on the list, which repeats the host's classes.
-            $listPadding = NavigationListPadding::within($listPadding, $this->session, $this->styleResolver, $list, $this->isRightToLeft($list), 'always' === $this->session->navigationProjectionState()->currentOverlayMode($navigation));
+            $listPadding = NavigationListPadding::within($listPadding, $this->session, $this->styleResolver, $list, $this->styleResolver->isRightToLeft($list), 'always' === $this->session->navigationProjectionState()->currentOverlayMode($navigation));
         }
         $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
         if ( '' === $background && '' === $color && array() === $listPadding && array() === $linkDeclarations ) {
@@ -1290,24 +1290,12 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $side;
     }
 
-    private function isRightToLeft(DOMElement $element): bool
-    {
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $authored = $this->styleResolver->authorViewport->collapsed($node, array('direction'))['direction'] ?? '';
-            foreach ( array(CssValueInspector::withoutImportant($authored), $node->getAttribute('dir')) as $direction ) {
-                $direction = strtolower(trim($direction));
-                if ( in_array($direction, array('ltr', 'rtl'), true) ) return 'rtl' === $direction;
-            }
-        }
-        return false;
-    }
-
     private function responsiveNavigationAlignmentMarker(DOMElement $navigation): string
     {
         $alignment = $this->responsiveNavigationOverlayAttributes($navigation)['layout']['justifyContent'] ?? '';
         if ( '' === $alignment ) return '';
         // Flex alignment follows the text direction, `left` and `right` do not.
-        $rtl = $this->isRightToLeft($navigation);
+        $rtl = $this->styleResolver->isRightToLeft($navigation);
         if ( $rtl ) {
             $side = $this->rightToLeftOverlaySide($navigation);
             $alignment = '' === $side ? $alignment : $side;
