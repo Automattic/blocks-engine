@@ -33,6 +33,9 @@ if ( 'data-blocks-engine-capture-inert-control' !== ($constants['INERT_CONTROL']
 }
 $producerSignals = array(
     'ACTION' => 'data-blocks-engine-capture-action',
+    'ACTION_MEDIA' => 'data-blocks-engine-capture-action-media',
+    'MEDIA_KEY' => 'data-blocks-engine-capture-media-key',
+    'MEDIA_COVER' => 'data-blocks-engine-capture-media-cover',
     'RUNTIME_STATE_CLASSES' => 'data-blocks-engine-capture-runtime-state-classes',
     'INTERACTION_HOST' => 'data-blocks-engine-capture-interaction-host',
     'ORIGINAL_SRC' => 'data-blocks-engine-capture-original-src',

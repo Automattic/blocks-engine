@@ -273,8 +273,14 @@ final class CaptureEvidence
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
 
-    /** Observed page-address copy or print action on a button. */
+    /** Observed page-address copy, print, or media playback action on a button. */
     public const ACTION = 'data-blocks-engine-capture-action';
+    /** Media key referenced by a play-media button. */
+    public const ACTION_MEDIA = 'data-blocks-engine-capture-action-media';
+    /** Document-local key on a video or audio element. */
+    public const MEDIA_KEY = 'data-blocks-engine-capture-media-key';
+    /** Key of the media a disappearing overlay covered. */
+    public const MEDIA_COVER = 'data-blocks-engine-capture-media-cover';
 
     /** Config key of a choice group the capture's choice runtime replays. */
     public const CHOICE_GROUP = 'data-blocks-engine-capture-choice-group';
@@ -357,6 +363,12 @@ final class CaptureEvidence
         self::DISCLOSURE_RUNTIME => self::DISCLOSURE_RUNTIME_SHA256,
         self::GALLERY_RUNTIME => self::GALLERY_RUNTIME_SHA256,
     );
+
+    /** @return list<string> Capture-only attributes consumed by the button action reader. */
+    public static function buttonActionAttributes(): array
+    {
+        return array( self::ACTION, self::ACTION_MEDIA, self::MEDIA_KEY, self::MEDIA_COVER );
+    }
 
     /** Exact runtime identity, also available after script extraction loses the marker. */
     public static function isRecognizedRuntime(string $content, ?string $marker = null): bool
