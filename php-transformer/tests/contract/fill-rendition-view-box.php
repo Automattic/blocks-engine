@@ -15,6 +15,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader;
 
 function frvb_assert(bool $condition, string $message): void
 {
@@ -98,5 +99,30 @@ foreach (array(
     frvb_assert(str_contains($result['markup'], '<!-- wp:image '), $case . ' must stay a core image');
     frvb_assert($framed === (null !== $viewBox($result)), $case . ($framed ? ' must regain the original frame' : ' must not be letterboxed by a view box'));
 }
+
+// An import compiles page by page and passes media by reference.
+[$photo, $boxes] = $evidence(700, 300);
+$bytes = (string) base64_decode($photo['content_base64'], true);
+$artifact = array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => $captured),
+    array('path' => 's.css', 'kind' => 'css', 'content' => '.bg{position:relative;height:400px}.media{position:absolute;inset:0}.image{display:block;width:100%;height:100%}'),
+    array('path' => 'media/room.avif', 'mime_type' => 'image/png', 'payload_reference' => array(
+        'schema' => 'blocks-engine/payload-reference/v1', 'id' => 'room', 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes),
+    )),
+    $boxes,
+));
+$reader = new class($bytes) implements PayloadReader {
+    public function __construct(private readonly string $bytes) {}
+    public function read(array $reference): string
+    {
+        return $this->bytes;
+    }
+};
+$compiler = new ArtifactCompiler();
+$shared = $compiler->prepareShared($artifact, $reader);
+$receipt = $compiler->compilePreparedPage($shared, $compiler->preparePage($artifact, $shared, 'index.html', $reader), $reader);
+$staged = $compiler->compose($shared, array($receipt), $reader)->toArray();
+frvb_assert(str_contains((string) $staged['serialized_blocks'], '<!-- wp:image '), 'a photo passed by reference must stay a core image');
+frvb_assert(! str_contains((string) json_encode($staged), 'object-view-box'), 'a whole photo passed by reference must not be letterboxed by a view box');
 
 fwrite(STDOUT, "fill-rendition-view-box contract passed\n");
