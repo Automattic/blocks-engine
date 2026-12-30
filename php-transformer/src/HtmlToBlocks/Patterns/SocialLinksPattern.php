@@ -251,6 +251,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             }
             $artwork = $iconOnly ? $this->imageFileArtwork($linkAnchors[$index], (string) ($socialAttrs['service'] ?? ''), $context) : '';
             if ('' !== $artwork) $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK] = $artwork;
+            $artworkSet = str_starts_with($artwork, 'data:') ? $this->imageFileArtworkSet($linkAnchors[$index], $context) : '';
+            if ('' !== $artworkSet) $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK_SET] = $artworkSet;
+            if (str_starts_with($artwork, 'data:') && '' !== $iconColor) $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK_COLOR] = $iconColor;
             if ($sourceRow || $split) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
             if (isset($artworkPaint[$index])) {
                 $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' ' . SocialSourceStyleProjector::ARTWORK_CLASS);
@@ -912,6 +915,13 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         $svg = SvgDocument::parse($file)?->documentElement;
         return null !== $svg && '' !== $svg->getAttribute('viewBox') && $this->drawsArtwork($svg)
             && SocialSourceStyleProjector::isSingleColourArtwork($svg) && !$this->matchesCoreArtwork($svg, $service) ? $file : '';
+    }
+
+    /** A raster icon's files by screen density, as a CSS `image-set()`; empty when it has one file. */
+    private function imageFileArtworkSet(DOMElement $anchor, PatternContext $context): string
+    {
+        $image = $anchor->getElementsByTagName('img')->item(0);
+        return $image instanceof DOMElement ? (string) ($context->assetMetadata(trim(SourceDom::attr($image, 'src')))['glyph_image_set'] ?? '') : '';
     }
 
     /**
