@@ -1339,12 +1339,20 @@ final class NavigationResponsiveProjection
         }
         $drawsNoIcon = $navigationContext->hasSubmenuToggleIndicatorWithin($source)
             || $navigationContext->hasUnindicatedSubmenuParentWithin($source);
+        // Without its icon core opens a submenu on hover or on focus of the
+        // parent's link. A label that links nowhere takes no focus.
+        $needsToggle = $navigationContext->hasLinklessSubmenuParentWithin($source);
         $toggleMarker = $this->overlaySubmenuToggleMarker($attrs, $source, $navigationContext);
         if ( '' !== $toggleMarker ) {
             // The overlay needs core's toggle; elsewhere the source's choice
             // to draw no icon is restated by the stylesheet.
             $attrs['showSubmenuIcon'] = true;
-            return $this->withClassName($attrs, $toggleMarker . ( $drawsNoIcon ? ' ' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS : '' ));
+            $restingMarker = $needsToggle ? NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS : NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS;
+            return $this->withClassName($attrs, $toggleMarker . ( $drawsNoIcon ? ' ' . $restingMarker : '' ));
+        }
+        if ( $drawsNoIcon && $needsToggle ) {
+            $attrs['showSubmenuIcon'] = true;
+            return $this->withClassName($attrs, NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS);
         }
         if ( $drawsNoIcon ) {
             $attrs['showSubmenuIcon'] = false;

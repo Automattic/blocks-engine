@@ -1156,6 +1156,25 @@ final class EngineSupportCss
             $parts[] = ':root .editor-styles-wrapper .wp-block-navigation.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS
                 . ' .wp-block-navigation-item.open-on-click>.wp-block-navigation__submenu-icon{display:none}';
         }
+        if (str_contains($serializedBlocks, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS)) {
+            // The toggle takes no room. While a keyboard is on it, it lies over
+            // the item's label, with the browser's focus ring even where the
+            // author resets outlines. On a touch screen, it lies over a label that
+            // links nowhere, so a tap there opens the submenu. The editor
+            // draws a span in its place.
+            $item = '.wp-block-navigation.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::UNSEEN_SUBMENU_TOGGLE_CLASS . ' .wp-block-navigation-item.has-child:not(.is-menu-open *)';
+            $toggle = '>button.wp-block-navigation-submenu__toggle';
+            $submenu = '.wp-block-navigation__submenu-container';
+            $link = '.wp-block-navigation-item__content[href]';
+            $overLabel = static fn (string $covered): string => $covered . '{display:grid}'
+                . $covered . '>:not(' . $submenu . '){grid-area:1/1}'
+                . $covered . $toggle . '{position:relative;z-index:1;place-self:stretch;contain:size;width:auto;height:auto;clip-path:none}';
+            $parts[] = $item . '>span.wp-block-navigation__submenu-icon,' . $item . $toggle . '>svg{display:none}'
+                . "\n" . $item . $toggle . '{position:absolute;width:1px;height:1px;min-width:0;margin:0;padding:0;background:none;clip-path:inset(50%)}'
+                . "\n" . $overLabel($item . ':has(' . $toggle . ':focus-visible)')
+                . $item . $toggle . ':focus-visible{outline:revert}'
+                . "\n" . '@media (any-pointer:coarse){' . $overLabel($item . ':not(:has(>' . $link . ',>:not(' . $submenu . ') ' . $link . '))') . '}';
+        }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-non-list')) {
             // Lowering a div/span to ul must not introduce UA list margins.
             // Zero specificity leaves every authored margin (including type
