@@ -185,6 +185,15 @@ final class ReadableFormControlBlockConverter
                     return $this->createBlock->htmlPreservationBlock($element);
                 }
 
+                // A box to tick outside a form is there to be ticked; its
+                // submit value is not text the page shows.
+                if ( 1 === count($controls) && in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio'), true) && ! FormControlClassifier::hasFormAncestor($control) ) {
+                    $inputBlock = $this->authoredBlockConverter->input($control, $element, false, true);
+                    if ( null !== $inputBlock ) {
+                        return $inputBlock;
+                    }
+                }
+
                 $summary = $this->controlText($control);
                 if ( '' !== $summary ) {
                     $blocks[] = $this->createBlock->createBlock('core/paragraph', array( 'content' => $summary ), array(), $control);
