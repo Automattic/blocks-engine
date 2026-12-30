@@ -520,7 +520,7 @@ final class NavigationStyleProjector
         // Keep the projected pass for those remaining ids: its ancestor hooks
         // may have been rewritten to classes that survive in the editor.
         $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis(), $this->session->authorSelectorProjectionState()->releasedIds()));
-        $stylesheets = array($this->session->authorStyleAnalysis()->combinedCss());
+        $stylesheets = array($this->session->authorStyleAnalysis()->canvasCss());
         $hasProjectedCss = '' !== trim($projectedAuthorCss);
         if ( $hasProjectedCss ) {
             $stylesheets[] = $projectedAuthorCss;

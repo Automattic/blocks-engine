@@ -1633,7 +1633,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // classes; the after-author content-box restatements follow the
         // author rules there as they do on the front end.
         $this->navigationStyleProjector->materializeEditorStaticStateStylesheet(
-            implode("\n\n", array_column($authorStylesheetProjections, 'content'))
+            $authorStylesheets->canvasCss()
             . ( '' === $authorStylesheets->contentBoxCss() ? '' : "\n\n" . $authorStylesheets->contentBoxCss() ),
             $serializedBlocks
         );
