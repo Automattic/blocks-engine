@@ -63,6 +63,13 @@ foreach ( $copiesResult['source_reports']['wordpress_site_plan']['runtime_declar
 }
 sort($copyBindings);
 $assert(array('wordpress-site-plan/shared/header#header#1', 'wordpress-site-plan/shared/header#header#2') === $copyBindings, 'Both header copies of the opener bind on the shared part: ' . json_encode($copyBindings ?: ($copiesResult['source_reports']['wordpress_site_plan_diagnostics'] ?? null)));
+// A link card with an add-to-cart button is not a cart opener, whether or not
+// the source puts whitespace between the price and the button.
+foreach (array('', ' ') as $gap) {
+    $card = $compile('<main><p>Shop our teas today.</p><a class="card" href="/tea/"><div><h3>Green tea</h3>' . $gap . '<p>$15.00</p>' . $gap . '<button type="submit">Add to Cart</button></div></a></main>');
+    $types = array_column($card['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array(), 'type');
+    $assert(!in_array('cart_links', $types, true), 'A product card link keeps its own destination' . ('' === $gap ? ' without whitespace before its button.' : '.'));
+}
 // Close/dismiss evidence wins over cart vocabulary in every recognized language.
 $recognizer = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer();
 foreach (array('close', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', 'dismiss', '×', '✕') as $close) {

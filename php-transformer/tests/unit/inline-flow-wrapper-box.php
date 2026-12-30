@@ -15,13 +15,17 @@ $track = '<div class="track" style="overflow:hidden;height:100%"><div class="sli
 $cases = array(
     'plain inline wrapper' => array('<span id="wrap">' . $track . '</span>', true),
     'wrapper with a text background' => array('<span id="wrap" style="background:#eee">' . $track . '</span>', true),
-    'image with a text background' => array('<span id="wrap" style="background:#eee"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="20"></span>', true),
     'wrapper with a background picture' => array('<span id="wrap" style="background:#eee url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)">' . $track . '</span>', false),
     'positioned wrapper' => array('<span id="wrap" style="position:relative">' . $track . '</span>', false),
     'painted wrapper' => array('<span id="wrap" style="padding:4px;background:#eee">' . $track . '</span>', false),
     'author-blockified wrapper' => array('<span id="wrap" class="as-block">' . $track . '</span>', false),
     'flex item wrapper' => array('<div style="display:flex;height:100%"><span id="wrap">' . $track . '</span></div>', false),
 );
+// Around an image the colour shows on a strip of text height, so the wrapper stays an inline box.
+$result = (new HtmlTransformer())->transform('<div><span style="background-color:#fff"><a href="b.html"><img src="a.png" width="40" height="20"></a></span></div>')->toArray();
+$css = implode("\n", array_column($result['assets'], 'content'));
+if (!preg_match('/<div class="[^"]*blocks-engine-inline-paint-wrapper[^"]*" style="background-color:#fff"/', (string) $result['serialized_blocks']) || !str_contains($css, ':where(.blocks-engine-inline-paint-wrapper){display:inline}')) throw new RuntimeException('A text background around an image keeps its inline box: ' . $result['serialized_blocks']);
+
 foreach ($cases as $name => [$body, $transparent]) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
         array('path' => 'index.html', 'kind' => 'html', 'content' => '<!doctype html><html><head><link rel="stylesheet" href="s.css"></head><body><div class="host">' . $body . '</div></body></html>'),

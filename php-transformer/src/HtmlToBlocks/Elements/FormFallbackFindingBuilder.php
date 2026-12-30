@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder;
@@ -376,16 +377,23 @@ final class FormFallbackFindingBuilder
      */
     private function encloseInBox(array $block, array $shell, array &$labelColors): array
     {
-        // A field box framed by one class-only element (a `<label class>` or
-        // `<div class>` around a control) is a native group: same element,
-        // same class identity, one editable core block instead of a shell.
+        // A field box framed by one element with a class and static data
+        // attributes (a `<label class>` or `<div class>` around a control) is
+        // a native group: same element, same class identity, one editable core
+        // block instead of a shell. The attributes ride in its runtime metadata.
         $wrappers = $shell['attrs']['wrappers'] ?? null;
+        $rendered = array_filter($shell['_form_box_attributes'] ?? array(), static fn (string $name): bool => str_starts_with($name, 'data-'), ARRAY_FILTER_USE_KEY);
+        unset($shell['_form_box_attributes']);
         if ( ! isset($shell['form_control_box']) && str_ends_with((string) ($shell['blockName'] ?? ''), '/layout-shell')
             && is_array($wrappers) && 1 === count($wrappers) && 'div' === ($wrappers[0]['tagName'] ?? null)
-            && array( 'class' ) === array_keys((array) ($wrappers[0]['attributes'] ?? array()))
+            && array( 'class' ) === array_keys(array_diff_key((array) ($wrappers[0]['attributes'] ?? array()), $rendered))
             && '' !== trim((string) $wrappers[0]['attributes']['class']) ) {
             $class = trim((string) $wrappers[0]['attributes']['class']);
             $attrs = array('className' => $class);
+            if ( array() !== $rendered ) {
+                ksort($rendered);
+                $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $rendered;
+            }
             $color = $this->takeFieldBoxLabelColor($block, $shell, $labelColors);
             $open = '<div class="wp-block-group' . (null === $color ? '' : ' has-text-color') . ' ' . htmlspecialchars($class, ENT_QUOTES) . '"'
                 . (null === $color ? '' : ' style="color:' . $color . '"') . '>';
