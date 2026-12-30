@@ -14,6 +14,9 @@ final class NavigationEntityProjection
 {
     public const REFERENCE_CONTRACT = 'explicit_refs/v1';
 
+    /** The generated classes that place, box and colour a submenu and its arrow. */
+    private const SUBMENU_STRUCTURE = '/^blocks-engine-(?:submenu-icon-|clipped-submenu$|navigation-(?:panel-place-|submenu-background-|in-flow-|section-open-))/D';
+
     /** Reference metadata: each item's own presentation, in document order. */
     public const ITEMS_KEY = 'blocksEngineNavigationItems';
 
@@ -115,6 +118,7 @@ final class NavigationEntityProjection
                     if (isset($occurrence['folded'])) $own = self::subsetPresentation($own, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
                     elseif ($replacedItems) $own = self::withUnfoldedEntityState($own, $unfolded);
                     $own = self::withEntityLabels($own, $occurrence['inner'], $markup);
+                    $own = self::withSubmenuStructure($own);
                     foreach ($ownTypography as $position => $item) $own[$position]['typography'] = $item;
                     $attrs['metadata'][self::ITEMS_KEY] = $own;
                     $recorded = true;
@@ -557,6 +561,24 @@ final class NavigationEntityProjection
             if (!in_array('blocks-engine-current-navigation-item', $classes, true)) continue;
             $presentation[$position]['current'] = true;
             if ($ownPage) $presentation[$position]['entity'] = true;
+        }
+        return $presentation;
+    }
+
+    /**
+     * How a parent opens its submenu (the panel's place, box and colour, and
+     * the arrow's) is this reference's design in either state. Recorded apart
+     * from the item's other classes, it stays when the item is current and the
+     * runtime keeps the entity's.
+     *
+     * @param list<array<string,mixed>> $presentation
+     * @return list<array<string,mixed>>
+     */
+    private static function withSubmenuStructure(array $presentation): array
+    {
+        foreach ($presentation as $position => $item) {
+            $classes = preg_grep(self::SUBMENU_STRUCTURE, preg_split('/\s+/', (string) ($item['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array()) ?: array();
+            if (array() !== $classes) $presentation[$position]['submenu'] = array('className' => implode(' ', $classes));
         }
         return $presentation;
     }

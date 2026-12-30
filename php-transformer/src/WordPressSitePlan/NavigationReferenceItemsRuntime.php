@@ -46,6 +46,7 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
             if ( array_key_exists( $key, $own ) && ! is_bool( $own[ $key ] ) ) return $inner_blocks;
         }
         if ( array_key_exists( 'typography', $own ) && ( ! is_array( $own['typography'] ) || $own['typography'] !== array_filter( $own['typography'], 'is_string' ) ) ) return $inner_blocks;
+        if ( array_key_exists( 'submenu', $own ) && ( ! is_array( $own['submenu'] ) || ! is_string( $own['submenu']['className'] ?? '' ) ) ) return $inner_blocks;
         if ( ! array_key_exists( 'blocksEngineNavigationAnchor', $own ) ) continue;
         $anchor = $own['blocksEngineNavigationAnchor'];
         if ( ! is_array( $anchor ) ) return $inner_blocks;
@@ -221,6 +222,12 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
             // state: its items stay hidden and shown with it in either state.
             if ( preg_match_all( '/(?<!\S)blocks-engine-navigation-wrapper-display-[a-f0-9]{12}(?!\S)/', is_string( $own['className'] ?? null ) ? $own['className'] : '', $displays ) ) {
                 $attrs['className'] = implode( ' ', array_unique( array_merge( preg_split( '/\s+/', is_string( $attrs['className'] ?? null ) ? $attrs['className'] : '', -1, PREG_SPLIT_NO_EMPTY ), $displays[0] ) ) );
+                $block->parsed_block['attrs'] = $attrs;
+                unset( $block->attributes );
+            }
+            // Nor is the way it opens its submenu.
+            if ( is_string( $own['submenu']['className'] ?? null ) ) {
+                $attrs['className'] = implode( ' ', array_unique( preg_split( '/\s+/', ( is_string( $attrs['className'] ?? null ) ? $attrs['className'] : '' ) . ' ' . $own['submenu']['className'], -1, PREG_SPLIT_NO_EMPTY ) ) );
                 $block->parsed_block['attrs'] = $attrs;
                 unset( $block->attributes );
             }
