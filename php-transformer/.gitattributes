@@ -20,7 +20,6 @@
 /eslint.config.mjs export-ignore
 /dev/ export-ignore
 /tests/ export-ignore
-/docs/consumer-prs/ export-ignore
 /tools/benchmarks/ export-ignore
 /tools/content-round-trip/ export-ignore
 /tools/corpus-diagnostics/ export-ignore
