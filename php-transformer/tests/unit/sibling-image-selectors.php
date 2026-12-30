@@ -28,6 +28,13 @@ $generated = array_map(static fn (string $classes): bool => str_contains($classe
 if ( array( true, true, false, true ) !== $generated ) {
     $failures[] = 'Only a generated figure carries the class: ' . json_encode($figures[1]);
 }
+// A percentage follows its rule to the figure once, whatever names the photo.
+foreach ( array( '.solo img', '.solo p+img', '.solo img:last-child' ) as $selector ) {
+    $solo = (new HtmlTransformer())->transform("<style>.solo{position:relative}{$selector}{position:absolute;inset:0;width:50%}</style><main><div class=\"solo\"><p>Text</p>{$image}</div></main>")->toArray();
+    if ( ! str_contains((string) $solo['serialized_blocks'], '"width":"100%"') ) {
+        $failures[] = "The photo fills the figure {$selector} sized";
+    }
+}
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n" . $styles . "\n");
     exit(1);
