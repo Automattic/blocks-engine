@@ -74,4 +74,19 @@ foreach ( array( 'button' => array( 3 ), 'active' => array( 1, 2, 3 ) ) as $clas
         throw new RuntimeException("$class: the fill belongs to links " . json_encode($expected) . ', got ' . json_encode($positions));
     }
 }
+
+// Selectors keep the spacing they are written with, so rules spread over
+// several lines must read the same, for this link and for a menu button.
+$spaced = "\n.button {\n  background: #ffcf52;\n  $box;\n}\na:hover {\n  background: #111;\n}\n.toggle {\n  border: 2px solid #111;\n  font: 600 17px/1.2 serif;\n}\n@media (min-width: 700px) {\n  .toggle {\n    display: none;\n  }\n}\n";
+$css = static function (string $style): string {
+    $html = '<!doctype html><html><head><style>nav{display:flex}@media (max-width:699px){#menu{display:none}}' . $style . '</style></head><body><header><button class="toggle" aria-expanded="false" aria-controls="menu">Menu</button>'
+        . '<nav id="menu"><a href="#visit">Visit</a><a class="button" href="donate.html" aria-current="page">Donate</a></nav></header><main><p>Text</p></main></body></html>';
+    $css = implode("\n", array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
+    preg_match_all('/(?:responsive-container-open|\[aria-current="page"\](?::hover)?)\{[^}]*\}/', $css, $rules);
+    return preg_replace('/\s+/', '', implode("\n", $rules[0]));
+};
+$rules = $css($spaced);
+if ( ! str_contains($rules, 'border:2pxsolid#111') || ! str_contains($rules, 'background:#ffcf52') || $css(preg_replace('/\s*([{};:])\s*/', '$1', $spaced)) !== $rules ) {
+    throw new RuntimeException('Rules read the same however they are spaced, got ' . $rules);
+}
 echo "Navigation current direct link fill passed\n";

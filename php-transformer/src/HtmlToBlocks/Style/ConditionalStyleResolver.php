@@ -502,7 +502,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             if (array() === $declarations && isset($groups[$key])) continue;
             $specificity = null;
             foreach ($rule['selectors'] ?? array() as $record) {
-                $selector = (string) ($record['selector'] ?? '');
+                // The source's own spacing stays on a selector (`.button {`).
+                $selector = trim((string) ($record['selector'] ?? ''));
                 if ('' === $selector || (null !== $excludeSelector && $excludeSelector($selector))) continue;
                 $atRest = '' === $state ? $selector : (string) preg_replace('/:' . $state . '(?![\w-])(?=[^\s>+~]*$)/i', '', $selector);
                 if (StyleResolver::selectorCarriesPseudoState($atRest)) continue;
