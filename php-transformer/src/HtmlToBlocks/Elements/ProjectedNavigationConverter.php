@@ -814,18 +814,20 @@ final class ProjectedNavigationConverter implements ElementConverter
         $own = '' !== $own && CssColor::opaque($own) ? $own : '';
         // WCAG asks 3:1 of a control's icon.
         $shows = static fn (string $color, string $surface): bool => 3.0 <= (float) CssColor::contrastRatio($color, $surface);
+        $behind = $own ?: $this->opaqueSurfaceBehind($toggle);
         // The source's icon shows where it is drawn, which can be over a
         // picture or another section. Only the button's own fill can tell
         // that its colour was misread.
-        $color = '';
-        foreach ( $this->drawnToggleColors($toggle, $source, $fontGlyph) as $drawn ) {
-            if ( CssColor::opaque($drawn) && ( '' === $own || $shows($drawn, $own) ) ) {
-                $color = $drawn;
-                break;
-            }
-        }
+        $drawn = array_values(array_filter(
+            $this->drawnToggleColors($toggle, $source, $fontGlyph),
+            static fn (string $color): bool => CssColor::opaque($color) && ( '' === $own || $shows($color, $own) )
+        ));
+        // A drawing in several colours can start with a shape that only backs
+        // the others, in the colour of the box behind it.
+        $visible = '' === $behind ? array() : array_values(array_filter($drawn, static fn (string $color): bool => $shows($color, $behind)));
+        $color = $visible[0] ?? $drawn[0] ?? '';
         if ( '' === $color ) {
-            $surface = $own ?: ( $this->opaqueSurfaceBehind($toggle) ?: '#fff' );
+            $surface = $behind ?: '#fff';
             foreach ( array( $icon['fill'] ?? '', $icon['stroke'] ?? '', $this->collapsedInheritedValue($toggle, 'color'), '#000', '#fff' ) as $color ) {
                 if ( $shows($color, $surface) ) {
                     break;
