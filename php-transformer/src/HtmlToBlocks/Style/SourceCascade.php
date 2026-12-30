@@ -106,9 +106,13 @@ final class SourceCascade
     /** @var array<string, array<string, bool|null>> Whether a condition holds, by viewport and condition text. */
     private array $conditionAnswers = array();
 
+    /** Conditions evaluated rather than remembered, for tests. */
+    public static int $conditionsEvaluated = 0;
+
     /** Whether one condition holds at a viewport, or null when it is a container query. */
     private static function conditionAppliesAtViewport(string $condition, float $viewportWidth, ?float $viewportHeight): ?bool
     {
+        ++self::$conditionsEvaluated;
         if (preg_match('/^@layer\b/i', $condition)) return true;
         if (preg_match('/^@supports\b/i', $condition)) {
             return CssCascade::supportsConditionApplies((string) preg_replace('/^@supports\s*/i', '', $condition));
