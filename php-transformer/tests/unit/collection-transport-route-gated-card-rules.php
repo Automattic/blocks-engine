@@ -26,6 +26,16 @@ foreach (array(
     'card gated to one route set' => array('.gutter>', '[class*=col-]:where(:root.be-rs-6499afc6 *)', true),
     'card gated away from a route set' => array('.gutter>', '[class*=col-]:where(:root:not(.be-rs-6499afc6) *)', true),
     'card gated to listed routes' => array('.gutter>', '[class*=col-]:where(:root:is(.be-r-1a2b3c4d,.be-r-5e6f7a8b) *)', true),
+    // A capture with a phone and a desktop document gates every rule to its
+    // document; the gate and the source ancestors sit outside the fragment.
+    'rule gated to one device' => array(':where([data-be-d="desktop"]) .gutter>', '.card', true),
+    'rule gated to listed devices' => array(':where([data-be-d="desktop"],[data-be-d="tablet"]) .gutter>', '.card', true),
+    'device gate on an ancestor compound' => array(':where([data-be-d="desktop"]).compact .shop .gutter>', '.card', true),
+    'rule below a source ancestor' => array('.shop .gutter>', '.card', true),
+    'device-gated rule with a zeroed tag subject' => array(':where([data-be-d="desktop"]) .gutter>', ':where(.card):not(x-t0)', true),
+    'device-gated rule for another child' => array(':where([data-be-d="desktop"]) .gutter>', '.aside', false),
+    'device-gated rule of another grid' => array(':where([data-be-d="desktop"]) .masonry>', '.card', false),
+    'ancestor named like the grid' => array('.gutter .masonry>', '.card', false),
     'gated rule for another child' => array('.gutter>', '.aside:where(:root.be-rs-6499afc6 *)', false),
     'gated rule of another grid' => array('.masonry>', '[class*=col-]:where(:root.be-rs-6499afc6 *)', false),
 ) as $case => [$parent, $child, $replayed]) {
@@ -38,5 +48,11 @@ foreach (array(
     if (!$ok) $failures[] = $case . ': ' . $css;
     echo $case . ': ' . ($ok ? 'ok' : 'FAIL') . "\n";
 }
+// A gate before a wholly zeroed rule stays in front of the zeroed alias.
+$zeroed = ':where([data-be-d="desktop"]) :where(.gutter>.card)' . $body;
+$css = ListingQueryPresentation::project(array(array('kind' => 'css', 'content' => $zeroed)), array(), $declarations)[0]['content'];
+$ok = str_contains($css, ':where([data-be-d="desktop"]) :where(.gutter' . $transport . '.card)');
+if (!$ok) $failures[] = 'device-gated zeroed rule: ' . $css;
+echo 'device-gated zeroed rule: ' . ($ok ? 'ok' : 'FAIL') . "\n";
 foreach ($failures as $failure) fwrite(STDERR, 'FAIL: ' . $failure . "\n");
 exit(array() === $failures ? 0 : 1);
