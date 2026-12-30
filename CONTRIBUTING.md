@@ -43,4 +43,4 @@ The full solved-site promotion matrix, topology shards, JS benchmarks, and Stati
 
 ## Releasing
 
-Releases are tagged per package (`blocks-engine-v*`, `php-transformer-v*`, `figma-transformer-v*`). See the package's own release notes/tooling for the current process.
+Releases are tagged per package (`blocks-engine-v*`, `php-transformer-v*`, `figma-transformer-v*`). Releases are automated by Homeboy on every push to `trunk`; see [Component releases](docs/release-components.md).

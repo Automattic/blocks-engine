@@ -12,8 +12,8 @@ A fixture moves from `fixtures/websites/` to `fixtures/solved/` only when:
 
 See the SSI fixture-matrix docs for the exact `solved_candidate` definition:
 
-- [docs/fixture-matrix.md](../../../../static-site-importer/blob/main/docs/fixture-matrix.md)
-- [docs/gutenberg-incompatibility-registry.md](../../../../static-site-importer/blob/main/docs/gutenberg-incompatibility-registry.md)
+- [Fixture matrix](https://github.com/Automattic/static-site-importer/blob/main/docs/lab/fixture-matrix.md)
+- [Gutenberg incompatibility registry](https://github.com/Automattic/static-site-importer/blob/main/docs/lab/gutenberg-incompatibility-registry.md)
 
 ## Lifecycle
 
@@ -35,4 +35,4 @@ fixtures/solved/       (permanent regression fixtures)
 
 A solved fixture that regresses in the fixture matrix is a **hard failure**. The SSI registry surfaces this as `solved_regression`, distinct from ordinary blockers, and the matrix run fails until the regression is fixed or the fixture is demoted back to `fixtures/websites/` after review.
 
-Do not add fixtures here manually. Use the SSI promotion tool (`tools/promote-solved-fixture.mjs`) or an equivalent reviewed `git mv` workflow.
+Do not add fixtures here manually. Use the SSI promotion tool ([`lab/solved-site/promote-solved-fixture.mjs`](https://github.com/Automattic/static-site-importer/blob/main/lab/solved-site/promote-solved-fixture.mjs)) or an equivalent reviewed `git mv` workflow.
