@@ -301,7 +301,7 @@ $emptyDocumentFindings = array_values(array_filter(
     $emptyDocumentResult['diagnostics'],
     static fn (array $diagnostic): bool => 'wordpress_site_plan_not_self_contained' === ConversionFindingContract::findingCode($diagnostic)
 ));
-$assert(2 === count($emptyDocumentFindings), 'empty compiled documents emit per-document identity findings');
+$assert(array('website/index.html') === array_column($emptyDocumentFindings, 'source_path'), 'only the empty entry page emits an identity finding');
 $emptyDocumentClassified = ConversionFindingContract::classify(array('code' => 'wordpress_site_plan_not_self_contained'));
 $assert('site_plan_document' === ($emptyDocumentClassified['pattern_family'] ?? null), 'empty-document findings cluster under site_plan_document');
 $assert('restore_compiled_document_identity' === ($emptyDocumentClassified['repair_bucket'] ?? null), 'empty-document findings route to a concrete identity repair bucket');
