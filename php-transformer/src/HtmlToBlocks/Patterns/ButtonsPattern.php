@@ -685,8 +685,9 @@ final class ButtonsPattern
      * subject: a text-free box that holds an icon, and a styled text box
      * that lays out part of the label (a wordmark row beside an icon) or
      * arranges several label runs (a name stacked over a tagline, a caption
-     * beside its icon). A box around the whole label alone still folds: the
-     * control absorbs it. A box kept inside a folded one states what rules
+     * beside its icon). A box around the whole label alone still folds unless
+     * it sits beside another item and positions or paints itself.
+     * A box kept inside a folded one states what rules
      * through the folded one gave it, as those no longer match.
      */
     private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
@@ -708,7 +709,12 @@ final class ButtonsPattern
             if ( 1 !== preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ) continue;
             $text = trim($node->textContent ?? '');
             $styled = $node->hasAttribute('class') || $node->hasAttribute('style');
-            if ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
+            if ( 'div' === $node->tagName && '' !== $text
+                && $node->parentNode instanceof DOMElement && SourceDom::childElementCount($node->parentNode) > 1
+                && null !== ( $source = $this->labelBoxSource($node, $body, $control) ) && $buttons->labelOwnsBox($source) ) {
+                $buttons->carryLabelBox($source, $node);
+                $wrappers[] = $node;
+            } elseif ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
                 || ( '' !== $text && $styled && ( $text !== $label || $runs($node) > 1 ) ) ) {
                 $wrappers[] = $node;
             }
