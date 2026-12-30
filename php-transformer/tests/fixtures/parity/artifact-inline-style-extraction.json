@@ -39,8 +39,8 @@
     { "path": "source_reports.artifact.files_by_source.inline-style", "assert": "equals", "value": 1 },
     { "path": "source_reports.artifact.files_by_intent.style", "assert": "equals", "value": 1 },
     { "path": "source_reports.compiled_site.theme.stylesheets.1", "assert": "equals", "value": "inline/ec93216828c201c50250f9182a2be36f328fa6d00ba3d4bc416ad36e61b8ab45.css" },
-    { "path": "source_reports.materialization_plan.assets.1.target_path", "assert": "equals", "value": "inline/ec93216828c201c50250f9182a2be36f328fa6d00ba3d4bc416ad36e61b8ab45.css" },
-    { "path": "source_reports.materialization_plan.assets.1.content", "assert": "contains", "value": ".work-grid{display:grid" },
+    { "path": "source_reports.materialization_plan.assets.2.target_path", "assert": "equals", "value": "inline/ec93216828c201c50250f9182a2be36f328fa6d00ba3d4bc416ad36e61b8ab45.css" },
+    { "path": "source_reports.materialization_plan.assets.2.content", "assert": "contains", "value": ".work-grid{display:grid" },
     { "path": "serialized_blocks", "assert": "contains", "value": "Styled Portfolio" },
     { "path": "serialized_blocks", "assert": "contains", "value": "hero" }
   ]

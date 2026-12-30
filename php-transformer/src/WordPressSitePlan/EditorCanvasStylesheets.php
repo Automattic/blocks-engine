@@ -17,10 +17,13 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
  *
  * Those arms move out of a stylesheet delivered to both contexts into an
  * editor-only extract enqueued directly after it. The extract holds only the
- * moved arms, never a copy of the sheet, so the theme does not grow. In the
- * editor the moved arms now follow the rest of their sheet; an arm moves only
- * when no rule that stays after it declares a property it declares with the
- * same importance at an equal specificity, so no tie changes winner. Relative
+ * moved arms, never a copy of the sheet. In the editor the moved arms now
+ * follow the rest of their sheet, so a rule that stays after such an arm and
+ * declares a property it declares, with the same importance at an equal
+ * specificity, would lose a tie it won. Unless it declares the same value, the
+ * extract states that declaration again after the arm, and those of every
+ * later rule it could tie with: no tie changes winner. Where a rival cannot be
+ * weighed, or the rivals outweigh what visitors save, the arm stays. Relative
  * `url()`s resolve against the source sheet's origin.
  *
  * Named cascade layers do not pin an arm: the extract restates each moved
@@ -47,15 +50,21 @@ final class EditorCanvasStylesheets
     /** Below this, an extract saves visitors less than an editor request costs. */
     private const MIN_EXTRACT_BYTES = 200;
     private const EDITOR_ARM = '/(?<!\\\\)\.editor-styles-wrapper(?![\w\\\\-])/';
+    /** The same with the classes the editor's own elements inside the canvas carry. */
+    private const EDITOR_ELEMENT_ARM = '/(?<!\\\\)\.(?:editor-styles-wrapper|is-root-container|block-list-appender|block-editor-[\w-]+)(?![\w\\\\-])/';
+    /** How many bytes of rivals the extract may state again per byte an arm takes off the sheet. */
+    private const MAX_RESTATED_RATIO = 4;
     /** Shorthand families whose members may override one another. */
     private const FAMILY = array('top' => 'inset', 'right' => 'inset', 'bottom' => 'inset', 'left' => 'inset', 'white' => 'text', 'line' => 'font', 'row' => 'gap', 'column' => 'gap', 'columns' => 'gap', 'align' => 'place', 'justify' => 'place', 'width' => 'size', 'height' => 'size', 'min' => 'size', 'max' => 'size', 'block' => 'size', 'inline' => 'size');
 
     /**
      * @param list<array<string,mixed>> $assets
+     * @param string|null $markup All markup the theme and its content hold. A source can print the editor's own element classes too (content pasted from an editor); only when none does are they the editor's. Null leaves their arms alone.
      * @return list<array<string,mixed>>
      */
-    public static function split(array $assets): array
+    public static function split(array $assets, ?string $markup = null): array
     {
+        $pattern = null === $markup || 1 === preg_match('/(?<![\w-])(?:is-root-container|block-list-appender|block-editor-[\w-]+)/', $markup) ? self::EDITOR_ARM : self::EDITOR_ELEMENT_ARM;
         $targets = $sources = $partTargets = array();
         foreach ($assets as $asset) {
             $targets[strtolower((string) ($asset['target_path'] ?? ''))] = true;
@@ -68,17 +77,17 @@ final class EditorCanvasStylesheets
             $delivery = (string) ($asset['stylesheet_target'] ?? 'both');
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference']) || 'editor' === $delivery
                 || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($partTargets[$target]) || self::imported($asset)
-                || 1 !== preg_match(self::EDITOR_ARM, $asset['content']) || 1 === preg_match('/@(?:import|scope)\b|@layer(?:\s|\/\*.*?\*\/)*\{/is', $asset['content'])) {
+                || 1 !== preg_match($pattern, $asset['content']) || 1 === preg_match('/@(?:import|scope)\b|@layer(?:\s|\/\*.*?\*\/)*\{/is', $asset['content'])) {
                 $split[] = $asset;
                 continue;
             }
             $editorTarget = (string) preg_replace('/\.css$/i', '', $target) . self::EDITOR_SUFFIX;
             $editorSource = (string) preg_replace('/\.css$/i', '', (string) ($asset['source_path'] ?? '')) . self::EDITOR_SUFFIX;
-            $parts = self::separate($asset['content'], 'frontend' === $delivery);
+            $parts = self::separate($asset['content'], 'frontend' === $delivery, $pattern);
             if (null === $parts || isset($targets[strtolower($editorTarget)]) || isset($sources[$editorSource])) { $split[] = $asset; continue; }
-            [$frontend, $editorOnly] = $parts;
+            [$frontend, $editorOnly, $moved] = $parts;
             // A handful of bytes is not worth another editor request.
-            if ('frontend' !== $delivery && strlen($editorOnly) < self::MIN_EXTRACT_BYTES) { $split[] = $asset; continue; }
+            if ('frontend' !== $delivery && $moved < self::MIN_EXTRACT_BYTES) { $split[] = $asset; continue; }
             $split[] = CompiledAssets::withRewrittenTextContent($asset, $frontend);
             if ('frontend' === $delivery) continue;
             $targets[strtolower($editorTarget)] = $sources[$editorSource] = true;
@@ -92,7 +101,9 @@ final class EditorCanvasStylesheets
             $editor['source_path'] = $editorSource;
             $editor['reference_origin'] = $asset['reference_origin'] ?? $asset['source_path'];
             $editor['reconciliation_identity'] = WordPressSitePlan::identity('asset', $editorSource, $editorTarget);
-            unset($editor['frame_fallback'], $editor['frame_fallback_handle']);
+            // A view that borrows the sheet as its frame fallback, such as a
+            // page not saved yet, borrows the extract with it.
+            unset($editor['frame_fallback_handle']);
             $split[] = $editor;
         }
         return self::withExtractPositions($split);
@@ -124,13 +135,13 @@ final class EditorCanvasStylesheets
     }
 
     /**
-     * The sheet without its movable editor-only arms, and those arms as an
-     * editor stylesheet; null when nothing moves. A front-end-only sheet
-     * drops every editor-only arm.
+     * The sheet without its movable editor-only arms, and those arms (with
+     * the declarations they must not overtake) as an editor stylesheet; null
+     * when nothing moves. A front-end-only sheet drops every editor-only arm.
      *
-     * @return array{0: string, 1: string}|null
+     * @return array{0: string, 1: string, 2: int}|null The third is the bytes of the arms alone.
      */
-    public static function separate(string $css, bool $frontendOnly = false): ?array
+    public static function separate(string $css, bool $frontendOnly = false, string $pattern = self::EDITOR_ARM): ?array
     {
         $transformer = new CssStylesheetTransformer();
         $rules = array();
@@ -139,8 +150,7 @@ final class EditorCanvasStylesheets
         });
         // Decide from the end: a rule that stays shadows the properties it
         // declares for every editor-only arm before it.
-        $staying = array();
-        $moves = array();
+        $staying = $moves = $restated = $stays = array();
         for ($index = count($rules) - 1; 0 <= $index; --$index) {
             $rule = $rules[$index];
             $nested = str_contains($rule['body'], '{');
@@ -151,20 +161,38 @@ final class EditorCanvasStylesheets
             // so a body with them ties at every weight, but only through the
             // properties it declares.
             $list = $nested ? null : CssStylesheetTransformer::splitSelectorList($rule['selector']);
-            $arms = 1 !== preg_match(self::EDITOR_ARM, $rule['selector']) ? null : $list;
+            $arms = 1 !== preg_match($pattern, $rule['selector']) ? null : $list;
             $editorArms = array();
             foreach ($arms ?? array() as $position => $arm) {
-                if ('' === trim(AbsentCarrierSelectors::withoutArmsRequiring(trim($arm) . '{}', self::EDITOR_ARM))) $editorArms[$position] = true;
+                if ('' === trim(AbsentCarrierSelectors::withoutArmsRequiring(trim($arm) . '{}', $pattern))) $editorArms[$position] = true;
             }
             $weights = array();
             foreach ($list ?? array($rule['selector']) as $position => $arm) $weights[$position] = $nested ? '?' : self::weight($arm);
-            $moved = array_intersect_key($weights, $editorArms);
-            $movable = array() !== $editorArms && null !== $declarations && ($frontendOnly || !self::shadowed($declarations, $moved, $staying));
-            if ($movable) $moves[$index] = array('arms' => $arms, 'editor' => $editorArms);
-            $remaining = $movable ? array_diff_key($weights, $editorArms) : $weights;
-            foreach ($declarations ?? array(array('*', false), array('*', true)) as [$family, $important]) {
-                foreach ($remaining as $weight) $staying[$family][$important ? 1 : 0][$weight] = true;
+            $rivals = array() === $editorArms || null === $declarations ? null : ($frontendOnly ? array() : self::rivals($declarations, array_intersect_key($weights, $editorArms), $staying));
+            // What stating the rivals again adds to what is stated already.
+            $added = array_sum(array_map(static fn(array $tie): int => $staying[$tie[0]][$tie[1]][$tie[2]]['bytes'] - $staying[$tie[0]][$tie[1]][$tie[2]]['restated'], $rivals ?? array()));
+            if (0 < $added && $added > self::MAX_RESTATED_RATIO * strlen(implode(',', array_intersect_key($arms, $editorArms)) . $rule['body'])) $rivals = null;
+            if (null !== $rivals) {
+                $moves[$index] = array('arms' => $arms, 'editor' => $editorArms);
+                foreach ($rivals as [$family, $level, $weight]) {
+                    $restated[$family][$level][$weight] = $index;
+                    $staying[$family][$level][$weight]['restated'] = $staying[$family][$level][$weight]['bytes'];
+                }
             }
+            $remaining = null !== $rivals ? array_diff_key($weights, $editorArms) : $weights;
+            foreach ($declarations ?? array('*' => array(array(), array())) as $family => $levels) {
+                foreach ($levels as $level => $stated) {
+                    $value = implode(';', $stated);
+                    foreach ($remaining as $position => $weight) {
+                        $tie = $staying[$family][$level][$weight] ?? array('value' => $value, 'bytes' => 0, 'restated' => 0);
+                        // The one value every staying rule states here, or false.
+                        if ($value !== $tie['value']) $tie['value'] = false;
+                        $tie['bytes'] += strlen(($list[$position] ?? $rule['selector']) . $value) + 2;
+                        $staying[$family][$level][$weight] = $tie;
+                    }
+                }
+            }
+            if (array() !== $remaining && !$nested) $stays[$index] = array('arms' => $list ?? array($rule['selector']), 'weights' => $remaining, 'declarations' => $declarations ?? array());
         }
         if (array() === $moves) return null;
         $index = -1;
@@ -184,40 +212,49 @@ final class EditorCanvasStylesheets
             $frontend = (string) preg_replace('/@(?:-webkit-)?(?:media|supports|container|document)\b[^{};]*\{\s*\}/i', '', $frontend, -1, $count);
         } while (0 < $count);
         $editor = '';
-        ksort($moves);
-        foreach ($moves as $ruleIndex => $move) {
-            $arms = array();
-            foreach ($move['arms'] as $position => $arm) {
-                if (isset($move['editor'][$position])) $arms[] = trim(CssSyntaxScanner::withoutComments($arm));
-            }
-            $text = implode(',', $arms) . '{' . $rules[$ruleIndex]['body'] . '}';
-            foreach (array_reverse($rules[$ruleIndex]['parents']) as $parent) $text = $parent . '{' . $text . '}';
+        $moved = 0;
+        $state = static function (int $index, array $arms, string $body) use ($rules, &$editor): int {
+            $text = implode(',', array_map(static fn(string $arm): string => trim(CssSyntaxScanner::withoutComments($arm)), $arms)) . '{' . $body . '}';
+            foreach (array_reverse($rules[$index]['parents']) as $parent) $text = $parent . '{' . $text . '}';
             $editor .= $text;
+            return strlen($text);
+        };
+        foreach ($rules as $index => $rule) {
+            if (isset($moves[$index])) $moved += $state($index, array_intersect_key($moves[$index]['arms'], $moves[$index]['editor']), $rule['body']);
+            // Arms that tie through the same declarations are one rule.
+            $again = array();
+            foreach (array() === $restated ? array() : ($stays[$index]['weights'] ?? array()) as $position => $weight) {
+                $body = array();
+                foreach (array_intersect_key($stays[$index]['declarations'], $restated) as $family => $levels) {
+                    foreach ($levels as $level => $stated) if ($index > ($restated[$family][$level][$weight] ?? $index)) array_push($body, ...$stated);
+                }
+                if (array() !== $body) $again[implode(';', $body)][] = $stays[$index]['arms'][$position];
+            }
+            foreach ($again as $body => $arms) $state($index, $arms, $body);
         }
-        return array($frontend, $editor);
+        return array($frontend, $editor, $moved);
     }
 
     /**
-     * Property families and importance a block declares, including those of
-     * its nested rules, or null when it cannot be read declaration by
-     * declaration.
+     * The declarations of a block, including those of its nested rules, by
+     * property family and importance, or null when it cannot be read
+     * declaration by declaration.
      *
-     * @return list<array{0: string, 1: bool}>|null
+     * @return array<string,array<int,list<string>>>|null
      */
     private static function declarations(string $body, CssStylesheetTransformer $transformer): ?array
     {
+        $declarations = array();
         if (str_contains($body, '{')) {
-            $declarations = array();
             foreach ($transformer->splitStyleRuleBody($body) as $part) {
                 // A run that still holds a block is one the tree could not split.
                 if (isset($part['declarations']) && str_contains($part['declarations'], '{')) return null;
                 $read = self::declarations($part['body'] ?? $part['declarations'], $transformer);
                 if (null === $read) return null;
-                array_push($declarations, ...$read);
+                foreach ($read as $family => $levels) foreach ($levels as $level => $stated) $declarations[$family][$level] = array_merge($declarations[$family][$level] ?? array(), $stated);
             }
             return $declarations;
         }
-        $declarations = array();
         foreach (CssValueSplitter::splitTopLevel(CssSyntaxScanner::withoutComments($body), array(';')) as $declaration) {
             if ('' === trim($declaration)) continue;
             if (1 !== preg_match('/^\s*(-{0,2}[A-Za-z_][\w-]*)\s*:(.*)$/s', $declaration, $match)) return null;
@@ -228,32 +265,39 @@ final class EditorCanvasStylesheets
                 $family = explode('-', $property)[0];
                 $family = 'all' === $family ? '*' : (self::FAMILY[$family] ?? $family);
             }
-            $declarations[] = array($family, 1 === preg_match('/!\s*important\s*$/i', $match[2]));
+            $declarations[$family][1 === preg_match('/!\s*important\s*$/i', $match[2]) ? 1 : 0][] = trim($declaration);
         }
         return $declarations;
     }
 
     /**
-     * Whether moving arms of these weights past the staying rules could
-     * change a tie: a staying rule declares the same property family with the
-     * same importance at an equal (or unreadable) specificity.
+     * The property family, importance and specificity at which moving arms of
+     * these weights past the staying rules would change a tie: a staying rule
+     * declares the same family with the same importance at an equal
+     * specificity, and another value. Null when a rule that could tie has no
+     * readable specificity, or resets every property.
      *
-     * @param list<array{0: string, 1: bool}> $declarations
+     * @param array<string,array<int,list<string>>> $declarations
      * @param array<int,string> $moved
-     * @param array<string,array<int,array<string,bool>>> $staying
+     * @param array<string,array<int,array<string,array{value:string|false,bytes:int,restated:int}>>> $staying
+     * @return array<string,array{0:string,1:int,2:string}>|null
      */
-    private static function shadowed(array $declarations, array $moved, array $staying): bool
+    private static function rivals(array $declarations, array $moved, array $staying): ?array
     {
-        foreach ($declarations as [$family, $important]) {
-            $level = $important ? 1 : 0;
-            $rivals = $staying['*'][$level] ?? array();
-            foreach ('*' === $family ? array_keys($staying) : array($family) as $name) $rivals += $staying[$name][$level] ?? array();
-            if (array() === $rivals) continue;
-            foreach ($moved as $weight) {
-                if ('?' === $weight || isset($rivals[$weight]) || isset($rivals['?'])) return true;
+        $ties = array();
+        foreach ($declarations as $family => $levels) {
+            $family = (string) $family;
+            foreach ($levels as $level => $stated) {
+                $unbounded = $staying['*'][$level] ?? array();
+                foreach ('*' === $family ? $staying : array() as $rivals) $unbounded += $rivals[$level] ?? array();
+                $rivals = $staying[$family][$level] ?? array();
+                foreach ($moved as $weight) {
+                    if (isset($unbounded[$weight]) || isset($unbounded['?']) || isset($rivals['?']) || ('?' === $weight && array() !== $unbounded + $rivals)) return null;
+                    if (isset($rivals[$weight]) && implode(';', $stated) !== $rivals[$weight]['value']) $ties[$family . ' ' . $level . ' ' . $weight] = array($family, $level, $weight);
+                }
             }
         }
-        return false;
+        return $ties;
     }
 
     /**
