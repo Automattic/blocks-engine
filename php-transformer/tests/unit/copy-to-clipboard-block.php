@@ -299,7 +299,7 @@ foreach ( array( 'copy-page-address' => true, 'print' => false ) as $action => $
     $block = $findCopy($result['blocks']);
     $attrs = $block['attrs'] ?? array();
     $markup = $block['innerHTML'] ?? '';
-    $assert($action === ($attrs['action'] ?? null) && !isset($attrs['copyText']), "$action: the captured press alone supplies behavior, not text or a copy-like name");
+    $assert($action === ($attrs['buttonAction'] ?? null) && !isset($attrs['copyText']), "$action: the captured press alone supplies behavior, not text or a copy-like name");
     $assert(str_starts_with($markup, '<button type="button"') && str_contains($markup, 'aria-label="Share"'), "$action: the icon button remains keyboard-activatable and named");
     $assert(str_contains($markup, '<svg') && str_contains($markup, 'data-blocks-engine-action-icon-only="true"'), "$action: the original icon is retained and marked for centering");
     $assert('share-action' === ($attrs['className'] ?? null) && $style === ($attrs['style'] ?? null), "$action: class, size, spacing and colors stay on the button");
