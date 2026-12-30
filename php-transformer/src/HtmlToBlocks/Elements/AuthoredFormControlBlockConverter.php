@@ -47,7 +47,7 @@ final class AuthoredFormControlBlockConverter
      * @param Closure(DOMElement): array<string, mixed>                                                     $authoredPresentationDeclarations
      * @param Closure(DOMElement): ?DOMElement                                                               $projectSourceTags
      * @param (Closure(DOMElement): ?DOMElement)|null                                                        $projectRuntimeControlContent
-     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlArtwork
+     * @param (Closure(DOMElement, bool=): ?array<string, mixed>)|null                                       $materializeControlArtwork
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
      * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $lowerNativeButton
@@ -710,6 +710,21 @@ final class AuthoredFormControlBlockConverter
         return $generated;
     }
 
+    /**
+     * A button whose sole artwork is an SVG that can still render inline
+     * after conversion, so its authored selectors continue to style it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function inlineSvgButton(DOMElement $button, DOMElement $icon): ?array
+    {
+        if (null === $this->materializeControlArtwork || SourceDom::isBoundCapturedDialogTrigger($button)) return null;
+        $artwork = ($this->materializeControlArtwork)($icon, true);
+        if (null === $artwork) return null;
+
+        return $this->cssDrawnControlGroup($button, true, array($artwork));
+    }
+
     /** @return array<string, mixed> */
     private function runtimeButtonBlock(DOMElement $button, bool $iconOnlyArtwork = false): array
     {
@@ -961,8 +976,12 @@ final class AuthoredFormControlBlockConverter
         return '';
     }
 
-    /** Each source box is independently selectable in the core container tree. */
-    private function cssDrawnControlGroup(DOMElement $element, bool $publishAsButton = false): array
+    /**
+     * Each source box is independently selectable in the core container tree.
+     *
+     * @param list<array<string, mixed>>|null $children
+     */
+    private function cssDrawnControlGroup(DOMElement $element, bool $publishAsButton = false, ?array $children = null): array
     {
         if ('svg' === strtolower($element->tagName)) {
             // Resolve artwork at the image leaf, not at the control boundary,
@@ -977,9 +996,11 @@ final class AuthoredFormControlBlockConverter
                 'metadata' => array('blocksEngineInlineSvg' => array('svg' => $svg, 'src' => $src)),
             ), array(), $element);
         }
-        $children = array();
-        foreach ($element->childNodes as $child) {
-            if ($child instanceof DOMElement) $children[] = $this->cssDrawnControlGroup($child);
+        if (null === $children) {
+            $children = array();
+            foreach ($element->childNodes as $child) {
+                if ($child instanceof DOMElement) $children[] = $this->cssDrawnControlGroup($child);
+            }
         }
         // Artwork containers use the same selector- and geometry-safe
         // coalescing as ordinary source containers. The actual button retains
