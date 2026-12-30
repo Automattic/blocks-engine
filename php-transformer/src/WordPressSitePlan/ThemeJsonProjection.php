@@ -74,7 +74,8 @@ final class ThemeJsonProjection
         // Projecting the initially preferred set into permanent Global Styles
         // would keep its values active after the source selects another set.
         $assets = array_filter($assets, static fn(array $asset): bool => StylesheetActivation::active($asset) && '' === ($asset['stylesheet_activation']['title'] ?? ''));
-        $variables = $this->customProperties($assets, array_values(array_diff($documentPaths, $unstyledDocumentPaths)));
+        $colorVariables = array();
+        $variables = $this->customProperties($assets, array_values(array_diff($documentPaths, $unstyledDocumentPaths)), $colorVariables);
         // Registration order, including order-only statements, precedes rule order.
         $layerRanks = array();
         foreach ($assets as $asset) {
@@ -93,7 +94,7 @@ final class ThemeJsonProjection
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
             $path = (string) ($asset['source_path'] ?? $asset['path'] ?? '');
             $hash = (string) ($asset['content_hash'] ?? $asset['hash'] ?? hash('sha256', $asset['content']));
-            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors) use (&$candidates, &$contenders, &$conditionalProperties, &$unrepresentableProperties, &$fontFamilyStacks, $assetIndex, $path, $hash, $variables, $layerRanks): void {
+            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors) use (&$candidates, &$contenders, &$conditionalProperties, &$unrepresentableProperties, &$fontFamilyStacks, $assetIndex, $path, $hash, $variables, $colorVariables, $layerRanks): void {
                 // Cascade layers qualify where a declaration sits in the source
                 // cascade but leave it unconditional; media, supports, container,
                 // scope, and starting-style ancestors make it cascade-conditional.
@@ -121,6 +122,11 @@ final class ThemeJsonProjection
                 $resolved = array();
                 foreach ($this->nonImportantDeclarationMap($body) as $name => $value) {
                     if (in_array($name, self::VARIABLE_REFERENCED_PROPERTIES, true) || in_array($name, array('color', 'background-color'), true)) $value = $this->resolveVariableReferences($value, $variables);
+                    // `background: var(--ground)` is a background colour when every
+                    // definition of the variable is one. Where pages define it
+                    // differently the root reads the variable, not one page's colour.
+                    if ('background' === $name && 'body' === strtolower(trim($prelude)) && 1 === preg_match('/^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/', $value, $reference)
+                        && isset($colorVariables[$reference[1]]) && str_contains($variables[$reference[1]] ?? '', 'var(')) $name = 'background-color';
                     $resolved[$name] = $value;
                     if ('font-family' === $name && $this->representable('body', 'font-family', $value) && !in_array(strtolower($value), self::CSS_WIDE_KEYWORDS, true)) $fontFamilyStacks[$value] = true;
                 }
@@ -373,9 +379,10 @@ final class ThemeJsonProjection
      *
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
+     * @param array<string,true> $colors Receives the properties every definition of which is a colour.
      * @return array<string,string>
      */
-    private function customProperties(array $assets, array $documentPaths): array
+    private function customProperties(array $assets, array $documentPaths, array &$colors = array()): array
     {
         $variables = array();
         $definitions = array();
@@ -417,6 +424,10 @@ final class ThemeJsonProjection
             foreach ($documentPaths as $path) if (!isset($coverage[$name]['documents'][$path])) $conflicts[$name] = true;
         }
         foreach ($scoped as $name => $_) if (!isset($variables[$name])) $conflicts[$name] = true;
+        foreach ($definitions as $name => $values) {
+            $values = array_merge(array_values($values), array_keys($scoped[$name] ?? array()));
+            if (array() === array_filter($values, static fn(int|string $value): bool => null === CssColor::hex((string) $value))) $colors[$name] = true;
+        }
         // A route-dependent variable is unresolved, including when a use has a
         // fallback: that fallback does not win where the variable is defined.
         foreach ($conflicts as $name => $_) $variables[$name] = 'var(' . $name . ')';

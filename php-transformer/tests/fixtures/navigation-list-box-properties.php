@@ -35,4 +35,6 @@ return array(
     // A block list that flows its items in columns (#3159): a general menu row
     // rule, then a more specific footer rule turning the list into 3 columns.
     'columns' => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nav columns</title><style>.links{width:430px}.links ul{display:flex;list-style:none;margin:0;padding:0}footer .links ul{display:block;column-count:3;column-gap:16px}.links a{display:block}</style></head><body><footer><nav class="links"><ul>' . $rowItems . '</ul></nav></footer></body></html>',
+    // The nav's own margin and padding, around a list that resets its own.
+    'spaced-nav' => '<!doctype html><html><head><style>.bar{width:660px;margin:0 auto;padding:10px 30px}.bar ul{display:flex;list-style:none;margin:0;padding:0}</style></head><body><nav class="bar"><ul><li><a href="/">One</a></li><li><a href="/two">Two</a></li></ul></nav></body></html>',
 );

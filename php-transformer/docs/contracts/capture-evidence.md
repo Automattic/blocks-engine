@@ -212,6 +212,10 @@ See [Native control state](../native-control-state.md).
 | `data-blocks-engine-capture-choice-effect` | attribute | JSON | On an element outside a choice group that its choices hide, show or relabel: `{group, hidden?, text?}`. `group` is the group's config key; `hidden` and `text` hold one value per choice: whether the element has the `hidden` attribute, and its text. The element's own block stays native and the theme's choice runtime replays the values. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-runtime` | attribute (flag) on `<script>` | ignored | The capture's choice-group runtime. Its `configs[key].transitions[index]` is the group's markup after selecting choice `index`. Retired when its body is the recognized runtime (below) and every marked group projects. |
 | `data-blocks-engine-capture-inert-control` | attribute on a control | `true` | Activation had no observable effect during capture. Treat as static markup, not lost behavior; stripped from output. Other values do not establish inertness. |
+| `data-blocks-engine-capture-action` | attribute on `button` | `copy-page-address`, `print`, or `play-media` | Observed button press. Copies the visitor's current page address, opens the browser's print dialog, or starts the marked media. Unknown values are ignored; the attribute never reaches output. |
+| `data-blocks-engine-capture-action-media` | attribute on a `play-media` button | nonempty media key | Identifies the media to play with sound on activation. The button and matching cover are hidden, native controls are shown, and focus moves to the player. Without a matching playable target the button lowers as usual. |
+| `data-blocks-engine-capture-media-key` | attribute on `video` or `audio` | nonempty key, unique per player in the source document and shared across device documents | Identifies the target. Only a shown device copy is played. The published block carries the binding as a wrapper class, not an attribute on the media element. |
+| `data-blocks-engine-capture-media-cover` | optional attribute on an ancestor or sibling of the button | the same media key | Identifies the cover that disappeared on activation. No cover is hidden at rest. These playback attributes are stripped after reading; source scripts are not needed. |
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
 | `data-blocks-engine-capture-native-control-runtime` | attribute (flag) on `<script>` | ignored | The capture's native control helper. |
 
@@ -235,6 +239,9 @@ non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 | `data-blocks-engine-capture-transform-toggle` | attribute | JSON object `{"poses": [resting, activated]}` of two CSS `transform` values | An element a press turns between two resting transforms, showing content that faced away (`backface-visibility: hidden`). It and both faces stay native blocks; the evidence is restored on the rendered block root, where one engine-owned front-end runtime sets the poses inline. The runtime is not loaded in the editor. |
 | `data-blocks-engine-capture-transform-toggle-trigger` | attribute | presence | The element that is pressed: the toggled element itself or an ancestor of it. Its `role`, `tabindex` and ARIA name are restored on render. Pointer, Enter and Space turn it; links and controls inside keep their own activation. |
 | `data-blocks-engine-capture-transform-toggle-runtime` | attribute | marker on `<script>` | The capture's own toggle script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
+| `data-blocks-engine-capture-field-reveal` | attribute | JSON object `{"add": [tokens], "remove": [tokens]}` | An element around a button and a text field already in the page: the class tokens it gains and loses while a press shows that field. Restored on the rendered block root. The field is the first text field of the nearest marked element above the button. |
+| `data-blocks-engine-capture-field-reveal-trigger` | attribute | presence | The button that shows and focuses the field. It stays a native button. One engine-owned front-end runtime replays the classes until focus or a press goes elsewhere; a second press leaves the field shown. The runtime is not loaded in the editor. |
+| `data-blocks-engine-capture-field-reveal-runtime` | attribute | marker on `<script>` | The capture's own field script. Capture replay plumbing: excluded from author runtime evidence and never shipped. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
 
@@ -304,7 +311,7 @@ body has to be the exact published script.
 
 Any other executable script on the page may drive a captured panel, so it stops
 that replacement. The capture's own device-selection, device-body,
-responsive-fragment, viewport-entrance and transform-toggle scripts do not, unless their body names
+responsive-fragment, viewport-entrance, transform-toggle and field-reveal scripts do not, unless their body names
 the dialog wiring.
 
 **Producer requirement.** Emit each helper as one inline `<script>` that

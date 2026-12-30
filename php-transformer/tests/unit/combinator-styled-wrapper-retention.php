@@ -56,3 +56,24 @@ foreach ($cases as $name => $case) {
     }
     echo $name . ": ok\n";
 }
+
+// A section or header keeps its own tag, so a type rule reaches it without a
+// marker, as long as the element itself survives (#10532).
+$semantic = array(
+    'variable padding' => 'section{padding:var(--gap) 0}',
+    'paint' => 'section{background:#def}',
+    'variable margin' => 'section{margin:var(--gap) 0}',
+);
+foreach ($semantic as $name => $css) {
+    $markup = (string) ((new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array(
+            'index.html' => '<!doctype html><html><head><title>t</title><style>:root{--gap:100px}' . $css . '.inner{max-width:900px}</style></head><body><main><h1>Contact</h1>'
+                . '<section><div class="inner"><div><h2>Find us</h2><p>12 Main Street</p></div><div><h2>Message us</h2><p>Write any time.</p></div></div></section><p>After</p></main></body></html>',
+        ),
+    ))->toArray()['serialized_blocks'] ?? '');
+    if (!str_contains($markup, '<section')) {
+        throw new RuntimeException('section with ' . $name . ' was elided: ' . $markup);
+    }
+    echo 'section with ' . $name . ": ok\n";
+}

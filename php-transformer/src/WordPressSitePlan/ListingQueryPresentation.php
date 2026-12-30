@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -16,6 +17,9 @@ final class ListingQueryPresentation
 {
     /** Zero-weight route gate added by route-variant scoping (`be-r-…`/`be-rs-…` root classes). */
     private const ROUTE_SCOPE = ':where\\(:root(?:\\.be-rs?(?:-[0-9a-f]+)?(?::not\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))?|:(?:is|not)\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))(?: \\*)?\\)';
+
+    /** Zero-weight device gate of a capture that holds a document per device. */
+    private const DEVICE_SCOPE = ':where\\((?:\\[(?:' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . '|' . CaptureEvidence::DEVICE_DOCUMENT . ')="[^"]*"\\],?\\s*)+\\)';
 
     /** Collection adapters attach these classes to their transport boxes, not the source grid or card. */
     public const COLLECTION_WRAPPERS = array('collection' => 'blocks-engine-collection-transport', 'items' => 'blocks-engine-collection-items-transport', 'item' => 'blocks-engine-collection-item-transport');
@@ -83,16 +87,17 @@ final class ListingQueryPresentation
                 $aliases = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                     $selector = trim(preg_replace('~/\*.*?\*/~s', '', $selector) ?? $selector);
-                    // Route scoping runs at compile time, before Query Loops
-                    // exist: carry its ancestor gate onto the alias.
+                    // Route and device scoping run at compile time, before Query
+                    // Loops exist: carry their ancestor gates onto the alias.
                     $scope = '';
-                    if (preg_match('/^(' . self::ROUTE_SCOPE . ')\s+/', $selector, $gate)) {
+                    if (preg_match('/^((?:' . self::ROUTE_SCOPE . '|' . self::DEVICE_SCOPE . ')(?:\s+(?:' . self::ROUTE_SCOPE . '|' . self::DEVICE_SCOPE . '))*)\s+/', $selector, $gate)) {
                         $scope = $gate[1] . ' ';
                         $selector = substr($selector, strlen($gate[0]));
                     }
                     $zero = false;
                     $suffix = '';
-                    if (str_starts_with($selector, ':where(')) {
+                    // A device gate on an ancestor compound is part of the parent.
+                    if (str_starts_with($selector, ':where(') && !preg_match('/^' . self::DEVICE_SCOPE . '/', $selector)) {
                         $state = CssSyntaxScanner::state();
                         $state['parens'] = 1;
                         for ($offset = 7; $offset < strlen($selector);) {
@@ -115,8 +120,8 @@ final class ListingQueryPresentation
                     if (!preg_match('/^(.*?)(:not\(:last-child\)|:first-child|:last-child)?$/D', $child, $match)) continue;
                     $childSelector = $match[1];
                     $position = $match[2] ?? '';
-                    $parsed = CssSelectorMatcher::parse(self::withoutRouteScope($parent));
-                    if (!($parsed['supported'] ?? false)) continue;
+                    $parsed = self::gridCompound(self::withoutRouteScope($parent));
+                    if (null === $parsed) continue;
                     foreach ($elements as $element) {
                         if (!CssSelectorMatcher::matches($element['container'], $parsed)['matches']) continue;
                         $subject = ':where(' . $element['root'] . ')';
@@ -139,6 +144,21 @@ final class ListingQueryPresentation
         }
         unset($asset);
         return $assets;
+    }
+
+    /**
+     * The compound of a parent selector that names the grid itself. The
+     * fragments hold no source ancestors, so those cannot decide whether a
+     * rule reaches the grid; the alias keeps them and the page does.
+     *
+     * @return array<string,mixed>|null
+     */
+    private static function gridCompound(string $parent): ?array
+    {
+        $span = CssSelectorMatcher::parse($parent)['rightmost_compound_span'];
+        if (null === $span) return null;
+        $parsed = CssSelectorMatcher::parse(substr($parent, $span['start']));
+        return $parsed['supported'] ? $parsed : null;
     }
 
     /**

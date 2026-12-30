@@ -59,7 +59,7 @@ final class BreadcrumbTrailRecognizer
     /** Commerce trails can cross taxonomy routes and end in an unlinked label. */
     private function commerceTrail(DOMElement $element, ?DOMElement $list, callable $createBlock, NavigationPatternContext $context): ?PatternRecognitionResult
     {
-        if (!$list && !$this->hasBreadcrumbSignal($element)) {
+        if (!$list && !$this->hasBreadcrumbSignal($element) && !$this->endsAtPageHeading($element)) {
             if (!MenuVocabulary::isMenuLandmark($element)) return null;
             $signaled = false;
             foreach ($element->getElementsByTagName('a') as $link) {
@@ -69,9 +69,8 @@ final class BreadcrumbTrailRecognizer
         }
         $host = $list ?? $element;
         $document = $context->session()->sourcePath();
-        $crumbs = $items = array();
+        $crumbs = $items = $separators = array();
         $separator = '';
-        $separatorElement = null;
         foreach ($host->childNodes as $node) {
             if (!$node instanceof DOMElement && !$node instanceof \DOMText) continue;
             $text = trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
@@ -91,12 +90,14 @@ final class BreadcrumbTrailRecognizer
             if (in_array($text, array('>', '›', '»', '/', '→'), true)) {
                 if ('' !== $separator && $separator !== $text) return null;
                 $separator = $text;
-                if ($node instanceof DOMElement) $separatorElement ??= $node;
+                if ($node instanceof DOMElement) $separators[] = $node;
                 continue;
             }
             if ($node instanceof DOMElement && !in_array(strtolower($node->tagName), $list ? array('li') : array('a', 'span', 'strong', 'b'), true)) return null;
             $anchor = $node instanceof DOMElement ? ('a' === strtolower($node->tagName) ? $node : $node->getElementsByTagName('a')->item(0)) : null;
             if ($node instanceof DOMElement && $node->getElementsByTagName('a')->length > 1) return null;
+            // An anchor without a destination is the current page's plain label.
+            if (!$list && $anchor && !$anchor->hasAttribute('href')) $anchor = null;
             $href = $anchor?->getAttribute('href') ?? '';
             $route = self::trailRoute($href, $document);
             if ($anchor && null === $route) return null;
@@ -110,7 +111,7 @@ final class BreadcrumbTrailRecognizer
             if ('' !== $fragment) $crumb['fragment'] = $fragment;
             if ($icon) $crumb['icon'] = $icon['classes'];
             $crumbs[] = $crumb;
-            if ($node instanceof DOMElement) $items[] = $node;
+            if ($node instanceof DOMElement) $items[count($crumbs) - 1] = $node;
         }
         if (count($crumbs) < 2 || in_array(null, array_column(array_slice($crumbs, 0, -1), 'route'), true)) return null;
         $last = array_key_last($crumbs);
@@ -127,12 +128,13 @@ final class BreadcrumbTrailRecognizer
             'metadata' => array('blocksEngineBreadcrumbTrail' => $crumbs, 'blocksEngineCommerceBreadcrumb' => true),
         );
         if ('' === $separator) {
-            list($separator, $marker) = $this->trailSeparator($items, $context);
+            list($separator, $marker) = $this->trailSeparator(array_values($items), $context);
         } else {
-            $marker = $this->separatorMarker($separatorElement ? $context->resolvedDeclarations($separatorElement) : array(), $context);
+            $marker = $this->separatorMarker($separators ? $context->resolvedDeclarations($separators[0]) : array(), $context, !$list && $separators ? $this->separatorSpaces($separators[0], $context) : array());
         }
         if ('' !== $separator) $attributes['separator'] = $separator;
-        $class = $list ? $this->installTrailSubjects($list, $element, $items, $separator, $context) : SourceDom::attr($element, 'class');
+        $class = $list ? $this->installTrailSubjects($list, $element, array_values($items), $separator, $context) : SourceDom::attr($element, 'class');
+        if (!$list) $this->installRunSubjects($items, $separators, $last, $context);
         $class = SourceDom::mergeClassNames($class, $marker);
         if ('' !== $class) $attributes['className'] = $class;
         // A list trail's box is painted by its rules on Core's <ol>.
@@ -142,14 +144,38 @@ final class BreadcrumbTrailRecognizer
     }
 
     /**
+     * Whether a run of links closes on an unlinked label that repeats the
+     * page's own heading. Hosted stores print a product's trail this way, with
+     * no list and no breadcrumb wording for a class or label to match.
+     */
+    private function endsAtPageHeading(DOMElement $element): bool
+    {
+        $last = $element->lastElementChild;
+        if ( null === $last || $last === $element->firstElementChild || ! in_array(strtolower($last->tagName), array( 'a', 'span', 'strong', 'b' ), true)
+            || $last->hasAttribute('href') || 0 !== $last->getElementsByTagName('a')->length ) {
+            return false;
+        }
+        $text = static fn (DOMElement $node): string => trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
+        $label = $text($last);
+        foreach ( $element->ownerDocument?->getElementsByTagName('h1') ?? array() as $heading ) {
+            if ( '' !== $label && $label === $text($heading) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Core paints the separator as generated content with its own margin and
      * fade, so a separator the source draws elsewhere has its opacity and
      * margins restated there. A side without a margin of its own keeps Core's:
      * the source spaces it with its items, its padding or white space.
      *
      * @param array<string, string> $declared The source separator's declarations.
+     * @param array<string, bool>   $spaces   Sides on which the source's own text spaces it.
      */
-    private function separatorMarker(array $declared, NavigationPatternContext $context): string
+    private function separatorMarker(array $declared, NavigationPatternContext $context, array $spaces = array()): string
     {
         $value = static function (string $property) use ($declared): string {
             $value = trim($declared[$property] ?? '');
@@ -161,6 +187,13 @@ final class BreadcrumbTrailRecognizer
             if ('' !== $margin) $restated[] = 'margin-' . $side . ':' . $margin;
         }
         $restated[] = 'opacity:' . ('' === $value('opacity') ? '1' : $value('opacity'));
+        if (in_array(true, $spaces, true)) {
+            $content = ($spaces['left'] ? '" " ' : '') . 'var(--separator,"/")' . ($spaces['right'] ? ' " "' : '');
+            array_push($restated, 'content:' . $content, 'content:' . $content . '/""', 'white-space:pre');
+            foreach (array_keys(array_filter($spaces)) as $side) {
+                if ('' === $value('margin-' . $side)) $restated[] = 'margin-' . $side . ':0';
+            }
+        }
         $declarations = implode(';', $restated);
         $marker = 'blocks-engine-breadcrumb-separator-' . substr(hash('sha256', $declarations), 0, 12);
         $context->session()->generatedSupportStylesheetState()->registerBreadcrumbSeparator(
@@ -168,6 +201,26 @@ final class BreadcrumbTrailRecognizer
             '.wp-block-breadcrumbs.' . $marker . ' li:not(:last-child)::after{' . $declarations . '}'
         );
         return $marker;
+    }
+
+    /**
+     * The sides on which the source draws a space beside an inline separator,
+     * in its own text or between it and the next crumb. Items of a flex or
+     * grid holder collapse theirs.
+     *
+     * @return array<string, bool>
+     */
+    private function separatorSpaces(DOMElement $separator, NavigationPatternContext $context): array
+    {
+        $holder = $separator->parentNode;
+        if ( $holder instanceof DOMElement && 1 === preg_match('/flex|grid/', $context->resolvedDeclarations($holder)['display'] ?? '') ) {
+            return array();
+        }
+
+        return array(
+            'left' => 1 === preg_match('/^\s/', $separator->textContent) || 1 === preg_match('/\s$/', $separator->previousSibling->textContent ?? ''),
+            'right' => 1 === preg_match('/\s$/', $separator->textContent) || 1 === preg_match('/^\s/', $separator->nextSibling->textContent ?? ''),
+        );
     }
 
     /**
@@ -432,11 +485,7 @@ final class BreadcrumbTrailRecognizer
         $ownsSeparator = '' === $separator && $this->itemsHoldOnlyLabels($items);
         $last = count($items) - 1;
         foreach ( $items as $index => $item ) {
-            $target = '.wp-block-breadcrumbs li' . match ( $index ) {
-                0 => ':first-child',
-                $last => ':last-child',
-                default => ':not(:first-child):not(:last-child)',
-            };
+            $target = self::itemSelector($index, $last);
             $projections->installInnerText($item->getNodePath() ?? '', $target);
             $label = $item->getElementsByTagName('a')->item(0) ?? ( $index === $last ? $item->firstElementChild : null );
             if ( $label instanceof DOMElement ) {
@@ -453,6 +502,46 @@ final class BreadcrumbTrailRecognizer
             $element === $list ? '' : SourceDom::attr($element, 'class'),
             $ownsSeparator ? self::SOURCE_SEPARATOR_CLASS : ''
         );
+    }
+
+    /**
+     * {@see installTrailSubjects()} for a trail written without a list, whose
+     * links, current label and separators stand directly in their holder.
+     *
+     * @param array<int, DOMElement> $items Crumb elements by their place in the trail.
+     * @param list<DOMElement> $separators
+     */
+    private function installRunSubjects(array $items, array $separators, int $last, NavigationPatternContext $navigationContext): void
+    {
+        $projections = $navigationContext->session()->authorSelectorProjectionState();
+        foreach ( $items as $index => $item ) {
+            // Another product's trail can be deeper; its links look like this one's.
+            $target = 1 === $last && 0 === $index ? '.wp-block-breadcrumbs li:not(:last-child)' : self::itemSelector($index, $last);
+            $link = 'a' === strtolower($item->tagName) ? $item : $item->getElementsByTagName('a')->item(0);
+            if ( $index === $last ) {
+                $projections->installInnerText($item->getNodePath() ?? '', $target . '>span');
+                continue;
+            }
+            if ( $link instanceof DOMElement ) {
+                $projections->installInnerTextLink($link->getNodePath() ?? '', $target . '>a');
+            }
+            if ( $link !== $item ) {
+                $projections->installInnerText($item->getNodePath() ?? '', $target);
+            }
+        }
+        foreach ( $separators as $separator ) {
+            $projections->installInnerSubject($separator->getNodePath() ?? '', '.wp-block-breadcrumbs li:not(:last-child)', '::after');
+        }
+    }
+
+    /** Core's item at a place in the trail, whatever the trail's depth. */
+    private static function itemSelector(int $index, int $last): string
+    {
+        return '.wp-block-breadcrumbs li' . match ( $index ) {
+            0 => ':first-child',
+            $last => ':last-child',
+            default => ':not(:first-child):not(:last-child)',
+        };
     }
 
     /**
