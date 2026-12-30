@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tischlerei Mustermann, Möbel nach Maß in Musterstadt</title>
+<meta name="description" content="Tische, Regale, Schränke und Einzelstücke aus Massivholz, nach Maß gebaut in Musterstadt.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="sprung" href="#moebel">Zum Inhalt springen</a>
+
+<div class="einstieg gezinkt" id="start">
+  <header class="kopf">
+    <a class="name" href="#start">Tischlerei Mustermann</a>
+    <nav aria-label="Hauptmenü">
+      <a href="#moebel">Möbel</a>
+      <a href="#ablauf">Ablauf</a>
+      <a href="#kontakt">Kontakt</a>
+    </nav>
+  </header>
+  <div class="titel">
+    <h1>Möbel, die genau in Ihren Raum passen.</h1>
+    <div class="text">
+      <p>Wir bauen Tische, Schränke und Regale aus massivem Holz, nach Ihren Maßen und für Ihren Alltag.</p>
+      <div class="knoepfe">
+        <a class="knopf" href="#kontakt">Möbel anfragen</a>
+        <button class="tuer" id="tuer" type="button" hidden>Sideboard öffnen</button>
+      </div>
+    </div>
+  </div>
+  <div class="buehne" id="buehne">
+    <picture>
+      <source media="(max-width:860px)" srcset="bilder/sideboard-zu-mobil.jpg">
+      <img src="bilder/sideboard-zu.jpg" width="2000" height="1125" alt="Sideboard aus Eiche mit zwei Türen und drei Schubladen vor einer blaugrauen Wand">
+    </picture>
+    <picture class="offen" aria-hidden="true">
+      <source media="(max-width:860px)" srcset="bilder/sideboard-offen-mobil.jpg">
+      <img src="bilder/sideboard-offen.jpg" width="2000" height="1125" alt="">
+    </picture>
+  </div>
+</div>
+
+<main>
+<section class="moebel" id="moebel">
+  <div class="vorspann">
+    <h2>Vom Esstisch bis zum Hocker</h2>
+    <p>Eine Auswahl von Stücken, wie wir sie bauen. Maße, Holz und Aufteilung legen wir für jedes Möbel neu fest.</p>
+  </div>
+  <div class="stuecke">
+    <div class="spalte">
+      <figure class="stueck">
+        <img src="bilder/esstisch.jpg" width="1600" height="1100" loading="lazy" alt="Langer Esstisch aus Eiche mit passender Bank und zwei Hockern vor einer senfgelben Wand">
+        <figcaption><h3>Esstisch mit Bank</h3><p>Eiche, geölt. Die Bank ist kürzer als der Tisch und lässt sich ganz darunterschieben.</p></figcaption>
+      </figure>
+      <figure class="stueck schmal">
+        <img src="bilder/schreibtisch.jpg" width="1300" height="975" loading="lazy" alt="Schreibtisch aus Nussbaum mit zwei Schubladen und einem schmalen Aufsatz vor einer grünen Wand">
+        <figcaption><h3>Schreibtisch mit Aufsatz</h3><p>Nussbaum, die Schubkästen innen aus Esche. Der Aufsatz hält die Arbeitsfläche frei.</p></figcaption>
+      </figure>
+    </div>
+    <div class="spalte">
+      <figure class="stueck">
+        <img src="bilder/regal.jpg" width="1100" height="1450" loading="lazy" alt="Hohes Bücherregal aus heller Esche mit versetzten Fächern vor einer weinroten Wand">
+        <figcaption><h3>Bücherregal</h3><p>Esche. Die Fächer sind versetzt, damit Bildbände und Taschenbücher ihren Platz finden.</p></figcaption>
+      </figure>
+      <figure class="stueck">
+        <img src="bilder/hocker.jpg" width="1300" height="975" loading="lazy" alt="Drei runde Hocker aus Eiche, Nussbaum und Esche, der hintere höher als die anderen">
+        <figcaption><h3>Dreibeinige Hocker</h3><p>Eiche, Nussbaum oder Esche. Drei Beine stehen auch auf unebenen Böden ruhig.</p></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="verbindung">
+  <img src="bilder/zinken.jpg" width="1500" height="1125" loading="lazy" alt="Eckverbindung mit Schwalbenschwanzzinken, dunkles Nussbaumholz greift in helle Esche">
+  <div>
+    <h2>Eine Ecke, die ohne Schrauben hält</h2>
+    <p>Schwalbenschwanzzinken greifen so ineinander, dass sich die Schublade nach vorn nicht auseinanderziehen lässt. Die Form selbst hält die Ecke, der Leim sichert sie.</p>
+  </div>
+</section>
+
+<section class="ablauf gezinkt" id="ablauf">
+  <h2>So entsteht Ihr Möbel</h2>
+  <ol>
+    <li><h3>Gespräch</h3><p>Sie erzählen uns, was Sie brauchen und wo es stehen soll. Ein Foto vom Raum hilft.</p></li>
+    <li><h3>Aufmaß und Entwurf</h3><p>Wir messen vor Ort und zeichnen das Möbel. Dazu bekommen Sie ein Angebot.</p></li>
+    <li><h3>Bau</h3><p>Sie wählen Holz und Oberfläche, dann bauen wir Ihr Stück in der Werkstatt.</p></li>
+    <li><h3>Lieferung</h3><p>Wir bringen das Möbel, stellen es auf und passen es an Wand und Boden an.</p></li>
+  </ol>
+</section>
+
+<section class="kontakt" id="kontakt">
+  <div>
+    <h2>Was sollen wir für Sie bauen?</h2>
+    <p class="einleitung">Rufen Sie an, schreiben Sie uns oder kommen Sie nach Absprache in der Werkstatt vorbei.</p>
+    <dl>
+      <dt>Telefon</dt><dd><a href="tel:+491234567890">01234 567890</a></dd>
+      <dt>E-Mail</dt><dd><a href="mailto:kontakt@example.com">kontakt@example.com</a></dd>
+      <dt>Werkstatt</dt><dd>Musterstraße 1<br>12345 Musterstadt</dd>
+      <dt>Zeiten</dt><dd>Montag bis Freitag, 8 bis 17 Uhr</dd>
+    </dl>
+  </div>
+  <form id="anfrage" action="mailto:kontakt@example.com" method="post" enctype="text/plain">
+    <label>Ihr Name<input name="Name" autocomplete="name" required></label>
+    <label>Telefon oder E-Mail<input name="Kontakt" required></label>
+    <label>Was brauchen Sie, und wie groß soll es ungefähr sein?<textarea name="Nachricht" required></textarea></label>
+    <button class="knopf" type="submit">Anfrage als E-Mail öffnen</button>
+    <p class="hinweis">Ihr E-Mail-Programm öffnet sich mit dem fertigen Text. Dort schicken Sie die Anfrage ab. Mehr dazu in der <a href="datenschutz.html">Datenschutzerklärung</a>.</p>
+  </form>
+</section>
+</main>
+
+<footer class="fuss">
+  <span>Tischlerei Mustermann, Musterstadt</span>
+  <a href="impressum.html">Impressum</a>
+  <a href="datenschutz.html">Datenschutz</a>
+</footer>
+
+<script>
+// Sideboard im Einstieg öffnen und schließen
+var tuer=document.getElementById('tuer'),buehne=document.getElementById('buehne');
+tuer.hidden=false;
+tuer.addEventListener('click',function(){
+  var offen=buehne.classList.toggle('ist-offen');
+  tuer.textContent=offen?'Sideboard schließen':'Sideboard öffnen';
+});
+// Anfrage als fertige E-Mail öffnen
+document.getElementById('anfrage').addEventListener('submit',function(e){
+  e.preventDefault();
+  var f=e.target.elements;
+  location.href=e.target.getAttribute('action')+'?subject='+encodeURIComponent('Möbelanfrage von '+f.Name.value)+
+    '&body='+encodeURIComponent(f.Nachricht.value+'\n\n'+f.Name.value+'\n'+f.Kontakt.value);
+});
+</script>
+</body>
+</html>

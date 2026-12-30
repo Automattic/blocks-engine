@@ -128,7 +128,7 @@ Before any downstream PR merges, replace draft branch constraints with a tagged 
 
 `automattic/blocks-engine-php-transformer` is published to Packagist through an automated subtree split. The read-only mirror repository is `Automattic/blocks-engine-php-transformer`; Packagist indexes the mirror, never the monorepo.
 
-- `.github/workflows/php-transformer-dev-trunk.yml` invokes released Homeboy
+- The `mirror-php` job of `.github/workflows/release.yml` invokes released Homeboy
   `git subtree` support to update the mirror `trunk` (installable as
   `dev-trunk`). Component releases publish translated `vX.Y.Z` mirror tags
   through the native `release.subtree` configuration.

@@ -103,10 +103,13 @@ final class NavigationToggleRecognizer
         // A panel probe can re-enter navigation recognition on the same control.
         // Its local structural evidence is sufficient for that inner probe.
         $kind = null;
-        if ( ($isButton || $isRoleButton) && ! isset($this->probing[$element]) ) {
+        if ( ! isset($this->probing[$element]) ) {
             $this->probing[$element] = true;
             try {
-                $kind = $this->openerKind($element);
+                // A plain link is an opener only through an explicit collapse binding.
+                $kind = $isButton || $isRoleButton
+                    ? $this->openerKind($element)
+                    : ($this->controlsCollapsibleNavigation($element) ? NavigationToggleKind::Button : null);
             } finally {
                 unset($this->probing[$element]);
             }

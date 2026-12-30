@@ -18,8 +18,8 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
     'index.html' => '<!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>' . $css . '</style></head><body><main>' . $body . '</main></body></html>',
 )))->toArray();
 $blocks = $result['serialized_blocks'];
-$fail = static function (string $message) use ($blocks): never { throw new RuntimeException($message . "\n" . $blocks); };
-$control = static function (string $text) use ($blocks): array {
+$fail = static function (string $message) use (&$blocks): never { throw new RuntimeException($message . "\n" . $blocks); };
+$control = static function (string $text) use (&$blocks): array {
     preg_match('/<!-- wp:(?:heading|paragraph)(?: (\{(?:(?!-->).)*\}))? -->(?:(?!<!--).)*' . preg_quote($text, '/') . '/s', $blocks, $match);
     return json_decode($match[1] ?? '{}', true)['style']['elements']['link'] ?? array();
 };
@@ -58,5 +58,24 @@ foreach (array('rgb(57, 60, 62) rgb(159, 89, 32) rgb(57, 60, 62) rgb(57, 60, 62)
     $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
     unlink($file);
     if (!str_contains($dom, '>' . $expected . '</pre>')) throw new RuntimeException("The section's links must show $expected: " . strstr($dom, '<pre'));
+}
+// One class on a wrapper and on the link inside it: the wrapper keeps the colour,
+// the paragraph made from the link owns the link's, on hover too.
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><meta charset="utf-8"><title>Brand</title><style>a{color:#007bff}a:hover,a:focus{color:#000}.head .title{color:#5a0f5a;font-size:40px}</style></head><body>'
+        . '<header class="head"><div class="title"><a class="title title-link" href="/">Brand</a></div><p>Tag line</p></header><main><p>Text</p></main></body></html>',
+)))->toArray();
+$blocks = $result['serialized_blocks'];
+$owned = array('color' => array('text' => '#5a0f5a'));
+if ($owned + array(':hover' => $owned) != $control('Brand')) $fail('The paragraph must own the colour of the link it is made from, on hover too: ' . json_encode($control('Brand')));
+$sheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+$markup = preg_replace(array('/<!--.*?-->/s', '/(<p class=")(?=[^>]*><a class="title)/'), array('', '$1probe '), $blocks);
+foreach (array('#5a0f5a' => 'rgb(90, 15, 90)', '#0b1c10' => 'rgb(11, 28, 16)') as $link => $expected) {
+    $file = HeadlessChrome::tempDirectory() . '/links-' . bin2hex(random_bytes(6)) . '.html';
+    file_put_contents($file, '<!doctype html><style>.probe a:where(:not(.wp-element-button)){color:' . $link . '}</style><style>' . $sheet . '</style>' . $markup
+        . '<script>document.body.innerHTML="<pre id=measurement>"+["div.title",".probe a"].map(s=>getComputedStyle(document.querySelector(s)).color).join(" ")+"</pre>"</script>');
+    $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    unlink($file);
+    if (!str_contains($dom, '>rgb(90, 15, 90) ' . $expected . '</pre>')) $fail("The wrapper must keep its colour and the link show $link: " . strstr($dom, '<pre'));
 }
 echo "Text link colour control passed\n";

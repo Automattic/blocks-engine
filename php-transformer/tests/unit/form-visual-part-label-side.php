@@ -57,4 +57,12 @@ foreach (array('<!-- <path/> -->', '<![CDATA[<path/>]]>', '<title>Nested title</
     }
     throw new RuntimeException('A raw visual part with non-text description content was accepted.');
 }
+// The saved button leaves the page's sprite behind, so its icon holds the symbol's shapes.
+$document->loadHTML('<form><button>Send <svg><use href="#arrow"></use></svg></button></form><svg><symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18"/></symbol></svg>', LIBXML_NOERROR | LIBXML_NOWARNING);
+$sprite = $sanitizingBuilder->build($document->getElementsByTagName('form')->item(0), array());
+$markup = $sprite['visual_parts'][0]['markup'] ?? '';
+if (!str_contains($markup, 'd="M3 12h18"') || !str_contains($markup, 'viewBox="0 0 24 24"') || str_contains($markup, '<use')) {
+    throw new RuntimeException('A sprite icon must arrive with its own shapes: ' . $markup);
+}
+FormPresentationGraphBuilder::assertValid($sprite);
 echo "form visual part label side passed\n";

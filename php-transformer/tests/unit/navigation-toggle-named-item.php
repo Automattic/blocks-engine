@@ -72,4 +72,29 @@ $check($items($cards), $expect(array(
 $control = $items('<button class="submenu-toggle" type="button" aria-label="Open submenu"></button>' . $list);
 $check($control, $expect(array( '- One /one/', '- Two /two/' )), 'a real toggle control adds no menu item');
 
+// Nor is one written as a wordless link beside the page link. Core's submenu
+// arrow stands in for it, unless the source shows no arrow in the row.
+$panel = '<div class="panel">' . $list . '</div>';
+$arrow = '<a href="#" class="arrow" data-toggle="dropdown"><i class="caret"></i></a>';
+foreach ( array( $arrow, str_replace('#', '#panel', $arrow), str_replace('<a ', '<a title="Open" ', $arrow) ) as $link ) {
+    $check($items($link . $panel, 'dropdown'), $expect(array( '- One /one/', '- Two /two/' )), 'a wordless toggle link adds no menu item: ' . $link);
+}
+$hidesIcon = static fn (string $css): bool => str_contains(
+    ( new HtmlTransformer() )->transform('<style>' . $css . '</style><header><nav class="navbar"><ul><li><a href="/about/">About</a></li><li><a href="/services/">Services</a>' . $arrow . $panel . '</li></ul></nav></header>')->toArray()['serialized_blocks'],
+    '"showSubmenuIcon":false'
+);
+$assert(! $hidesIcon('.arrow{color:red}'), 'the toggle link keeps the submenu arrow');
+$assert(! $hidesIcon('@media(max-width:900px){.arrow{display:none}}'), 'a toggle link hidden only on phones keeps the submenu arrow');
+$assert($hidesIcon('.arrow{display:none}'), 'a toggle link that is never shown adds no arrow');
+
+$result = ( new HtmlTransformer() )->transform('<style>.arrow{color:#fedcba}</style><header><nav class="navbar"><ul><li><a href="/about/">About</a></li><li><a href="/services/">Services</a>' . $arrow . $panel . '</li></ul></nav></header>')->toArray();
+$assert(1 === preg_match('/wp:navigation-submenu [^>]*(blocks-engine-submenu-icon-[a-f0-9]+)/', $result['serialized_blocks'], $marker)
+    && 1 === preg_match('/' . $marker[1] . '[^{}]*__submenu-icon\{color:#fedcba/', (string) json_encode($result, JSON_UNESCAPED_SLASHES)), 'the submenu arrow takes the toggle link colour');
+
+// A second link with words, or one that leads to a page, is still content.
+foreach ( array( '<a href="#">More</a>', '<a href="/other/"><i class="caret"></i></a>' ) as $second ) {
+    $markup = ( new HtmlTransformer() )->transform('<header><nav class="navbar"><ul><li><a href="/about/">About</a></li><li><a href="/services/">Services</a>' . $second . $panel . '</li></ul></nav></header>')->toArray()['serialized_blocks'];
+    $assert(! str_contains($markup, 'wp:navigation-submenu'), 'a second real link is not dropped as a toggle: ' . $second);
+}
+
 echo "Navigation toggle-named item contract passed\n";

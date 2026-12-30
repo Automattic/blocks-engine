@@ -28,7 +28,8 @@ final class BackgroundImageExtractor
         // Capture runtimes use about:blank to neutralize an unavailable
         // decorative background. It is not an image payload: materializing it
         // as core/image creates a broken-image box that the source never had.
-        if ( '' === $url || 0 === strcasecmp($url, 'about:blank') || preg_match('/[\x00-\x1f\x7f]|javascript\s*:/i', $url) ) {
+        // A fragment may name why (`about:blank#source-failed`).
+        if ( '' === $url || preg_match('/^about:blank(?:[?#]|$)|[\x00-\x1f\x7f]|javascript\s*:/i', $url) ) {
             return '';
         }
 

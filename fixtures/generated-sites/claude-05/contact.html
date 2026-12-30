@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact Hotel Settantadue, Naples</title>
+<meta name="description" content="Ask for a room or a table, and find your way to Hotel Settantadue in the old centre of Naples.">
+<link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <a class="brand" href="index.html"><span class="brand-tile" aria-hidden="true">72</span><span class="brand-name">Hotel Settantadue</span></a>
+  <nav aria-label="Main"><a href="rooms.html">Rooms</a><a href="restaurant.html">Restaurant</a><a href="contact.html" aria-current=page>Contact</a></nav>
+</header>
+<main id="main">
+<div class="wrap contact-grid">
+  <div><h1>Write to us</h1><p class="lead">Tell us when you are coming. We answer within a day with what is free and what it costs.</p>
+  <form id="ask" action="mailto:ciao@example.com" method="post" enctype="text/plain">
+    <fieldset class="choice"><legend>What would you like?</legend><label><input type="radio" name="About" value="room" checked> A room</label><label><input type="radio" name="About" value="table"> A table</label></fieldset>
+    <div class="field"><label for="name">Your name</label><input id="name" name="Name" autocomplete="name" required></div>
+    <div class="pair for-room"><div class="field"><label for="in">Arriving</label><input id="in" name="Arriving" type="date" required></div><div class="field"><label for="out">Leaving</label><input id="out" name="Leaving" type="date" required></div></div>
+    <div class="pair for-table" hidden><div class="field"><label for="day">Day</label><input id="day" name="Day" type="date" required disabled></div><div class="field"><label for="time">Time</label><input id="time" name="Time" type="time" min="19:30" max="22:30" value="20:00" required disabled></div></div>
+    <div class="pair"><div class="field"><label for="people">People</label><input id="people" name="People" type="number" min="1" max="12" value="2" required></div><div class="field for-room"><label for="room">Room</label><select id="room" name="Room"><option value="any">Any room</option><option value="3">3, the cat (sleeps 2)</option><option value="35">35, the little bird (sleeps 2)</option><option value="42">42, the coffee (sleeps 2)</option><option value="51">51, the garden (sleeps 2)</option><option value="55">55, the music (sleeps 3)</option><option value="81">81, the flowers (sleeps 4)</option></select></div></div>
+    <div class="field"><label for="msg">Anything we should know (optional)</label><textarea id="msg" name="Message" rows="4"></textarea></div>
+    <button class="button" type="submit">Write the email</button>
+    <p class="note" id="status" role="status">This opens your email app with the details filled in. You press send.</p>
+  </form></div>
+  <aside><img src="images/entrance.jpg" width="1000" height="1250" alt="The painted hotel entrance, a green door between two lemon trees with a number 72 tile">
+  <address>Hotel Settantadue<br>Via Esempio 72<br>80138 Napoli, Italy</address><p><a href="tel:+390810000000">+39 081 000 0000</a><br><a href="mailto:ciao@example.com">ciao@example.com</a></p></aside>
+</div>
+<section class="wrap stay"><h2>Getting here</h2><dl>
+<div><dt>By train</dt><dd>From Napoli Centrale, take Metro Line 1 to Dante and walk from there.</dd></div>
+<div><dt>By air</dt><dd>The Alibus runs from the airport to Napoli Centrale and the port.</dd></div>
+<div><dt>By boat</dt><dd>Ferries from Capri, Ischia and Procida dock at Molo Beverello, near the Municipio metro stop.</dd></div>
+<div><dt>By car</dt><dd>Parts of the old centre are closed to traffic. Write first and we will tell you where to park.</dd></div></dl></section>
+</main>
+<footer class="site-footer">
+  <div class="border-strip" role="presentation"></div>
+  <div class="wrap footer-grid">
+    <div><p class="footer-name">Hotel Settantadue</p><p>Via Esempio 72<br>80138 Napoli, Italy</p></div>
+    <div><p><a href="tel:+390810000000">+39 081 000 0000</a><br><a href="mailto:ciao@example.com">ciao@example.com</a></p><p>Reception is open from 7:00 to 23:00.</p></div>
+    <div><p><a href="rooms.html">Rooms</a><br><a href="restaurant.html">Restaurant</a><br><a href="contact.html">Contact</a></p></div>
+    <div><p>Partita IVA: to be added<br>CIN: to be added</p></div>
+  </div>
+</footer>
+<script src="js/site.js"></script>
+</body>
+</html>

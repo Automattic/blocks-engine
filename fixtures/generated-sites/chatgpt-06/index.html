@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evan Hartwell — UX Researcher</title>
+  <meta name="description" content="Evan Hartwell is a UX researcher open to new roles. Explore sample research plans for checkout and appointment booking.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24">
+      <path d="M5 19 19 5M5 5h14v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </svg>
+  <header class="wrap">
+    <a class="name" href="#top">
+      <svg class="eyes" viewBox="0 0 54 40" aria-hidden="true">
+        <g transform="skewX(-8)" fill="white" stroke="#141414" stroke-width="2.6">
+          <ellipse cx="17.5" cy="20" rx="11" ry="16.6"/>
+          <ellipse cx="39.5" cy="20" rx="11" ry="16.6"/>
+          <g fill="#141414" stroke="none">
+            <ellipse cx="21.4" cy="21" rx="6.5" ry="10.8"/>
+            <ellipse cx="43.4" cy="21" rx="6.5" ry="10.8"/>
+          </g>
+        </g>
+      </svg>
+      Evan Hartwell
+    </a>
+    <nav aria-label="Main">
+      <a href="#work">Work</a>
+      <a href="#about">About</a>
+      <a class="contact" href="#contact">Get in touch <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="intro">
+      <div>
+        <p class="availability">Open to new roles</p>
+        <h1 id="intro">Hi, I’m Evan.<br><span>UX researcher.</span></h1>
+        <p class="summary">I help product teams figure out where people get stuck, why it happens, and what to fix first.</p>
+      </div>
+      <img src="images/researcher.webp" width="1402" height="1122" alt="Illustration of a smiling researcher looking through a magnifying glass.">
+    </section>
+    <section id="work" aria-labelledby="work-title">
+      <h2 id="work-title">
+        <svg class="star" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M20 1v38M1 20h38M6.6 6.6l26.8 26.8M6.6 33.4 33.4 6.6" fill="none" stroke="currentColor" stroke-width="5.6"/>
+        </svg>
+        Selected work
+      </h2>
+      <div class="projects">
+        <article>
+          <button type="button" data-study="checkout" aria-haspopup="dialog">
+            <span class="cover"><img src="images/payment.webp" alt="" width="1774" height="887"></span>
+            <span class="project-title">Where shoppers hesitate <svg aria-hidden="true"><use href="#arrow"/></svg></span>
+            <span class="caption">Usability testing <span>·</span> Sample plan</span>
+          </button>
+        </article>
+        <article>
+          <button type="button" data-study="booking" aria-haspopup="dialog">
+            <span class="cover"><img src="images/calendar.webp" alt="" width="1774" height="887"></span>
+            <span class="project-title">Finding a time that works <svg aria-hidden="true"><use href="#arrow"/></svg></span>
+            <span class="caption">Diary study <span>·</span> Sample plan</span>
+          </button>
+        </article>
+      </div>
+    </section>
+    <section id="about" aria-labelledby="about-title">
+      <h2 id="about-title">About me</h2>
+      <p>I like the moment in an interview when someone says, “Here, let me show you.” That’s usually when I spot the workaround that never made it into a support ticket.</p>
+    </section>
+  </main>
+  <footer class="wrap" id="contact">
+    <div>
+      <h2>Let’s talk.</h2>
+      <p>I’m looking for my next UX research role.</p>
+    </div>
+    <!-- Replace the example email in the link and the text before sharing. -->
+    <a href="mailto:evan@example.com">evan@example.com <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+  </footer>
+  <!-- These are illustrative research proposals, without client or outcome claims. -->
+  <dialog id="checkout" aria-labelledby="checkout-title">
+    <div class="panel">
+      <form method="dialog"><button aria-label="Close research plan" autofocus>×</button></form>
+      <p class="eyebrow">Sample plan · Usability testing</p>
+      <h2 id="checkout-title">Where shoppers hesitate</h2>
+      <p>When a shopper pauses at checkout, are they looking for the total or deciding whether it’s worth paying?</p>
+      <h3>The test</h3>
+      <p>I’d ask six mobile shoppers to buy a gift within a fixed budget using a prototype. Half would see delivery costs on the cart page. The rest would see them at checkout.</p>
+      <h3>What I’d look for</h3>
+      <p>I’d note when people first check the total, when they go back, and what they expect to pay just before confirming. Afterward, I’d replay the pauses and ask what they were thinking.</p>
+      <h3>The decision</h3>
+      <p>If people miss the fee, I’d test an earlier total. If they see it and decide it’s too high, I’d explore cheaper delivery options with the team.</p>
+    </div>
+  </dialog>
+  <dialog id="booking" aria-labelledby="booking-title">
+    <div class="panel">
+      <form method="dialog"><button aria-label="Close research plan" autofocus>×</button></form>
+      <p class="eyebrow">Sample plan · Diary study</p>
+      <h2 id="booking-title">Finding a time that works</h2>
+      <p>What happens between seeing an available appointment and finally booking it?</p>
+      <h3>The study</h3>
+      <p>I’d invite eight people arranging appointments for their households to keep a one-week diary. A quick voice note after each attempt would capture what they checked, who they asked, and what had to wait.</p>
+      <h3>What I’d look for</h3>
+      <p>In a follow-up interview, we’d retrace one booking together. I’d map each pause to its cause, from checking a shift schedule to waiting for a reply.</p>
+      <h3>The decision</h3>
+      <p>If people keep losing slots while they coordinate, I’d prototype a short hold. If comparing calendars is the hard part, I’d test a shareable shortlist of times.</p>
+    </div>
+  </dialog>
+  <script>
+    document.querySelectorAll('[data-study]').forEach(button => {
+      const dialog = document.getElementById(button.dataset.study);
+      button.addEventListener('click', () => dialog.showModal());
+      dialog.addEventListener('click', event => {
+        if (event.target === dialog) dialog.close();
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Casa do Sol — Holiday home in Tavira, Portugal</title>
+<meta name="description" content="Look around Casa do Sol, explore available dates and plan your journey to Tavira in Portugal’s eastern Algarve.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body id="top">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="sun" viewBox="0 0 52 46">
+ <g stroke-width="2.3">
+ <path d="M13 27a13 13 0 0 1 26 0M3 28h46M7 34q5 -2 10 0t10 0t10 0t9 0M13 40q4 -2 9 0t9 0t9 0"/>
+ <path d="M26 3v7m-9-5 2.4 6.1M9 10l5.1 5m-10 3 6.1 2.5M35 5l-2.4 6.1M43 10l-5.1 5m10 3-6.1 2.5"/>
+ </g></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+ <symbol id="pin" viewBox="0 0 24 24"><path d="M19.5 10c0 5-7.5 12-7.5 12S4.5 15 4.5 10a7.5 7.5 0 1 1 15 0Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+ <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7.5 3v4m9-4v4M3 10h18M8 14h.5m3.5 0h.5m3.5 0h.5M8 17.5h.5m3.5 0h.5"/></symbol>
+ <symbol id="tiles" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<a class="skip" href="#house">Skip to the house</a>
+<header>
+ <a class="brand" href="#top"><svg aria-hidden="true"><use href="#sun"/></svg>Casa do Sol</a>
+ <nav id="nav"><a href="#house">The house</a><a href="#photos">Photos</a><a href="#availability">Availability</a><a href="#travel">Getting here</a></nav>
+ <a class="btn" href="#availability"><svg aria-hidden="true"><use href="#cal"/></svg>Check dates</a>
+ <button id="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg viewBox="0 0 24 24"><path d="M2 7.5h20m-20 9h20"/></svg></button>
+</header>
+<main>
+ <section class="hero" aria-label="Casa do Sol photo tour">
+ <img id="cover" class="cover" src="images/courtyard.webp" alt="Whitewashed farmhouse with olive green shutters, pink bougainvillea and a blue pool" fetchpriority="high">
+ <div class="intro">
+ <p class="label"><svg aria-hidden="true"><use href="#pin"/></svg>Tavira, Algarve, Portugal</p>
+ <h1>Casa do Sol</h1>
+ <p class="lead">A private holiday home among the olive groves.</p>
+ <button class="btn light" id="gallery"><svg aria-hidden="true"><use href="#tiles"/></svg>View all photos</button>
+ </div>
+ <div class="controls">
+ <span id="current" class="counter" aria-live="polite"><span>01</span><i></i>05</span>
+ <button class="circle prev" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
+ <button class="circle next" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>
+ </div>
+ </section>
+ <ul class="facts" aria-label="House amenities">
+ <li><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="10" r="5"/><path d="M2 27v-2a10 8 0 0 1 20 0v2M21 5a5 5 0 0 1 0 10m3 3q6 2 6 8"/></svg>6 guests</li>
+ <li><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 26v-8q0-3 3-3h22q3 0 3 3v8M5 15V8q0-2 2-2h18q2 0 2 2v7M2 22h28M8 15v-3q0-2 2-2h4q2 0 2 2v3-3q0-2 2-2h4q2 0 2 2v3"/></svg>3 bedrooms</li>
+ <li><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 16h30M3 16q0 9 7 9h12q7 0 7-9M8 25l-1.5 3M24 25l1.5 3M6 16V7a3.5 3.5 0 0 1 7 0M10 10q3-7 6 0Z"/></svg>2 bathrooms</li>
+ <li><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 18V7a3 3 0 0 1 6 0m5 10V7a3 3 0 0 1 6 0M8 11h11M8 15h11M2 21q3.5-3 7 0t7 0t7 0t7 0M2 26q3.5-3 7 0t7 0t7 0t7 0"/></svg>Private pool</li>
+ <li><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 11q15-13 30 0M6 16q10-9 20 0M11 21q5-5 10 0"/><circle cx="16" cy="25" r="1.3" fill="currentColor"/></svg>Free Wi-Fi</li>
+ </ul>
+ <section id="house" class="wrap house">
+ <div class="story"><p class="label">The house</p><h2>At home in the Algarve</h2></div>
+ <div class="copy"><p>We start most mornings under the pergola, with a pot of coffee and a bag of warm pastries from Tavira. From the table you can see the pool, the olive trees and the hills beyond.</p>
+ <p>Inside, three bedrooms sleep six. The sitting room opens onto the terrace, so you can step straight out for a swim. The whole house and garden are yours for the stay.</p></div>
+ </section>
+ <section id="photos" class="wrap photos" aria-label="House photos">
+ <button data-index="1"><img src="images/living-room.webp" alt="Sunlit sitting room with a linen sofa and timber beams"><span>The sitting room</span></button>
+ <button data-index="2"><img src="images/bedroom.webp" alt="White linen bed beside a window with green shutters"><span>The main bedroom</span></button>
+ <button data-index="3"><img src="images/terrace.webp" alt="Outdoor dining table under the vines"><span>The terrace</span></button>
+ </section>
+ <section id="availability" class="dates">
+ <div class="wrap booking">
+ <div><p class="label">Availability</p><h2>Plan your stay</h2>
+ <p>Select your arrival and departure dates to see the length of your stay.</p>
+ <div class="legend"><span>Available</span><span>Booked</span></div>
+ <p class="note">Sample calendar for the preview. Dates are illustrative and no bookings are taken.</p>
+ </div>
+ <div class="planner">
+ <div class="month-nav"><button class="circle prev" aria-label="Previous month"><svg><use href="#arrow"/></svg></button><h3 id="month" aria-live="polite"></h3><button class="circle next" aria-label="Next month"><svg><use href="#arrow"/></svg></button></div>
+ <div class="days"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>
+ <div id="grid" class="days"></div>
+ <div class="summary"><span role="status" id="stay">Choose your arrival date</span><button id="clear" disabled>Clear</button></div>
+ <button id="draft" class="btn" hidden>Prepare enquiry <svg><use href="#arrow"/></svg></button>
+ <noscript>Please enable JavaScript to explore the calendar.</noscript>
+ </div></div>
+ </section>
+ <section class="wrap travel" id="travel">
+ <figure><img src="images/tavira.webp" alt="Old bridge and riverside houses in Tavira"><figcaption>Tavira, Portugal</figcaption></figure>
+ <div><p class="label">Eastern Algarve</p><h2>Getting here</h2>
+ <h3>From Faro Airport</h3>
+ <p>Tavira is about 40 km from the airport. Hire a car or take a taxi east along the A22 towards Spain and follow the signs for Tavira.</p>
+ <h3>By train</h3>
+ <p>Take a taxi or bus to Faro railway station. Board the regional train towards Vila Real de Santo António and get off at Tavira.</p>
+ <a class="map" href="https://www.google.com/maps/dir/?api=1&amp;origin=Faro+Airport+Portugal&amp;destination=Tavira+Portugal&amp;travelmode=driving" target="_blank" rel="noopener">View route to Tavira<svg><use href="#arrow"/></svg></a>
+ <p class="note">The route ends in town. The house address and final directions are private.</p>
+ </div>
+ </section>
+</main>
+<footer><a class="brand" href="#top"><svg aria-hidden="true"><use href="#sun"/></svg>Casa do Sol</a><small>Design preview with sample property details and images</small><a href="#top">Back to top ↑</a></footer>
+<dialog id="viewer" aria-label="All photos">
+ <button class="circle close" aria-label="Close photos" autofocus><svg><use href="#close"/></svg></button>
+ <img id="large" alt="">
+ <div class="caption"><span aria-live="polite"></span><div class="controls"><button class="circle prev" aria-label="Previous image"><svg><use href="#arrow"/></svg></button><button class="circle next" aria-label="Next image"><svg><use href="#arrow"/></svg></button></div></div>
+</dialog>
+<dialog id="enquiry" aria-labelledby="draft-title">
+ <button class="circle close" aria-label="Close enquiry"><svg><use href="#close"/></svg></button>
+ <h3 id="draft-title">Your enquiry</h3>
+ <p>Edit this draft and copy it into an email to the host. No message is sent from this preview.</p>
+ <textarea aria-label="Enquiry text" rows="6"></textarea>
+ <button id="copy" class="btn">Copy message</button><span id="copied" role="status"></span>
+</dialog>
+</body></html>

@@ -48,7 +48,7 @@ $reaches = static function (string $rootClass, string $value) use ($plan, $heade
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                     // The source matcher does not implement :has(). Resolve the
                     // generated direct-child carrier against this saved tree.
-                    $selector = preg_replace_callback('/(?::where\()?:has\(> (\.[\w.-]+|#[\w-]+)\)\)?/', static function (array $match) use ($target): string {
+                    $selector = preg_replace_callback('/:has\(> (\.[\w.-]+|#[\w-]+)\)/', static function (array $match) use ($target): string {
                         for ($parent = $target->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
                             foreach ($parent->childNodes as $child) {
                                 if ($child instanceof DOMElement && CssSelectorMatcher::matches($child, CssSelectorMatcher::parse($match[1]), true)['matches']) $parent->setAttribute('data-test-carrier', 'yes');

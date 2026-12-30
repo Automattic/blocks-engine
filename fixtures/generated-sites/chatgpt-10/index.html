@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffbc91">
+  <title>Duskbound — A pixel art adventure coming in 2027</title>
+  <meta name="description" content="Carry the last flame across a sea of clouds. Explore the world of Duskbound, a single-player pixel art adventure coming in 2027.">
+  <link rel="icon" href="images/nightjar.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="game.js" defer></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="spark" viewBox="0 0 12 16"><path d="M5 0h2v4h1v2h2v1h2v2h-2v1H8v2H7v4H5v-4H4v-2H2V9H0V7h2V6h2V4h1z"/></symbol>
+  <symbol id="play" viewBox="0 0 14 16"><path d="M1 0h2v1h2v2h3v2h3v2h2v2h-2v2H8v2H5v2H3v1H1z"/></symbol>
+  <symbol id="down" viewBox="0 0 16 16"><path d="M7 0h2v11h1V9h2V7h2V5h2v4h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V5h2v2h2v2h2v2h1z"/></symbol>
+</svg>
+<a class="skip" href="#game">Skip to game details</a>
+<main>
+  <section class="hero" id="top" aria-label="Duskbound">
+    <img class="landscape" src="images/beacon.webp" alt="A traveler in a red scarf looks across a sea of clouds at a lighthouse glowing in the sunset." fetchpriority="high">
+    <div class="embers" aria-hidden="true"></div>
+    <header>
+      <a class="brand" href="#top"><img src="images/nightjar.svg" alt=""><span>Nightjar<small>Games</small></span></a>
+      <nav id="menu" aria-label="Main"><a href="#game">The Game</a><a href="#gallery">Gallery</a><a href="#faq">FAQ</a></nav>
+      <div class="utilities">
+        <button class="sound" type="button" aria-pressed="false" aria-label="Ocean sounds">
+          <svg viewBox="0 0 22 18" aria-hidden="true"><path d="M0 6h4V4h2V2h2V0h3v18H8v-2H6v-2H4v-2H0z"/><path class="muted" d="M14 5h2v2h1v1h1V7h1V5h2v3h-2v2h2v3h-2v-2h-1v-1h-1v1h-1v2h-2v-3h2V8h-2z"/><path class="loud" d="M13 5h2v2h1v4h-1v2h-2v-2h1V7h-1zm4-3h2v2h1v2h1v6h-1v2h-1v2h-2v-2h1v-2h1V6h-1V4h-1z"/></svg>
+          <span>Sound off</span>
+        </button>
+        <button type="button" id="toggle" aria-label="Menu" aria-expanded="false" aria-controls="menu"><i></i></button>
+      </div>
+    </header>
+    <div class="intro">
+      <p class="release"><i></i><svg aria-hidden="true"><use href="#spark"/></svg>Coming 2027<svg aria-hidden="true"><use href="#spark"/></svg><i></i></p>
+      <h1><img src="images/duskbound.svg" alt="Duskbound"></h1>
+      <p class="tagline">Carry the last flame across a sea of clouds in a pixel art adventure about finding your way home.</p>
+      <div class="actions">
+        <button class="button" type="button" id="teaser"><svg aria-hidden="true"><use href="#play"/></svg>Watch teaser</button>
+        <a class="button outline" href="#game">Explore game<svg aria-hidden="true"><use href="#down"/></svg></a>
+      </div>
+    </div>
+    <a class="scroll" href="#game" aria-label="Scroll to the game"><svg aria-hidden="true" viewBox="0 0 20 18"><path id="chev" d="M0 0h4v2h3v2h6V2h3V0h4v3h-3v2h-3v2h-3v2H9V7H6V5H3V3H0z"/><use href="#chev" y="9"/></svg></a>
+  </section>
+  <section class="wrap story" id="game">
+    <div class="copy">
+      <p class="eyebrow"><svg aria-hidden="true"><use href="#spark"/></svg>The game</p>
+      <h2>One lantern.<br>A sky gone dark.</h2>
+      <p>Every evening, the keepers light a chain of beacons to guide the islands home. Tonight, only yours still burns.</p>
+      <p>In <em>Duskbound</em>, you play as an apprentice keeper with a lantern that reveals hidden paths. Leap between drifting islands, turn mirrors to carry light across broken bridges, and follow a fox who knows the way through the dark.</p>
+    </div>
+    <button class="art" data-scene="0" type="button" aria-label="Enlarge the campfire artwork">
+      <img src="images/camp.webp" alt="A fox and the apprentice keeper sit beside a campfire high above a village.">
+      <span>Fireside at Bluewater</span>
+    </button>
+  </section>
+  <section class="wrap gallery" id="gallery">
+    <p class="eyebrow"><svg aria-hidden="true"><use href="#spark"/></svg>Art gallery</p>
+    <h2>Beyond the beacon</h2>
+    <div class="grid">
+      <button class="art" type="button" data-scene="1"><img src="images/forest.webp" alt="The keeper crosses a stone arch beneath a towering fox statue."><span>The Foxwood</span></button>
+      <button class="art" type="button" data-scene="2"><img src="images/cave.webp" alt="Glowing fish float above the water in a sunken cathedral."><span>The Drowned Hall</span></button>
+      <button class="art" type="button" data-scene="3"><img src="images/ruins.webp" alt="The traveler approaches a golden star gate above the clouds."><span>The Astral Gate</span></button>
+      <button class="art" type="button" data-scene="4"><img src="images/beacon.webp" alt="The last lighthouse stands on an island at sunset."><span>Keeper’s Reach</span></button>
+    </div>
+  </section>
+  <section class="wrap faq" id="faq">
+    <div><p class="eyebrow"><svg aria-hidden="true"><use href="#spark"/></svg>FAQ</p><h2>Before you set out</h2></div>
+    <div class="questions">
+      <details><summary>When is Duskbound coming out?</summary><p>Duskbound is coming in 2027. We’ll share the exact date here closer to launch.</p></details>
+      <details><summary>What kind of game is it?</summary><p>It’s a single-player adventure that mixes side-scrolling platforming with light puzzles. Your lantern reveals invisible footholds and powers the beacons that connect the islands.</p></details>
+      <details><summary>Which platforms will it be on?</summary><p>We haven’t announced platforms yet. We’ll add store links here when they’re ready.</p></details>
+      <details><summary>Is the teaser gameplay footage?</summary><p>The teaser is a collection of concept art. It introduces the places you’ll explore, from the Foxwood to the Drowned Hall.</p></details>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap">
+  <a class="brand" href="#top"><img src="images/nightjar.svg" alt=""><span>Nightjar<small>Games</small></span></a>
+  <span>Duskbound &nbsp; ✦ &nbsp; Coming 2027</span>
+  <a href="#top">Back to top <svg aria-hidden="true"><use href="#down"/></svg></a>
+</div></footer>
+<dialog id="viewer" aria-label="Art gallery">
+  <div class="toolbar"><span id="mode">Art gallery</span><button type="button" id="close" aria-label="Close viewer">×</button></div>
+  <div class="stage"><img id="scene" alt=""><p id="caption"></p></div>
+  <div class="controls">
+    <button type="button" id="previous" aria-label="Previous artwork">←</button>
+    <span id="label" aria-live="polite"></span>
+    <button type="button" id="next" aria-label="Next artwork">→</button>
+    <button type="button" id="pause">Pause</button>
+    <input type="range" min="0" max="20" step="0.1" value="0" id="seek" aria-label="Teaser position in seconds">
+    <span id="clock"></span>
+  </div>
+</dialog>
+</body>
+</html>

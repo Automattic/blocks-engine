@@ -785,6 +785,13 @@ final class FormControlClassifier
         return null !== SourceDom::ancestorElement($element, 'form');
     }
 
+    /** Whether an element is a hidden input that no form contains or names as its owner. */
+    public static function isFormlessHiddenInput(DOMElement $element): bool
+    {
+        return 'input' === strtolower($element->tagName) && 'hidden' === self::controlType($element)
+            && ! $element->hasAttribute('form') && ! self::hasFormAncestor($element);
+    }
+
     /**
      * Whether a degraded page can summarize the control as prose. Other
      * readable controls stay native inputs in the readable tree only.
