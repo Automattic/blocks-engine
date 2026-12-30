@@ -3080,6 +3080,35 @@ final class AuthorStylesheetProjector
     }
 
     /**
+     * A rule naming the image by class moves to its figure; one naming it as
+     * `img` stays on the leaf. When both state one property for an image, as
+     * in `.slides img{opacity:0}` and `.slides .shown{opacity:1}`, they must
+     * meet on the same element: whether an `img` rule competes with this one.
+     */
+    private function imageRuleAlsoDeclares(string $prelude, string $property, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || $this->subjectStaysOnImage($selector, $context) ) {
+                continue;
+            }
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                if ( 'img' !== strtolower($element->tagName) ) {
+                    continue;
+                }
+                if ( array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport(
+                    $element,
+                    array( $property ),
+                    fn (array $rule): bool => $this->subjectStaysOnImage((string) $rule['selector'], $context)
+                ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * A source img's percentage transforms reference its own used image box.
      * The synthetic native figure may have zero height and a different origin;
      * carry placement to the recorded image leaf instead of that new wrapper.
@@ -3099,6 +3128,10 @@ final class AuthorStylesheetProjector
         $cut = array_filter($declarations, static fn (string $property): bool => 1 === preg_match('/^(?:-webkit-)?(?:mask|clip-path)/', $property), ARRAY_FILTER_USE_KEY);
         if ( '' !== $imagePrelude && array() !== $cut && $this->reachesTransformedImage($prelude, $context) ) {
             $placement += $cut;
+        }
+        $visibility = array_intersect_key($declarations, array_flip(array( 'opacity', 'visibility', 'filter' )));
+        if ( '' !== $imagePrelude ) {
+            $placement += array_filter($visibility, fn (string $property): bool => $this->imageRuleAlsoDeclares($prelude, $property, $context), ARRAY_FILTER_USE_KEY);
         }
         if ( '' !== $imagePrelude && array() !== $placement && $this->figureCarriesImageWidth($prelude, $context) ) {
             $placement = array_filter($placement, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);

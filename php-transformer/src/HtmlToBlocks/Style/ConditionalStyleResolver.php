@@ -1397,11 +1397,13 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * value wins, so callers must not project it.
      *
      * A null property list answers for every property the source states.
+     * With `$accepts`, only the stylesheet rules it accepts answer.
      *
      * @param array<int, string>|null $properties
+     * @param (callable(array<string, mixed>): bool)|null $accepts
      * @return array<string, list<string>>
      */
-    public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array
+    public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties, ?callable $accepts = null): array
     {
         $wanted = null === $properties ? null : array_fill_keys(array_map('strtolower', $properties), true);
         $authorStyles = $this->session->authorStyleAnalysis();
@@ -1409,11 +1411,13 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $rules = $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleMatchIndex());
         $declarationSets = array();
         foreach ( $selectorCache->matchingCandidates($element, 'author-structural', $rules) as $rule ) {
-            if ( null === ($rule['parsed']['pseudo_state_suffix_span'] ?? null) ) {
+            if ( null === ($rule['parsed']['pseudo_state_suffix_span'] ?? null) && ( null === $accepts || $accepts($rule) ) ) {
                 $declarationSets[] = $rule['declarations'] ?? array();
             }
         }
-        $declarationSets[] = SourceDeclarations::inline($element);
+        if ( null === $accepts ) {
+            $declarationSets[] = SourceDeclarations::inline($element);
+        }
 
         $declared = array();
         foreach ( $declarationSets as $declarations ) {
