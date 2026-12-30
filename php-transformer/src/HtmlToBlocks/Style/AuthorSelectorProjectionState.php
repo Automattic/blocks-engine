@@ -1593,24 +1593,6 @@ final class AuthorSelectorProjectionState
     }
 
     /**
-     * Markers a path carries only because an attribute test on an ancestor
-     * matched (`[data-state] .subject`). They are plain classes on the
-     * subject's own class list and say nothing about the subject's attributes.
-     *
-     * @return list<string>
-     */
-    public function ancestorContextAttributeMarkers(string $path): array
-    {
-        $markers = array();
-        foreach ($this->ancestorContextAttributeIdentities[$path] ?? array() as $identity => $ancestorOnly) {
-            if ($ancestorOnly && isset($this->stableAttributeMarkers[$path][$identity])) {
-                $markers[] = $this->stableAttributeMarkers[$path][$identity];
-            }
-        }
-        return $markers;
-    }
-
-    /**
      * Whether every semantic marker a path carries comes from a selector
      * whose only data predicate on an ancestor is the device-document gate.
      * That gate is engine evidence the output document still carries, so
