@@ -165,7 +165,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,array<string,mixed>> $documentsBySource Every canonical document by source path.
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
-     * @param string|null $sharedRecords The records within $shared (runtime records, the theme, root documents) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
+     * @param string|null $sharedRecords The records within $shared (runtime records, the theme) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
      * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
@@ -1118,8 +1118,14 @@ final class RouteStylesheetDeliveries
         }
         $documents = $elsewhere = $markers = array();
         foreach ($documentsBySource as $source => $document) {
-            if (!is_string($document['canonical_block_markup'] ?? null)) continue;
-            $rendered = $document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($owned[(string) $source] ?? '');
+            $metadata = (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            // Of an archive only its root is known: other documents do not
+            // carry its classes, and it keeps every authored arm itself.
+            if (!is_string($document['canonical_block_markup'] ?? null)) {
+                $elsewhere += self::tokens($metadata);
+                continue;
+            }
+            $rendered = $document['canonical_block_markup'] . "\n" . $metadata . "\n" . ($owned[(string) $source] ?? '');
             $tokens = self::tokens($rendered);
             $elsewhere += $tokens;
             // A document that renders other posts' content can carry their
