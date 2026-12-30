@@ -949,7 +949,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->authoredFormControlBlockConverter,
                 $formControlMetadataBuilder,
                 $this->styleResolver,
-                $this
+                $this,
+                $this->runtimeIslands
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
@@ -1473,6 +1474,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
+        (new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState()))->wrapPairs($body);
         // A menu row's "More" panel becomes the submenu of the item that opens it.
         if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -1484,6 +1486,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ? new ChromeJournal($this->session, $chromeJournal['store'], $body, ArrayField::array($chromeJournal, 'selectors'), $options)
             : null;
 
+        // Preserve the binding through converters that save only the link URL.
+        foreach ($body->getElementsByTagName('a') as $link) {
+            if ('true' === trim($link->getAttribute(CaptureEvidence::AUTHOR_PROFILE))) {
+                $link->setAttribute('href', \Automattic\BlocksEngine\PhpTransformer\Support\AuthorProfileReference::source($link->getAttribute('href')));
+            }
+            $link->removeAttribute(CaptureEvidence::AUTHOR_PROFILE);
+        }
         $timer->start('transform.conversion');
         $fallbacks = array_map(
             fn (array $finding): array => FallbackDiagnostic::build($finding, $this->session->transformationProvenanceState()->fallback()),
@@ -2277,6 +2286,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return $interactionHost && is_array($block) ? $this->withInteractionHooks($element, $block) : $block;
         }
         $tagName = strtolower($element->tagName);
+        // No block took this part as the panel its button opens.
+        if ( Elements\HiddenDisclosures::opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
+            $element->removeAttribute('hidden');
+        }
 
         // An adopted dialog panel's bindings belong to the panel before any
         // converter claims it; its shell then converts it as ordinary content.

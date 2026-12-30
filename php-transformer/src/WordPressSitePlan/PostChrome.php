@@ -81,6 +81,12 @@ final class PostChrome
 
     /** @var array<int,array<string,mixed>> The plan's taxonomy entities. */
     private array $taxonomyEntities = array();
+    private ?AuthorProfileLinks $authorProfiles = null;
+
+    public function useAuthorProfiles(AuthorProfileLinks $profiles): void
+    {
+        $this->authorProfiles = $profiles;
+    }
 
     private PostBylineDates $bylineDates;
     private PostLabelRows $labelRows;
@@ -2887,7 +2893,13 @@ final class PostChrome
             if (preg_match('/\brel="[^"]*\bauthor\b/i', $index->markup)) foreach ($index->ranges() as $range) {
                 $slice = substr($index->markup, $range['offset'], $range['length']);
                 if (array() !== $index->children($range) || !preg_match('/\brel="[^"]*\bauthor\b/i', $slice) || !str_contains(ListingExcerptProjection::text($slice), $name)) continue;
-                if ($slice !== ($author = PostBlocks::author($slice))) $bylines[$range['offset']] = $author;
+                $candidate = $this->authorProfiles?->dynamic($slice, $entity['slug']) ?? $slice;
+                if ($candidate !== ($author = PostBlocks::author($candidate))) $bylines[$range['offset']] = $author;
+            }
+            if (null !== $this->authorProfiles && AuthorProfileLinks::hasSourceReference($index->markup)) foreach ($index->ranges() as $range) {
+                if (isset($bylines[$range['offset']]) || array() !== $index->children($range)) continue;
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                if (AuthorProfileLinks::hasSourceReference($slice) && '' === ListingExcerptProjection::text($slice) && $slice !== ($linked = $this->authorProfiles->dynamic($slice, $entity['slug']))) $bylines[$range['offset']] = $linked;
             }
             $bylines += self::unlinkedBylines($index, $post, $name);
             break;

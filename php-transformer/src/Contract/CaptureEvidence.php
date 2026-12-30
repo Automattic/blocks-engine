@@ -120,6 +120,8 @@ final class CaptureEvidence
     public const WIDTH_GATED_FONT_SOURCE = 'blocks-engine-capture-width-gated';
     /** On the document root: `BackCompat` when the source rendered in quirks mode. */
     public const COMPAT_MODE = 'data-blocks-engine-capture-compat-mode';
+    /** On the document root: its classes that only a startup script set, which the import leaves out. */
+    public const SCRIPT_CLASS = 'data-blocks-engine-capture-script-class';
 
     /** Presence: captured padding is script-owned, not a responsive authored constant. */
     public static function fluidIgnorePaddingAttribute(): string
@@ -273,6 +275,7 @@ final class CaptureEvidence
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
     public const COMMENT_FORM = 'data-blocks-engine-capture-comment-form';
+    public const AUTHOR_PROFILE = 'data-blocks-engine-capture-author-profile';
 
     /** Observed page-address copy, print, or media playback action on a button. */
     public const ACTION = 'data-blocks-engine-capture-action';

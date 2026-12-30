@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café Mohn – Frühstück, Kaffee &amp; Kuchen in Leipzig-Plagwitz</title>
+<meta name="description" content="Ein Platz am Fenster im Café Mohn in Leipzig-Plagwitz. Entdecke unsere Speisekarte mit Frühstück, Kuchen und Getränken und finde unsere Öffnungszeiten.">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="bilder/mohn.svg">
+<link rel="stylesheet" href="stil.css">
+<script defer src="cafe.js"></script>
+</head>
+<body id="start">
+<a class="skip" href="#speisekarte">Direkt zur Speisekarte</a>
+<header>
+<a class="logo" href="#start"><img src="bilder/mohn.svg" width="44" height="44" alt="">Café Mohn</a>
+<nav id="nav" aria-label="Hauptnavigation">
+<a href="#start">Start</a><a href="#speisekarte">Speisekarte</a><a href="#cafe">Unser Café</a>
+</nav>
+<a class="visit" href="#besuch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></svg>Besuch uns</a>
+<button class="toggle" hidden type="button" aria-controls="nav" aria-expanded="false" aria-label="Menü öffnen"><span></span><span></span></button>
+</header>
+<main>
+<section class="intro" aria-labelledby="willkommen">
+<div class="copy">
+<p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M2 18h20M7 18a5 5 0 0 1 10 0M12 5v4M3 9l3 3M21 9l-3 3M2 14l1 0.5M22 14l-1 .5M6.5 6.5l.6 1M17.5 6.5l-.6 1"/></svg> Leipzig-Plagwitz</p>
+<h1 id="willkommen">Kaffee, Kuchen<br><em>&amp; <span>du.<svg aria-hidden="true" viewBox="0 0 155 23"><path d="M4 17Q64 -2 149 6Q109 6 43 20" stroke="currentColor" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></em></h1>
+<p class="lead">Frühstück bis 14 Uhr, hausgebackener Kuchen und Kaffee aus dem Siebträger. Mach’s dir bei uns gemütlich.</p>
+<a class="cta" href="#speisekarte">Zur Speisekarte <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+</div>
+<div class="gallery" aria-label="Einblicke ins Café" role="region" aria-roledescription="Bildergalerie">
+<img class="sticker" src="bilder/tasse.svg" alt="">
+<div class="photos" aria-live="polite">
+<img src="bilder/fruehstueck.webp" alt="Cappuccino, Buttercroissant und Himbeerkonfitüre im Morgenlicht" fetchpriority="high">
+<img hidden src="bilder/mohnkuchen.webp" alt="Ein Stück Mohnkuchen mit goldenen Butterstreuseln">
+<img hidden src="bilder/cafe.webp" alt="Sonnige Fensterplätze und kleine Holztische im Café Mohn">
+</div>
+<div class="controls" hidden>
+<span class="count" aria-hidden="true"><b>01</b><i></i>03</span>
+<button type="button" aria-label="Vorheriges Bild"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
+<button type="button" aria-label="Nächstes Bild"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
+</div>
+</div>
+</section>
+<section id="speisekarte" aria-labelledby="menu-title">
+<h2 id="menu-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M7 3l11 5M3 13l13-1M9 22l10-6"/></svg>Speisekarte<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M7 3l11 5M3 13l13-1M9 22l10-6"/></svg></h2>
+<div class="tabs" role="tablist" aria-label="Speisekategorie" hidden><button type="button" role="tab" id="tab0" aria-controls="liste0" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 16c-3-3-2-6 1-7L9 6c1-2 5-2 6 0l4 3c3 1 4 4 1 7l-2 2c-1 1-3 0-3-2H9c0 2-2 3-3 2zM5 9l4 7M9 6l1.5 10M15 6l-1.5 10M19 9l-4 7"/></svg>Frühstück</button>
+<button type="button" role="tab" id="tab1" aria-controls="liste1" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9h14v5a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5ZM17 10h2a3 3 0 0 1 0 6h-2M2 21h17M7 6c2-2-2-2 0-4M12 6c2-2-2-2 0-4"/></svg>Kaffee & Tee</button>
+<button type="button" role="tab" id="tab2" aria-controls="liste2" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 12l12-5q6 2 6 5v8H3zM3 12h18M3 16h18M11 8V6m0-4q-2 2 0 3 2-1 0-3Z"/></svg>Kuchen</button>
+<button type="button" role="tab" id="tab3" aria-controls="liste3" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 7h14l-2 14H7zM6 12q3-2 6 0t6 0M12 15l3-12 5-1"/></svg>Kaltgetränke</button>
+</div>
+<section class="karte" id="liste0"><h3>Frühstück</h3><p class="info">Täglich bis 14 Uhr</p><ul>
+<li><h4>Kleines Süßes</h4><span>4,80 €</span><p>Buttercroissant, Himbeerkonfitüre und Butter</p></li>
+<li><h4>Mohn-Frühstück</h4><span>12,50 €</span><p>Sauerteigbrot, Bergkäse, Kräuterquark, Ei und Konfitüre</p></li>
+<li><h4>Stulle im Grünen</h4><span>8,90 €</span><p>Erbsencreme, Radieschen, Kresse und Kürbiskerne auf Landbrot</p></li>
+<li><h4>Rührei auf Brot</h4><span>8,50 €</span><p>Zwei Eier, Schnittlauch und braune Butter auf geröstetem Brot</p></li>
+<li><h4>Apfelporridge</h4><span>7,20 €</span><p>Haferflocken, warmer Apfel, Zimt und geröstete Haselnüsse</p></li>
+<li><h4>Joghurt mit Granola</h4><span>6,90 €</span><p>Naturjoghurt, Beerenkompott und knuspriges Mohngranola</p></li>
+</ul></section>
+<section class="karte" id="liste1"><h3>Kaffee & Tee</h3><p class="info">Alle Milchgetränke auch mit Haferdrink</p><ul>
+<li><h4>Espresso</h4><span>2,60 €</span><p>Einfach, kräftig und pur</p></li>
+<li><h4>Cappuccino</h4><span>3,80 €</span><p>Espresso mit fein geschäumter Milch</p></li>
+<li><h4>Flat White</h4><span>4,30 €</span><p>Doppelter Espresso mit einer dünnen Schicht Milchschaum</p></li>
+<li><h4>Filterkaffee</h4><span>3,50 €</span><p>Eine große Tasse unserer wechselnden Röstung</p></li>
+<li><h4>Heiße Schokolade</h4><span>4,50 €</span><p>Mit dunkler Schokolade und einem Klecks Sahne</p></li>
+<li><h4>Tee im Kännchen</h4><span>4,20 €</span><p>Earl Grey, Sencha oder frische Minze · 0,4 l</p></li>
+</ul></section>
+<section class="karte" id="liste2"><h3>Kuchen</h3><p class="info">Unsere Auswahl in der Vitrine wechselt täglich</p><ul>
+<li><h4>Mohnstreusel</h4><span>4,20 €</span><p>Saftiger Mohnkuchen mit knusprigen Butterstreuseln</p></li>
+<li><h4>Leipziger Lerche</h4><span>3,60 €</span><p>Mürbeteig mit Mandelfüllung und Kirschkonfitüre</p></li>
+<li><h4>Zitronenkuchen</h4><span>3,80 €</span><p>Mit Zitronenguss und geriebener Schale</p></li>
+<li><h4>Schoko-Brownie</h4><span>3,50 €</span><p>Dunkle Schokolade, Walnüsse und eine Prise Salz</p></li>
+<li><h4>Käsekuchen</h4><span>4,40 €</span><p>Mit Vanillequark und dünnem Mürbeteigboden</p></li>
+<li><h4>Apfelkuchen</h4><span>4,10 €</span><p>Mit feinen Apfelspalten, Zimt und Mandelblättchen</p></li>
+</ul></section>
+<section class="karte" id="liste3"><h3>Kaltgetränke</h3><p class="info">Mit oder ohne Eiswürfel</p><ul>
+<li><h4>Rhabarberschorle</h4><span>4,20 €</span><p>Rhabarbernektar und Sprudel · 0,4 l</p></li>
+<li><h4>Hauslimonade</h4><span>4,80 €</span><p>Zitrone, Minze und Holunderblüte · 0,4 l</p></li>
+<li><h4>Iced Latte</h4><span>4,60 €</span><p>Doppelter Espresso mit kalter Milch auf Eis · 0,3 l</p></li>
+<li><h4>Espresso Tonic</h4><span>5,20 €</span><p>Espresso, Tonic Water und Orange · 0,3 l</p></li>
+<li><h4>Apfelsaft</h4><span>2,90 €</span><p>Naturtrüb · 0,2 l</p></li>
+<li><h4>Mineralwasser</h4><span>2,80 €</span><p>Still oder spritzig · 0,33 l</p></li>
+</ul></section>
+
+<p class="hinweis">Fragen zu Zutaten oder Allergenen? Sprich uns gerne an.</p>
+</section>
+<section class="about" id="cafe">
+<div class="interior"><img src="bilder/cafe.webp" alt="Ein Blick von der roten Sitzbank zur Kaffeetheke und den großen Fenstern"></div>
+<div class="story"><img width="58" height="58" src="bilder/mohn.svg" alt=""><h2>Unser Café</h2>
+<p>Am Fenster kannst du den Rädern auf der Straße nachschauen. Auf der roten Bank rücken wir für eine große Runde einfach die Tische zusammen.</p>
+<p>Und warum Mohn? Probier ein Stück von unserem Mohnstreusel. Wir backen ihn mit einer dicken Schicht Mohn und einer Handvoll Butterstreuseln mehr, als im Rezept steht.</p>
+<a href="#besuch">Öffnungszeiten &amp; Adresse <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a></div>
+</section>
+<section id="besuch">
+<h2>Besuch uns</h2>
+<div class="details">
+<div><h3>Adresse</h3><address>Café Mohn<br>Musterstraße 12<br>04229 Leipzig-Plagwitz</address></div>
+<div><h3>Öffnungszeiten</h3><dl><dt>Mo – Fr</dt><dd>8 – 18 Uhr</dd><dt>Sa – So</dt><dd>9 – 18 Uhr</dd></dl><p>Frühstück täglich bis 14 Uhr</p></div>
+<div><h3>Kontakt</h3><a href="mailto:hallo@cafe-mohn.example">hallo@cafe-mohn.example</a><p>Komm einfach vorbei.<br>Wir halten die Tische frei für spontane Besuche.</p></div>
+</div>
+</section>
+</main>
+<footer><a class="logo" href="#start"><img src="bilder/mohn.svg" width="44" height="44" alt="">Café Mohn</a><small>Designvorschau · Beispielangaben und KI-Bilder</small><a href="#start">Nach oben <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a></footer>
+</body>
+</html>

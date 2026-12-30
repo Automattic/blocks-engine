@@ -60,6 +60,18 @@ $cases = array(
         'depths' => array(5, 18),
         'native' => array('frame', 'edge'),
     ),
+    'own wrappers within the budget once the frame is not counted' => array(
+        'pages' => array($frame($deep(2)), $frame($nest('own', 4, $deep(14)))),
+        'shells' => array(0, 0),
+        'depths' => array(5, 21),
+        'native' => array('frame', 'edge'),
+    ),
+    'own wrappers that exactly meet the budget below the frame' => array(
+        'pages' => array($frame($deep(2)), $frame($nest('own', 5, $deep(14)))),
+        'shells' => array(0, 0),
+        'depths' => array(5, 22),
+        'native' => array('frame', 'edge'),
+    ),
     'boxes with different attributes are no shared frame' => array(
         'pages' => array($frame($deep(2)), str_replace('frame shade', 'other shade', $frame($deep(18)))),
         'shells' => array(0, 1),

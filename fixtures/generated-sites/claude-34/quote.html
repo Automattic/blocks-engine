@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Get a quote | Your Moving Co.</title>
+<meta name="description" content="Tell us where you are moving from and to, and how much there is. We reply with a price.">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="wrap">
+<a class="brand" href="index.html">Your Moving Co.</a>
+<nav aria-label="Main"><a href="index.html#services">Services</a><a href="index.html#moving-day">Moving day</a><a href="faq.html">FAQ</a></nav>
+
+</div>
+</header>
+<main id="main">
+<section class="page-head"><div class="wrap"><h1>Get a quote</h1><p>Tell us where you’re going and how much is coming with you. We’ll reply by email with a price.</p></div></section>
+<section class="section"><div class="wrap quote loads">
+<form id="quote-form" action="#" method="post">
+<fieldset class="group"><legend>Your move</legend>
+<div class="field "><label for="from">Moving from</label><input id="from" name="from" type="text" autocomplete="off" required aria-describedby="from-error"><p class="err" id="from-error" aria-live="polite"></p></div><div class="field "><label for="to">Moving to</label><input id="to" name="to" type="text" autocomplete="off" required aria-describedby="to-error"><p class="err" id="to-error" aria-live="polite"></p></div>
+<div class="field"><label for="from-access">Getting in at the old place</label><select id="from-access" name="from-access"><option>Ground floor</option><option>Stairs</option><option>Elevator</option></select></div><div class="field"><label for="to-access">Getting in at the new place</label><select id="to-access" name="to-access"><option>Ground floor</option><option>Stairs</option><option>Elevator</option></select></div>
+<div class="field "><label for="date">Moving date <span>(optional)</span></label><input id="date" name="date" type="date" ></div>
+<div class="field" style="align-self:end"><label class="check"><input type="checkbox" name="flexible" value="yes">My date is flexible</label></div>
+<fieldset class="full"><legend>How big is your home?</legend><div class="sizes"><label><input type="radio" name="size" value="Studio">Studio</label><label><input type="radio" name="size" value="1 bedroom">1 bed</label><label><input type="radio" name="size" value="2 bedrooms" checked>2 beds</label><label><input type="radio" name="size" value="3 bedrooms or more">3+ beds</label></div></fieldset>
+</fieldset>
+<fieldset class="group"><legend>Extra help</legend>
+<div class="checks full"><label class="check"><input type="checkbox" name="extras" value="Packing">Packing</label><label class="check"><input type="checkbox" name="extras" value="Furniture">Taking furniture apart and putting it back together</label><label class="check"><input type="checkbox" name="extras" value="Heavy items">A piano, safe or other very heavy item</label><label class="check"><input type="checkbox" name="extras" value="Storage">Storage between homes</label></div>
+<div class="field full"><label for="notes">Anything else we should know? <span>(optional)</span></label><textarea id="notes" name="notes"></textarea></div>
+</fieldset>
+<fieldset class="group"><legend>Where to send your quote</legend>
+<div class="field full"><label for="name">Your name</label><input id="name" name="name" type="text" autocomplete="name" required aria-describedby="name-error"><p class="err" id="name-error" aria-live="polite"></p></div><div class="field "><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required aria-describedby="email-error"><p class="err" id="email-error" aria-live="polite"></p></div><div class="field "><label for="phone">Phone <span>(optional)</span></label><input id="phone" name="phone" type="tel" autocomplete="tel"></div>
+</fieldset>
+<div><button class="button" type="submit">Request my quote</button></div>
+<div class="sent" id="sent" tabindex="-1" hidden><p><strong>The form is filled in correctly.</strong> This is a design preview, so nothing has been sent.</p></div>
+</form>
+<aside class="side"><div class="truck">
+<img src="images/truck-1.webp" width="2400" height="800" alt="Moving truck with its side cut away, showing furniture and labelled boxes loaded inside">
+<img class="l2" src="images/truck-2.webp" width="2400" height="800" alt="">
+<img class="l3" src="images/truck-3.webp" width="2400" height="800" alt="">
+<img class="l4" src="images/truck-4.webp" width="2400" height="800" alt="">
+</div><div class="side-copy"><h3>What happens next</h3><ol><li>We read your details and check your date.</li><li>We email you a price, or call if we have a question.</li><li>You decide. Asking for a quote doesn’t book the move.</li></ol></div></aside>
+</div></section>
+</main>
+<footer class="foot">
+<div class="wrap">
+<a class="brand" href="index.html">Your Moving Co.</a>
+<p><a href="tel:+15555550142">(555) 555-0142</a><br><a href="mailto:hello@example.com">hello@example.com</a></p>
+<ul><li><a href="index.html#services">Services</a></li><li><a href="faq.html">FAQ</a></li><li><a href="quote.html">Get a quote</a></li></ul>
+</div>
+</footer>
+<script src="script.js"></script>
+</body>
+</html>

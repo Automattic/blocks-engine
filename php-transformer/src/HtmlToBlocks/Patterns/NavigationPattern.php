@@ -382,7 +382,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // so those rules keep matching; taking only the shared set excludes
         // route-current state, which would otherwise differ per document and
         // fragment a shared shell into one template part per page.
-        $sharedWrapperClasses = $this->items->sharedReplacedWrapperClassNames($element);
+        $sharedWrapperClasses = $this->items->sharedReplacedWrapperClassNames($element, $navigationContext);
         if ( '' !== $sharedWrapperClasses ) {
             foreach ( $links as $linkIndex => $link ) {
                 // Retained source boxes already carry their own classes in

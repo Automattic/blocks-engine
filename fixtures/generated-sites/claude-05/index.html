@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Settantadue, a small hotel in Naples</title>
+<meta name="description" content="Six rooms and a restaurant in the old centre of Naples, each named after a number in the smorfia.">
+<link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <a class="brand" href="index.html"><span class="brand-tile" aria-hidden="true">72</span><span class="brand-name">Hotel Settantadue</span></a>
+  <nav aria-label="Main"><a href="rooms.html">Rooms</a><a href="restaurant.html">Restaurant</a><a href="contact.html">Contact</a></nav>
+</header>
+<main id="main">
+<section class="hero">
+  <picture>
+    <source media="(max-width: 899px)" srcset="images/hero-phone.jpg" width="1200" height="1200">
+    <img src="images/hero.jpg" width="2400" height="1050" alt="A panel of hand-painted tiles showing the Bay of Naples, with Vesuvius, sailing boats, an umbrella pine and washing hung between the rooftops">
+  </picture>
+  <div class="hero-text">
+    <h1>In Naples, 72 means wonder</h1>
+    <p>Hotel Settantadue has six rooms and a restaurant in the old centre. The numbers on our doors come from the smorfia, the Neapolitan book that turns dreams into lottery numbers.</p>
+    <a class="button" href="contact.html">Ask for your dates</a>
+  </div>
+</section>
+<section class="tombola">
+  <div class="wrap tombola-grid">
+    <div class="tombola-left">
+      <h2>Pick a number</h2>
+      <p>This is a tombola card, the kind Neapolitan families play at Christmas. The yellow numbers are ours. Press one to see what it means.</p>
+      <div class="card" role="group" aria-label="Tombola card with the hotel's numbers"><div class="card-row"><button type="button" class="cell live" aria-pressed="true" aria-label="3, the cat" data-n="3" data-img="images/room-3-cat.jpg" data-alt="A painted room with an arched window onto Vesuvius and an orange cat asleep on the blue bedspread" data-nap="’A gatta" data-en="the cat" data-txt="Double bed, sleeps 2, from €145 a night." data-href="rooms.html#room-3" data-cta="See room 3">3</button><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true">22</span><span class="cell" aria-hidden="true"></span><button type="button" class="cell live" aria-pressed="false" aria-label="42, the coffee" data-n="42" data-img="images/room-42-coffee.jpg" data-alt="A painted room with a large moka pot and a steaming cup of coffee on the table in front of the bed" data-nap="’O ccafè" data-en="the coffee" data-txt="Double bed, sleeps 2, from €155 a night." data-href="rooms.html#room-42" data-cta="See room 42">42</button><button type="button" class="cell live" aria-pressed="false" aria-label="51, the garden" data-n="51" data-img="images/room-51-garden.jpg" data-alt="A painted room with green doors open to a courtyard and a lemon tree in a terracotta pot" data-nap="’O ciardino" data-en="the garden" data-txt="Double bed, sleeps 2, from €170 a night." data-href="rooms.html#room-51" data-cta="See room 51">51</button><span class="cell" aria-hidden="true"></span><button type="button" class="cell live" aria-pressed="false" aria-label="72, wonder" data-n="72" data-img="images/entrance.jpg" data-alt="The painted hotel entrance, a green door between two lemon trees with a number 72 tile" data-nap="’A meraviglia" data-en="wonder" data-txt="The number on our front door, and the name of the hotel." data-href="contact.html" data-cta="Find the front door">72</button><span class="cell" aria-hidden="true"></span></div><div class="card-row"><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true">15</span><span class="cell" aria-hidden="true"></span><button type="button" class="cell live" aria-pressed="false" aria-label="35, the little bird" data-n="35" data-img="images/room-35-bird.jpg" data-alt="A painted yellow room with green shutters open to a balcony, where a small yellow bird sits on the rail" data-nap="L’aucelluzzo" data-en="the little bird" data-txt="Double or twin beds, sleeps 2, from €175 a night." data-href="rooms.html#room-35" data-cta="See room 35">35</button><span class="cell" aria-hidden="true"></span><button type="button" class="cell live" aria-pressed="false" aria-label="55, the music" data-n="55" data-img="images/room-55-music.jpg" data-alt="A painted blue room with a mandolin on the wall above a purple striped bed" data-nap="’A museca" data-en="the music" data-txt="Double bed and single bed, sleeps 3, from €185 a night." data-href="rooms.html#room-55" data-cta="See room 55">55</button><span class="cell" aria-hidden="true">63</span><span class="cell" aria-hidden="true"></span><button type="button" class="cell live" aria-pressed="false" aria-label="81, the flowers" data-n="81" data-img="images/room-81-flowers.jpg" data-alt="A painted yellow room with a tall vase of flowers beside a blue bed" data-nap="’E sciure" data-en="the flowers" data-txt="Double bed and sofa bed, sleeps 4, from €210 a night." data-href="rooms.html#room-81" data-cta="See room 81">81</button></div><div class="card-row"><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true">19</span><span class="cell" aria-hidden="true">25</span><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true">48</span><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true"></span><span class="cell" aria-hidden="true">77</span><button type="button" class="cell live" aria-pressed="false" aria-label="82, the laid table" data-n="82" data-img="images/table.jpg" data-alt="A painted table laid with fish, octopus, spaghetti with clams, lemons and wine" data-nap="’A tavula ’mbandita" data-en="the laid table" data-txt="The restaurant downstairs. Dinner is served Tuesday to Sunday." data-href="restaurant.html" data-cta="See the restaurant">82</button></div></div>
+    </div>
+    <div class="reading" id="reading" aria-live="polite">
+      <img src="images/room-3-cat.jpg" width="1200" height="960" alt="A painted room with an arched window onto Vesuvius and an orange cat asleep on the blue bedspread">
+      <div class="reading-text">
+        <p class="reading-n">3</p>
+        <div><p class="reading-name"><span lang="nap">’A gatta</span>, <span>the cat</span></p><p class="reading-txt">Double bed, sleeps 2, from €145 a night.</p><a href="rooms.html#room-3">See room 3</a></div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="wrap table-home">
+  <img src="images/table.jpg" width="2000" height="800" loading="lazy" alt="A painted table laid with fish, octopus, spaghetti with clams, lemons and wine">
+  <div class="table-home-text">
+    <h2>Downstairs, number 82 is the laid table</h2>
+    <div><p>Ottantadue is our restaurant: nine tables, a short menu and whatever the boats brought in. Guests have breakfast here, and the neighbourhood comes for dinner.</p><p><a href="restaurant.html">See the menu</a></p></div>
+  </div>
+</section>
+<section class="wrap stay">
+  <h2>What is included</h2>
+  <dl>
+    <div><dt>Breakfast</dt><dd>Sfogliatelle, fruit and coffee in the restaurant, 7:30 to 10:30.</dd></div>
+    <div><dt>Arrival</dt><dd>Check in from 15:00. Leave your bags with us any time before that.</dd></div>
+    <div><dt>Departure</dt><dd>Check out by 11:00. We can call a taxi to the port or the airport.</dd></div>
+    <div><dt>In every room</dt><dd>Air conditioning, Wi-Fi, a private bathroom and shutters that shut properly.</dd></div>
+  </dl>
+</section>
+</main>
+<footer class="site-footer">
+  <div class="border-strip" role="presentation"></div>
+  <div class="wrap footer-grid">
+    <div><p class="footer-name">Hotel Settantadue</p><p>Via Esempio 72<br>80138 Napoli, Italy</p></div>
+    <div><p><a href="tel:+390810000000">+39 081 000 0000</a><br><a href="mailto:ciao@example.com">ciao@example.com</a></p><p>Reception is open from 7:00 to 23:00.</p></div>
+    <div><p><a href="rooms.html">Rooms</a><br><a href="restaurant.html">Restaurant</a><br><a href="contact.html">Contact</a></p></div>
+    <div><p>Partita IVA: to be added<br>CIN: to be added</p></div>
+  </div>
+</footer>
+<script src="js/site.js"></script>
+</body>
+</html>

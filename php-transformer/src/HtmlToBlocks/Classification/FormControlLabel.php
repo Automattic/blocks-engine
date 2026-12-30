@@ -172,6 +172,20 @@ final class FormControlLabel
         return null;
     }
 
+    /** The legend of a fieldset that holds only the choices of one question. */
+    public static function choiceLegend(DOMElement $fieldset): ?DOMElement
+    {
+        if ( 'fieldset' !== strtolower($fieldset->tagName) || null === self::choiceType($fieldset) ) {
+            return null;
+        }
+        foreach ( $fieldset->childNodes as $child ) {
+            if ( $child instanceof DOMElement && 'legend' === strtolower($child->tagName) ) {
+                return '' !== trim($child->textContent) && array() === FormControlClassifier::controlElements($child) ? $child : null;
+            }
+        }
+        return null;
+    }
+
     /** A fieldset without a legend, a role of its own or attributes that change its controls. */
     public static function isPlainFieldset(DOMElement $element): bool
     {

@@ -21,40 +21,106 @@ concurrency:
   group: component-release
   cancel-in-progress: false
 
-# Keep these jobs serial. Each Homeboy release may commit version/changelog
-# changes and push trunk; the next job must resolve the refreshed trunk tip,
-# not the event SHA that started this workflow. Each job's `if: !cancelled()`
-# means a sibling's failure never blocks or skips the others — every
-# component release attempt runs and reports its own outcome independently.
+# One run takes the current trunk tip, tests it, and releases exactly that
+# commit. A component whose tests fail is not released. Commits that land on
+# trunk meanwhile ship in the next run, and Homeboy merges the release back.
+#
+# The release jobs are serial, because each one pushes to trunk. `!cancelled()`
+# keeps one component's failure from blocking the others.
 #
 # Pins:
-# - `uses: .../release.yml@vX` and `action-ref: vX` select the same released
+# - `uses: .../release.yml@vX` and `action-ref` select the same released
 #   homeboy-action revision; keep them in lockstep.
 # - `extension-ref` pins the release tag, in the Homeboy monorepo, of the
 #   extension each component declares in its homeboy.json (`nodejs` for
 #   packages/blocks-engine, `wordpress` for php-transformer and
 #   figma-transformer). Leaving it empty installs the default branch.
 jobs:
+  source:
+    name: Pick the commit to release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      javascript: ${{ steps.pick.outputs.javascript }}
+      php: ${{ steps.pick.outputs.php }}
+      figma: ${{ steps.pick.outputs.figma }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Runs queue, so the tip can be newer than the push that started this one.
+          ref: trunk
+          fetch-depth: 0
+      - id: pick
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          changed() {
+            local tag
+            tag="$(git describe --tags --abbrev=0 --match "$2-v*")"
+            if git diff --quiet "$tag" HEAD -- "$3"; then
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+              echo "$3 changed since $tag"
+            fi
+          }
+          changed javascript blocks-engine packages/blocks-engine
+          changed php php-transformer php-transformer
+          changed figma figma-transformer figma-transformer
+
+  test-javascript:
+    needs: source
+    if: needs.source.outputs.javascript == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/js.yml
+    with:
+      ref: ${{ needs.source.outputs.sha }}
+
+  test-php:
+    needs: source
+    if: needs.source.outputs.php == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/php-transformer.yml
+    with:
+      ref: ${{ needs.source.outputs.sha }}
+
+  test-figma:
+    needs: source
+    if: needs.source.outputs.figma == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/figma-transformer.yml
+    with:
+      ref: ${{ needs.source.outputs.sha }}
+
   javascript:
-    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.25.10
+    needs: [source, test-javascript]
+    if: ${{ !cancelled() && needs.source.outputs.javascript == 'true' && needs.test-javascript.result == 'success' }}
+    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.33.1
     with:
       component: packages/blocks-engine
-      action-ref: v2.25.10
+      action-ref: 20e804a3e8d4baf0df39ed38506a023662e5869e # v2.33.1
       extension-ref: nodejs-v3.9.7
-      prepared-ref: trunk
+      prepared-ref: ${{ needs.source.outputs.sha }}
+      release-exact: true
       dry-run: ${{ inputs.dry-run || false }}
       release-branch: trunk
     secrets: inherit
 
   php:
-    needs: javascript
-    if: ${{ !cancelled() }}
-    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.25.10
+    needs: [source, test-php, javascript]
+    if: ${{ !cancelled() && needs.source.outputs.php == 'true' && needs.test-php.result == 'success' }}
+    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.33.1
     with:
       component: php-transformer
-      action-ref: v2.25.10
+      action-ref: 20e804a3e8d4baf0df39ed38506a023662e5869e # v2.33.1
       extension-ref: wordpress-v3.54.3
-      prepared-ref: trunk
+      prepared-ref: ${{ needs.source.outputs.sha }}
+      release-exact: true
       dry-run: ${{ inputs.dry-run || false }}
       release-branch: trunk
       publisher-known-hosts: |
@@ -67,14 +133,44 @@ jobs:
       PUBLISH_SSH_KEY: ${{ secrets.PHP_TRANSFORMER_MIRROR_DEPLOY_KEY }}
 
   figma:
-    needs: php
-    if: ${{ !cancelled() }}
-    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.25.10
+    needs: [source, test-figma, php]
+    if: ${{ !cancelled() && needs.source.outputs.figma == 'true' && needs.test-figma.result == 'success' }}
+    uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.33.1
     with:
       component: figma-transformer
-      action-ref: v2.25.10
+      action-ref: 20e804a3e8d4baf0df39ed38506a023662e5869e # v2.33.1
       extension-ref: wordpress-v3.54.3
-      prepared-ref: trunk
+      prepared-ref: ${{ needs.source.outputs.sha }}
+      release-exact: true
       dry-run: ${{ inputs.dry-run || false }}
       release-branch: trunk
     secrets: inherit
+
+  # Keeps the mirror's trunk (Composer's dev-trunk) at our trunk, released or
+  # not. It runs last and mirrors the tip, which holds the merged release; an
+  # older commit would conflict with the release already on the mirror.
+  mirror-php:
+    name: Mirror PHP Transformer trunk
+    needs: [source, php]
+    if: ${{ !cancelled() && needs.source.outputs.php == 'true' && !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # `git subtree` rewrites the component's history onto the mirror, so the
+      # full history must be present.
+      - uses: actions/checkout@v6
+        with:
+          ref: trunk
+          fetch-depth: 0
+      - id: tip
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: Extra-Chill/homeboy-action@v2.25.10
+        with:
+          component: php-transformer
+          version: 0.454.3
+          commands: git subtree php-transformer ${{ steps.tip.outputs.sha }} --apply --branch-only
+          ssh-key: ${{ secrets.PHP_TRANSFORMER_MIRROR_DEPLOY_KEY }}
+          ssh-known-hosts: |
+            github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          ssh-require-known-hosts: true

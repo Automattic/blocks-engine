@@ -357,7 +357,7 @@ $blocks_engine_document_attributes = static function ( string $element ) use ( &
     $archive_path = blocks_engine_archive_path();
     foreach ( $blocks_engine_document_roots as $row ) {
         if ( null !== $archive_path && $archive_path === $row['path'] ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
-        if ( '' !== $identity ? $identity === $row['identity'] : ( ( $row['front_page'] && is_front_page() ) || ( 0 !== $id && 'page' === get_post_type( $id ) && $row['path'] === trim( get_page_uri( $id ), '/' ) ) ) ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
+        if ( '' !== $identity ? $identity === $row['identity'] : ( ( $row['front_page'] && is_front_page() ) || ( 0 !== $id && '' !== $row['path'] && 'page' === get_post_type( $id ) && $row['path'] === trim( get_page_uri( $id ), '/' ) ) ) ) return $row[ 'body' === $element ? 'body_attributes' : 'attributes' ];
     }
     $fallback = $blocks_engine_document_fallback;
     if ( $singular && '' === $identity && $id && $blocks_engine_singular_fallbacks ) {
@@ -371,7 +371,7 @@ $blocks_engine_document_attributes = static function ( string $element ) use ( &
 };
 $blocks_engine_document_hooks = array();
 PHP;
-        $code = PresentationDonors::runtime() . "\n" . $code;
+        $code = PresentationDonors::runtime(isset($donors['author'])) . "\n" . $code;
         $code = str_replace('            SHARED_TAG_FALLBACK' . "\n", null === $tagFallback ? '' : '            if ( $presentation && is_tag() && is_object( $object ) && isset( $object->slug ) ) return ' . var_export($tagFallback, true) . ";\n", $code);
         if (null !== $tagFallback) $code = str_replace(array('function blocks_engine_archive_path()', '$archive_path = blocks_engine_archive_path();'), array('function blocks_engine_archive_path( bool $presentation = false )', '$archive_path = blocks_engine_archive_path( true );'), $code);
         $hooks = array();

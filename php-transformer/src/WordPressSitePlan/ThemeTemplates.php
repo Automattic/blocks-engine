@@ -518,7 +518,7 @@ final class ThemeTemplates
      * @param bool $themeSizesContent Whether theme.json states a content width, which an entry without a measured column takes.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null, bool $themeSizesContent = true): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null, bool $themeSizesContent = true, bool $authorProfiles = false): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -552,7 +552,8 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+         $authorQuery = $authorProfiles ? AuthorProfileLinks::archiveQuery($pages) : null;
+         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
             // A captured main holds sections that bring their own space. An
             // entry written later has none, so it keeps the page's own column.
             $pageMain = $frames[$templateSlug]['main'] ?? null;
@@ -596,7 +597,7 @@ final class ThemeTemplates
                   // Each title renders only in its own context, so one listing
                   // serves the home, archive and search lifecycles alike.
                   $query = '<!-- wp:query-title {"type":"archive"} /-->' . "\n" . '<!-- wp:query-title {"type":"search"} /-->' . "\n"
-                      . PostBlocks::defaultQueryLoop(true, $preserveParagraphMargin);
+                      . (($author ? ($authorQuery['markup'] ?? null) : null) ?? PostBlocks::defaultQueryLoop(true, $preserveParagraphMargin));
                   $content = $main . "\n" . $mainElement . "\n" . $query . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
               } elseif ('404' === $templateSlug) {
                   $content = $main . "\n" . $mainElement . "\n" . $notFoundTitle . "\n" . '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
@@ -776,6 +777,14 @@ final class ThemeTemplates
                  $templates[] = $template;
                  break;
              }
+         }
+         if ($authorProfiles && !in_array('author', array_column($templates, 'slug'), true)) {
+             // Use the archive frame and its shell bindings, with a listing query
+             // that inherits WordPress's author constraint.
+             $template = $make('author', 'templates/author.html', $markup('archive', author: true));
+             $template['presentation_source_path'] = $authorQuery['source_path'] ?? null;
+             $template['shell_frame'] = array_merge($frames['archive']['shells'] ?? array(), $fallbackBindings['archive'] ?? array());
+             $templates[] = $template;
          }
          return $templates;
     }
@@ -1210,6 +1219,7 @@ final class ThemeTemplates
         if ('shared_template_content' !== ($part['placement']['kind'] ?? null) && in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         foreach ( $plan['templates'] as $template ) {
             $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
+            $bindingSlug = 'author' === $template['slug'] && array_key_exists('presentation_source_path', $template) ? 'archive' : $template['slug'];
             // An inline shell is bound where it sits, so a template that
             // keeps every captured document copy binds it once per copy.
             // Shared footer content is also referenced once per footer its
@@ -1223,8 +1233,9 @@ final class ThemeTemplates
             $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
-            if (in_array($template['slug'], $boundTemplates, true) && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
-            if (!in_array($template['slug'], $boundTemplates, true) && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
+            $boundHere = in_array($template['slug'], $boundTemplates, true) || in_array($bindingSlug, $boundTemplates, true);
+            if ($boundHere && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
+            if (!$boundHere && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
         }
     }
 

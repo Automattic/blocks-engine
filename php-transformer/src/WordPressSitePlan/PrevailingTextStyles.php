@@ -17,7 +17,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * theme.json, that base styles exactly the text without captured styles: a
  * new page, search results, the 404, a plugin's pages. So when next to none
  * of the site's body text renders the source's root value, theme.json states
- * the value most of it does, and the link colour most text links have.
+ * the value most of it does, and the link colour most text links have. A
+ * source without a root family leaves the browser's, which is judged alike.
  *
  * Captured text may still measure from the source's base (an `em` line, a
  * strut). A stylesheet only captured documents load gives it back to them,
@@ -32,6 +33,12 @@ final class PrevailingTextStyles
 {
     /** The share of body text up to which the source's root value counts as unseen. */
     private const UNSEEN_SHARE = 0.1;
+
+    /**
+     * The browser's `h1` size. Text as large is display text, whatever its
+     * element: a page can hold more of it than of the text it introduces.
+     */
+    private const DISPLAY_SIZE_PX = 32;
 
     /** The WCAG ratio body text needs. */
     private const READABLE_CONTRAST = 4.5;
@@ -98,7 +105,8 @@ final class PrevailingTextStyles
         }
         if (array() === $runs) return null;
         $total = array_sum(array_column($runs, 'share'));
-        foreach ($runs as $run) {
+        $read = array_filter($runs, static fn(array $run): bool => $run['font_size_px'] < self::DISPLAY_SIZE_PX) ?: $runs;
+        foreach ($read as $run) {
             $families[$run['family']] = ($families[$run['family']] ?? 0) + $run['share'];
             $sizes[$run['size']] = ($sizes[$run['size']] ?? 0) + $run['share'];
         }
@@ -110,16 +118,16 @@ final class PrevailingTextStyles
         $source = array();
         $family = self::literal($typography['fontFamily'] ?? null, array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug'));
         $key = DesignSystem::familyKey($family);
-        if ('' !== $family && array() !== $families && self::unseen($runs, 'family', $key, $total)) {
+        if (('' !== $family || self::browserFamily($usageBySource)) && array() !== $families && self::unseen($runs, 'family', $key, $total)) {
             $key = self::first($families);
-            $source['font_family'] = $typography['fontFamily'];
+            $source['font_family'] = $typography['fontFamily'] ?? 'initial';
             $typography['fontFamily'] = 'var:preset|font-family|' . $system->fontFamilySlug($stacks[$key]);
         }
         $size = CssLength::toPx(self::literal($typography['fontSize'] ?? null, array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug')), $system->rootPx);
         if (null !== $size && self::unseen($runs, 'size', CssLength::format($size), $total)) {
             // The size the prevailing family is read at, where it has one.
             $ofFamily = array();
-            foreach ($runs as $run) if ($run['family'] === $key) $ofFamily[$run['size']] = ($ofFamily[$run['size']] ?? 0) + $run['share'];
+            foreach ($read as $run) if ($run['family'] === $key) $ofFamily[$run['size']] = ($ofFamily[$run['size']] ?? 0) + $run['share'];
             $value = self::first(array() === $ofFamily ? $sizes : $ofFamily);
             $slug = $system->fontSizeSlug($value);
             $source['font_size'] = $typography['fontSize'];
@@ -164,6 +172,7 @@ final class PrevailingTextStyles
     public function captured(array $theme): array
     {
         foreach ($this->source as $field => $value) $theme['styles']['typography'][self::FIELDS[$field]] = $value;
+        if ('initial' === ($this->source['font_family'] ?? null)) unset($theme['styles']['typography']['fontFamily']);
         if ($this->link) unset($theme['styles']['elements']['link']['color']);
         return $theme;
     }
@@ -358,6 +367,17 @@ PHP, array('__VALUES__' => BootstrapData::literal(self::GLOBAL_STYLES), '__PATHS
         $hash = hash('sha256', $css);
         $path = 'assets/css/' . self::ASSET_PREFIX . substr($hash, 0, 16) . '.css';
         return array('source' => 'engine-support', 'path' => $path, 'target_path' => $path, 'kind' => 'css', 'role' => 'stylesheet', 'stylesheet_placement' => 'after-author', 'stylesheet_target' => 'both', 'mime_type' => 'text/css', 'media_type' => 'text/css', 'bytes' => strlen($css), 'encoding' => 'utf-8', 'binary' => false, 'content' => $css, 'hash' => $hash, 'source_hash' => $hash);
+    }
+
+    /**
+     * Whether no document gives its root a family, under any condition.
+     *
+     * @param array<string,array<string,mixed>> $usageBySource
+     */
+    private static function browserFamily(array $usageBySource): bool
+    {
+        foreach ($usageBySource as $usage) if ('' !== (string) ($usage['root']['font_family'] ?? '') || in_array('font-family', $usage['root']['conditional'] ?? array(), true)) return false;
+        return true;
     }
 
     /** @param list<array<string,mixed>> $runs */

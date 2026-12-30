@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sudsy | House &amp; Office Cleaning</title>
+  <meta name="description" content="Request a free quote for house or office cleaning. Tell Sudsy what needs cleaning and how often you'd like a visit.">
+  <link rel="icon" href="images/shine.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="quote.js" defer></script>
+</head>
+<body id="top">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"/></symbol>
+  <symbol id="burst" viewBox="0 0 39 40"><path fill="currentColor" d="M4 4C1 1 5-2 9 1l19 17Q30 21 27 20ZM3 17q-6-1-2 5l20 5q5 0 1-3Zm3 16q-5 4 1 6l16-6q3-2 0-3Z"/></symbol>
+  <symbol id="curve" viewBox="0 0 1440 65" preserveAspectRatio="none"><path fill="currentColor" d="M0 34Q90 0 180 34T360 34T540 34T720 34T900 34T1080 34T1260 34T1440 34V66H0Z"/></symbol>
+</svg>
+<a href="#main" class="skip">Skip to content</a>
+<header>
+  <div class="wrap bar">
+    <a href="#top" class="brand" aria-label="Sudsy home"><img src="images/wordmark.svg" width="155" height="68" alt="Sudsy"></a>
+    <nav id="links" aria-label="Main"><a href="#services">Services</a><a href="#process">How it works</a><a href="#faq">FAQs</a></nav>
+    <a class="btn small" href="#quote">Get a quote <svg aria-hidden="true" class="arr diagonal"><use href="#arrow"/></svg></a>
+    <button class="menu" aria-label="Toggle navigation" aria-controls="links" aria-expanded="false"><span></span><span></span></button>
+  </div>
+</header>
+<main id="main">
+  <section class="hero">
+    <div class="wrap herogrid">
+      <div class="intro">
+        <h1>We clean.<br>You <span>relax.<svg viewBox="0 0 279 27" aria-hidden="true"><path fill="#ffcc21" d="M2 19C35 3 205-8 271 9Q286 14 272 17C211 11 99 14 10 26Q-3 27 2 19Z"/></svg></span></h1>
+        <p>House and office cleaning that fits your life. Choose a one-time clean or regular visits.</p>
+        <a class="btn yellow" href="#quote">Get a free quote <svg aria-hidden="true" class="arr"><use href="#arrow"/></svg></a>
+      </div>
+      <img class="mascot" src="images/sudsy.png" alt="A smiling yellow sponge giving a thumbs-up and carrying a bucket of suds" width="1254" height="1254" fetchpriority="high">
+    </div>
+    <svg class="wave" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 1440 65"><use href="#curve"/></svg>
+  </section>
+  <section id="services" class="wrap section">
+    <h2 class="center"><svg aria-hidden="true"><use href="#burst"/></svg>Our services<svg aria-hidden="true"><use href="#burst"/></svg></h2>
+    <div class="cards">
+      <article>
+        <div><h3>House cleaning</h3>
+          <p>From kitchen counters and bathroom sinks to the floors under your feet.</p>
+          <a href="#quote" data-choice="House">Get a house quote <svg class="arr" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <img src="images/house.svg" alt="" width="244" height="210">
+      </article>
+      <article>
+        <div><h3>Office cleaning</h3>
+          <p>Clean desks, fresh break rooms and tidy meeting spaces for your team.</p>
+          <a href="#quote" data-choice="Office">Get an office quote <svg class="arr" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <img src="images/office.svg" alt="" width="244" height="210">
+      </article>
+    </div>
+  </section>
+  <section id="process" class="wrap section">
+    <h2 class="center"><svg aria-hidden="true"><use href="#burst"/></svg>How it works<svg aria-hidden="true"><use href="#burst"/></svg></h2>
+    <ol>
+      <li><h3>Tell us about your space</h3><p>Share the size of your home or office and what needs extra attention.</p></li>
+      <li><h3>Review your quote</h3><p>We’ll lay out the price and what’s included so you can decide.</p></li>
+      <li><h3>Pick a time</h3><p>We’ll agree on a day and time that work for you. Leave the cleaning to us.</p></li>
+    </ol>
+  </section>
+  <section id="quote">
+    <svg class="wave" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 1440 65"><use href="#curve"/></svg>
+    <div class="wrap split">
+      <div><h2>Get a free <br>quote<span>.</span></h2><p>What would you love to take off your to-do list? Give us a few details so we can price your clean.</p>
+      <img src="images/shine.svg" alt="" class="shine"></div>
+      <div class="paper">
+        <form id="request" autocomplete="on" method="post">
+          <fieldset><legend>What needs cleaning?</legend>
+            <div class="choices">
+              <label><input type="radio" name="space" value="House" checked> House</label>
+              <label><input type="radio" name="space" value="Office"> Office</label>
+            </div>
+          </fieldset>
+          <div class="fields">
+            <label>Full name<input name="customer" autocomplete="name" required maxlength="80" pattern=".*\S.*"></label>
+            <label>Email address<input name="email" type="email" autocomplete="email" required maxlength="150"></label>
+            <label>City or neighbourhood<input name="area" required autocomplete="address-level2" maxlength="100" pattern=".*\S.*"></label>
+            <label>How often?<select name="frequency" required><option value="">Choose frequency</option><option>One time</option><option>Weekly</option><option>Every two weeks</option><option>Monthly</option><option>Other / unsure</option></select></label>
+          </div>
+          <label>Approximate size<input name="size" placeholder="e.g. 3 bedrooms, 2 bathrooms" required maxlength="100" pattern=".*\S.*"></label>
+          <label>Anything else? <span>(optional)</span><textarea name="notes" rows="3" maxlength="600" placeholder="Priorities, preferred days or special requests"></textarea></label>
+          <button class="btn yellow" type="submit" disabled>Review request <svg class="arr" aria-hidden="true"><use href="#arrow"/></svg></button>
+          <p class="note">Preview only. You can review your details and save a copy. Nothing will be sent.</p>
+        </form>
+        <div id="summary" hidden>
+          <h3 tabindex="-1">Your quote request</h3>
+          <dl></dl>
+          <p class="note">Preview only. This request hasn’t been sent.</p>
+          <div class="actions"><a id="save" class="btn yellow" download="Sudsy-request.txt">Save a copy</a><button id="edit" type="button">Edit details</button></div>
+        </div>
+        <noscript>Enable JavaScript to preview your quote request.</noscript>
+      </div>
+    </div>
+  </section>
+  <section class="wrap split section" id="faq">
+    <h2>FAQs</h2>
+    <div>
+      <details><summary>Can I book a one-time clean?</summary><p>Yes. Pick “One time” in the quote form and tell us which rooms or tasks to focus on.</p></details>
+      <details><summary>How much will my clean cost?</summary><p>The price depends on the size of your space, the tasks you’d like covered and how often we visit. <a href="#quote">Request a free quote</a> for a price based on your space.</p></details>
+      <details><summary>Can you clean outside office hours?</summary><p>Include your preferred days and times in the office quote request. We’ll check availability before you book.</p></details>
+      <details><summary>Do I need to be there?</summary><p>Let us know if you’ll be away so we can discuss access before your visit. Please leave keys, entry codes and alarm details out of the form.</p></details>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap bar"><a class="brand" href="#top"><img src="images/wordmark.svg" width="155" height="68" alt="Sudsy home"></a><span>House &amp; office cleaning</span><a href="#top">Back to top <svg class="arr" aria-hidden="true"><use href="#arrow"/></svg></a></div></footer>
+</body>
+</html>

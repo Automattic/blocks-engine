@@ -125,6 +125,15 @@ foreach (array('new post', 'new page') as $name) {
     $assert($lent['html']['class'] === ($view['html']['class'] ?? null) && !isset($view['html']['data-entry']), "The editor gives a $name its donor's root classes only.", $view['html']);
 }
 
+// Before its first save a page has no path, which is also the front page's.
+$lent = $editor($imported('about', 'page'));
+$view = $editor(array('kind' => 'page', 'path' => ''));
+$assert($lent['styles'] === $view['styles'], "The editor gives an unsaved page its donor's sequence, not the front page's.", $view['styles']);
+$assert($lent['html']['class'] === ($view['html']['class'] ?? null) && !isset($view['html']['data-entry']), "The editor gives an unsaved page its donor's root classes only.", $view['html']);
+$lent = $render($imported('about', 'page'));
+$view = $render(array('kind' => 'page', 'path' => ''));
+$assert($lent['styles'] === $view['styles'] && $lent['html']['class'] === ($view['html']['class'] ?? null) && !isset($view['html']['data-entry']) && !str_contains($view['body']['class'] ?? '', 'body-'), 'A preview of a page without a slug is not the front page.', $view);
+
 // A page known only by its captured route is captured, not generated.
 $legacy = $render(array('kind' => 'page', 'path' => 'contact'));
 $assert(in_array('contact.css', array_map('basename', $legacy['styles']), true) && !in_array('about.css', array_map('basename', $legacy['styles']), true), 'A captured route without identity keeps its own sheet.', $legacy['styles']);

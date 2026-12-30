@@ -178,6 +178,10 @@ final class EmptyVisualSpacerLowering
                 $ignoredFallbacks = array();
                 $innerBlocks = $this->tree->children($element, $ignoredFallbacks, true);
             }
+            if ( array() === $innerBlocks && $this->session->authorStyleAnalysis()->emptyingChangesRules($element) ) {
+                // Stands for the unseen content its `:empty` rules see.
+                $innerBlocks[] = $this->blocks->createBlock('core/group', array( 'className' => HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS ));
+            }
             $block = $this->blocks->createBlock('core/group', $attrs, $innerBlocks, $element);
             $block['_editability_visual_owned'] = true;
             return $block;

@@ -1,0 +1,193 @@
+@font-face{font-family:Fraunces;src:url("fonts/Fraunces_700Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:Nunito;src:url("fonts/Nunito_400Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:Nunito;src:url("fonts/Nunito_700Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+
+:root{--ink:#183f35;--green:#23644d;--mid:#397356;--cream:#fffbf1;--mint:#e6f1df;--gold:#ffc847;--rule:#234d382e;--heading:Fraunces,Georgia,serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--cream);color:var(--ink);font:400 clamp(17px,1.32vw,20px)/1.55 Nunito,Arial,sans-serif}
+a{color:inherit;font-weight:700;text-underline-offset:4px;text-decoration-thickness:1.5px}
+button{font:inherit;cursor:pointer;color:inherit;border:none;background:none}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #c85a2e;outline-offset:4px}
+img{display:block;max-width:100%;height:auto}
+.wrap{width:min(87%,1270px);margin-inline:auto}
+.defs{position:absolute;width:0;height:0}
+.icon{width:1.22em;height:1.22em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.down{transform:rotate(90deg)}.up{transform:rotate(-90deg)}
+.skip{position:absolute;left:10px;top:-8rem;z-index:10;padding:10px;background:white}
+.skip:focus{top:10px}
+h1,h2,h3{font-family:var(--heading);line-height:1.06;margin:0;letter-spacing:-.04em}
+h2{font-size:clamp(42px,4vw,63px)}
+h3{font-size:clamp(25px,2.1vw,33px);letter-spacing:-.025em}
+p{margin:1em 0 0}
+.btn,.link{display:inline-flex;align-items:center;justify-content:center;gap:.68em;font-weight:700;text-decoration:none;line-height:1.2;transition:background .18s,color .18s,transform .18s}
+.btn{background:var(--green);color:white;padding:1em 1.65em;border-radius:80px;font-size:clamp(17px,1.27vw,20px)}
+.btn:hover{transform:translateY(-2px);background:var(--ink)}
+.link{color:var(--green);font-size:clamp(17px,1.25vw,20px)}
+.link:hover,nav a:hover,.foot a:hover{text-decoration:underline}
+.link:hover{color:var(--ink)}
+header{display:flex;justify-content:space-between;align-items:center;padding-top:clamp(20px,2vw,32px);gap:2vw;position:relative;z-index:5}
+header a{text-decoration:none}
+.brand{display:flex;align-items:center;gap:.26em;font:700 clamp(25px,2.14vw,32px)/1 var(--heading);letter-spacing:-.045em}
+.brand img{width:1.65em}
+.brand small{display:block;font:700 .37em/1.15 Nunito,sans-serif;letter-spacing:.24em;text-transform:uppercase;margin-top:.56em;padding-left:.22em}
+nav{display:flex;gap:clamp(20px,2.5vw,44px);font-size:clamp(16px,1.2vw,19px)}
+.btn.small{font-size:clamp(16px,1.16vw,18px);padding:.92em 1.5em}
+.menu-btn,.mobile-contact{display:none}
+
+.hero{display:grid;grid-template-columns:49% 51%;align-items:center;padding:clamp(55px,4.6vw,78px) 0 clamp(106px,9vw,140px)}
+.intro{position:relative;z-index:1;padding-top:.3em}
+h1{font-size:min(5.4vw,79px);line-height:1.055;letter-spacing:-.055em}
+h1 span{white-space:nowrap;position:relative}
+h1 span svg{position:absolute;left:2%;bottom:-.115em;width:96%;height:.28em;z-index:-1;transform:rotate(-1.6deg)}
+.intro p{max-width:23.7em;width:91%;font-size:clamp(18px,1.47vw,22px);line-height:1.54;margin-top:1.55em;color:#355346}
+.actions{display:flex;align-items:center;gap:clamp(24px,2.55vw,43px);margin-top:1.7em}
+.hero-art{position:relative;width:100%;margin-left:1%}
+.garden{width:100%;aspect-ratio:1.225;object-fit:cover;border-radius:49% 51% 45% 55% / 50% 44% 56% 50%}
+.sun,.flower,.bee,.heart{position:absolute}
+.sun{width:23%;right:-5%;top:-6%;transform:rotate(12deg)}
+.flower{width:18%;left:2%;bottom:-3%;transform:rotate(-9deg)}
+.bee{width:26%;right:7%;top:-14%;transform:rotate(-10deg)}
+
+.section,.tint{padding-block:clamp(78px,7vw,110px)}
+.split{display:grid;grid-template-columns:46% 46%;justify-content:space-between;align-items:center}
+.tint{background:var(--mint);position:relative;padding-top:clamp(55px,5.4vw,90px)}
+.wave{display:block;position:absolute;bottom:calc(100% - 1px);left:0;width:100%;height:clamp(36px,4.4vw,80px);fill:var(--mint)}
+.label{font-size:14px;font-weight:700;line-height:1.2;color:var(--green);text-transform:uppercase;letter-spacing:.16em;display:flex;gap:.8em;align-items:center;margin:0 0 1.28em}
+.label:before{content:"";width:32px;height:4px;background:#ee8167;border-radius:30px;transform:rotate(-3deg)}
+.picture{position:relative;transform:rotate(-3deg);margin-inline:3%}
+.picture>img:first-child{width:100%;border-radius:8% / 10%;border:8px solid #fffef8}
+.heart{width:17%;right:-8%;top:-8%;transform:rotate(17deg)}
+.copy{max-width:28em}
+.copy .link{margin-top:1.7em}
+#day .copy{align-self:start;padding-top:1em;max-width:23em}
+details,.dates a{border-top:1px solid var(--rule)}
+details:last-child,.dates a:last-of-type{border-bottom:1px solid var(--rule)}
+summary,.dates a{display:flex;align-items:center;font-weight:700;cursor:pointer;text-decoration:none}
+summary{list-style:none;padding:1.02em 0;gap:5px;line-height:1.3}
+summary::-webkit-details-marker{display:none}
+summary time{font-size:.86em;width:26%;flex:none;color:var(--green)}
+summary:after{content:'+';font-size:1.5em;color:var(--green);margin-left:auto;line-height:1}
+details[open] summary:after{content:'−'}
+details p{font-size:.93em;margin:0 5% 1.25em calc(26% + 5px)}
+summary:hover,.dates a:hover{color:var(--mid)}
+.fees{text-align:center;background:#ffefcb}
+.fees .label{justify-content:center}
+.prices{display:grid;grid-template-columns:repeat(3,1fr);gap:2vw;margin:2.3em auto 1.6em;max-width:1100px}
+.prices article{background:var(--cream);border-radius:34px;padding:2em 1em;font-size:.9em}
+.prices article p{margin:.55em 0 1.1em;font-size:1.1em}
+.prices strong{font:700 2em var(--heading);margin-right:.1em;color:var(--green)}
+.note,.dates p{font-size:.93em}
+#open-days{padding-bottom:clamp(110px,10vw,180px)}
+.dates a{padding:1em 0;gap:1em}
+.dates .icon{margin-left:auto;margin-right:.5em}
+.dates time{background:#ffe29b;width:3em;height:3em;display:grid;align-content:center;text-align:center;font:700 1.32em/1 var(--heading);border-radius:44% 56% 50% 50% / 50% 45% 55% 50%;flex:none}
+.dates time b{font:700 .56em Nunito;text-transform:uppercase;letter-spacing:.08em}
+.dates a:nth-child(2) time{background:#fcd2c1}
+.dates a:nth-child(3) time{background:var(--mint)}
+.dates small{display:block;font-size:.9em;font-weight:400}
+.team{transform:rotate(2deg)}
+footer{background:var(--ink);color:var(--cream)}
+.contact,.foot{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
+.contact{padding-block:4em}
+.contact .label{color:var(--cream)}
+.contact h3{margin-bottom:.55em}
+address{font-style:normal}
+.foot{border-top:1px solid #ffffff55;align-items:center;padding:1.65em 0;font-size:.82em}
+.foot a{display:flex;gap:.5em;align-items:center;text-decoration:none}
+dialog{width:min(92%,510px);border:0;padding:clamp(24px,4vw,45px);background:var(--cream);color:var(--ink);border-radius:28px}
+dialog::backdrop{background:#122e28a8}
+dialog h2{font-size:clamp(30px,3.3vw,44px)}
+dialog .btn{margin:1.3em 0}
+dialog small{display:block;font-size:.78em;overflow-wrap:anywhere}
+.close{position:absolute;top:12px;right:12px;width:44px;height:44px;font-size:30px;line-height:1}
+#chosen{font-weight:700}
+@media(max-width:1050px){
+ .wrap{width:90%}
+ nav{gap:1.8vw}
+ .btn.small{padding:.86em 1.2em}
+ .intro p{font-size:17px}
+ .hero-art{margin:0}
+ .bee{width:23%;top:-11%}
+ .sun{right:-3%}
+ .split{grid-template-columns:45% 49%}
+ .actions{gap:20px}
+}
+@media(max-width:920px){
+ header{gap:17px;padding-top:18px}
+ header .small{margin-left:auto}
+ .menu-btn{width:44px;height:44px;display:grid;align-content:center;justify-content:center;gap:5px;border-radius:50%;background:var(--mint)}
+ .menu-btn span{height:2px;width:21px;background:currentColor;transition:transform .2s}
+ .menu-btn[aria-expanded=true] span:nth-child(2){opacity:0}
+ .menu-btn[aria-expanded=true] span:first-child{transform:translateY(7px) rotate(45deg)}
+ .menu-btn[aria-expanded=true] span:last-child{transform:translateY(-7px) rotate(-45deg)}
+ nav{display:none;position:absolute;top:calc(100% + 10px);right:0;background:var(--cream);width:min(100%,360px);box-shadow:0 8px 30px #14382a22;border-radius:22px;padding:15px 25px}
+ nav.visible{display:grid;gap:0}
+ nav a{padding:11px 0}
+ .mobile-contact{display:block}
+ .intro .btn{padding:.9em 1.18em}
+ .actions .link{gap:6px}
+ .actions{gap:15px}
+ .bee{top:-10%}
+ .flower{bottom:-9%}
+ .contact{display:grid;grid-template-columns:1fr 1fr}
+ .contact>div:first-child{grid-column:span 2}
+ h2{font-size:38px}
+}
+@media(max-width:760px){
+ .wrap{width:88%;max-width:550px}
+ .hero,.split{display:flex;flex-direction:column;gap:46px;align-items:stretch}
+ .hero{padding:52px 0 89px;gap:40px}
+ h1{font-size:clamp(36px,11.21vw,68px)}
+ .bee{right:0;top:-11%;width:25%}
+ .intro p{width:100%;font-size:18px;margin-top:1.4em;line-height:1.45}
+ .actions{gap:28px;margin-top:1.4em}
+ .hero-art{width:98%;margin:auto}
+ .sun{width:24%;right:-5%;top:-5%}
+ .flower{width:20%;bottom:-4%}
+ .section,.tint{padding-block:60px}
+ .tint{padding-top:39px}
+ .copy,#day .copy{padding:0;max-width:none}
+ .picture{order:1}
+ .prices{grid-template-columns:1fr;gap:12px;margin:26px 0}
+ .prices article{padding:1.3em 1.5em;display:grid;grid-template-columns:auto auto;align-items:center;text-align:right;border-radius:22px}
+ .prices h3,.prices article p{grid-column:1;text-align:left}
+ .prices article p{margin:4px 0 0;font-size:1em}
+ .prices strong{grid-row:1;grid-column:2;font-size:1.75em}
+ .fees{text-align:left}
+ .fees .label{justify-content:start}
+ .contact{display:flex;flex-direction:column;gap:28px;padding:52px 0}
+ .contact h3{margin-bottom:.3em}
+ #open-days{padding-bottom:90px}
+ .label{font-size:13px}
+ details p{margin-left:0}
+}
+@media(max-width:530px){
+ .brand{font-size:23px}
+ header .small{display:none}
+ .intro p{font-size:17px}
+ .intro .btn,.actions .link{font-size:16px}
+ .actions{gap:6vw}
+ .foot{font-size:13px;gap:12px}
+ .foot a{flex:none}
+ .dates a{gap:12px;font-size:16px}
+ .dates .icon{margin-right:0}
+ .dates time{font-size:20px}
+ .picture>img:first-child{border-width:6px}
+}
+@media(max-width:365px){
+ .intro .btn,.actions .link{font-size:15px}
+ .intro .btn{padding:.9em 1em}
+ .actions{gap:14px}
+ summary{font-size:15px}
+ .dates a{font-size:15px}
+ .brand{font-size:21px}
+}
+@media(prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
+ *{transition:none!important}
+}
+
+/* Keep rotated illustration edges inside the page. */
+main{overflow-x:clip}
+@media(max-width:340px){.dates a{gap:8px}.dates time{font-size:17px}.dates .icon{margin-right:0}.prices article{padding-inline:1em}}

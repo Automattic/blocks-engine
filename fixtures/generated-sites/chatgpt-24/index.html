@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جَمرة | مشاوي على الفحم في عمّان</title>
+<meta name="description" content="تصفّح قائمة مشاوي جمرة في عمّان، من الشقف والكباب إلى المقبّلات والمشروبات، واحسب سعر وجبتك بالدينار الأردني.">
+<meta name="theme-color" content="#18110d">
+<link rel="stylesheet" href="style.css">
+<script defer src="menu.js"></script>
+</head>
+<body>
+<a href="#menu" class="skip">انتقل إلى قائمة الطعام</a>
+<header id="home">
+  <div class="wrap bar">
+    <a class="brand" href="#home" aria-label="جمرة، الرئيسية"><svg aria-hidden="true" viewBox="0 0 44 56" class="flame"><path fill="#ff692a" d="M19 1C29 8 37 19 32 29c4-2 6-6 6-10 13 24-4 34-14 35 6-5 6-13 1-18-1 5-5 8-7 8 2-6 0-10-4-14 0 8-11 13 2 24C-5 48-3 28 10 16c-2 9 3 11 3 11C12 17 25 13 19 1Z"/></svg><span>جَمْرة</span></a>
+    <nav id="nav" aria-label="التنقل الرئيسي">
+      <a href="#home">الرئيسية</a><a href="#menu">قائمة الطعام</a><a href="#about">عن جمرة</a>
+    </nav>
+    <button class="basket" aria-haspopup="dialog"><svg aria-hidden="true" class="icon bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16l1 14H3L4 7Zm4 2V6a4 4 0 0 1 8 0v3"/></svg> اختياراتي <span id="count">0</span></button>
+    <button id="toggle" aria-controls="nav" aria-expanded="false" aria-label="القائمة الرئيسية"><svg aria-hidden="true" class="icon menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  </div>
+  <div class="wrap intro">
+    <div class="location"><svg aria-hidden="true" class="icon pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg> عمّان، الأردن</div>
+    <h1>مشاوي عالفحم <span>على أصولها</span></h1>
+    <p>كباب، شقف وشيش طاووق من المنقل لخبز الشراك.</p>
+    <a href="#menu" class="action">تصفّح قائمة الطعام <svg aria-hidden="true" class="icon down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+  </div>
+</header>
+<main>
+  <section class="wrap dishes" id="menu" aria-labelledby="title">
+    <div class="line">
+      <h2 id="title">قائمة الطعام<svg aria-hidden="true" viewBox="0 0 38 38" width="34" fill="none" stroke="#eb5720" stroke-width="4" stroke-linecap="round"><path d="M27 19 34 12M17 15l2-11M32 29l-10-1"/></svg></h2>
+      <div class="filters" role="group" aria-label="اختر صنفاً"><button data-cat="0" aria-pressed="true"><svg aria-hidden="true" class="icon grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>الكل</button><button data-cat="1" aria-pressed="false"><svg aria-hidden="true" class="icon grill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h18a9.4 9.4 0 0 1-18 0Zm6 7-2 4m8-4 2 4M7 7c2-2-2-2 0-5m5 5c2-2-2-2 0-5m5 5c2-2-2-2 0-5"/></svg>المشاوي</button><button data-cat="2" aria-pressed="false"><svg aria-hidden="true" class="icon bowl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h20c-2 13-18 13-20 0Zm2-1C3 7 6 5 9 7c1-5 8-5 8 1 3-1 4 2 3 4m-10 0q1-4 4-3"/></svg>المقبّلات</button><button data-cat="3" aria-pressed="false"><svg aria-hidden="true" class="icon glass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-2 15H7ZM12 12l3-9 5-1M6 12h12"/></svg>المشروبات</button></div>
+    </div>
+    <div class="cards">
+      <article data-group="1" data-price="850">
+        <div class="photo"><img src="images/mixed.webp" alt="مشاوي مشكّلة" width="412" height="412"></div>
+        <div class="info">
+          <h3>مشاوي مشكّلة</h3>
+          <p>شقف غنم وكباب وشيش طاووق، مع خبز الشراك والبندورة المشوية.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">8.50</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف مشاوي مشكّلة إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="1" data-price="650">
+        <div class="photo"><img src="images/kebab.webp" alt="كباب غنم" width="412" height="412"></div>
+        <div class="info">
+          <h3>كباب غنم</h3>
+          <p>لحم غنم مفروم مع البقدونس والبهارات، يقدّم مع بصل وسمّاق.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">6.50</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف كباب غنم إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="1" data-price="575">
+        <div class="photo"><img src="images/tawook.webp" alt="شيش طاووق" width="412" height="412"></div>
+        <div class="info">
+          <h3>شيش طاووق</h3>
+          <p>قطع دجاج بتتبيلة اللبن والثوم والليمون، مع خبز وثومية.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">5.75</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف شيش طاووق إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="2" data-price="200">
+        <div class="photo"><img src="images/hummus.webp" alt="حمّص بالطحينة" width="412" height="412"></div>
+        <div class="info">
+          <h3>حمّص بالطحينة</h3>
+          <p>حمّص ناعم مع طحينة وليمون، على وجهه حبّات حمّص وزيت زيتون.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">2.00</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف حمّص بالطحينة إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="2" data-price="250">
+        <div class="photo"><img src="images/mutabbal.webp" alt="متبّل باذنجان" width="412" height="412"></div>
+        <div class="info">
+          <h3>متبّل باذنجان</h3>
+          <p>باذنجان مشوي على الفحم مع طحينة، مزيّن بالنعناع وحبّ الرمان.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">2.50</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف متبّل باذنجان إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="2" data-price="275">
+        <div class="photo"><img src="images/fattoush.webp" alt="فتّوش" width="412" height="412"></div>
+        <div class="info">
+          <h3>فتّوش</h3>
+          <p>خضار موسمية وخبز مقرمش مع سمّاق ودبس الرمان.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">2.75</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف فتّوش إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="3" data-price="225">
+        <div class="photo"><img src="images/lemon.webp" alt="ليمون ونعناع" width="412" height="412"></div>
+        <div class="info">
+          <h3>ليمون ونعناع</h3>
+          <p>عصير ليمون مخفوق مع أوراق النعناع الطازجة والثلج.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">2.25</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف ليمون ونعناع إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="3" data-price="125">
+        <div class="photo"><img src="images/ayran.webp" alt="لبن عيران" width="412" height="412"></div>
+        <div class="info">
+          <h3>لبن عيران</h3>
+          <p>لبن رائب بارد ومخفوق مع رشّة ملح.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">1.25</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف لبن عيران إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+      <article data-group="3" data-price="275">
+        <div class="photo"><img src="images/pomegranate.webp" alt="عصير رمّان" width="412" height="412"></div>
+        <div class="info">
+          <h3>عصير رمّان</h3>
+          <p>عصير رمّان حلو وحامض، يقدّم مع الثلج.</p>
+          <div class="item-foot"><strong><bdi dir="ltr">2.75</bdi> د.أ</strong>
+          <button class="add" aria-label="أضف عصير رمّان إلى اختياراتي"><svg aria-hidden="true" class="icon plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        </div>
+      </article>
+    </div>
+    <p class="note">الأسعار المعروضة بالدينار الأردني (د.أ) وهي مقترحة للمعاينة.</p>
+  </section>
+  <section id="about">
+    <div class="wrap about">
+      <div><h2>عن جمرة</h2><span class="location"><svg aria-hidden="true" class="icon pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg> عمّان، الأردن</span></div>
+      <p>أحلى لَمّة بعمّان بتبدأ من ريحة الفحم. بنفرش خبز الشراك، وبننزل عليه المشاوي من السيخ مباشرة، ومعها بصل بالسمّاق وبندورة مشوية. والحمّص والفتّوش بنحطّهم بنصّ السفرة عشان الكل يشارك.</p>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#home" aria-label="جمرة، الرئيسية"><svg aria-hidden="true" viewBox="0 0 44 56" class="flame"><path fill="#ff692a" d="M19 1C29 8 37 19 32 29c4-2 6-6 6-10 13 24-4 34-14 35 6-5 6-13 1-18-1 5-5 8-7 8 2-6 0-10-4-14 0 8-11 13 2 24C-5 48-3 28 10 16c-2 9 3 11 3 11C12 17 25 13 19 1Z"/></svg><span>جَمْرة</span></a><a href="#home">العودة للأعلى <svg aria-hidden="true" class="icon down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a></div></footer>
+<button class="summary" hidden aria-haspopup="dialog"><svg aria-hidden="true" class="icon bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16l1 14H3L4 7Zm4 2V6a4 4 0 0 1 8 0v3"/></svg> اختياراتي <span></span></button>
+<dialog aria-labelledby="dialog-heading">
+  <div class="dialog-top"><h2 id="dialog-heading">اختياراتي</h2><button id="close" aria-label="إغلاق"><svg aria-hidden="true" class="icon close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="rows"></div>
+  <div class="total" aria-live="polite">المجموع <strong></strong></div>
+  <p>لحساب تكلفة الوجبة فقط. لن يُرسَل طلب إلى المطعم.</p>
+  <button class="action" id="back">متابعة تصفّح القائمة</button>
+</dialog>
+<div class="sr" id="updates" role="status"></div>
+</body>
+</html>

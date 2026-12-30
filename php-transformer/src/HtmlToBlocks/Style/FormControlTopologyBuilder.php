@@ -106,7 +106,7 @@ final class FormControlTopologyBuilder
                 if ( (isset($node['tag']) && ! in_array($node['tag'], self::WRAPPER_TAGS, true)) || (isset($node['source_id']) && (! is_string($node['source_id']) || 1 !== preg_match('/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $node['source_id']))) || (isset($node['class']) && (! is_string($node['class']) || 1 !== preg_match('/^[A-Za-z_][A-Za-z0-9_-]{0,79}(?: [A-Za-z_][A-Za-z0-9_-]{0,79}){0,' . (self::MAX_CLASSES - 1) . '}$/D', $node['class']))) ) {
                     throw new InvalidArgumentException('Form control topology wrapper hooks are unsafe.');
                 }
-                if ( isset($node['fieldset_semantics']) && ('fieldset' !== ($node['tag'] ?? '') || ! in_array($node['fieldset_semantics'], array( 'plain_group', 'labelled_group', 'disabled_group', 'attributed_group' ), true)) ) {
+                if ( isset($node['fieldset_semantics']) && ('fieldset' !== ($node['tag'] ?? '') || ! in_array($node['fieldset_semantics'], array( 'plain_group', 'labelled_group', 'attributed_group' ), true)) ) {
                     throw new InvalidArgumentException('Form control topology fieldset semantics must describe a fieldset wrapper.');
                 }
                 if ( isset($node['legend']) && ('labelled_group' !== ($node['fieldset_semantics'] ?? '') || ! is_string($node['legend']) || '' === trim($node['legend']) || strlen($node['legend']) > self::MAX_LEGEND_BYTES) ) {
@@ -304,9 +304,9 @@ final class FormControlTopologyBuilder
                     break;
                 }
             }
-            if ( $element->hasAttribute('disabled') ) {
-                $semantics = 'disabled_group';
-            } elseif ( '' !== trim($element->getAttribute('name')) || '' !== trim($element->getAttribute('form')) ) {
+            // A disabled fieldset still names its question; each control reports
+            // that it is disabled itself.
+            if ( '' !== trim($element->getAttribute('name')) || '' !== trim($element->getAttribute('form')) ) {
                 $semantics = 'attributed_group';
             }
             $presentation['fieldset_semantics'] = $semantics;

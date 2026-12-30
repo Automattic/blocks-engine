@@ -1,0 +1,131 @@
+@font-face{font-family:"Anybody";src:url("../fonts/anybody.woff2") format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url("../fonts/hanken-grotesk.woff2") format("woff2");font-weight:100 900;font-display:swap}
+
+:root{
+  --ciel:#A8D0E6;      /* ciel de Loire */
+  --loire:#24566F;     /* eau */
+  --beurre:#FFD95A;    /* beurre salé */
+  --brule:#4A1D0E;     /* croûte bien cuite, sert d'encre */
+  --farine:#FBFCFC;    /* fond */
+  --marge:clamp(1.25rem,4vw,4rem);
+  --espace:clamp(4rem,9vw,8rem);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--farine);color:var(--brule);font:400 1.125rem/1.6 "Hanken Grotesk",system-ui,sans-serif}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3,p,ul,dl,dd,ol{margin:0;padding:0}
+ul,ol{list-style:none}
+h1,h2,h3{font-family:"Anybody","Arial Black",sans-serif;font-weight:800;font-stretch:110%;line-height:1.04;letter-spacing:-.015em;text-wrap:balance}
+h2{font-size:clamp(2rem,4.6vw,3.75rem)}
+h3{font-size:clamp(1.35rem,2vw,1.75rem);line-height:1.15}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--brule);outline-offset:4px}
+.sombre :focus-visible,.pied :focus-visible{outline-color:var(--beurre)}
+.evitement{position:absolute;left:-999px;background:var(--beurre);padding:.75rem 1rem;z-index:10}
+.evitement:focus{left:1rem;top:1rem}
+.bouton{display:inline-block;background:var(--brule);color:#fff;font-weight:700;text-decoration:none;padding:.85rem 1.5rem;border-radius:4px}
+.bouton:hover{background:#6d2f18}
+
+/* En-tête */
+.entete{display:flex;justify-content:space-between;align-items:center;gap:.5rem 2rem;flex-wrap:wrap;padding:1.25rem var(--marge);background:var(--ciel)}
+.entete .marque{font:900 1.6rem/1 "Anybody","Arial Black",sans-serif;font-stretch:150%;text-decoration:none}
+.entete ul{display:flex;gap:clamp(1rem,2.4vw,2.25rem);flex-wrap:wrap}
+.entete li a{display:block;padding:.5rem 0;font-weight:600;text-decoration:none}
+.entete li a:hover,.entete [aria-current]{text-decoration:underline}
+
+/* Accueil : le nom s'étale sur toute la largeur */
+.hero{background:var(--ciel);overflow:hidden;position:relative}
+.hero h1{font-weight:900;font-stretch:150%;font-size:22.5vw;line-height:.86;letter-spacing:-.03em;white-space:nowrap;text-align:center;padding-top:.1em;animation:etaler 1.1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes etaler{from{font-stretch:50%}to{font-stretch:150%}}
+.hero .etal{position:relative;width:min(100%,1700px);margin:-6.5vw auto 0}
+.hero-texte{display:flex;justify-content:space-between;align-items:end;gap:1.5rem 4rem;flex-wrap:wrap;padding:1.5rem var(--marge) clamp(2.5rem,5vw,4.5rem)}
+.hero-texte p{font-size:clamp(1.25rem,2vw,1.65rem);line-height:1.4;max-width:34ch;font-weight:500}
+
+/* Les fournées flottent sur la Loire */
+.fournees{padding-top:var(--espace);overflow:hidden}
+.fournees-titre{padding:0 var(--marge);max-width:60rem}
+.fournees-titre p{margin-top:1.25rem;max-width:56ch}
+.maree{position:relative;margin-top:2rem;padding:0 var(--marge) clamp(3rem,6vw,5rem);isolation:isolate}
+.maree svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;display:block}
+.maree ol{display:grid;grid-template-columns:repeat(5,1fr);gap:clamp(1rem,2vw,2rem)}
+.maree li{padding-top:var(--creux);color:#fff}
+.maree .flotte{height:11.5rem;display:flex;align-items:end;justify-content:center}
+.maree .flotte img{max-height:100%;width:auto;max-width:min(100%,15rem);object-fit:contain}
+.maree time{display:block;font:900 clamp(2rem,3.4vw,3.1rem)/1 "Anybody","Arial Black",sans-serif;font-stretch:120%;margin:2.75rem 0 .6rem;color:var(--beurre)}
+.maree li p{line-height:1.45;max-width:24ch}
+.maree .prochaine{display:none;margin-top:.75rem;background:var(--beurre);color:var(--brule);font-weight:700;padding:.2rem .6rem;border-radius:4px;width:fit-content}
+.maree li.suivante .prochaine{display:block}
+
+/* Spécialités */
+.nantais{background:var(--beurre);padding:var(--espace) var(--marge)}
+.nantais>h2{max-width:16ch}
+.duo{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(2rem,6vw,6rem);margin-top:clamp(2rem,5vw,4rem);align-items:end}
+.duo img{margin-bottom:1.75rem}
+.duo article:last-child img{width:min(100%,27rem)}
+.duo p{margin-top:.6rem;max-width:46ch}
+.nantais .bouton{margin-top:clamp(2rem,4vw,3.5rem)}
+
+/* Texte et image côte à côte */
+.loire{background:var(--ciel);display:grid;grid-template-columns:1.35fr 1fr;align-items:stretch}
+.loire img{width:100%;height:100%;object-fit:cover;min-height:24rem}
+.loire div{padding:var(--espace) var(--marge);align-self:center}
+.loire p{margin-top:1.25rem;max-width:44ch}
+
+/* Infos pratiques */
+.infos{padding:var(--espace) var(--marge);display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:2.5rem clamp(2rem,5vw,5rem)}
+.infos h3{margin-bottom:.75rem}
+.horaires div{display:flex;justify-content:space-between;gap:1rem;padding:.55rem 0;border-bottom:2px solid var(--ciel)}
+.horaires dt{font-weight:600}
+.horaires dd{font-variant-numeric:tabular-nums}
+
+/* Pages intérieures */
+.titre-page{background:var(--ciel);padding:clamp(2.5rem,6vw,5rem) var(--marge)}
+.titre-page h1{font-weight:900;font-stretch:130%;font-size:clamp(2.4rem,7.4vw,6.5rem);line-height:.95;max-width:14ch}
+.titre-page p{margin-top:1.5rem;font-size:1.3rem;line-height:1.45;max-width:46ch}
+.rayon{padding:clamp(3rem,7vw,6rem) var(--marge);display:grid;grid-template-columns:1fr 1.4fr;gap:2rem clamp(2rem,7vw,7rem);align-items:start}
+.rayon:nth-of-type(odd){background:var(--beurre)}
+.rayon .vue img{margin-top:2rem;width:min(100%,25rem)}
+.rayon dl>div{display:grid;grid-template-columns:1fr auto;gap:0 1.5rem;padding:1rem 0;border-bottom:2px solid var(--brule)}
+.rayon dt{font-weight:700;font-size:1.3rem;line-height:1.35}
+.rayon .prix{font-weight:700;font-size:1.3rem;line-height:1.35;font-variant-numeric:tabular-nums}
+.rayon .detail{grid-column:1/-1;max-width:52ch}
+.note{padding:2.5rem var(--marge) var(--espace);max-width:70ch}
+.recit{padding:var(--espace) var(--marge);display:grid;grid-template-columns:1fr 1.2fr;gap:2.5rem clamp(2rem,6vw,6rem);align-items:center}
+.recit p{margin-top:1.25rem;max-width:52ch}
+.etapes{background:var(--loire);color:#fff;padding:var(--espace) var(--marge)}
+.etapes ol{display:grid;grid-template-columns:repeat(4,1fr);gap:2.5rem clamp(1.5rem,3vw,3rem);margin-top:clamp(2rem,4vw,3.5rem)}
+.etapes h3{color:var(--beurre);margin-bottom:.6rem}
+.commande{background:var(--beurre);padding:var(--espace) var(--marge);display:grid;grid-template-columns:1fr 1fr;gap:2rem clamp(2rem,6vw,6rem);align-items:center}
+.commande p{margin-top:1.25rem;max-width:48ch}
+.commande .bouton{margin-top:1.75rem}
+.commande img{width:min(100%,34rem);justify-self:center}
+
+/* Pied */
+.pied{background:var(--brule);color:#fff;padding:clamp(2.5rem,5vw,4rem) var(--marge);display:flex;justify-content:space-between;align-items:end;gap:2rem;flex-wrap:wrap}
+.pied .marque{font:900 clamp(2.5rem,6vw,5rem)/.9 "Anybody","Arial Black",sans-serif;font-stretch:150%;color:var(--beurre)}
+
+@media (max-width:60rem){
+  .duo,.loire,.recit,.rayon,.commande{grid-template-columns:1fr}
+  .infos,.etapes ol{grid-template-columns:1fr 1fr}
+  .loire img{min-height:0;aspect-ratio:16/10}
+}
+@media (max-width:52rem){
+  /* Sur téléphone, la journée se lit de haut en bas */
+  .maree{background:var(--loire);padding-top:1.5rem}
+  .maree svg{display:none}
+  .maree ol{grid-template-columns:1fr;gap:0}
+  .maree li{display:grid;grid-template-columns:7rem 1fr;gap:1.25rem;align-items:center;padding:1.25rem 0}
+  .maree .flotte{height:5.5rem}
+  .maree time{margin:0 0 .35rem}
+  .maree li p{max-width:none}
+}
+@media (max-width:40rem){
+  body{font-size:1.0625rem}
+  .infos,.etapes ol{grid-template-columns:1fr}
+  .hero .etal{width:190%;max-width:none;margin:-5vw 0 0 -52%}
+  .entete{padding-block:1rem .5rem}
+  .entete nav{width:100%}
+  .entete ul{justify-content:space-between;gap:.5rem}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hero h1{animation:none}}
