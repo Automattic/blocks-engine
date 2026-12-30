@@ -2460,7 +2460,7 @@ final class StyleResolver implements ElementPresentationResolver
         return $state->derivedFromMatchingRules(
             $element,
             $collection,
-            'cascade-style' . "\0" . $viewportWidth . "\0" . $style . "\0" . implode("\0", $hints),
+            'cascade-style' . "\0" . $viewportWidth . "\0" . $style . "\0" . serialize($hints),
             fn (array $rules): array => array(
                 'style' => $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace($hints, $this->cascadeWinners($rules, $viewportWidth, null, $style))),
             )
