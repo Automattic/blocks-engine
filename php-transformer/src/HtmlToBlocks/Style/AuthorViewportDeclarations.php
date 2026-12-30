@@ -258,6 +258,64 @@ final class AuthorViewportDeclarations
      */
     public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
     {
+        return array_values(array_unique(array_merge(
+            $this->propertiesOfSwappedClasses($element, $properties),
+            $this->propertiesDifferingByDeviceSheet($element, $properties)
+        )));
+    }
+
+    /**
+     * The given properties that a rule sets on the element with the classes of
+     * one captured device only ({@see CaptureEvidence::DEVICE_CLASS}). The
+     * overlay swaps the classes, which a value written inline would outrank.
+     *
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    private function propertiesOfSwappedClasses(DOMElement $element, array $properties): array
+    {
+        $swapped = $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ? AuthorStyleAnalysis::swappedClasses($element) ?? array() : array();
+        if ( array() === $swapped ) {
+            return array();
+        }
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        $devices = array_map(static fn (string $classes): array => SourceDom::tokens($classes), $record);
+        $inline = array_keys(SourceDeclarations::inline($element));
+        $related = static fn (string $property, string $declared): bool => $property === $declared || str_starts_with($property, $declared . '-') || str_starts_with($declared, $property . '-');
+        $differing = array();
+        foreach ( $swapped as $class ) {
+            foreach ( $this->session->authorStyleAnalysis()->swappedClassRules($class) as [ $selector, $declarations ] ) {
+                if ( StyleResolver::selectorCarriesPseudoState($selector) ) {
+                    continue;
+                }
+                $compounds = CssSelectorMatcher::parse($selector)['compounds'] ?? array();
+                $subject = array() === $compounds ? array() : $compounds[ array_key_last($compounds) ]['classes'] ?? array();
+                $having = array_filter($devices, static fn (array $classes): bool => array() === array_diff($subject, $classes));
+                if ( ! in_array($class, $subject, true) || array() === $having || count($having) === count($devices) ) {
+                    continue;
+                }
+                foreach ( $properties as $property ) {
+                    foreach ( array_keys($declarations) as $declared ) {
+                        if ( $related($property, (string) $declared) ) {
+                            $differing[ $property ] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_values(array_filter(
+            array_keys($differing),
+            static fn (string $property): bool => array() === array_filter($inline, static fn (string $declared): bool => $related($property, $declared))
+        ));
+    }
+
+    /**
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    private function propertiesDifferingByDeviceSheet(DOMElement $element, array $properties): array
+    {
         $authorStyles = $this->session->authorStyleAnalysis();
         $devices = $authorStyles->captureDevices();
         if ( array() === $devices ) {
