@@ -697,7 +697,9 @@ final class GeneratedSupportStylesheetState
                 $menu = '.wp-block-navigation:not(:has(.is-menu-open))';
                 $parts[] = $menu . ' :is(.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container):has(.' . $className . '),'
                     . $menu . ' .wp-block-navigation-item.' . $className . ($placement['menu'] ? ',' . $menu . ':has(.' . $className . ')' : '') . '{position:static!important}';
-                $parts[] = $menu . ' .wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
+                // The item is named twice: a menu whose submenus leave a clipping
+                // landmark resets their insets to `auto` at one class less.
+                $parts[] = $menu . ' .wp-block-navigation-item.wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
             }
         }
         foreach ($this->navigationOpenSections as $className => $paint) {

@@ -951,6 +951,12 @@ final class NavigationPatternContext
         if ( ( in_array($flow['display'] ?? '', array( 'flex', 'inline-flex' ), true) && ! str_starts_with($flow['flex-direction'] ?? 'row', 'column') )
             || in_array($entry['float'] ?? '', array( 'left', 'right' ), true) || str_starts_with($entry['display'] ?? '', 'inline') ) $place .= 'flex-direction:row!important;';
 
+        // The boxes between the panel and its list become core's one list: it
+        // takes their padding and the list's own columns.
+        $padding = $this->nestedPadding($panel, $list, $values);
+        if ( array() !== array_filter($padding) ) $place .= 'padding:' . implode(' ', array_map(static fn (float $length): string => self::px($length), $padding)) . '!important;';
+        $place .= $this->listColumns($list);
+
         // Core draws a border the source panel does not have.
         $borders = array( 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-style' );
         if ( array() === array_filter(array_merge($values($panel, $borders), $values($this->submenuPaintBox($submenu), $borders)), static fn (string $value): bool => 1 !== preg_match('/^(?:0(?:px)?|none)\b/', $value)) ) $place .= 'border-width:0!important;';
@@ -959,6 +965,45 @@ final class NavigationPatternContext
         $this->session->generatedSupportStylesheetState()->registerNavigationPanelPlacement($marker, $place, null !== $menu);
 
         return $marker;
+    }
+
+    /**
+     * The padding between a panel's edge and the entries of its list, summed
+     * over the boxes that each hold only the next one. Empty when a side is not
+     * a px length, or a box holds more than the list.
+     *
+     * @param callable(DOMElement, list<string>): array<string, string> $values
+     * @return list<float> Top, right, bottom and left, or an empty list.
+     */
+    private function nestedPadding(DOMElement $panel, DOMElement $list, callable $values): array
+    {
+        $sum = array( 0.0, 0.0, 0.0, 0.0 );
+        for ( $box = $list; $box instanceof DOMElement; $box = $box->parentNode ) {
+            $sides = $this->pxSides($values($box, array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' )), 'padding');
+            if ( null === $sides || ( ! $box->isSameNode($list) && 1 !== $box->childElementCount ) ) return array();
+            foreach ( $sides as $index => $length ) $sum[$index] += $length;
+            if ( $box->isSameNode($panel) ) return $sum;
+        }
+
+        return array();
+    }
+
+    private static function px(float $length): string
+    {
+        return 0.0 === $length ? '0' : rtrim(rtrim(number_format($length, 4, '.', ''), '0'), '.') . 'px';
+    }
+
+    /** The columns a source list flows its entries in (`column-count:3`). Core's flex column would ignore them. */
+    private function listColumns(DOMElement $list): string
+    {
+        $declared = $this->styleResolver->authorViewport->atViewport($list, array( 'columns', 'column-count', 'column-width', 'column-gap', 'gap' ), self::PANEL_PLACEMENT_WIDTH);
+        $columns = '';
+        foreach ( $declared as $property => $value ) {
+            $value = trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $list, self::PANEL_PLACEMENT_WIDTH));
+            if ( 1 === preg_match('/^[a-z0-9.%+*\/() -]+$/iD', $value) && ! str_contains($value, 'var(') ) $columns .= $property . ':' . $value . '!important;';
+        }
+
+        return 1 === preg_match('/(?:^|;)(?:columns|column-count|column-width):(?!auto!)/', $columns) ? 'display:block!important;' . $columns : '';
     }
 
     /**

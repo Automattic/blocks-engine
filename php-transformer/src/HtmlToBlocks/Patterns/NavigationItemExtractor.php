@@ -1532,11 +1532,11 @@ final class NavigationItemExtractor
             if ( '' !== $resolvedTextColor ) {
                 $itemAttrs['style']['color']['text'] = $resolvedTextColor;
             }
-            if ( $submenuContainer instanceof DOMElement ) {
-                $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($navigationContext->submenuPaintBox($submenuContainer)));
-                if ( '' !== $resolvedBackgroundColor ) {
-                    $itemAttrs['style']['color']['background'] = $resolvedBackgroundColor;
-                }
+        }
+        if ( null !== $navigationContext && $submenuContainer instanceof DOMElement ) {
+            $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($navigationContext->submenuPaintBox($submenuContainer)));
+            if ( '' !== $resolvedBackgroundColor ) {
+                $itemAttrs['style']['color']['background'] = $resolvedBackgroundColor;
             }
         }
 
