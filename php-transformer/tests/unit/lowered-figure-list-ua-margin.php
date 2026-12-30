@@ -40,6 +40,7 @@ $cases = array(
     'plain quotation reset, figure not'  => array('blockquote{margin:0}', $plainQuote),
     'figure reset, quotation not'        => array('figure{margin:0}', $quote),
     'image paragraph'                    => array('', $image),
+    'image paragraph, type on the image' => array('p{margin:1em 0}', str_replace('style="', 'style="font-size:40px;', $image)),
     'image paragraph reset'              => array('p{margin:0}', $image),
     'image paragraph, everything reset'  => array('*{margin:0}', $image),
     'image paragraph, type from a rule'  => array('.big{font-size:30px}', str_replace('<p>', '<p class="big">', $image)),
