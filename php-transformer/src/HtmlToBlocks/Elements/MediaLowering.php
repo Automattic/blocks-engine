@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -15,7 +16,7 @@ use DOMElement;
  */
 final class MediaLowering
 {
-    public const DORMANT_AUDIO_CLASS = 'be-captured-media-audio-no-controls';
+    public const DORMANT_AUDIO_CLASS = EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX . 'audio-no-controls';
 
     public function __construct(
         private readonly SourceBlockCreator $blocks,

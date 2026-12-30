@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Closure;
 use DOMDocument;
@@ -112,7 +113,7 @@ final class CopyToClipboardConverter implements ElementConverter
             }
             foreach ( array( 'target' => $targets[$key], 'cover' => $covers[$key] ?? array() ) as $role => $elements ) {
                 foreach ( $elements as $element ) {
-                    $className = 'be-captured-media-' . $role . '-' . $token;
+                    $className = EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX . $role . '-' . $token;
                     if ( 'target' === $role && 'audio' === strtolower($element->tagName) && ! $element->hasAttribute('controls') ) {
                         $className .= ' ' . MediaLowering::DORMANT_AUDIO_CLASS;
                     }

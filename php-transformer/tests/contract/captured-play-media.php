@@ -35,6 +35,15 @@ $assert(3 === substr_count($markup, '<!-- wp:video ') && str_contains($markup, '
 $assert(! preg_match('/data-blocks-engine-capture-(?:action|media-)/', $markup) && ! str_contains($markup, '<video class='), 'The bindings survive without leaking capture attributes or changing the saved video tag.');
 $assert('pass' === (new Runtime())->validateBlockSerialization($markup)['status'], 'The media and cover blocks keep their canonical save shapes.');
 
+// The view script completes these class names from the button's token, so
+// publishing the theme's own names must neither drop nor rename them.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html), 'class_namespace' => 'acme'))->toWordPressSitePlanView()['wordpress_site_plan'];
+$published = implode('', array_column($plan['pages'], 'canonical_block_markup'));
+$assert(array() !== $plan['published_class_names'], 'The plan ships in published names.');
+foreach ( array('target-' . bin2hex('first:key') => 2, 'cover-' . bin2hex('first:key') => 2, 'target-' . bin2hex('sound') => 1, 'audio-no-controls' => 1) as $name => $count ) {
+    $assert($count === preg_match_all('/<[a-z]+ [^>]*class="[^"]*be-captured-media-' . $name . '(?=[ "])/', $published), 'A published plan keeps ' . $name . ' on every element the view script looks up.');
+}
+
 $stripMarks = static fn (string $html): string => preg_replace('/ data-blocks-engine-capture-(?:action(?:-media)?|media-(?:key|cover))="[^"]*"/', '', $html);
 $marked = $player('one', 'desktop');
 $unmarked = $transform($stripMarks($marked));

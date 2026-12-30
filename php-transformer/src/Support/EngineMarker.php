@@ -95,6 +95,12 @@ final class EngineMarker
      * kept element, followed by sixteen hash digits. Only kept elements carry it.
      */
     public const DEVICE_COPY_CLASS_PREFIX = 'be-device-copy-';
+    /**
+     * Prefix of the classes a captured play button finds its media and covers
+     * by. The runtime completes the name from the button's token, so no shipped
+     * text names one in full: they keep their names and are never idle.
+     */
+    public const CAPTURED_MEDIA_CLASS_PREFIX = 'be-captured-media-';
     public const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
 
     /**
