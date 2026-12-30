@@ -2447,7 +2447,7 @@ final class FormPresentationGraphBuilder
      * Every ARIA choice group wrapper in the form that has a visible caption
      * element, with the flat controls each group needs for its caption row.
      *
-     * Caption discovery is structural: an aria-labelledby target inside the
+     * Caption discovery is structural: a fieldset's legend, else an aria-labelledby target inside the
      * form that is static copy, else the nearest preceding sibling of the group
      * or of up to three of its ancestors whose text matches the group's
      * aria-label and which holds no form controls. No caption means no fact.
@@ -2465,14 +2465,17 @@ final class FormPresentationGraphBuilder
         $claimed = array();
         foreach ( $form->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) continue;
+            // A fieldset's own legend captions its choices without a role or a reference.
+            $legend = FormControlLabel::choiceLegend($element);
             // A fieldset is a group without saying so.
-            if ( ! in_array(SourceDom::role($element), self::GROUP_ROLES, true) && ! FormControlLabel::isPlainFieldset($element) ) continue;
+            if ( null === $legend && ! in_array(SourceDom::role($element), self::GROUP_ROLES, true) && ! FormControlLabel::isPlainFieldset($element) ) continue;
             if ( FormControlClassifier::isControlElement($element) || $this->inertAncestor($element, $form) ) continue;
-            $caption = $this->captionElement($element, $form);
+            $caption = $legend ?? $this->captionElement($element, $form);
             if ( null === $caption || isset($claimed[$caption->getNodePath()]) ) continue;
             $claimed[$caption->getNodePath()] = true;
             $captions[] = array( 'group' => $element, 'caption' => $caption );
-            $elements[] = $caption;
+            // With the element that paints its text, so the rules of every element between them are read.
+            $elements[] = self::soleTextCarrier($caption) ?? $caption;
         }
         return array( 'captions' => $captions, 'elements' => $elements, 'index_by_path' => $controlIndexes );
     }
