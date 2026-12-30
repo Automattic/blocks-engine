@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
@@ -51,6 +52,21 @@ $assert(! str_contains($lineBreak, '<div class="meta"> </div>') && array() === $
 $painted = $compile($cells('.dot{display:block;width:8px;height:8px;background:#c00}', '<span class="dot"></span>'));
 $assert(! str_contains($painted, '<!-- wp:table'), 'A table whose cell holds an empty painted box does not become core/table.');
 $assert(str_contains($painted, '<span class="dot"></span>'), 'The painted box stays in the emitted markup.');
+
+// Such a table keeps its own markup, so its cells answer to the source rules,
+// not to paths into a Table block that was never saved (#10562).
+$dotted = '<table class="t"><thead><tr><th>Size</th><th>Small</th></tr></thead><tbody><tr><th>Bath</th><td><span class="dot"></span>$60</td></tr></tbody></table>';
+foreach ( array(
+    'alone'                => array( $dotted, 0 ),
+    'before a Table block' => array( $dotted . '<table class="t"><tr><th>Nails</th><td>$20</td></tr></table>', 1 ),
+) as $case => [ $tables, $saved ] ) {
+    $result = (new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => '<!doctype html><html><head><style>.t th,.t td{padding:10px}.dot{display:inline-block;width:12px;height:12px;background:#36c}</style></head><body><main>' . $tables . '</main></body></html>' ) ))->toArray();
+    $styles = implode("\n", array_map(static fn (array $asset): string => str_ends_with($asset['path'], '.css') ? (string) $asset['content'] : '', $result['assets']));
+    preg_match('/([^{}]*)\{padding:10px\}/', $styles, $rule);
+    preg_match_all('/blocks-engine-table-[a-f0-9]+-\d+/', $rule[1] ?? '', $markers);
+    $assert(str_contains($rule[1] ?? '', '.t th') && str_contains($rule[1] ?? '', '.t td'), 'A Custom HTML table ' . $case . ' keeps its own cell selectors: ' . ( $rule[1] ?? '' ));
+    $assert($saved === count(array_unique($markers[0])), 'Only saved Table blocks get cell paths, ' . $case . ': ' . ( $rule[1] ?? '' ));
+}
 
 // A calendar grid whose day cell links an image: the link has no text, but
 // its RichText value holds the image object, so the cell round-trips.

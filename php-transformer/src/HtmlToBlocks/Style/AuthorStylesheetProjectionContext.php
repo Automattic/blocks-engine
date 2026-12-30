@@ -70,6 +70,18 @@ final class AuthorStylesheetProjectionContext
         return $this->emitted[$text] ??= str_contains($this->emittedMarkup, $text);
     }
 
+    /**
+     * The class a table's block carries, or none when the table was not saved
+     * as a Table block: one kept as Custom HTML still answers to its own
+     * selectors.
+     */
+    public function savedTableMarker(\DOMElement $table): string
+    {
+        $marker = $this->selectorProjections->tableMarker($this->pathOf($table));
+
+        return '' !== $marker && 1 === preg_match('/' . preg_quote($marker, '/') . '(?!\d)/', $this->emittedMarkup) ? $marker : '';
+    }
+
     /** {@see AuthorLayoutOwnership::emitsCssOwnedFlex()} over the emitted markup, scanned once. */
     public function emitsCssOwnedFlex(): bool
     {
