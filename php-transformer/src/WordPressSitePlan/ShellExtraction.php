@@ -1318,8 +1318,12 @@ final class ShellExtraction
             // Entry shells can own bindings too. Anchor the hoist on the
             // actual part source, which differs from shared shells on one-page sites.
             $sourcePath = $singlePage ? $pages[array_key_first($applicable)]['source_path'] : 'wordpress-site-plan/shared/' . $partSlug;
+            // A lone page's banner that also holds its opening section paints
+            // both. No other route shares its menu bar, so the page keeps the
+            // whole banner and only the other templates take the bar alone.
+            $keepsBanner = $singlePage && !$inlineShell && isset($first['shared_leading']) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
-            foreach ($withoutShells as $index => $withoutShell) {
+            foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
                 $pages[$index]['canonical_block_markup'] = $withoutShell;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
@@ -1330,7 +1334,7 @@ final class ShellExtraction
             $runtimeDeclarations = RuntimeDeclarations::normalizeForComposition($runtimeDeclarations);
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
-            elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
+            elseif ($singlePage) $templateSlugs = $keepsBanner ? array_values(array_diff(WordPressSitePlan::NATIVE_TEMPLATE_SLUGS, array('front-page'))) : WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
             $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? ($first['inline_template_part_markup'] ?? $first['template_part_markup']) : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
