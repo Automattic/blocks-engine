@@ -465,6 +465,11 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $targetInline->removeAttribute('style');
             } else {
                 $targetInline->setAttribute('style', $style);
+                if ( '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS) && $this->rulesOutreachCarrierStyle($sourceInline) ) {
+                    // A styled span becomes a mark. A rule written for `span`
+                    // still reaches that mark by this tag class.
+                    $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
+                }
             }
         }
 

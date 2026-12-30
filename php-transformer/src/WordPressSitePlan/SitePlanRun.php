@@ -660,6 +660,11 @@ final class SitePlanRun
         // Chrome is placed: device documents no longer pair by their shells.
         $pages = DeviceDocumentGroups::documents($pages, $assets);
         $pages = WholePageWrappers::mark($pages, $wholePageWrappers);
+        // A new core Group must not introduce a theme-wide flow gap that
+        // the shell did not apply to its children.
+        if (false === ($themeProjection['theme']['styles']['spacing']['blockGap'] ?? null)) {
+            $pages = DepthFoldedGroups::restore($pages, $runtimeDeclarations, $runtimeEntityRecords);
+        }
         $parts = DeviceDocumentGroups::documents($parts, $assets);
         $templates = DeviceDocumentGroups::documents($templates, $assets);
         // Article chrome moves shared post chrome out of each post body, which
@@ -864,6 +869,10 @@ final class SitePlanRun
             $css = CssSelectorListCompactor::factorDeliveredStylesheet($write['payload']['data']);
             if ($css !== $write['payload']['data']) $assetWrites[$index] = PlanWrites::inline('theme_asset', $write['target_path'], $css, $write['source_path'], 'utf8');
         }
+        // No later pass reads a rule: what a sheet and its route copies state
+        // alike is written once, ahead of each of them.
+        ['assets' => $assets, 'writes' => $assetWrites, 'leads' => $leadAssets] = RouteSharedRules::separate($assets, $assetWrites);
+        $tokens = array_merge($tokens, $this->tokens($leadAssets));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);

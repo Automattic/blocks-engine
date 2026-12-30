@@ -44,6 +44,9 @@ final class NavigationResponsiveProjection
      */
     private const LIST_NAVIGATION_CLASS = 'blocks-engine-list-navigation';
 
+    /** Marks a right-to-left menu, whose list browsers indent on the right. */
+    public const RIGHT_TO_LEFT_CLASS = 'blocks-engine-rtl-navigation';
+
     /** A menu whose links are inline boxes of its own line, as bare anchors in a block are. */
     public const INLINE_LINKS_NAVIGATION_CLASS = 'blocks-engine-navigation-inline-links';
     /** Marks responsive navigation whose items are direct anchor children. */

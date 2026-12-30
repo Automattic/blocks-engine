@@ -49,7 +49,7 @@ final class QuotePattern implements PatternRecognizerInterface
         // A footer that lays out its children (a rule beside the name) is a
         // layout container too. A bare RichText cite drops that layout and
         // the footer's own font, so the name falls back to quote defaults.
-        if ($footer instanceof DOMElement && (preg_match(self::STRUCTURAL_CONTENT_PATTERN, $attribution) || $quotes->attributionOwnsLayout($footer))) {
+        if ($footer instanceof DOMElement && (preg_match(self::STRUCTURAL_CONTENT_PATTERN, $attribution) || $quotes->attributionOwnsLayout($footer) || $quotes->attributionOwnsPresentation($footer))) {
             $fallbacks = array();
             $children = $converter->children($element, $fallbacks, true);
             foreach ($children as &$child) {

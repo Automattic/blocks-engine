@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -333,6 +334,47 @@ final class ButtonPatternContext
                 $target->parentNode?->removeChild($target);
             }
         }
+    }
+
+    /** Give the span the source div's selector identity, even for type selectors. */
+    public function carryLabelBox(DOMElement $source, DOMElement $target): void
+    {
+        $marker = $this->session?->authorSelectorProjectionState()->ensureRichTextMarker(SourceDom::sourceElementIdentity($source)) ?? '';
+        if ( '' !== $marker ) {
+            $target->setAttribute('data-blocks-engine-richtext-marker', $marker);
+        }
+    }
+
+    /** Look for a separate label box, including in media and device-scoped rules. */
+    public function labelOwnsBox(DOMElement $element): bool
+    {
+        $declarationSets = array( SourceDeclarations::inline($element) );
+        foreach ( $this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array() as $rule ) {
+            $declarationSets[] = $rule['declarations'];
+        }
+        foreach ( $declarationSets as $declarations ) {
+            if ( in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true)
+                || ( $this->styleResolver instanceof StyleResolver && WrapperDecision::buttonLabelWrapper(
+                    $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations)
+                )->isPreserve() ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether author CSS sizes a box that is a block only because its element is one by default. */
+    public function sizesDefaultBlock(DOMElement $element): bool
+    {
+        $sized = false;
+        $declarationSets = array_column($this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array(), 'declarations');
+        foreach ( array( SourceDeclarations::inline($element), ...$declarationSets ) as $declarations ) {
+            if ( '' !== CssValueInspector::declared($declarations, 'display') ) return false;
+            foreach ( array( 'width', 'height' ) as $property ) {
+                $sized = $sized || ! in_array(CssValueInspector::declared($declarations, $property), array( '', 'auto' ), true);
+            }
+        }
+        return $sized;
     }
 
     private function hasLabelPaint(DOMElement $element): bool

@@ -824,9 +824,9 @@ final class RichTextStylingHookNormalizer
      * wrapper paragraph: the materialized source markup, with styling hooks
      * lowered to semantic carriers inline rather than hoisted onto the host.
      */
-    public function inlineContent(DOMElement $element): string
+    public function inlineContent(DOMElement $element, bool $includeElement = false): string
     {
-        $content = $this->richTextMaterializer->content($element);
+        $content = $this->richTextMaterializer->content($element, array(), $includeElement);
         if ('' === $content) return '';
         $document = HtmlSerialization::parseFragment('<body>' . $content . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);

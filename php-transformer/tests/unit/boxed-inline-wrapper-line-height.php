@@ -24,7 +24,7 @@ foreach ( $cases as $name => [$container, $wrapper, $expected] ) {
         exit(1);
     }
 }
-$image = '<div style="line-height:32px"><span style="background:white;line-height:15px"><img src="a.png" width="100" height="50"></span></div>';
+$image = '<div style="line-height:32px"><span style="background:white;padding:2px;line-height:15px"><img src="a.png" width="100" height="50"></span></div>';
 $group = (new HtmlTransformer())->transform($image)->toArray()['blocks'][0];
 if ( '32px' !== ($group['attrs']['style']['typography']['lineHeight'] ?? null) ) {
     fwrite(STDERR, 'FAIL: an image alone: ' . json_encode($group['attrs']) . PHP_EOL);

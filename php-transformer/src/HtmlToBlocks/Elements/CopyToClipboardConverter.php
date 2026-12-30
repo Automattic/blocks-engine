@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
@@ -16,6 +17,7 @@ use DOMDocument;
 use DOMElement;
 use DOMText;
 use LogicException;
+use SplObjectStorage;
 
 /**
  * Keeps a copy-to-clipboard control's behavior. A control core/button can
@@ -59,11 +61,40 @@ final class CopyToClipboardConverter implements ElementConverter
     ) {
     }
 
+    /**
+     * Strip capture-only markup before even fallback islands can serialize it.
+     *
+     * @return SplObjectStorage<DOMElement, string>
+     */
+    public static function detachActions(DOMElement $root): SplObjectStorage
+    {
+        /** @var SplObjectStorage<DOMElement, string> $actions */
+        $actions = new SplObjectStorage();
+        $root->removeAttribute(CaptureEvidence::ACTION);
+        foreach ( $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element->hasAttribute(CaptureEvidence::ACTION) ) {
+                continue;
+            }
+            $action = $element->getAttribute(CaptureEvidence::ACTION);
+            $element->removeAttribute(CaptureEvidence::ACTION);
+            if ( 'button' === strtolower($element->tagName) && in_array($action, array( 'copy-page-address', 'print' ), true) ) {
+                $actions[$element] = $action;
+            }
+        }
+
+        return $actions;
+    }
+
     /** @param array<int, array<string, mixed>> $fallbacks */
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
         if ( ! $this->isCopyControlElement($element, $tagName) ) {
             return ConversionOutcome::unhandled();
+        }
+
+        $action = $this->session->capturedButtonAction($element);
+        if ( '' !== $action ) {
+            return ConversionOutcome::handled($this->block($element, '', $action));
         }
 
         if ( ! $this->hasCopyAffordance($element) ) {
@@ -155,7 +186,7 @@ final class CopyToClipboardConverter implements ElementConverter
     }
 
     /** @return array<string, mixed> */
-    private function block(DOMElement $element, string $copyText): array
+    private function block(DOMElement $element, string $copyText, string $action = ''): array
     {
         $generator = new CopyToClipboardBlockGenerator();
         $registry = $this->session->generatedBlockRegistry()
@@ -166,6 +197,23 @@ final class CopyToClipboardConverter implements ElementConverter
         if ( '' === $ariaLabel ) {
             $ariaLabel = trim(SourceDom::attr($element, 'title'));
         }
+        $iconHtml = $this->iconHtml($element);
+        if ( '' !== $action ) {
+            // SVG titles are part of the icon's name, not a visible button label.
+            $label = $this->visibleTextExcluding($element, null, array( 'svg' => true, 'img' => true ));
+            $ariaLabel = $this->recordedActionName($element, $label);
+            if ( '' === $iconHtml ) {
+                $icon = $element->getElementsByTagName('svg')->item(0) ?? $element->getElementsByTagName('img')->item(0);
+                $iconHtml = $icon instanceof DOMElement ? SourceDom::outerHtml($icon) : '';
+            }
+            // The generated block retains the button and its icon as source
+            // boxes, so their author rules should still target those boxes.
+            $selectors = $this->session->authorSelectorProjectionState();
+            $selectors->markRetainedSourcePath($element->getNodePath() ?? '');
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                $selectors->markRetainedSourcePath($descendant->getNodePath() ?? '');
+            }
+        }
         $attrs = array_filter(array(
             'id' => SourceDom::attr($element, 'id'),
             'ariaLabel' => $ariaLabel,
@@ -173,8 +221,9 @@ final class CopyToClipboardConverter implements ElementConverter
             'style' => SourceDom::attr($element, 'style'),
             'label' => $label,
             'copyText' => $copyText,
-            'iconHtml' => $generator->safeIcon($this->iconHtml($element)),
-            'copiedAnnouncement' => 'Copied',
+            'action' => $action,
+            'iconHtml' => $generator->safeIcon($iconHtml),
+            'copiedAnnouncement' => 'print' === $action ? '' : 'Copied',
         ), static fn (mixed $value): bool => '' !== $value);
         $markup = $generator->markup($attrs);
 
@@ -562,6 +611,29 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         return null;
+    }
+
+    private function recordedActionName(DOMElement $element, string $label): string
+    {
+        $names = array();
+        foreach ( SourceDom::tokens(SourceDom::attr($element, 'aria-labelledby')) as $id ) {
+            $target = $this->elementBySelector($element, '#' . $id);
+            if ( null !== $target ) {
+                $names[] = $this->normalizeText($target->textContent ?? '');
+            }
+        }
+        $referencedName = trim(implode(' ', $names));
+        $ariaLabel = trim(SourceDom::attr($element, 'aria-label'));
+        foreach ( array( $referencedName, $ariaLabel, $label ) as $name ) {
+            if ( '' !== $name ) {
+                return $name;
+            }
+        }
+
+        $image = $element->getElementsByTagName('img')->item(0);
+        $alt = $image instanceof DOMElement ? trim(SourceDom::attr($image, 'alt')) : '';
+
+        return '' !== $alt ? $alt : $this->accessibleName($element);
     }
 
     private function accessibleName(DOMElement $element): string

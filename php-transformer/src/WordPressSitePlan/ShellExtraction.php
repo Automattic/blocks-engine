@@ -107,6 +107,7 @@ final class ShellExtraction
         }
         $rested = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
         $joined = self::joinedSourceGroups($artifacts, $pages, $rested);
+        $restedRows = null;
         foreach ($pages as $pageIndex => &$page) {
             // Record identities against the original variant rows: primary-shell
             // removal can change offsets and authored positions before absorption.
@@ -118,6 +119,16 @@ final class ShellExtraction
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
                     $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $row['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
+                    $shown = $row['markup'];
+                    if (null === $artifact && isset($adoptable['variant'][$area][$variant])) {
+                        // The route's own menu item can wear an authored
+                        // current class that only its peers' copies reveal:
+                        // the shell equals the members' at rest, not as captured.
+                        $restedRows ??= self::sourceRowsAtRest($pages, $sourceRows);
+                        $atRest = $restedRows[$page['source_path']][$area][$variant - 1];
+                        $artifact = self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'], $page, $area, $variant, $atRest['identity_markup']);
+                        $shown = $atRest['rest_markup'] ?? $atRest['markup'];
+                    }
                     if (null === $artifact) continue;
                     // Source rows count every landmark, compiled rows only those
                     // that kept content: an empty `<footer></footer>` leaves no
@@ -137,7 +148,7 @@ final class ShellExtraction
                     // its bindings address, for the hoister; source equality
                     // still proves it is one shell across routes whose own
                     // stylesheets resolve the landmark box differently.
-                    if (array() === $bindings['refs']) $identity['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
+                    if (array() === $bindings['refs']) $identity['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($shown), $area);
                     $page['_source_shared_variant_identities'][$area][$class][$row['identity_markup']] = $identity;
                 }
             }
@@ -175,7 +186,13 @@ final class ShellExtraction
                     if (!$bound) $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($group['presentation'] ?? $atRest['rest_markup'] ?? $atRest['markup']), $candidate['area']);
                     continue;
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
+                $artifact = $own ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
+                $shown = $candidate['markup'];
+                if (null === $artifact) {
+                    // As for a device copy above: equal to the members at rest.
+                    $artifact = self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $atRest['identity_markup'] ?? $atRest['markup']);
+                    $shown = $atRest['rest_markup'] ?? $atRest['markup'];
+                }
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -186,13 +203,38 @@ final class ShellExtraction
                 if ($bound) continue;
                 // Source equality proves ownership, not presentation: isolated
                 // compilation lacks the route's complete selector context.
-                $presentation = ($presentations[$markup]['score'] ?? 0) > 0 ? $presentations[$markup]['markup'] : $candidate['markup'];
+                $presentation = ($presentations[$markup]['score'] ?? 0) > 0 ? $presentations[$markup]['markup'] : $shown;
                 $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($presentation), $candidate['area']);
             }
             unset($candidate);
         }
         unset($page);
         return $pages;
+    }
+
+    /**
+     * Every route's landmark rows with their route-current links at rest.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<string,array<string,list<array<string,mixed>>>> $sourceRows
+     * @return array<string,array<string,list<array<string,mixed>>>>
+     */
+    private static function sourceRowsAtRest(array $pages, array $sourceRows): array
+    {
+        // The caller iterates its pages by reference, so a copied row can still
+        // be the caller's own: each page is rebuilt, never written to.
+        $rowPages = array();
+        foreach ($pages as $page) {
+            $candidates = array();
+            foreach ($sourceRows[$page['source_path']] as $area => $rows) foreach ($rows as $row) {
+                $candidates[] = array('template_part_markup' => ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area)) + $row;
+            }
+            $rowPages[] = array('shell_candidates' => $candidates) + $page;
+        }
+        $rested = array();
+        foreach (RouteShellVariants::withRouteCurrentLinksAtRest($rowPages) as $page) {
+            foreach ($page['shell_candidates'] as $row) $rested[$page['source_path']][$row['area']][] = $row;
+        }
+        return $rested;
     }
 
     /**
@@ -1276,8 +1318,12 @@ final class ShellExtraction
             // Entry shells can own bindings too. Anchor the hoist on the
             // actual part source, which differs from shared shells on one-page sites.
             $sourcePath = $singlePage ? $pages[array_key_first($applicable)]['source_path'] : 'wordpress-site-plan/shared/' . $partSlug;
+            // A lone page's banner that also holds its opening section paints
+            // both. No other route shares its menu bar, so the page keeps the
+            // whole banner and only the other templates take the bar alone.
+            $keepsBanner = $singlePage && !$inlineShell && isset($first['shared_leading']) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
-            foreach ($withoutShells as $index => $withoutShell) {
+            foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
                 $pages[$index]['canonical_block_markup'] = $withoutShell;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
@@ -1288,7 +1334,7 @@ final class ShellExtraction
             $runtimeDeclarations = RuntimeDeclarations::normalizeForComposition($runtimeDeclarations);
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
-            elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
+            elseif ($singlePage) $templateSlugs = $keepsBanner ? array_values(array_diff(WordPressSitePlan::NATIVE_TEMPLATE_SLUGS, array('front-page'))) : WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
             $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? ($first['inline_template_part_markup'] ?? $first['template_part_markup']) : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
