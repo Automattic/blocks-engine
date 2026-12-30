@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDisco
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeDomTargets;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeclaredPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeviceDocumentCopies;
@@ -441,6 +442,12 @@ final class NavigationToggleSuppressor
         }
 
         return false;
+    }
+
+    /** Whether the control shows a word, rather than an icon with a hidden name. */
+    public function showsWord(DOMElement $control): bool
+    {
+        return NavigationOpenerPresentation::isTextOnly($control) && '' !== $this->toggleRecognizer->visibleMenuToggleLabel($control);
     }
 
     /** The captured panel this toggle's navigation replaces. */

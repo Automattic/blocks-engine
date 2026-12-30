@@ -419,6 +419,27 @@ final class ButtonDeclarationRouting
             $declared[ $declaration['name'] ] = $declaration['value'];
         }
         $source = array_merge($resolved, $declared);
+        $terms = self::paddingAndBorderLengths($source, $sides);
+        if ( null === $terms || array() === $terms ) {
+            return null;
+        }
+        $box = implode(' + ', $terms);
+        $zero = 1 === preg_match('/^0(?:[a-z%]+)?$/i', $basis);
+        if ( 'border-box' === strtolower(trim($source['box-sizing'] ?? '')) ) {
+            return $zero ? 'calc(' . $box . ')' : 'max(' . $basis . ', calc(' . $box . '))';
+        }
+        return 'calc(' . ( $zero ? '' : $basis . ' + ' ) . $box . ')';
+    }
+
+    /**
+     * The nonzero padding and visible border widths on the given sides.
+     *
+     * @param array<string, string> $source Resolved declarations.
+     * @param list<int> $sides Indexes into top, right, bottom, left.
+     * @return list<string>|null Null when a width is not a plain length.
+     */
+    public static function paddingAndBorderLengths(array $source, array $sides): ?array
+    {
         $padding = CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($source['padding'] ?? '0'));
         $border = array( '0', '0', '0', '0' );
         foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
@@ -457,15 +478,8 @@ final class ButtonDeclarationRouting
                 $terms[] = $length;
             }
         }
-        if ( array() === $terms ) {
-            return null;
-        }
-        $box = implode(' + ', $terms);
-        $zero = 1 === preg_match('/^0(?:[a-z%]+)?$/i', $basis);
-        if ( 'border-box' === strtolower(trim($source['box-sizing'] ?? '')) ) {
-            return $zero ? 'calc(' . $box . ')' : 'max(' . $basis . ', calc(' . $box . '))';
-        }
-        return 'calc(' . ( $zero ? '' : $basis . ' + ' ) . $box . ')';
+
+        return $terms;
     }
 
     /** @param array<string, true> $placementVars */

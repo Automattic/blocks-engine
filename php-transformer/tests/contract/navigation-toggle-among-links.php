@@ -15,7 +15,7 @@ $page = static fn (string $css, string $toggle): string => '<!doctype html><html
     . '.bar{display:flex;align-items:center;justify-content:space-between;gap:22px;min-height:68px;padding:0 18px}.links{display:flex;align-items:center;gap:18px}.links a{color:#123;text-decoration:none}.links .cta{display:inline-flex;padding:10px 14px;background:#123;color:#fff}'
     . $css . '</style></head><body><header class="bar"><a class="brand" href="/">Harbor</a><nav class="links" aria-label="Main"><a class="item" href="/boats">Boats for hire</a><a class="item" href="/prices">Prices</a><a class="item" href="/journal">Journal</a><a class="item" href="/crew">The crew</a><a class="account" href="/account">Log in</a><a class="cta" href="/book">Book a trip</a>'
     . $toggle . '</nav></header><main><h1>Days on the water</h1></main><script>document.querySelector(".toggle").addEventListener("click",function(){document.querySelector(".links").classList.toggle("open")})</script></body></html>';
-$collapse = static fn (string $hidden): string => '.toggle{display:none}@media(max-width:720px){' . $hidden . '{display:none}.toggle{display:inline-flex}.links.open{position:absolute;top:65px;left:0;right:0;display:grid;background:#fff}.links.open a{display:block}}';
+$collapse = static fn (string $hidden): string => '.toggle{display:none;padding:8px 12px;border:1px solid #ccc;font:700 14.4px/23px sans-serif}@media(max-width:720px){' . $hidden . '{display:none}.toggle{display:inline-flex}.links.open{position:absolute;top:65px;left:0;right:0;display:grid;background:#fff}.links.open a{display:block}}';
 $toggle = '<button class="toggle" type="button" aria-expanded="false" aria-label="Open menu">Menu</button>';
 $all = array('Boats for hire', 'Prices', 'Journal', 'The crew', 'Log in', 'Book a trip');
 // Source CSS, toggle, overlay mode, links in the collapsed bar.
@@ -65,6 +65,7 @@ if ('' !== $chrome) {
             const shown = selector => [...doc.querySelectorAll(selector)].filter(element => element.getBoundingClientRect().width > 0);
             measured[name][state] = {
                 links: shown('.wp-block-navigation-item__content').map(link => link.textContent),
+                word: (box => box && [Math.round(box.getBoundingClientRect().height), getComputedStyle(box).fontSize, getComputedStyle(box).fontWeight].join(' '))(shown('.wp-block-navigation__responsive-container-open')[0]),
                 opener: shown('.wp-block-navigation__responsive-container-open').length === 1,
                 overflows: doc.documentElement.scrollWidth > width,
             };
@@ -90,6 +91,8 @@ JS . '</script>');
             $detail = $name . ' ' . $state . ': ' . json_encode($actual);
             $assert(($collapsed ? $bar : $all) === $actual['links'], $detail);
             if (!str_starts_with($state, 'open')) $assert(($collapsed && 'mobile' === $overlay) === $actual['opener'], $detail);
+            // The open button keeps the word's own type and height.
+            if ($actual['opener']) $assert('41 14.4px 700' === $actual['word'], $detail);
             if ('mobile' === $overlay) $assert(!$actual['overflows'], $detail);
         }
     }
