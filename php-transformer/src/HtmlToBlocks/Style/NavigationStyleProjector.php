@@ -193,6 +193,13 @@ final class NavigationStyleProjector
             $this->editorCurrentLabelRules($projectedAuthorCss)
         );
         $engineRules = array();
+        // Published, core's menu list repeats the menu's classes, and an item
+        // that inherits its flex from the list gets the menu's. The editor's
+        // list has no such classes.
+        if ( str_contains($serializedBlocks, 'blocks-engine-list-navigation')
+            && preg_match('/[;{\s]flex(?:-(?:grow|shrink|basis))?\s*:\s*inherit\b/i', $this->session->authorStyleAnalysis()->combinedCss()) ) {
+            $engineRules[] = ':root .editor-styles-wrapper .wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{flex:inherit}';
+        }
         $boxlessFigures = $this->session->layoutGeometryState()->boxlessImageFigureCarriersFor($serializedBlocks);
         if ( array() !== $boxlessFigures ) {
             $engineRules[] = ':root .editor-styles-wrapper figure.wp-block-image:is(' . implode(',', array_map(static fn(string $class): string => '.' . $class, $boxlessFigures)) . '):not([hidden]){display:block}';
