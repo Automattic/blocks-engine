@@ -119,14 +119,15 @@ final class CommerceStructureRecognizer
      * purchase-form card on a single-schema-product page is a detail layout,
      * not a listing (blocks-engine#6351).
      * A row whose columns each wrap one card is the grid, whatever its own
-     * class says, and none of those columns is.
+     * class says, and none of those columns is. A box around one linked card
+     * needs no grid class (see `framesLinkedCard()`).
      */
     public function isProductGridContainer(DOMElement $element): bool
     {
         $tagName = strtolower($element->tagName);
         if ( ! in_array($tagName, array( 'ul', 'ol' ), true) ) {
             if ( ! $this->isGridLike($element) ) {
-                return array() !== $this->singleCardColumns($element);
+                return array() !== $this->singleCardColumns($element) || $this->framesLinkedCard($element);
             }
             if ( $element->parentNode instanceof DOMElement && $this->isSingleCardColumn($element) ) {
                 if ( in_array(strtolower($element->parentNode->tagName), array( 'ul', 'ol' ), true) ) {
@@ -176,6 +177,41 @@ final class CommerceStructureRecognizer
         }
 
         return count($columns) > 1 ? $columns : array();
+    }
+
+    /**
+     * Whether an element only frames one link that is a whole product card: it
+     * shows the product's name, price and add-to-cart button, and it opens the
+     * product. Such a card stands alone on a page without any grid around it.
+     * One of a grid's cards belongs to that grid.
+     */
+    private function framesLinkedCard(DOMElement $element): bool
+    {
+        $link = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $this->rendersContent($child) ) {
+                if ( null !== $link || 'a' !== strtolower($child->tagName) ) {
+                    return false;
+                }
+                $link = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return false;
+            }
+        }
+        $product = null === $link ? null : $this->productCardData($link);
+        if ( null === $product || ! isset($product['price'], $product['url']) || true !== $product['has_cart_control'] ) {
+            return false;
+        }
+        for ( $card = $element; $card->parentNode instanceof DOMElement; $card = $card->parentNode ) {
+            if ( null === $this->productCardData($card) ) {
+                break;
+            }
+            if ( $this->isProductGridContainer($card->parentNode) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Whether an element shows text, media or a control, unlike an empty script target. */

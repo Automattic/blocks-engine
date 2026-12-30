@@ -84,24 +84,43 @@ final class SourceCascade
      */
     public function conditionsApplyAtViewport(array $conditions, float $viewportWidth, ?float $viewportHeight = null): bool
     {
+        if (array() === $conditions) return true;
+        $viewport = $viewportWidth . 'x' . $viewportHeight;
         foreach ($conditions as $condition) {
-            $condition = trim($condition);
-            if (preg_match('/^@layer\b/i', $condition)) continue;
-            if (preg_match('/^@supports\b/i', $condition)) {
-                if (!CssCascade::supportsConditionApplies((string) preg_replace('/^@supports\s*/i', '', $condition))) return false;
-            } elseif (preg_match('/^@media\b/i', $condition)) {
-                if (!CssCascade::mediaConditionApplies((string) preg_replace('/^@media\s*/i', '', $condition), $viewportWidth, 16.0, $viewportHeight)) return false;
-            } elseif (preg_match('/^@container\b/i', $condition)) {
-                // A style query on a viewport-switched custom property holds
-                // wherever the viewport sets the queried value.
-                $applies = $this->state->containerStyleQueries()->applies(
-                    $condition,
-                    fn (array $own): bool => $this->conditionsApplyAtViewport($own, $viewportWidth, $viewportHeight)
-                );
-                if (true !== $applies) return false;
-            } else return false;
+            // Null for a container query, whose answer the document's own
+            // rules decide: it is asked afresh every time.
+            if (! isset($this->conditionAnswers[$viewport]) || ! array_key_exists($condition, $this->conditionAnswers[$viewport])) {
+                $this->conditionAnswers[$viewport][$condition] = self::conditionAppliesAtViewport(trim($condition), $viewportWidth, $viewportHeight);
+            }
+            // A style query on a viewport-switched custom property holds
+            // wherever the viewport sets the queried value.
+            $applies = $this->conditionAnswers[$viewport][$condition] ?? $this->state->containerStyleQueries()->applies(
+                trim($condition),
+                fn (array $own): bool => $this->conditionsApplyAtViewport($own, $viewportWidth, $viewportHeight)
+            );
+            if (true !== $applies) return false;
         }
         return true;
+    }
+
+    /** @var array<string, array<string, bool|null>> Whether a condition holds, by viewport and condition text. */
+    private array $conditionAnswers = array();
+
+    /** Conditions evaluated rather than remembered, for tests. */
+    public static int $conditionsEvaluated = 0;
+
+    /** Whether one condition holds at a viewport, or null when it is a container query. */
+    private static function conditionAppliesAtViewport(string $condition, float $viewportWidth, ?float $viewportHeight): ?bool
+    {
+        ++self::$conditionsEvaluated;
+        if (preg_match('/^@layer\b/i', $condition)) return true;
+        if (preg_match('/^@supports\b/i', $condition)) {
+            return CssCascade::supportsConditionApplies((string) preg_replace('/^@supports\s*/i', '', $condition));
+        }
+        if (preg_match('/^@media\b/i', $condition)) {
+            return CssCascade::mediaConditionApplies((string) preg_replace('/^@media\s*/i', '', $condition), $viewportWidth, 16.0, $viewportHeight);
+        }
+        return 1 === preg_match('/^@container\b/i', $condition) ? null : false;
     }
 
     /** @param array{0:int,1:int,2:int} $specificity @return array<string, mixed> */
