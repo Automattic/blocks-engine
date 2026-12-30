@@ -26,7 +26,7 @@ foreach ( $cases as $class => list($html, $display) ) {
             $css .= $asset['content'] ?? '';
         }
     }
-    $selector = ':root .editor-styles-wrapper figure.' . $class . ':where(.wp-block-image)';
+    $selector = ':root .editor-styles-wrapper figure.' . $class . '.wp-block-image';
     if ( ! str_contains($result['serialized_blocks'], $class)
         || ! str_contains($css, $selector . '{' . $display . '}')
         || ! preg_match('/[^{}]*' . preg_quote($class, '/') . '[^{}]*\{display:contents\}/', $css) ) {
