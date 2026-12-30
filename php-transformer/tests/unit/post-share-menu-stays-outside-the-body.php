@@ -26,7 +26,7 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
     array('path' => 'index.html', 'content' => '<!doctype html><html><head><title>Field Journal</title></head><body><header><p>Field Journal</p></header><main><h1>Field Journal</h1></main><footer><p>Written outdoors.</p></footer></body></html>'),
     $post('north-field', '4101', 'North field', '<p>Light moves.</p>'),
     $post('old-mill', '4102', 'Old mill', '<p>The wheel turns.</p>'),
-    $post('red-barn', '4103', 'Red barn', '<h3>Older note</h3><div class="post-body entry-content" id="post-body-3999"><p>Hay is dry.</p></div>'),
+    $post('red-barn', '4103', 'Red barn', '<h3>Older note</h3><div class="post-body entry-content" id="post-body-4101"><p>Hay is dry.</p></div>'),
     $post('stone-gate', '4104', 'Stone gate', 'The gate creaks.<br>It is open.'),
 )))->toArray()['source_reports']['wordpress_site_plan'];
 

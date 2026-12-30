@@ -943,6 +943,9 @@ final class CommerceStructureRecognizer
             $element->getAttribute('aria-label'),
             $element->getAttribute('title'),
             $this->collapsedText($element),
+            // A price and the button after it read as one word when nothing
+            // separates their elements, which hides the button's "add".
+            $this->separatedText($element),
         ));
         foreach ( SourceDom::tokens($element->getAttribute('aria-labelledby')) as $id ) {
             $label = $element->ownerDocument?->getElementById($id);
@@ -2149,6 +2152,17 @@ final class CommerceStructureRecognizer
         }
 
         return null;
+    }
+
+    /** The element's text with a space between the texts of separate elements. */
+    private function separatedText(DOMElement $element): string
+    {
+        $texts = array();
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) $texts[] = $this->separatedText($child);
+            elseif ( $child instanceof \DOMText ) $texts[] = trim($child->data);
+        }
+        return trim(implode(' ', array_filter($texts, static fn (string $text): bool => '' !== $text)));
     }
 
     private function collapsedText(DOMElement $element): string

@@ -659,6 +659,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS) ) {
+            $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS . '){display:inline}';
+        }
         foreach ( ButtonsPattern::HOST_FLOATS as $float ) {
             $class = ButtonsPattern::FLOATED_HOST_CLASS_PREFIX . $float;
             if ( str_contains($serializedBlocks, $class) ) {
@@ -1230,6 +1233,10 @@ final class EngineSupportCss
                 . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
+        }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS) ) {
+            // Above the hitbox, so the button still answers to the pointer.
+            $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS . '){position:relative;z-index:1}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
             // The overlay was part of the source link; now it covers it.
