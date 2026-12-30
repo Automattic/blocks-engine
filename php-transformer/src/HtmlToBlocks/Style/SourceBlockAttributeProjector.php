@@ -1081,11 +1081,19 @@ final class SourceBlockAttributeProjector
     private function overlaysEarlierImage(DOMElement $layer): bool
     {
         $parent = $layer->parentNode;
+        $overlay = new SiblingOverlay($this->styleResolver);
+        $covers = null;
         for ( $sibling = $layer->previousSibling; $parent instanceof DOMElement && null !== $sibling; $sibling = $sibling->previousSibling ) {
-            if ( $sibling instanceof DOMElement
-                && ( 'img' === strtolower($sibling->tagName) || ( '' === trim($sibling->textContent) && 0 < $sibling->getElementsByTagName('img')->length ) )
-                && ( $this->styleResolver->positionedLayerCoversContainingBlock($layer)
-                    || ( new SiblingOverlay($this->styleResolver) )->shareGridAreaAt($parent, $sibling, $layer, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) ) {
+            if ( ! $sibling instanceof DOMElement
+                || ( 'img' !== strtolower($sibling->tagName) && ( '' !== trim($sibling->textContent) || 0 === $sibling->getElementsByTagName('img')->length ) ) ) {
+                continue;
+            }
+            // Neither depends on the sibling, and a gallery item can have hundreds before it.
+            $covers ??= $this->styleResolver->positionedLayerCoversContainingBlock($layer);
+            if ( ! $covers && ! $overlay->isGridAt($parent, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) {
+                return false;
+            }
+            if ( $covers || $overlay->shareGridAreaAt($parent, $sibling, $layer, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) {
                 // A layer hidden at rest takes no clicks.
                 return 'none' !== $this->declaredStructuralValue($layer, 'display');
             }
