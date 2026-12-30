@@ -117,15 +117,17 @@ final class TextLeafElementConverter implements ElementConverter
     /** Whether a `<noscript>` holds media, other than a tracking pixel, that no image beside it already shows. */
     private function noscriptHoldsMissingMedia(DOMElement $element): bool
     {
+        $copy = $element->getElementsByTagName('img')->item(0);
+        $file = $copy instanceof DOMElement ? basename((string) parse_url(SourceDom::attr($copy, 'src'), PHP_URL_PATH)) : '';
         foreach ( array( $element->previousElementSibling, $element->nextElementSibling ) as $sibling ) {
-            foreach ( match (strtolower($sibling->tagName ?? '')) {
-                'img' => array( $sibling ),
-                'picture' => iterator_to_array($sibling->getElementsByTagName('img'), false),
-                default => array(),
-            } as $image ) {
+            if ( ! $sibling instanceof DOMElement ) {
+                continue;
+            }
+            $isImage = in_array(strtolower($sibling->tagName), array( 'img', 'picture' ), true);
+            foreach ( 'img' === strtolower($sibling->tagName) ? array( $sibling ) : $sibling->getElementsByTagName('img') as $image ) {
                 foreach ( array( 'src', 'srcset', 'data-src', 'data-lazy-src', 'data-original', 'data-image-src', 'data-srcset', 'data-lazy-srcset' ) as $attribute ) {
                     $url = trim(SourceDom::attr($image, $attribute));
-                    if ( '' !== $url && ! str_starts_with(strtolower($url), 'data:') ) {
+                    if ( '' !== $url && ! str_starts_with(strtolower($url), 'data:') && ($isImage || ('' !== $file && str_contains($url, $file))) ) {
                         return false;
                     }
                 }

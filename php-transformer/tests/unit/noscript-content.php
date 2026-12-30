@@ -13,6 +13,8 @@ $cases = array(
     'text between paragraphs'  => array( '<p>One</p><noscript><p>Enable JavaScript.</p></noscript><p>Two</p>', 0 ),
     'tracking pixel'           => array( '<p>One</p><noscript><img height="1" width="1" src="https://example.com/tr?id=1"></noscript>', 0 ),
     'photo behind placeholder' => array( '<div><span class="placeholder"></span>' . $photo . '</div>', 1 ),
+    'copy of a photo in a box' => array( '<div><div class="frame"><img src="tea.jpg?w=600" width="300" height="200" alt="Tea"></div>' . $photo . '</div>', 1 ),
+    'photo beside another'     => array( '<div>' . $photo . '<div class="frame"><img src="cup.jpg" width="300" height="200" alt="Cup"></div></div>', 2 ),
     'copy of a lazy photo'     => array( '<div><img data-src="tea.jpg" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="300" height="200" alt="Tea">' . $photo . '</div>', 1 ),
 );
 foreach ( $cases as $label => $case ) {
