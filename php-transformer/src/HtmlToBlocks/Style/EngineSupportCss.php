@@ -173,8 +173,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, 'blocks-engine-accordion-panel') ) {
             // Core owns the panel's hidden state. Projected source display rules
             // describe its open box and must not expose padding or borders while
-            // Core has concealed the panel.
-            $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
+            // Core has concealed the panel. The id in `:is()` matches nothing
+            // and outranks a repair that opens the panel by its source classes.
+            $parts[] = '.blocks-engine-accordion-panel[hidden]:is([hidden],#blocks-engine-accordion-panel){display:none!important}';
         }
         if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
             // Labelled links inherit their text size through the row, not core's
@@ -387,8 +388,10 @@ final class EngineSupportCss
             // A backdrop box can be a size container (`container-type:size`),
             // whose block size ignores its content: in flow it collapses to
             // zero and the image overflows under the foreground again. Drop
-            // the containment so the box grows around the image.
-            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
+            // the containment so the box grows around the image. A scroll effect
+            // can pull its box up by a negative margin its layer clips: in flow
+            // and unclipped, that lifts the image over the section before it.
+            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;margin-block:0!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
                 . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {

@@ -275,8 +275,16 @@ final class ListItemLowering
         // generated, and a source-tag marker would give them the author's
         // rules for a tag the source never used.
         $authored = new \SplObjectStorage();
-        foreach ( $content->getElementsByTagName('*') as $descendant ) {
+        // The copy has no ancestors, so a rule such as `.status i` no longer
+        // matches in it: the source element decides whether an empty one paints.
+        $painted = new \SplObjectStorage();
+        $sources = $item->getElementsByTagName('*');
+        foreach ( $content->getElementsByTagName('*') as $index => $descendant ) {
             $authored[$descendant] = true;
+            $source = $sources->item($index);
+            if ( $source instanceof DOMElement && ! $source->hasChildNodes() && $this->emptyVisualRetention->retainsEmptyRichTextInline($source) ) {
+                $painted[$descendant] = true;
+            }
         }
         $this->richTextMaterializer->carryFormatRunColors($item, $content);
         $directLists = array();
@@ -314,6 +322,6 @@ final class ListItemLowering
             }
         }
 
-        return $this->richTextMaterializer->content($content);
+        return $this->richTextMaterializer->content($content, paintedInlines: $painted);
     }
 }

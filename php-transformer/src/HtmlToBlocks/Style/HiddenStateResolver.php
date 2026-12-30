@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Closure;
 use DOMElement;
 
@@ -429,7 +430,7 @@ final class HiddenStateResolver
             );
         }
 
-        $revealed = array();
+        $revealed = $this->scriptHiddenProperties($element);
         foreach ($this->session->sourceStyleResolutionState()->matchingRevealStateRules($element) as $rule) {
             $state = (array) ($rule['declarations'] ?? array());
             if ('none' === CssValueInspector::declared($declarations, 'display') && $this->isVisibleDisplay((string) ($state['display'] ?? ''))) {
@@ -454,6 +455,52 @@ final class HiddenStateResolver
         }
 
         return $revealed;
+    }
+
+    /**
+     * The hidden state an element has only because a startup script marked the
+     * document root (`.js .answer{display:none}`). The page shows this content
+     * when scripts do not run, and the script that would open it is not
+     * imported. A menu keeps its state: the import opens it.
+     *
+     * @return array<string, true>
+     */
+    private function scriptHiddenProperties(DOMElement $element): array
+    {
+        $root = $element->ownerDocument?->documentElement;
+        $classes = $root instanceof DOMElement ? array_filter(SourceDom::tokens(SourceDom::attr($root, CaptureEvidence::SCRIPT_CLASS))) : array();
+        if ( array() === $classes || $this->belongsToMenu($element) ) {
+            return array();
+        }
+        $gate = '/\.(?:' . implode('|', array_map(static fn (string $class): string => preg_quote($class, '/'), $classes)) . ')(?![\w-])/';
+        $scripted = $plain = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'hidden-state') as $rule ) {
+            $scripted = SourceDeclarations::merge($scripted, $rule['declarations']);
+            if ( 1 !== preg_match($gate, (string) $rule['selector']) ) {
+                $plain = SourceDeclarations::merge($plain, $rule['declarations']);
+            }
+        }
+        $revealed = array();
+        foreach ( $this->closedStateNormalizer()->strip($scripted, $this->closedStateNormalizer()->hiddenStateProperties())['stripped'] as $hidden ) {
+            $property = strstr($hidden, ':', true);
+            if ( CssValueInspector::declared($scripted, $property) !== CssValueInspector::declared($plain, $property) ) {
+                $revealed[$property] = true;
+            }
+        }
+
+        return $revealed;
+    }
+
+    /** Whether the element is in, around or itself a menu, or in the page header, where a menu often has no landmark. */
+    private function belongsToMenu(DOMElement $element): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( in_array(strtolower($node->tagName), array( 'nav', 'header' ), true) || in_array(SourceDom::role($node), array( 'navigation', 'banner', 'menu' ), true) ) {
+                return true;
+            }
+        }
+
+        return 0 < $element->getElementsByTagName('nav')->length;
     }
 
     private function isVisibleDisplay(string $value): bool
@@ -558,9 +605,19 @@ final class HiddenStateResolver
     /** @return list<string> */
     public function closedStateRepairCssRules(): array
     {
-        return $this->closedStateNormalizer()->repairRules(
+        // A block that prints its own id carries the source's id as a class.
+        $released = $this->session->authorSelectorProjectionState()->releasedIds();
+
+        return $this->closedStateNormalizer()->repairRules(array_map(
+            static function (array $finding) use ($released): array {
+                $id = ltrim((string) ($finding['editor_selector'] ?? ''), '#');
+                if ( isset($released[$id]) && '#' . $id === $finding['editor_selector'] ) {
+                    $finding['editor_selector'] = '.' . EngineMarker::editorAnchorClass($id);
+                }
+                return $finding;
+            },
             $this->session->transformationEvidenceState()->frozenHiddenStateFindings()
-        );
+        ));
     }
 
     public function collectEditorHiddenStateFindings(DOMElement $body): void

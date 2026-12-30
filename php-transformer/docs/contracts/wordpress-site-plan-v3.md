@@ -371,6 +371,9 @@ A declared term archive marked `generated` (`declared_content.term_archive.gener
 is a stand-in listing the exporter wrote for a term the source never rendered:
 it proves the term and its route the same way, but always omits
 `presentation_markup` and its per-term template.
+A declared record names a post's tags in `terms` and its categories in `categories`;
+a `term_archive` lists a tag unless its `taxonomy` is `category`. The numbered
+captures below a declared archive's route belong to it.
 Neither projected nor fallback archive sources materialize as plan pages, and
 page ancestry skips archive sources so every nonempty `parent_source_path`
 names a materialized page.

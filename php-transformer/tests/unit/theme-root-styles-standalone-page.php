@@ -206,6 +206,16 @@ foreach (array_keys($based) as $source) {
     $sizes = array_filter($bodyDeclarations($sheets[$source] ?? array(), array('font-size')), static fn(array $row): bool => $row['specificity'] >= array(0, 1, 1));
     if (array() === $sizes) throw new RuntimeException("$source must keep the source's base above Global Styles");
 }
+// A source without a family on body leaves the browser's, which no text here
+// shows either. Large text in plain paragraphs is display text, not the size
+// to read at, however much of it the pages hold.
+$slogan = '<p class="slogan">' . str_repeat('A large slogan set in a plain paragraph. ', 8) . '</p></main>';
+[$display, $displaySheets] = $compile(array('style.css' => str_replace('font-family:Arial,sans-serif;', '', $css) . '.slogan{font-family:Verdana,sans-serif;font-size:64px;line-height:54px}') + array_map(static fn(string $html): string => str_replace('</main>', $slogan, $html), $based));
+$typography = $display['styles']['typography'] ?? array();
+$presets = array_column($display['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug') + array_column($display['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug');
+$stated = array_map(static fn(string $key): string => str_replace(', ', ',', (string) ($presets[substr((string) strrchr('|' . ($typography[$key] ?? ''), '|'), 1)] ?? $typography[$key] ?? '')), array('fontFamily', 'fontSize', 'lineHeight'));
+if (array('Georgia,serif', '16px', '1.5') !== $stated) throw new RuntimeException('new text must read as the text of the pages, not their slogans or the browser font: ' . json_encode($stated));
+foreach (array_keys($based) as $source) if (!in_array('initial', array_column($bodyDeclarations($displaySheets[$source] ?? array(), array('font-family')), 'value'), true)) throw new RuntimeException("$source must keep the browser's font on its body");
 // A paragraph an owner adds to a captured page reads the theme's text, and
 // no captured one does. A captured one without a class is known by the block
 // that holds it; when that has no class either it looks like the owner's, so
