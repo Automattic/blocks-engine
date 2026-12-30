@@ -8,13 +8,14 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
  * a core button whose metadata names a copy payload: a control marked
  * `data-blocks-engine-copy="true"` copies `data-blocks-engine-copy-text` and
  * announces `data-blocks-engine-copy-announcement` in its live region.
- * Generated action buttons either copy the current address or open print.
+ * Generated action buttons can also copy the current address, print, or play media.
  */
 final class CopyToClipboardScript
 {
-    /** Keep the live region out of layout and centre bare action icons unless author CSS overrides it. */
+    /** Keep clipboard status out of layout and dormant audio controls off the page. */
     public const STATUS_CSS = '.blocks-engine-copy-to-clipboard__status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}'
-        . ':where(button[data-blocks-engine-action-icon-only]){display:inline-flex;align-items:center;justify-content:center}';
+        . ':where(button[data-blocks-engine-action-icon-only]){display:inline-flex;align-items:center;justify-content:center}'
+        . '.be-captured-media-audio-no-controls:not(.be-captured-media-playing) > audio{display:none!important}';
 
     public static function viewScript(): string
     {
@@ -46,6 +47,63 @@ final class CopyToClipboardScript
             document.body.removeChild( input );
         } );
     }
+    function isShown( node ) {
+        return node.getClientRects().length && window.getComputedStyle( node ).visibility === 'visible';
+    }
+    function hideOverlay( node ) {
+        node.style.setProperty( 'display', 'none', 'important' );
+    }
+    function playMedia( button ) {
+        var token = button.getAttribute( 'data-blocks-engine-action-media' );
+        if ( ! token || ! /^[0-9a-f]+$/.test( token ) || ! isShown( button ) ) {
+            return;
+        }
+        var targets = 'be-captured-media-target-' + token;
+        var covers = 'be-captured-media-cover-' + token;
+        var media, carrier, player;
+        // Start in the button's own player. A hidden device copy must never
+        // win just because it occurs first in the document. Check the block
+        // wrapper because a control-less audio element has no box of its own.
+        for ( var scope = button.parentElement; scope && ! media; scope = scope.parentElement ) {
+            Array.from( scope.getElementsByClassName( targets ) ).filter( isShown ).some( function( target ) {
+                var candidate = target.matches( 'video,audio' ) ? target : target.querySelector( 'video,audio' );
+                if ( ! candidate || ( ! target.classList.contains( 'be-captured-media-audio-no-controls' ) && ! isShown( candidate ) ) ) {
+                    return false;
+                }
+                media = candidate;
+                carrier = target;
+                player = scope;
+                return true;
+            } );
+        }
+        if ( ! media ) {
+            return;
+        }
+        var overlays = Array.from( player.getElementsByClassName( covers ) ).filter( function( cover ) {
+            return ! cover.contains( media ) && ( cover.contains( button ) || isShown( cover ) );
+        } );
+        media.muted = false;
+        if ( media.volume === 0 ) {
+            media.volume = 1;
+        }
+        if ( media.localName === 'video' ) {
+            media.playsInline = true;
+        }
+        // Call play synchronously in the click's user activation. Leave the
+        // overlay available for retry if the browser cannot start the media.
+        Promise.resolve( media.play() ).then( function() {
+            overlays.forEach( hideOverlay );
+            hideOverlay( button );
+            if ( carrier.classList.contains( 'be-captured-media-audio-no-controls' ) ) {
+                carrier.classList.add( 'be-captured-media-playing' );
+            }
+            media.controls = true;
+            if ( ! media.hasAttribute( 'tabindex' ) ) {
+                media.tabIndex = 0;
+            }
+            media.focus();
+        }, function() {} );
+    }
     function mount( button ) {
         if ( button.dataset.blocksEngineCopyMounted ) {
             return;
@@ -58,6 +116,10 @@ final class CopyToClipboardScript
                 window.print();
                 return;
             }
+            if ( 'play-media' === action ) {
+                playMedia( button );
+                return;
+            }
             var text = 'copy-page-address' === action ? window.location.href : ( button.getAttribute( 'data-blocks-engine-copy-text' ) || '' );
             var announcement = button.getAttribute( 'data-blocks-engine-copy-announcement' ) || 'Copied';
             copyText( text ).then( function() {
@@ -67,7 +129,7 @@ final class CopyToClipboardScript
         } );
     }
     function mountAll() {
-        document.querySelectorAll( '[data-blocks-engine-copy="true"],button[data-blocks-engine-button-action="print"]' ).forEach( mount );
+        document.querySelectorAll( '[data-blocks-engine-copy="true"],button[data-blocks-engine-button-action="print"],button[data-blocks-engine-button-action="play-media"]' ).forEach( mount );
     }
     if ( 'loading' === document.readyState ) {
         document.addEventListener( 'DOMContentLoaded', mountAll );

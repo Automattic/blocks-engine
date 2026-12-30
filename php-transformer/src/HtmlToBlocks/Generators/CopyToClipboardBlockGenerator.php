@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CopyToClipboardScript;
 
 /**
- * Builds an editable companion block for clipboard and print actions.
+ * Builds an editable companion block for captured button actions.
  */
 final class CopyToClipboardBlockGenerator
 {
@@ -34,7 +34,8 @@ final class CopyToClipboardBlockGenerator
                 'style' => array( 'type' => 'string', 'default' => '' ),
                 'label' => array( 'type' => 'string', 'default' => '' ),
                 'copyText' => array( 'type' => 'string', 'default' => '' ),
-                'action' => array( 'type' => 'string', 'enum' => array( '', 'copy-page-address', 'print' ), 'default' => '' ),
+                'action' => array( 'type' => 'string', 'enum' => array( '', 'copy-page-address', 'print', 'play-media' ), 'default' => '' ),
+                'mediaToken' => array( 'type' => 'string', 'default' => '' ),
                 'iconHtml' => array( 'type' => 'string', 'default' => '' ),
                 'copiedAnnouncement' => array( 'type' => 'string', 'default' => 'Copied' ),
             ),
@@ -61,8 +62,13 @@ final class CopyToClipboardBlockGenerator
         $ariaLabel = (string) ($attrs['ariaLabel'] ?? '');
         $label = (string) ($attrs['label'] ?? '');
         $action = $attrs['action'] ?? '';
+        $playsMedia = 'play-media' === $action;
         if ( '' === $ariaLabel ) {
-            $ariaLabel = '' !== $label ? $label : ( 'print' === $action ? 'Print' : 'Copy' );
+            $ariaLabel = '' !== $label ? $label : match ( $action ) {
+                'print' => 'Print',
+                'play-media' => 'Play',
+                default => 'Copy',
+            };
         }
         foreach ( array( 'id' => (string) ($attrs['id'] ?? ''), 'ariaLabel' => $ariaLabel, 'className' => (string) ($attrs['className'] ?? ''), 'style' => (string) ($attrs['style'] ?? '') ) as $key => $value ) {
             if ( '' !== $value ) {
@@ -82,7 +88,9 @@ final class CopyToClipboardBlockGenerator
                 $markup .= ' data-blocks-engine-action-icon-only="true"';
             }
         }
-        if ( 'print' !== $action ) {
+        if ( $playsMedia ) {
+            $markup .= ' data-blocks-engine-button-action="play-media" data-blocks-engine-action-media="' . $escape($attrs['mediaToken'] ?? '') . '"';
+        } elseif ( 'print' !== $action ) {
             $markup .= ' data-blocks-engine-copy="true"';
             if ( 'copy-page-address' !== $action ) {
                 $markup .= ' data-blocks-engine-copy-text="' . $escape($attrs['copyText'] ?? '') . '"';
@@ -92,7 +100,7 @@ final class CopyToClipboardBlockGenerator
 
         return $markup . '>' . $icon
             . ( '' !== $icon && '' !== $escapedLabel ? ' ' : '' ) . $escapedLabel
-            . ( 'print' === $action ? '' : '<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"></span>' )
+            . ( $playsMedia || 'print' === $action ? '' : '<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"></span>' )
             . '</button>';
     }
 
