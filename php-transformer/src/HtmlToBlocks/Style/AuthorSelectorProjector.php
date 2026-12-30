@@ -1660,7 +1660,8 @@ final class AuthorSelectorProjector
                 return false;
             }
             $wrapsList = false;
-            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            // Most matched boxes hold no menu: read their content only when one does.
+            foreach ( $context->selectorProjections->mayWrapNavigationList($context->pathOf($element)) ? $element->getElementsByTagName('*') : array() as $descendant ) {
                 if ( $context->selectorProjections->isNavigationSourcePath($context->pathOf($descendant), AuthorSelectorProjectionState::NAVIGATION_LIST_HOST) ) {
                     $wrapsList = true;
                     break;
@@ -2092,6 +2093,20 @@ final class AuthorSelectorProjector
         if ( ! $leafParsed['supported'] ) {
             return array();
         }
+        $markers = array();
+        $hasNonProjected = false;
+        foreach ( $this->matchingSourceElements($leafSelector, $leafParsed, $context) as $element ) {
+            $marker = $context->selectorProjections->controlMarker($context->authorStyles->sourcePath($element));
+            if ( '' !== $marker ) {
+                $markers[] = $marker;
+            } else {
+                $hasNonProjected = true;
+            }
+        }
+        // Without a control nothing is projected, whatever the ancestor.
+        if ( array() === $markers ) {
+            return array();
+        }
         // Only an ancestor no source element matches is dormant (a state or
         // route class added later). One the document already has, but that
         // does not stand in the required relation to any control, keeps the
@@ -2106,25 +2121,15 @@ final class AuthorSelectorProjector
             }
         }
 
-        $markers = array();
-        $hasNonProjected = false;
-        foreach ( $this->matchingSourceElements($leafSelector, $leafParsed, $context) as $element ) {
-            $marker = $context->selectorProjections->controlMarker($context->authorStyles->sourcePath($element));
-            if ( '' !== $marker ) {
-                $markers[] = $marker;
-            } else {
-                $hasNonProjected = true;
-            }
-        }
         $markers = array_values(array_unique($markers));
         $prefix = substr($selector, 0, (int) $rightmost['start']);
-        $subject = array() !== $markers && ($subjectArms || !$this->replaysEntranceClass($leafParsed, $markers, $context))
+        $subject = $subjectArms || !$this->replaysEntranceClass($leafParsed, $markers, $context)
             ? $this->contextFreeSubject('control', $leafParsed, $markers, $context)
             : null;
         $projected = array();
         // A dormant ancestor (including a route-owned body id) does not make
         // the leaf control-only. Keep its other subjects addressable too.
-        if ( $hasNonProjected && array() !== $markers ) {
+        if ( $hasNonProjected ) {
             $projected[] = $this->rewriteSourceTagTypes($selector, $parsed, $context, ':not(:where(.blocks-engine-role-control))' . $authoredArmExclusion);
         }
         if ( null !== $subject ) {
@@ -2287,16 +2292,12 @@ final class AuthorSelectorProjector
 
         $rewritten = array();
         $spelled = array_flip(SelectorNameRuns::spelled($selector));
-        foreach ( $context->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement || ('a' !== strtolower($element->tagName) && ! FormControlClassifier::isNativeButton($element)) ) {
-                continue;
-            }
+        foreach ( $context->namedControls() as [ $element, $runs ] ) {
             // Ask for the control's path only when the selector can name it.
-            $runs = SelectorNameRuns::naming($element);
             if ( null !== $runs && array() === array_intersect_key($spelled, array_flip($runs)) ) {
                 continue;
             }
-            $marker = $context->selectorProjections->controlMarker($element->getNodePath() ?? '');
+            $marker = $context->selectorProjections->controlMarker($context->pathOf($element));
             if ( '' === $marker ) {
                 continue;
             }
