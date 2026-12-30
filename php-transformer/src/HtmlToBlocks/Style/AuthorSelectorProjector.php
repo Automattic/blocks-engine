@@ -779,6 +779,8 @@ final class AuthorSelectorProjector
         if ( null !== $openState ) return $openState;
         $labelState = $this->projectNavigationLabelAncestorState($selector, $context);
         if (null !== $labelState) return $labelState;
+        $linkState = $this->projectNavigationLinkState($selector, $context);
+        if (null !== $linkState) return $linkState;
         if ( $context->selectorProjections->retainsRuntimeOwnedSelector($selector)
             || $this->isNativeCoreNavigationSelector($selector, $context) ) {
             return array(trim($selector));
@@ -1277,6 +1279,39 @@ final class AuthorSelectorProjector
                 . ' .wp-block-navigation-item:' . $state[2] . '>.wp-block-navigation-item__content>.wp-block-navigation-item__label'
                 . $this->selectorSpecificityShims($parsed, $context) . $suffix;
         }
+        return array() === $arms ? null : array_values(array_unique($arms));
+    }
+
+    /**
+     * A hovered or focused link that paints a label kept inside it
+     * (`.entry:hover .label`), or an item that paints its own link
+     * (`li:hover>div>.entry`, `li:hover>div>.entry .label`). The resting rules
+     * of both subjects bind to core's link, so the state does too, at the
+     * weight those rules have; left as written it would lose to them.
+     *
+     * @return list<string>|null
+     */
+    private function projectNavigationLinkState(string $selector, AuthorStylesheetProjectionContext $context): ?array
+    {
+        if (1 !== preg_match('/^(.*[^\\s>+~]):(hover|focus|focus-visible|focus-within|active)((?:>[a-z]+)*>|\\s+)([^\\s>+~:]+)(\\s+[^>+~:]+)?$/', trim($selector), $state)) return null;
+        $onItem = str_contains($state[3], '>');
+        if ($onItem ? 1 !== preg_match('/(?:^|[\\s>])li(?![\\w-])[^\\s>+~]*$/', $state[1]) : isset($state[5])) return null;
+        $resting = $state[1] . $state[3] . $state[4] . ($state[5] ?? '');
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        $holder = $context->sourceStyles->parsedSelector($state[1]);
+        if (!$parsed['supported'] || !$holder['supported']) return null;
+        $holders = $this->matchingSourceElements($state[1], $holder, $context);
+        $arms = array();
+        foreach ($this->matchingSourceElements($resting, $parsed, $context) as $element) {
+            $target = $context->selectorProjections->navigationSubject($context->authorStyles->sourcePath($element));
+            // Core's link, and what the label keeps inside it.
+            if (1 !== preg_match('/^(.*?\\.wp-block-navigation-item(?![\\w-])[^\\s>]*)([\\s>]+(?::where\\()?\\.wp-block-navigation-item__content.*?)( \\.wp-block-navigation-item__label \\..+)?$/', $target, $part)) return null;
+            if (!$onItem && !isset($part[3])) return null;
+            for ($box = $element->parentNode; $box instanceof DOMElement && ($onItem ? 'li' : 'a') !== strtolower($box->tagName); $box = $box->parentNode);
+            if (!$box instanceof DOMElement || !in_array($box, $holders, true)) return null;
+            $arms[] = ':root ' . $part[1] . ($onItem ? ':' . $state[2] : '') . $part[2] . ($onItem ? '' : ':' . $state[2]) . ($part[3] ?? '') . $this->selectorSpecificityShims($parsed, $context);
+        }
+
         return array() === $arms ? null : array_values(array_unique($arms));
     }
 
