@@ -37,7 +37,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 final class EditorRestingStateRuntime
 {
     /** Markers in saved markup that make the module apply. */
-    public const MARKERS = array('blocksEngineRuntimeAttributes', 'blocksEngineDialog', '<!-- wp:image', '<!-- wp:navigation-link', '<!-- wp:navigation-submenu');
+    public const MARKERS = array('blocksEngineRuntimeAttributes', 'blocksEngineDialog', '<!-- wp:image');
+
+    /** Markers of a menu item, which needs the module where a stylesheet paints the current one. */
+    public const MENU_ITEM_MARKERS = array('<!-- wp:navigation-link', '<!-- wp:navigation-submenu');
 
     /** On the editor's rich-text control of a button that renders disabled. */
     private const DISABLED_ATTRIBUTE = 'data-blocks-engine-disabled';
