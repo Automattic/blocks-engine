@@ -171,15 +171,31 @@ $assert(array(190, 60, 200) === array_slice($beside['panel'], 0, 3), 'A panel be
 $scrolling = $measure($render($compile(array('index.html' => $dropdown('position:absolute;top:100%;left:0;right:0;max-height:140px;overflow-y:auto', '%button%<nav id="menu" class="menu">' . str_repeat('<a href="#a">Item</a>', 30) . '</nav>'))), 'ltr', 30, '', true), 390);
 $assert(140 === $scrolling['panel'][3] && 220 >= $scrolling['last'], 'A panel of limited height scrolls to its last item: ' . json_encode($scrolling));
 
+// The open rule may name the menu by its tag, and may be all that places it.
+$named = static fn (string $page, string $opened, string $selector = 'nav.open'): string => str_replace('.menu.open{', $selector . '{' . $opened, $page);
+foreach ( array(
+    'unclipped' => $named($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)'), 'clip-path:none;'),
+    'moved back' => $named($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)'), 'transform:none;'),
+    'in the flow' => $named($dropdown('width:100%'), ''),
+    'placed on opening' => $named($dropdown(''), 'position:absolute;top:100%;left:0;right:0;'),
+    'placed by its header\'s class' => $named($dropdown(''), 'position:absolute;top:100%;left:0;right:0;', '.site-head.open nav'),
+) as $case => $page ) {
+    $open = $measure($render($compile(array('index.html' => $page)), 'ltr', 3, '', true), 390);
+    $label = $case . ': ' . json_encode($open);
+    $assert(array(0, 80, 390) === array_slice($open['panel'], 0, 3) && $open['list'][3] + 30 === $open['panel'][3], 'The panel opens in its open box, ' . $label);
+    $assert($open['closeHit'] && $open['brandHit'], 'The header stays in view, ' . $label);
+}
+
 // A sheet, a drawer, or a panel whose open box the closed one does not tell.
-$unread = static fn (string $page, string $opened = ''): string => str_replace('.menu.open{', 'nav.open{' . $opened, $page);
+$unread = static fn (string $page): string => str_replace('.menu.open{display:grid}', '', $page);
 foreach ( array(
     'sheet' => $dropdown('position:absolute;top:0;left:0;right:0;height:100vh'),
     'drawer' => $dropdown('position:absolute;top:60px;left:-100%;width:100%'),
     'drawer past the far edge' => $dropdown('position:absolute;top:60px;left:100%;width:100%'),
-    'closed by a clip' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)'), 'clip-path:none;'),
-    'closed by a shift' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)'), 'transform:none;'),
-    'sheet placed by its open rule' => $unread($dropdown(''), 'position:fixed;inset:0;height:100dvh;'),
+    'closed by a clip' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)')),
+    'closed by a shift' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)')),
+    'sheet placed by its open rule' => $named($dropdown(''), 'position:fixed;inset:0;height:100dvh;'),
+    'sheet placed by its header\'s class' => $named($dropdown('position:absolute;top:100%;left:0;right:0'), 'position:fixed;inset:0;height:100dvh;', '.site-head.open nav'),
 ) as $case => $page ) {
     $css = $compile(array('index.html' => $page))['css'];
     $assert(0 === preg_match('/container-content\{position:(?:absolute|relative)/', $css), 'The regular overlay stays: ' . $case);

@@ -118,16 +118,17 @@ final class OffsetNavigationPanel
 
     /**
      * An element's declarations at the collapsed viewport, in the given state,
-     * with `inset` written out as its sides.
+     * with `inset` written out as its sides. The state's classes sit on the
+     * element, or on `$stateElement` around it.
      *
      * @param list<string> $stateClasses
      * @param list<string> $properties
      * @return array<string, string>
      */
-    public static function box(StyleResolver $styles, DOMElement $element, array $stateClasses, array $properties = self::PROPERTIES): array
+    public static function box(StyleResolver $styles, DOMElement $element, array $stateClasses, array $properties = self::PROPERTIES, ?DOMElement $stateElement = null): array
     {
         $box = array();
-        foreach ( $styles->authorViewport->collapsed($element, $properties, $stateClasses) as $property => $value ) {
+        foreach ( $styles->authorViewport->atViewport($element, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $stateClasses, stateElement: $stateElement) as $property => $value ) {
             $value = trim($styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $element, StyleResolver::MOBILE_REFERENCE_WIDTH));
             if ( '' === $value || preg_match('/[{}<>;]|var\(|url\(/i', $value) ) {
                 continue;

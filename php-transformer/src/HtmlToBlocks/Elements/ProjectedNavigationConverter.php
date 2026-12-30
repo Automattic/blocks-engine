@@ -780,7 +780,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $css = $openHost . '>.wp-block-navigation__responsive-container-open{position:absolute!important;visibility:visible!important;opacity:0!important;pointer-events:none!important}'
             // The page still scrolls behind a panel that covers part of it.
             . 'html.has-modal-open:has(' . $openPanel . '){overflow:visible!important}';
-        if ( $panel->element->isSameNode($navigation) && ( new NavigationRowLayout($this->session, $this->styleResolver) )->hasFullLinks($navigation, $panel->stateClasses) ) {
+        if ( $panel->element->isSameNode($navigation) && ( new NavigationRowLayout($this->session, $this->styleResolver) )->hasFullLinks($navigation, $panel->state) ) {
             $css .= $openPanel . ' .wp-block-navigation__responsive-container-content>.wp-block-navigation__container>.wp-block-navigation-item{align-self:stretch!important;align-items:stretch!important}';
         }
         if ( $panel->inFlow ) {

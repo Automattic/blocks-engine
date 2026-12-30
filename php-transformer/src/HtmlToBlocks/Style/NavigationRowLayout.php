@@ -50,11 +50,11 @@ final class NavigationRowLayout
     /**
      * Whether a link standing directly in an open panel fills one of its rows.
      *
-     * @param list<string> $stateClasses Classes the panel gains by opening.
+     * @param array{0: DOMElement, 1: list<string>}|null $state The element that opens the panel, and the classes it gains.
      */
-    public function hasFullLinks(DOMElement $panel, array $stateClasses): bool
+    public function hasFullLinks(DOMElement $panel, ?array $state): bool
     {
-        $box = $this->values($panel, self::PARENT_PROPERTIES, $stateClasses);
+        $box = $this->values($panel, self::PARENT_PROPERTIES, $state[1] ?? array(), $state[0] ?? null);
         if ( 1 !== preg_match('/(?:flex|grid)$/D', $box['display'] ?? '') ) {
             return false;
         }
@@ -172,7 +172,7 @@ final class NavigationRowLayout
      * @param list<string> $stateClasses
      * @return array<string, string>
      */
-    private function values(DOMElement $element, array $properties, array $stateClasses = array()): array
+    private function values(DOMElement $element, array $properties, array $stateClasses = array(), ?DOMElement $stateElement = null): array
     {
         $values = $this->styleResolver->authorViewport->atViewport(
             $element,
@@ -180,7 +180,8 @@ final class NavigationRowLayout
             StyleResolver::MOBILE_REFERENCE_WIDTH,
             stateClasses: $stateClasses,
             excludeSelector: $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
-            inline: ! self::carriesCurrentState($element)
+            inline: ! self::carriesCurrentState($element),
+            stateElement: $stateElement
         );
 
         return array_map(fn (string $value): string => strtolower(trim($this->styleResolver->customProperties->resolveAtViewport(

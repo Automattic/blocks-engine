@@ -31,14 +31,14 @@ final class DropdownNavigationPanel
 
     /**
      * @param array<string, string> $box
-     * @param list<string> $stateClasses
+     * @param array{0: DOMElement, 1: list<string>}|null $state
      */
     private function __construct(
         public readonly DOMElement $element,
         /** Whether the panel takes part in its header's layout, instead of lying over the page. */
         public readonly bool $inFlow,
-        /** Classes the source panel gains by opening, when known. */
-        public readonly array $stateClasses,
+        /** The element script opens the panel with, the panel itself or a box around it, and the classes it gains, when known. */
+        public readonly ?array $state,
         private readonly array $box,
         private readonly int $level
     ) {
@@ -51,13 +51,18 @@ final class DropdownNavigationPanel
             if ( 'body' === strtolower($panel->tagName) || SourceDom::elementContains($panel, $toggle) ) {
                 return null;
             }
-            $state = $stateClasses($panel) ?: $styles->authorViewport->openingClasses($panel);
-            $box = OffsetNavigationPanel::box($styles, $panel, $state, array_merge(array( 'display', 'position', 'inset', 'z-index' ), self::OFFSETS, self::BOX, self::FLOW));
+            $classes = $stateClasses($panel) ?: $styles->authorViewport->openingClasses($panel);
+            $state = array() === $classes ? $styles->authorViewport->openingState($panel) : array( $panel, $classes );
+            // Opening can turn the header itself into a sheet over the page.
+            if ( null !== $state && ! $state[0]->isSameNode($panel) && 'fixed' === strtolower(OffsetNavigationPanel::box($styles, $state[0], $state[1], array( 'position' ))['position'] ?? '') ) {
+                return null;
+            }
+            $box = OffsetNavigationPanel::box($styles, $panel, $state[1] ?? array(), array_merge(array( 'display', 'position', 'inset', 'z-index' ), self::OFFSETS, self::BOX, self::FLOW), $state[0] ?? null);
             $position = strtolower($box['position'] ?? 'static');
             // In the header's flow the menu has to be the button's sibling:
             // the block stands in for both, so both keep their own place.
             $inFlow = in_array($position, array( 'static', 'relative' ), true) && $panel->isSameNode($navigation)
-                && true === $panel->parentNode?->isSameNode($toggle->parentNode) && array() !== $state;
+                && true === $panel->parentNode?->isSameNode($toggle->parentNode) && null !== $state;
             if ( $inFlow || ! in_array($position, array( 'static', 'relative' ), true) ) {
                 break;
             }
@@ -66,7 +71,7 @@ final class DropdownNavigationPanel
         if ( ! $panel instanceof DOMElement || $panel->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || ( ! $inFlow && ( 'absolute' !== $position || ! self::dropsDown($box) ) ) ) {
             return null;
         }
-        if ( array() === $state && ! self::keepsBoxWhenOpen($box) ) {
+        if ( null === $state && ! self::keepsBoxWhenOpen($box) ) {
             return null;
         }
         $level = $box['z-index'] ?? '';
