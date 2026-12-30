@@ -134,7 +134,7 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $selectorSubtreeHashes = null;
 
     /** @param list<array{path: string, source_path: string, content: string, source_hash: string, media: string, cascade_content?: string}> $stylesheetAssets */
-    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody)
+    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody, ?\SplObjectStorage $unshown = null)
     {
         $this->combinedCss = $combinedCss;
         $this->stylesheetAssets = $stylesheetAssets;
@@ -167,7 +167,7 @@ final class AuthorStyleAnalysis
             $this->recordSelectorSignals($ancestor);
         }
         foreach ( $sourceBody->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement ) {
+            if ( ! $element instanceof DOMElement || isset($unshown[$element]) ) {
                 continue;
             }
             $this->sourceElements[] = $element;
