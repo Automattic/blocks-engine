@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -15,6 +16,8 @@ use DOMElement;
  */
 final class MediaLowering
 {
+    public const DORMANT_AUDIO_CLASS = EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX . 'audio-no-controls';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly StyleResolver $styleResolver,
@@ -25,11 +28,7 @@ final class MediaLowering
     public function fromElement(DOMElement $element): ?array
     {
         $tagName = strtolower($element->tagName);
-        $src = $this->safeMediaUrl(SourceDom::attr($element, 'src'));
-        if ( '' === $src ) {
-            $source = SourceDom::firstChildElement($element, 'source');
-            $src = $source instanceof DOMElement ? $this->safeMediaUrl(SourceDom::attr($source, 'src')) : '';
-        }
+        $src = self::sourceUrl($element);
         if ( '' === $src ) {
             return null;
         }
@@ -42,6 +41,12 @@ final class MediaLowering
             'height'   => 'video' === $tagName ? '' : SourceDom::attr($element, 'height'),
             'controls' => $element->hasAttribute('controls'),
         )), static fn (mixed $value): bool => is_bool($value) ? $value : '' !== $value);
+
+        if ( 'audio' === $tagName && ! $element->hasAttribute('controls') && SourceDom::hasClass($element, self::DORMANT_AUDIO_CLASS) ) {
+            // core/audio always saves controls. The view stylesheet hides the
+            // dormant audio until activation rather than changing its save shape.
+            $attrs['controls'] = true;
+        }
 
         if ( 'video' === $tagName ) {
             // Jetpack re-registers core/video with comment-sourced playback
@@ -66,7 +71,18 @@ final class MediaLowering
         return $this->blocks->createBlock('core/' . $tagName, $attrs, array(), $element);
     }
 
-    private function safeMediaUrl(string $url): string
+    public static function sourceUrl(DOMElement $element): string
+    {
+        $src = self::safeMediaUrl(SourceDom::attr($element, 'src'));
+        if ( '' !== $src ) {
+            return $src;
+        }
+        $source = SourceDom::firstChildElement($element, 'source');
+
+        return $source instanceof DOMElement ? self::safeMediaUrl(SourceDom::attr($source, 'src')) : '';
+    }
+
+    private static function safeMediaUrl(string $url): string
     {
         $url = trim($url);
         if ( '' === $url || preg_match('/[\x00-\x1f\x7f]|javascript\s*:/i', $url) ) {
@@ -84,7 +100,7 @@ final class MediaLowering
             if ( ! $track instanceof DOMElement || 32 === count($tracks) ) {
                 break;
             }
-            $src = $this->safeMediaUrl(SourceDom::attr($track, 'src'));
+            $src = self::safeMediaUrl(SourceDom::attr($track, 'src'));
             if ( '' === $src ) {
                 continue;
             }

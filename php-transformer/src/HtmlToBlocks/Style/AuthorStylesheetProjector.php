@@ -1382,7 +1382,11 @@ final class AuthorStylesheetProjector
     {
         $properties = NavigationContainerHostScope::tagHostProperties($declarations);
         $lifted = array_intersect_key($declarations, array('display' => true, 'align-items' => true));
-        if ( array() === $lifted && array() === $properties ) return '';
+        // Core's own `position:relative` outweighs a rule for bare tags. At
+        // Core's weight, printed after it, the rule still yields to a class.
+        $position = CssValueInspector::comparable(CssValueInspector::withoutImportant($declarations['position'] ?? ''));
+        $positions = in_array($position, array( 'absolute', 'fixed', 'sticky', '-webkit-sticky' ), true) ? array( 'position' => $declarations['position'] ) : array();
+        if ( array() === $lifted && array() === $properties && array() === $positions ) return '';
         $rules = '';
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $selector = trim($selector);
@@ -1407,6 +1411,9 @@ final class AuthorStylesheetProjector
             foreach ( CssStylesheetTransformer::splitSelectorList($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) ?? array() as $arm ) {
                 if ( ! str_contains($arm, '.' . $marker) || str_contains($arm, '.wp-block-') ) continue;
                 $target = trim($arm) . '.wp-block-navigation.wp-block-navigation';
+                if ( array() !== $positions && 1 !== preg_match('/[.#\[:]/', $selector) ) {
+                    $rules .= ':where(' . trim($arm) . ').wp-block-navigation{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($positions) . '}';
+                }
                 if ( array() !== $lifted ) {
                     $rules .= $target . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}';
                 }
@@ -1790,7 +1797,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $table ) {
-                $marker = $context->selectorProjections->tableMarker($context->pathOf($table));
+                $marker = $context->savedTableMarker($table);
                 if ( '' === $marker ) {
                     continue;
                 }
@@ -3133,6 +3140,21 @@ final class AuthorStylesheetProjector
         return '' === $type || in_array($type, array( 'figure', 'img' ), true);
     }
 
+    /** Whether a rule reaches an image the author transforms, at any viewport. */
+    private function reachesTransformedImage(string $prelude, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            foreach ( $parsed['supported'] ? $this->selectors->matchingSourceElements($selector, $parsed, $context) : array() as $element ) {
+                if ( 'img' === strtolower($element->tagName)
+                    && array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'transform', '-webkit-transform', 'translate', 'rotate', 'scale' )) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * A source img's percentage transforms reference its own used image box.
      * The synthetic native figure may have zero height and a different origin;
@@ -3148,6 +3170,12 @@ final class AuthorStylesheetProjector
     private function imageLeafPlacementProjection(string $prelude, string $body, array $declarations, string $imagePrelude, AuthorStylesheetProjectionContext $context): array
     {
         $placement = array_filter($declarations, NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY);
+        // A mask or clip moves with the image it cuts, so it goes to the leaf
+        // too: left on the figure, it would cut an image that moved without it.
+        $cut = array_filter($declarations, static fn (string $property): bool => 1 === preg_match('/^(?:-webkit-)?(?:mask|clip-path)/', $property), ARRAY_FILTER_USE_KEY);
+        if ( '' !== $imagePrelude && array() !== $cut && $this->reachesTransformedImage($prelude, $context) ) {
+            $placement += $cut;
+        }
         if ( '' !== $imagePrelude && array() !== $placement && $this->figureCarriesImageWidth($prelude, $context) ) {
             $placement = array_filter($placement, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
         }

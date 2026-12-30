@@ -25,7 +25,7 @@ $openMenu = static function (string $css): string {
 $cases = array(
     'the header opens' => array('header.open{position:fixed;inset:0;background:#111;color:#fff}header.open nav{display:flex;flex-direction:column;padding-top:30px}header.open nav a{color:#fff;font-size:32px}',
         array('/default-overlay\)\{background:#111!important;color:[^;]*#fff\)?!important;padding:20px!important/', '/item__content\{color:[^;]*#fff\)?!important;font-size:[^;]*32px\)?!important/', '/__container\{padding-top:30px!important/')),
-    'the menu opens' => array('nav.open{display:flex;position:absolute;inset:100% 0 auto;flex-direction:column;background:#111;padding:20px}nav.open a{color:#fff}',
+    'the menu opens' => array('nav.open{display:flex;position:fixed;inset:0;flex-direction:column;background:#111;padding:20px}nav.open a{color:#fff}',
         array('/default-overlay\)\{background:#111!important/', '/item__content\{color:[^;]*#fff\)?!important/', '/__container\{padding:20px!important/')),
 );
 foreach ($cases as $name => [$css, $expected]) {

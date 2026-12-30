@@ -7,9 +7,9 @@ import { chromium } from 'playwright';
 // breakpoint that shows it) is dropped for core/navigation's native overlay.
 // Core's open button must then sit where the toggle sat — flush with the
 // header's right edge, vertically centred — instead of in the header's flex
-// flow at the navigation's slot, and the fixed overlay it opens must still
-// cover the viewport: the placement may transform the button, never an
-// ancestor of the overlay.
+// flow at the navigation's slot, and the panel it opens must drop down where
+// the source's does: the placement may transform the button, never an
+// ancestor of the panel.
 const root = new URL('../../..', import.meta.url).pathname;
 const sourceCss = [
     'body{margin:0;font:16px/1.2 ui-sans-serif,system-ui,sans-serif}',
@@ -119,7 +119,6 @@ const probe = () => {
     const open = document.querySelector('.wp-block-navigation__responsive-container-open') || document.querySelector('header button');
     const host = document.querySelector('nav.wp-block-navigation');
     const brand = document.querySelector('.brand, a[href="/"]');
-    const overlay = document.querySelector('.wp-block-navigation__responsive-container');
     const cs = (el, p) => (el ? getComputedStyle(el).getPropertyValue(p) : null);
     return {
         bar: bar ? rect(bar) : null,
@@ -127,8 +126,6 @@ const probe = () => {
         openVisible: !!open && rect(open).w > 0 && cs(open, 'display') !== 'none',
         brand: brand ? rect(brand) : null,
         host: host ? { ...rect(host), position: cs(host, 'position'), transform: cs(host, 'transform'), border: cs(host, 'border-top-width') } : null,
-        overlay: overlay ? rect(overlay) : null,
-        viewport: { w: window.innerWidth, h: window.innerHeight },
     };
 };
 
@@ -162,16 +159,20 @@ try {
         assert.equal(imported.host.border, '0px', `${width}px imported host carries no panel border`);
 
         // core's view script toggles `is-menu-open` on the container; the
-        // fixed overlay must cover the viewport, not be trapped by a
-        // transformed or sized ancestor.
-        const opened = await page.evaluate(`(() => {
+        // open panel must take the source panel's place below the bar.
+        const panel = await page.evaluate(() => {
             document.querySelector('.wp-block-navigation__responsive-container').classList.add('is-menu-open');
-            return (${probe.toString()})();
-        })()`);
-        near(opened.overlay.x, 0, 0.5, `${width}px open overlay starts at the viewport's left edge`);
-        near(opened.overlay.y, 0, 0.5, `${width}px open overlay starts at the viewport's top edge`);
-        near(opened.overlay.w, opened.viewport.w, 0.5, `${width}px open overlay spans the viewport width`);
-        near(opened.overlay.h, opened.viewport.h, 0.5, `${width}px open overlay spans the viewport height`);
+            const { x, y, width } = document.querySelector('.wp-block-navigation__responsive-container-content').getBoundingClientRect();
+            return { x, y, width };
+        });
+        await measure(page, sourceBody, sourceCss);
+        const sourcePanel = await page.evaluate(() => {
+            const nav = document.querySelector('.bar nav');
+            nav.classList.add('open');
+            const { x, y, width } = nav.getBoundingClientRect();
+            return { x, y, width };
+        });
+        assert.deepEqual(panel, sourcePanel, `${width}px open panel drops down where the source's does`);
         await page.close();
     }
 

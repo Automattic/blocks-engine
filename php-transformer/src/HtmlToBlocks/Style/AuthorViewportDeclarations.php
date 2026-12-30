@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -83,8 +84,18 @@ final class AuthorViewportDeclarations
             }
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $compounds = $record['parsed']['compounds'] ?? array();
-                $added = array_values(array_diff($compounds[count($compounds) - 1]['classes'] ?? array(), $own));
-                if ( 1 === count($added) ) {
+                $subject = $compounds[count($compounds) - 1] ?? array();
+                $added = array_values(array_diff($subject['classes'] ?? array(), $own));
+                if ( 1 !== count($added) ) {
+                    continue;
+                }
+                // The class has to make this rule reach the element: `.card
+                // .button{display:flex}` says nothing about a menu elsewhere.
+                $worn = new CssSelectorMatchCache();
+                $worn->assumeClasses($element, $added);
+                // A rule that already matches an element elsewhere at rest
+                // (`.menu-button{display:block}`, `nav.active`) is about it.
+                if ( CssSelectorMatcher::matches($element, $record['parsed'], cache: $worn)['matches'] && ! $this->matchesElsewhereAtRest($element, $added[0], $record['parsed']) ) {
                     $candidates[$added[0]] = true;
                 }
             }
@@ -96,6 +107,18 @@ final class AuthorViewportDeclarations
         }
 
         return array();
+    }
+
+    /** @param array<string, mixed> $parsed A selector whose subject has the class. */
+    private function matchesElsewhereAtRest(DOMElement $element, string $class, array $parsed): bool
+    {
+        foreach ( $this->session->authorStyleAnalysis()->sourceElementsByClass($class) as $other ) {
+            if ( ! SourceDom::elementContains($element, $other) && ( CssSelectorMatcher::matches($other, $parsed, true)['matches'] ?? false ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

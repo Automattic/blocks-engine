@@ -977,7 +977,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session, $this),
+            new CopyToClipboardConverter($this->session, $this, $this->blockMaterializer->withDeviceVisibility(...)),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
@@ -1414,6 +1414,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Body-only parsing must retain the html ancestor that owns inherited
         // custom properties and participates in authored root selectors.
         \Automattic\BlocksEngine\PhpTransformer\Support\DocumentRootAttributes::restoreRoot($body, $html);
+        $this->session->installCapturedButtonActions(CopyToClipboardConverter::detachActions($body));
         // Document metadata (`<link>`, `<meta>`, `<base>`, `<title>`) generates no
         // rendered box and belongs in `<head>`, but browsers tolerate it anywhere
         // in `<body>` and static captures occasionally leak it into content
@@ -1633,7 +1634,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // classes; the after-author content-box restatements follow the
         // author rules there as they do on the front end.
         $this->navigationStyleProjector->materializeEditorStaticStateStylesheet(
-            implode("\n\n", array_column($authorStylesheetProjections, 'content'))
+            $authorStylesheets->canvasCss()
             . ( '' === $authorStylesheets->contentBoxCss() ? '' : "\n\n" . $authorStylesheets->contentBoxCss() ),
             $serializedBlocks
         );
@@ -1998,7 +1999,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $formSuccessPanelMetadataBuilder,
             $pseudoFormAnalyzer
         );
-        $loginBlockConverter = new LoginBlockConverter($this);
+        $loginBlockConverter = new LoginBlockConverter(
+            $this,
+            $this->session,
+            $this->styleResolver,
+            fn (DOMElement $form): array => $this->authorLayoutOwnership->isAuthorOwnedLayout($form)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($form, topologyChanged: true)
+                : $this->styleResolver->presentationAttributes($form),
+            function (DOMElement $control): ?array {
+                $fallbacks = array();
+                return $this->patterns($control, $fallbacks, array( Patterns\ButtonPattern::class ));
+            }
+        );
         return new FormDispatcher(new FormDispatchContext(
             $loginBlockConverter->loginBlockFromForm(...),
             $searchBlockConverter->searchBlockFromForm(...),

@@ -413,6 +413,9 @@ final class NavigationPattern implements PatternRecognizerInterface
                 $navigationAttrs['style']['spacing']['blockGap'] = '0px';
             }
         }
+        if ( $navigationContext->styleResolver()->isRightToLeft($navigationSource) ) {
+            $navigationAttrs = $this->responsive->withClassName($navigationAttrs, NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS);
+        }
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
@@ -968,6 +971,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($cluster));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $cluster, $navigationContext);
         $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $cluster, $navigationContext);
+        if ( $navigationContext->styleResolver()->isRightToLeft($cluster) ) {
+            $navigationAttrs = $this->responsive->withClassName($navigationAttrs, NavigationResponsiveProjection::RIGHT_TO_LEFT_CLASS);
+        }
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $cluster);
         // The cluster's classes travel onto this block and, through WordPress,
         // onto its inner list; keep what the cluster states placed once.

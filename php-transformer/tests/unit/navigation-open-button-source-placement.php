@@ -119,6 +119,10 @@ $rules = static function (string $css): array {
 $toggleMarker = static function (string $blocks): string {
     return preg_match('/blocks-engine-native-navigation-toggle-[0-9a-f]+/', $blocks, $match) ? $match[0] : '';
 };
+// While a dropped-down panel is open, its close button stands in for the
+// opener and the panel itself is placed; the resting button is not.
+$isOpenPanel = static fn (string $selector): bool => str_contains($selector, ':has(.is-menu-open)')
+    || 1 === preg_match('/\.is-menu-open\S* \.wp-block-navigation__responsive-container-(?:close|content)$/', $selector);
 $declares = static fn (string $body, string $declaration): bool => str_contains(str_replace(' ', '', $body), $declaration);
 // Any upper-bounded width query: the marker's own `max-width` block, or the
 // range block the source-breakpoint fix emits between core's 600px and it.
@@ -134,7 +138,7 @@ $hostRules = array();
 $openRules = array();
 $otherMarkerRules = array();
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '.' . $marker) ) {
@@ -213,7 +217,7 @@ $marker = $toggleMarker($blocks);
 $assert('' !== $marker, 'flow toggle: the navigation carries a toggle marker', $blocks);
 $hostRelative = false;
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') ) {
@@ -239,7 +243,7 @@ $marker = $toggleMarker($blocks);
 $assert(str_contains($blocks, '"overlayMenu":"mobile"') && '' !== $marker, 'separate containing block: the fixture is still a dropped toggle', $blocks);
 $hostRelative = false;
 foreach ( $rules($css) as [ $stack, $selector, $body ] ) {
-    if ( ! str_contains($selector, $marker) ) {
+    if ( ! str_contains($selector, $marker) || $isOpenPanel($selector) ) {
         continue;
     }
     if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') ) {

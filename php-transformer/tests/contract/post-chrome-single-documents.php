@@ -2,28 +2,67 @@
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AuthoredPostColumn;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BindingAnchors;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
-$cases = array('proven' => array(true, false), 'ambiguous' => array(false, false), 'provider form' => array(true, true));
-foreach ($cases as $case => [$proven, $withForm]) {
+$cases = array(
+    'proven' => array(true, false),
+    'ambiguous' => array(false, false),
+    'provider form' => array(true, true),
+    // Adding the measured layout to the slot used to leave the form's byte
+    // position behind, even though the form block itself didn't change.
+    'measured provider form' => array(true, true, 'plain'),
+    'measured form with navigation' => array(true, true, 'navigation'),
+    'measured form with published classes' => array(true, true, 'published'),
+);
+foreach ($cases as $case => $options) {
+    [$proven, $withForm] = $options;
+    $variant = $options[2] ?? null;
     $files = array('index.html' => '<h1>Journal</h1>');
+    $sidecars = array();
     // Different sections: neither post's route-specific chrome merges into the other's design.
     foreach (array('2026/alpha', '2025/beta') as $i => $path) {
         $slug = basename($path);
         $title = ucfirst($slug) . ' story';
         $date = '2026-01-0' . ($i + 1);
-        $body = '<div class="entry-content" id="body-' . $slug . '"><p>Article for ' . $slug . '</p><p>End for ' . $slug . '</p></div>';
+        $body = '<div class="entry-content" id="body-' . $slug . '"><p' . (null === $variant ? '' : ' data-blocks-engine-node-id="copy"') . '>Article for ' . $slug . '</p><p>End for ' . $slug . '</p></div>';
         $files['index.html'] .= '<a href="/' . $path . '.html">' . $title . '</a>';
-        $chrome = $withForm ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div><aside><form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>' : '';
-        $files[$path . '.html'] = '<!doctype html><html><head><title>' . $title . '</title><script type="application/ld+json">{"@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body><main><article>'
+        $nav = 'navigation' === $variant ? '<nav aria-label="Journal topics"><ul><li><a href="/">Journal</a></li><li><a href="/topics/">Topics</a></li></ul></nav>' : '';
+        $class = 'published' === $variant ? ' class="contact"' : '';
+        $style = 'published' === $variant ? '<style>.contact{border:2px dashed #116}</style>' : '';
+        $chrome = $withForm ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div><aside><form name="contact-form"' . $class . '><label>Email <input name="email" type="email"></label>' . $nav . '<button type="submit">Send</button></form></aside>' : '';
+        $files[$path . '.html'] = '<!doctype html><html><head><title>' . $title . '</title>' . $style . '<script type="application/ld+json">{"@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body><main><article>'
             . ($proven ? '<h1>' . $title . '</h1>' : '') . '<time datetime="' . $date . '">' . $date . '</time>' . $body
             . $chrome . '<ul class="labels"><li>Label ' . $slug . '</li></ul></article></main></body></html>';
+        if (null !== $variant) {
+            $sidecars[] = box_tree_fixture_sidecar($path . '.html', $files[$path . '.html'], array('copy' => array('box' => array(390, 200, 660, 60))), 'box-tree/' . $slug . '.json', array('desktop' => BOX_TREE_FIXTURE_VIEWPORTS['desktop']));
+        }
     }
-    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+    if ('navigation' === $variant) $files['topics/index.html'] = '<h1>Topics</h1>';
+    if (array() !== $sidecars) {
+        $files = array_merge(array_map(static fn(string $path, string $html): array => array('path' => $path, 'kind' => 'html', 'content' => $html), array_keys($files), $files), $sidecars);
+    }
+    $artifact = array('entrypoint' => 'index.html', 'files' => $files);
+    if ('published' === $variant) $artifact['class_namespace'] = 'journal';
+    $result = (new ArtifactCompiler())->compile($artifact);
+    // Surface the plan validation error if the compiler reported it as a diagnostic.
+    $plan = $result->toArray()['source_reports']['wordpress_site_plan'] ?? (new WordPressSitePlan(false))->fromResult($result);
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+    if (null !== $variant && (!str_contains($templates['single'], AuthoredPostColumn::MARKER) || !str_contains($templates['single'], '660px'))) {
+        throw new RuntimeException($case . ': single must keep the measured post column');
+    }
+    if ('navigation' === $variant && !str_contains($templates['single'], '<!-- wp:navigation ')) {
+        throw new RuntimeException($case . ': single must keep the projected navigation');
+    }
+    if ('published' === $variant && 'journal-post-content' !== ($plan[ClassPublisher::MAP_KEY]['blocks-engine-frame-content'] ?? null)) {
+        throw new RuntimeException($case . ': single must use published classes');
+    }
     $posts = array_column($plan['pages'], null, 'source_path');
     foreach (array('2026/alpha', '2025/beta') as $path) {
         $slug = basename($path);

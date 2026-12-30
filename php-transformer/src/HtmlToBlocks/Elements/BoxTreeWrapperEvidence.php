@@ -1157,11 +1157,16 @@ final class BoxTreeWrapperEvidence
         // Observe descendants too: missing evidence must not silently establish a
         // new containing block. One enclosed by an observed positioned element
         // below the child has its containing block there, observed or not.
+        $answered = array();
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
             if (null !== $this->usedValues($descendant, 'position')) continue;
+            // Siblings share their ancestors, and so the answer.
+            $enclosing = $descendant->parentNode;
+            if (isset($answered[spl_object_id($enclosing)])) continue;
             foreach ($this->viewports as $viewport) {
                 if (! $this->enclosedByPositioned($descendant, $child, $viewport)) return false;
             }
+            $answered[spl_object_id($enclosing)] = $enclosing;
         }
         return true;
     }

@@ -32,8 +32,12 @@ final class ButtonLabelInset
     );
     /** Declarations {@see self::alignment()} reads from each label box, besides its width. */
     public const ALIGNMENT_PROPERTIES = array(
-        'display', 'position', 'text-align', 'vertical-align', 'flex', 'flex-grow',
+        'display', 'position', 'text-align', 'vertical-align', 'justify-content', 'flex', 'flex-grow',
         'margin', 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end',
+    );
+    /** Declarations with which a flex or grid box places its items. */
+    public const ITEM_PLACEMENT_PROPERTIES = array(
+        'flex-direction', 'flex-flow', 'align-items', 'align-content', 'justify-items', 'justify-content', 'place-items', 'place-content',
     );
     /** The margin collapses out through a control that does not contain it. */
     private const LEAKS = 'leaks';
@@ -133,8 +137,9 @@ final class ButtonLabelInset
      *
      * @param array{tag: string, declarations: array<string, string>} $control
      * @param list<array{tag: string, declarations: array<string, string>}> $boxes
+     * @param list<array{tag: string, declarations: array<string, string>}> $items Elements the saved label keeps inside the last box.
      */
-    public static function alignment(array $control, array $boxes): string
+    public static function alignment(array $control, array $boxes, array $items = array()): string
     {
         $outer = $control['declarations'];
         $table = array( 'table' => 'grid', 'inline-table' => 'inline-grid!important' )[self::keyword($outer, 'display')] ?? '';
@@ -147,8 +152,16 @@ final class ButtonLabelInset
             $cell = 'table-cell' === $display;
             // Only a box as wide as the link moves its text within the link.
             $fills = $cell || ( in_array(self::keyword($declarations, 'width'), array( '', 'auto', '100%' ), true)
-                && ( 'block' === $display || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) ) ) );
+                && ( in_array($display, array( 'block', 'flex' ), true) || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) ) ) );
             if ( ! $fills ) break;
+            if ( 'flex' === $display ) {
+                // The row packs the label, unless the box is itself an item of
+                // the control's row and so only as wide as its label.
+                $row = isset($boxes[$index + 1]) ? array( $boxes[$index + 1] ) : $items;
+                $packed = ( 0 === $index && self::isRow($outer) ) || 1 < count($row) ? '' : self::rowPacking($declarations, $row[0]['declarations'] ?? array());
+                if ( '' !== $packed ) $text = 'text-align:' . $packed . '!important';
+                break;
+            }
             $align = self::keyword($declarations, 'text-align');
             if ( in_array($align, array( 'left', 'center', 'right', 'start', 'end', 'justify' ), true) ) {
                 $text = 'text-align:' . $align . '!important';
@@ -167,6 +180,55 @@ final class ButtonLabelInset
     }
 
     /**
+     * Link declarations that place an icon, the whole label, where the first
+     * flex or grid box around it did; '' when no such box spans the link.
+     *
+     * @param array{tag: string, declarations: array<string, string>} $control
+     * @param list<array{tag: string, declarations: array<string, string>}> $boxes
+     */
+    public static function iconPlacement(array $control, array $boxes): string
+    {
+        $outer = self::keyword($control['declarations'], 'display', 'button' === $control['tag'] ? 'inline-block' : 'inline');
+        // An inline link has no box to fill, and a flex or grid one places its label itself.
+        if ( ! in_array($outer, array( 'block', 'inline-block', 'flow-root' ), true) ) return '';
+        $tall = true;
+        foreach ( $boxes as $box ) {
+            $declarations = $box['declarations'];
+            $display = self::keyword($declarations, 'display');
+            if ( 'contents' === $display ) continue;
+            $width = self::keyword($declarations, 'width');
+            $blockLevel = in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true)
+                || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) );
+            if ( '100%' !== $width && ! ( $blockLevel && in_array($width, array( '', 'auto' ), true) ) ) return '';
+            if ( ! in_array(self::keyword($declarations, 'position'), array( '', 'static', 'relative' ), true) ) return '';
+            $tall = $tall && '100%' === self::keyword($declarations, 'height');
+            if ( ! in_array($display, self::ITEM_CONTAINERS, true) ) continue;
+
+            $placement = array_filter(
+                array_map(static fn (string $value): string => CssValueInspector::withoutImportant($value), array_intersect_key($declarations, array_flip(self::ITEM_PLACEMENT_PROPERTIES))),
+                static fn (string $value): bool => 1 === preg_match('/^[a-z][a-z -]*$/i', $value)
+            );
+            $grid = str_ends_with($display, 'grid');
+            if ( ! $tall ) {
+                // The box is only as tall as the icon, so it stays at the top of the link.
+                $column = str_contains(( $placement['flex-direction'] ?? '' ) . ' ' . ( $placement['flex-flow'] ?? '' ), 'column');
+                $start = $grid ? array( 'align-items' => 'start', 'align-content' => 'start' ) : array( ( $column ? 'justify-content' : 'align-items' ) => 'start' );
+                // Last, so a `place-*` shorthand does not state the axis again.
+                $placement = array_diff_key($placement, $start, array( 'align-content' => true )) + $start;
+            }
+            if ( array() === array_diff_key($placement, array( 'flex-direction' => true, 'flex-flow' => true )) ) return '';
+            // An image stretches to the row's height where the icon's box did.
+            if ( ! $grid && ! isset($placement['align-items']) && ! isset($placement['place-items']) ) $placement['align-items'] = 'start';
+            $rule = 'display:' . ( 'inline-block' === $outer ? 'inline-' : '' ) . ( $grid ? 'grid' : 'flex' );
+            foreach ( $placement as $property => $value ) $rule .= ';' . $property . ':' . $value;
+
+            return $rule;
+        }
+
+        return '';
+    }
+
+    /**
      * The row packing that places the caption where automatic side margins put
      * its label box, or '' when the box takes up the free space itself.
      *
@@ -178,18 +240,49 @@ final class ButtonLabelInset
      */
     private static function autoMarginPacking(array $control, array $label): string
     {
-        if ( ! in_array(self::keyword($control, 'display'), array( 'flex', 'inline-flex' ), true)
-            || str_contains(self::keyword($control, 'flex-direction') . ' ' . self::keyword($control, 'flex-flow'), 'column')
-            || 'contents' === self::keyword($label, 'display')
-            || ! in_array(self::keyword($label, 'position'), array( '', 'static', 'relative' ), true)
-            || ! in_array(self::keyword($label, 'width'), self::CONTENT_SIZES, true)
-            || ! in_array(strtok(self::keyword($label, 'flex', '0'), ' '), array( '0', 'none', 'initial' ), true)
-            || 0.0 < (float) self::keyword($label, 'flex-grow') ) {
-            return '';
-        }
-        $packing = self::autoMarginAlignment($label);
+        $packing = self::isRow($control) && self::isContentSizedItem($label) ? self::autoMarginAlignment($label) : '';
 
         return '' === $packing ? '' : 'justify-content:' . $packing . '!important';
+    }
+
+    /**
+     * Where a flex row's own packing puts its only item, or '' when the item
+     * fills the row or the row states no packing.
+     *
+     * @param array<string, string> $row
+     * @param array<string, string> $item
+     */
+    private static function rowPacking(array $row, array $item): string
+    {
+        if ( ! self::isRow($row) || ! self::isContentSizedItem($item)
+            || str_contains(self::keyword($row, 'flex-direction') . ' ' . self::keyword($row, 'flex-flow'), 'reverse') ) {
+            return '';
+        }
+        $margins = self::autoMarginAlignment($item);
+
+        return '' !== $margins ? $margins : match ( self::keyword($row, 'justify-content') ) {
+            'center', 'space-around', 'space-evenly' => 'center',
+            'end', 'flex-end' => 'end',
+            'right' => 'right',
+            default => '',
+        };
+    }
+
+    /** @param array<string, string> $box */
+    private static function isRow(array $box): bool
+    {
+        return in_array(self::keyword($box, 'display'), array( 'flex', 'inline-flex' ), true)
+            && ! str_contains(self::keyword($box, 'flex-direction') . ' ' . self::keyword($box, 'flex-flow'), 'column');
+    }
+
+    /** @param array<string, string> $item */
+    private static function isContentSizedItem(array $item): bool
+    {
+        return 'contents' !== self::keyword($item, 'display')
+            && in_array(self::keyword($item, 'position'), array( '', 'static', 'relative' ), true)
+            && in_array(self::keyword($item, 'width'), self::CONTENT_SIZES, true)
+            && in_array(strtok(self::keyword($item, 'flex', '0'), ' '), array( '0', 'none', 'initial' ), true)
+            && 0.0 >= (float) self::keyword($item, 'flex-grow');
     }
 
     /**
