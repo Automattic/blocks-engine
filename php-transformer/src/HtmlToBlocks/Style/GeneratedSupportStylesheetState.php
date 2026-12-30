@@ -561,6 +561,23 @@ final class GeneratedSupportStylesheetState
         $this->buttonWidthRules[$marker] = $rule;
     }
 
+    /**
+     * The buttons block carrying `$marker` took the place of a wrapper with a
+     * size of its own, so it no longer spans its container. The button and
+     * link inside it still fill it.
+     */
+    public function releaseButtonsBlockWidth(string $marker): void
+    {
+        if ( ! isset($this->buttonWidthRules[$marker]) ) {
+            return;
+        }
+        $this->buttonWidthRules[$marker] = preg_replace(
+            '/^(:where\(\.' . preg_quote($marker, '/') . '\.wp-block-buttons\)\{[^{}]*);width:100%!important\}/',
+            '$1}',
+            $this->buttonWidthRules[$marker]
+        ) ?? $this->buttonWidthRules[$marker];
+    }
+
     /** @param array<string, string> $conditional */
     public function registerResponsiveTypography(string $className, string $base, array $conditional): void
     {

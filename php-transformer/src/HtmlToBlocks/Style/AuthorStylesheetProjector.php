@@ -728,7 +728,7 @@ final class AuthorStylesheetProjector
                 $arms = array();
                 foreach ( $selectors as $index => $selector ) {
                     $markers = $exclusions[$index][$property] ?? array();
-                    $arms[] = array() === $markers ? $selector : rtrim($selector) . ':where(:not(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, $markers)) . '))';
+                    $arms[] = array() === $markers ? $selector : rtrim($selector) . AuthorSelectorProjectionState::restatedExclusionGuard($markers);
                 }
                 if ( $arms === $selectors ) {
                     $kept[] = $longhand;
@@ -2031,7 +2031,7 @@ final class AuthorStylesheetProjector
             if ( '' === $geometry ) {
                 return $nonButtonLinkRule . $placementRule . ( '' === $inner ? '' : $projectedPrelude . '{' . $inner . '}' ) . $nonButtonGeometry . $nativeButtonCompatRule;
             }
-            return $nonButtonLinkRule . $placementRule . $this->withButtonWrapperInnerFill($directWrapperPrelude, $geometry, ( '' === $inner ? '' : $projectedPrelude . '{' . $inner . '}' ) . $nonButtonGeometry, $inConditional, $context) . $nativeButtonCompatRule;
+            return $nonButtonLinkRule . $placementRule . $this->withButtonWrapperInnerFill($prelude, $directWrapperPrelude, $geometry, ( '' === $inner ? '' : $projectedPrelude . '{' . $inner . '}' ) . $nonButtonGeometry, $inConditional, $context) . $nativeButtonCompatRule;
         }
 
         [ $layout, $control ] = $this->buttonDeclarationRouting->splitButtonPresentationDeclarations($body, $prelude, $context, $controls);
@@ -2041,9 +2041,9 @@ final class AuthorStylesheetProjector
             return $nonButtonLinkRule . ( '' === $control ? '' : $projectedPrelude . '{' . $control . '}' ) . $nativeButtonCompatRule;
         }
         if ( '' === $control ) {
-            return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($wrapperPrelude, $layout, $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
+            return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($prelude, $wrapperPrelude, $layout, $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
         }
-        return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($wrapperPrelude, $layout, $projectedPrelude . '{' . $control . '}' . $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
+        return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($prelude, $wrapperPrelude, $layout, $projectedPrelude . '{' . $control . '}' . $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
     }
 
     /**
@@ -2973,9 +2973,16 @@ final class AuthorStylesheetProjector
         }));
     }
 
-    private function withButtonWrapperInnerFill(string $wrapperPrelude, string $layoutCss, string $rest, bool $clearInnerAutoHeight, AuthorStylesheetProjectionContext $context): string
+    private function withButtonWrapperInnerFill(string $prelude, string $wrapperPrelude, string $layoutCss, string $rest, bool $clearInnerAutoHeight, AuthorStylesheetProjectionContext $context): string
     {
-        $css = $wrapperPrelude . '{' . $layoutCss . '}';
+        // A buttons block that took a sized wrapper's place has that wrapper's
+        // size, not its link's `100%`. The carriers inside it still fill it.
+        $guard = $context->selectorProjections->restatedExclusionGuardOf($prelude);
+        $outerPrelude = '' === $guard ? $wrapperPrelude : implode(',', array_map(
+            static fn (string $selector): string => str_ends_with(rtrim($selector), ':where(.wp-block-buttons)') ? rtrim($selector) . $guard : $selector,
+            CssStylesheetTransformer::splitSelectorList($wrapperPrelude) ?? array( $wrapperPrelude )
+        ));
+        $css = $outerPrelude . '{' . $layoutCss . '}';
         // A minimum width only floors a shrink-to-fit button; it is not a width to fill.
         $widths = array( 'width' => '', 'min-width' => '' );
         foreach ( CssValueSplitter::splitTopLevel($layoutCss, array( ';' )) as $declaration ) {
