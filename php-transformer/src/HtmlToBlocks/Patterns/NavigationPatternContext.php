@@ -2951,7 +2951,7 @@ final class NavigationPatternContext
         // In a line of text an icon stands where its own alignment puts it.
         $align = 'middle';
         if ( $this->sitsInLinkLine($svg, $element) ) {
-            $align = strtolower(trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)['vertical-align'] ?? '')));
+            $align = strtolower(trim($this->styleResolver->conditionalStyle()->declaredPresentation($svg, 'vertical-align')->resolvedValue()));
             $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
         }
         $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
