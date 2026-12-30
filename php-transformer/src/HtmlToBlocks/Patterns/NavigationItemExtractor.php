@@ -1459,6 +1459,7 @@ final class NavigationItemExtractor
             $itemAttrs = $navigationContext?->withSubmenuItemInlineBox($itemAttrs, $item) ?? $itemAttrs;
             $toggle = $this->separateSubmenuToggle($item, $anchor, $submenuContainer);
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $toggle, $isCurrentNavigationItem);
+            if ( '' === ( $baseAttrs['url'] ?? '' ) ) $navigationContext?->recordLinklessSubmenuParent($item);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $colorMarker = '' === $iconMarker && null !== $toggle ? ($navigationContext?->submenuToggleLinkColorMarker($item, $toggle) ?? '') : '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker . $colorMarker);

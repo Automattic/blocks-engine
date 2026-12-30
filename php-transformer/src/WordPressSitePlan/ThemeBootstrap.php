@@ -1127,6 +1127,8 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         // A copy button is core/button metadata the theme publishes as runtime attributes.
         if (self::markupContains($documents, RenderMetadataVocabulary::COPY_TO_CLIPBOARD)) {
             $lines[] = CopyToClipboardRuntime::bootstrap();
+        } elseif (self::markupContains($documentsWithMenus, '"data-blocks-engine-button-action":"play-media"')) {
+            $lines[] = CopyToClipboardRuntime::assets();
         }
         self::serve($lines, $served, $units, 'runtime_attributes');
         if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_REPLY_TITLE)) {
