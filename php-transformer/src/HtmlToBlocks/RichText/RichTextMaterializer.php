@@ -749,19 +749,20 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
-     * Whether author rules style a span beyond what its carrier states in its
-     * own style: a position, an opacity, a drawn `::after`.
+     * Whether a rule written for `span` styles this one beyond what its carrier
+     * states in its own style: a position, an opacity, a drawn `::after`.
      */
     private function rulesOutreachCarrierStyle(DOMElement $span): bool
     {
-        foreach ( array_keys($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($span, null)) as $property ) {
-            if ( ! str_starts_with($property, '--') && ! in_array($property, self::INLINE_VISUAL_PROPERTIES, true) ) {
-                return true;
-            }
-        }
         $styles = $this->session->sourceStyleResolutionState();
-        foreach ( $styles->pseudoElementRules() as $rule ) {
-            if ( $styles->matches($span, (string) ($rule['selector'] ?? '')) ) {
+        foreach ( $styles->matchingRules($span, 'static-conditional-pseudo') as $rule ) {
+            // `*` reaches the mark as it is, and a class rule has its own marker.
+            $compounds = $styles->parsedSelector((string) ($rule['selector'] ?? ''))['compounds'] ?? array();
+            if ( 'span' !== strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? '')) ) {
+                continue;
+            }
+            if ( isset($rule['pseudo'])
+                || array() !== array_diff(array_keys($rule['declarations'] ?? array()), self::INLINE_VISUAL_PROPERTIES, array( 'vertical-align' )) ) {
                 return true;
             }
         }
