@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocab
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ProjectedNavigationConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
@@ -1962,9 +1963,9 @@ final class NavigationPatternContext
      * `aria-current="page"`) at the level the source's current item sat.
      *
      * Every item also carries its resting colour and box for the routes where
-     * it is not current, so the rule doubles the instance scope and excludes
-     * the interaction states those resting rules exclude: it outranks them as
-     * the source's current-state rule outranks its resting rule.
+     * it is not current, so the rules double the instance scope to outrank
+     * those resting rules. Only text colour excludes the interaction states
+     * in which it must yield; the box stays in place.
      *
      * Paint from the link's own class may be a button's rather than a state's,
      * and every page loads these rules. It holds for that one link; a page that
@@ -1978,14 +1979,26 @@ final class NavigationPatternContext
             $item = '.wp-block-navigation.' . $scope . '.' . $scope . ' ' . ('top' === $level ? '.wp-block-navigation__container' : '.wp-block-navigation__submenu-container') . '>.wp-block-navigation-item' . (null === $declarations['position'] ? '' : ':nth-child(' . $declarations['position'] . ')');
             $states = NavigationStyleProjector::navigationColorRestingSuffix($declarations['state_mask']);
             $anchor = '>.wp-block-navigation-item__content[aria-current="page"]';
-            $content = $item . '.current-menu-item>.wp-block-navigation-item__content' . $states . ',' . $item . $anchor . $states;
-            if ( array() !== $declarations['content'] ) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, implode(';', $declarations['content']));
+            $currentItem = $item . '.current-menu-item>.wp-block-navigation-item__content';
+            $currentAnchor = $item . $anchor;
+            $colorTarget = $currentItem . $states . ',' . $currentAnchor . $states;
+            $base = array();
+            $colors = array();
+            foreach ( CssRuleAnalyzer::declarationList(implode(';', $declarations['content'])) as ['name' => $property, 'value' => $value] ) {
+                if ( '' !== $states && 'color' === $property ) {
+                    $colors[] = 'color:' . $value;
+                } else {
+                    $base[] = $property . ':' . $value;
+                }
+            }
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $currentItem . ',' . $currentAnchor, implode(';', $base));
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $colorTarget, implode(';', $colors));
             foreach ($declarations['paint'] as $paint) {
                 $state = '' === $paint['state'] ? '' : ':' . $paint['state'];
-                $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item>.wp-block-navigation-item__content' . $state . ',' . $item . $anchor . $state, $paint['declarations'], '' === $paint['condition'] ? array() : explode('{', $paint['condition']));
+                $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $currentItem . $state . ',' . $currentAnchor . $state, $paint['declarations'], '' === $paint['condition'] ? array() : explode('{', $paint['condition']));
                 if ( str_contains($paint['declarations'], 'padding') ) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item,' . $item . ':has(' . $anchor . ')', 'padding:0' . ( $paint['important'] ? '!important' : '' ), explode('{', $paint['condition']));
             }
-            foreach ($declarations['conditional'] as $condition => $color) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, 'color:' . $color, explode('{', $condition));
+            foreach ($declarations['conditional'] as $condition => $color) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $colorTarget, 'color:' . $color, explode('{', $condition));
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item,' . $item . ':has(' . $anchor . ')', $declarations['reset']);
         }
     }
