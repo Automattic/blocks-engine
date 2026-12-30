@@ -139,7 +139,7 @@ final class StructuredCardListLowering
         }
 
         foreach ( SourceDom::tokens(SourceDom::attr($element, 'class')) as $class ) {
-            if ( ! str_starts_with($class, BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
+            if ( '' !== $class && ! str_starts_with($class, BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
                 return true;
             }
         }

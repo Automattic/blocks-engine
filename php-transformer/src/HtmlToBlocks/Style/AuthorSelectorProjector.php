@@ -1742,7 +1742,11 @@ final class AuthorSelectorProjector
                 // A leaf kept verbatim inside another block's content (an
                 // icon span in a button label) has its authored classes but
                 // no marker, so only the authored arm reaches it.
-                $hasNonProjected = $hasNonProjected || self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup);
+                // One without classes (the caption of a linked photo) is found
+                // by the selector itself.
+                $hasNonProjected = $hasNonProjected || ( '' === trim(SourceDom::attr($element, 'class'))
+                    ? ! str_contains($context->emittedMarkup, $marker) && $this->matchesEmittedMarkup($selector, $context)
+                    : self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup) );
             } else {
                 $hasNonProjected = true;
             }
