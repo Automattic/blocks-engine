@@ -2176,7 +2176,10 @@ final class ShellExtraction
             $candidate = $this->shellFrame($markup, $areas, true);
             if (null !== $candidate) $invariant[$index] = self::withContentDialogs($candidate);
         }
-        $invariant = $referencing >= 2 && count($invariant) === $referencing && 1 === count(array_unique(array_map(RouteShellVariants::frameIdentity(...), $invariant))) ? $invariant : array();
+        // Which part a route puts in the frame (a header variant of its own) is
+        // not a difference of the frame.
+        $identity = static fn(array $frame): string => (string) preg_replace_callback('/"slug":"([^"]+)"/', static fn(array $match): string => isset($areas[$match[1]]) ? '"slug":"' . $areas[$match[1]] . '"' : $match[0], RouteShellVariants::frameIdentity($frame));
+        $invariant = $referencing >= 2 && count($invariant) === $referencing && 1 === count(array_unique(array_map($identity, $invariant))) ? $invariant : array();
         // A header that some routes render bare at the top level and others
         // inside a wrapper is inline only because of that wrapper. On those
         // routes the header leading the page or its sole-child wrapper chain
