@@ -39,8 +39,10 @@ foreach (array('nav' => '', 'list' => '') as $host => $_) {
         $assert('nav-link dropdown-toggle' === ($subject['className'] ?? '') && 'club-toggle' === ($subject['id'] ?? ''), "$row: existing anchor metadata owns toggle classes and ID");
         $assert(('inline button' === $variant ? 'color:red' : '') === ($subject['style'] ?? null), "$row: inline paint belongs to the toggle");
         $navigation = $attributes($markup, 'navigation');
-        $assert(false === ($navigation['showSubmenuIcon'] ?? true), "$row: the toggle's own caret is the only submenu indicator");
         $emittedCss = implode("\n", array_column($result['assets'], 'content'));
+        // The label links nowhere, so core's toggle renders for the keyboard, without its icon.
+        $assert(true === ($navigation['showSubmenuIcon'] ?? null) && str_contains($navigation['className'] ?? '', 'blocks-engine-navigation-unseen-submenu-toggle')
+            && 1 === preg_match('/unseen-submenu-toggle[^{}]*>svg\{display:none\}/', $emittedCss), "$row: the toggle's own caret is the only submenu indicator");
         preg_match('/blocks-engine-navigation-anchor-[a-f0-9]{12}-\d+/', $attrs['className'], $marker);
         $assert(isset($marker[0]), "$row: toggle has an item-addressed author selector subject");
         $assert(1 === preg_match('/[^{}]*' . 'nth-child\\((?:1|-n\\+\\d+)\\)' . '[^{}]*:where\(\.wp-block-navigation-item__content\)[^{}]*\{[^{}]*padding:0[;}]/', $emittedCss), "$row: authored li button rule resets toggle padding");
