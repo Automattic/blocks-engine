@@ -149,7 +149,11 @@ final class ShellExtraction
                     // still proves it is one shell across routes whose own
                     // stylesheets resolve the landmark box differently.
                     if (array() === $bindings['refs']) $identity['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($shown), $area);
-                    $page['_source_shared_variant_identities'][$area][$class][$row['identity_markup']] = $identity;
+                    // A device copy's candidate is identified without the marks
+                    // the capture adds to that copy; its source row keeps them.
+                    foreach (array($row['identity_markup'], ShellCandidateDiscovery::deviceCopyIdentity($row['markup'])) as $key) {
+                        $page['_source_shared_variant_identities'][$area][$class][$key] = $identity;
+                    }
                 }
             }
             if (!is_array($page['shell_candidates'] ?? null)) continue;

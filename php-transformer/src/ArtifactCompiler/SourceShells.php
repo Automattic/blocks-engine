@@ -160,6 +160,14 @@ final class SourceShells
         $toggles = iterator_to_array($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array());
         $panels = self::restAdoptedDialogs($xpath, $toggles);
         if (null === $panels) return array();
+        // The projection adds a dialog of its own beside a panel it leaves in place.
+        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][not(@data-blocks-engine-placement="in-place")]') ?: array() as $dialog) {
+            if (!$dialog instanceof \DOMElement) continue;
+            foreach ($toggles as $toggle) {
+                if (!$toggle instanceof \DOMElement || $toggle->getAttribute('aria-controls') !== $dialog->getAttribute('id')) continue;
+                if (0 < ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . '="' . str_replace('"', '', $toggle->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) . '"]')?->length ?? 0)) { $dialog->parentNode?->removeChild($dialog); break; }
+            }
+        }
         foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . ']') ?: array() as $panel) {
             if (!$panel instanceof \DOMElement) continue;
             $resting = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting'] ?? null;
@@ -196,10 +204,11 @@ final class SourceShells
         foreach (array(array(), array('aria-controls'), array('aria-controls', 'aria-haspopup'), array('aria-controls', 'aria-expanded'), array('aria-controls', 'aria-haspopup', 'aria-expanded')) as $written) {
             foreach ($source as $key => $attributes) foreach ($attributes as $name => $value) {
                 // Only a generated id proves the capture wrote `aria-controls`.
-                $added = in_array($name, $written, true) && ('aria-controls' !== $name || str_starts_with($value, CaptureEvidence::DIALOG_CLASS . '-'));
+                $added = in_array($name, $written, true) && ('aria-controls' !== $name || str_starts_with($value, CaptureEvidence::DIALOG_CLASS . '-') || str_starts_with($value, self::PROJECTED_DIALOG_ID_PREFIX));
                 if ($added) $toggles[$key]->removeAttribute($name); else $toggles[$key]->setAttribute($name, $value);
             }
             $markups[(string) $dom->saveHTML($root)] = $hasContent;
+            $markups[self::withModalsLast((string) $dom->saveHTML($root))] ??= $hasContent;
             $contents = array();
             foreach ($panels as $index => $panel) while ($panel->firstChild) $contents[$index][] = $panel->removeChild($panel->firstChild);
             $markups[(string) $dom->saveHTML($root)] ??= false;
@@ -208,6 +217,29 @@ final class SourceShells
         $identities = array();
         foreach ($markups as $reading => $keepsContent) $identities[self::identity($reading)] ??= $keepsContent;
         return $identities;
+    }
+
+    /**
+     * The landmark with its modal dialogs out of their hidden capture
+     * envelopes and at its end. The capture wraps the panel it opened and
+     * moves it beside its trigger, without recording where it was; a route
+     * whose menu stayed closed still has the bare panel in that place. A modal
+     * renders over the page wherever it sits, so its place is not the design's.
+     */
+    public static function withModalsLast(string $markup): string
+    {
+        if (!str_contains($markup, 'aria-modal="true"')) return $markup;
+        $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
+        $xpath = new \DOMXPath($dom);
+        foreach (iterator_to_array($xpath->query('//div[@role="dialog"][@hidden][not(@id)][not(@class)][*]') ?: array(), false) as $envelope) {
+            if ($envelope instanceof \DOMElement) $envelope->replaceWith(...iterator_to_array($envelope->childNodes, false));
+        }
+        $root = $dom->getElementsByTagName('body')->item(0)?->firstElementChild;
+        if (!$root instanceof \DOMElement) return $markup;
+        foreach (iterator_to_array($xpath->query('//*[@role="dialog"][@aria-modal="true"][not(ancestor::*[@role="dialog"][@aria-modal="true"])]') ?: array(), false) as $modal) {
+            if ($modal instanceof \DOMElement && $modal !== $root) $root->appendChild($modal);
+        }
+        return (string) $dom->saveHTML($root);
     }
 
     private const ADOPTED_DIALOG_XPATH = '//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]';
@@ -269,7 +301,8 @@ final class SourceShells
      * the items whose submenu holds that link, wearing the classes the same
      * items have in another route's landmark. A theme's class for the current
      * page can have any name; that the item links to the served route, and that
-     * nothing else differs, is what makes it route state. The caller compares
+     * nothing else differs, is what makes it route state. So is a section's
+     * toggle being open on the routes its submenu holds. The caller compares
      * the result with `$resting`, so any other difference still counts.
      *
      * @param callable(string):bool $namesRoute Whether an href links to the landmark's own route.
@@ -286,6 +319,15 @@ final class SourceShells
             for ($node = $link, $peer = $peers[$position]; $node instanceof \DOMElement && $peer instanceof \DOMElement; $node = $node->parentNode, $peer = $peer->parentNode) {
                 if ($node !== $link && 'li' !== strtolower($node->tagName)) continue;
                 if ($peer->hasAttribute('class')) $node->setAttribute('class', $peer->getAttribute('class')); else $node->removeAttribute('class');
+                // The section holding the served item can be open on its route.
+                if ($node === $link) continue;
+                $toggles = array_map(static fn(\DOMElement $item): array => array_values(array_filter(iterator_to_array($item->getElementsByTagName('*'), false), static function (\DOMElement $toggle) use ($item): bool {
+                    if (!$toggle->hasAttribute('aria-expanded')) return false;
+                    for ($owner = $toggle->parentNode; $owner instanceof \DOMElement && 'li' !== strtolower($owner->tagName);) $owner = $owner->parentNode;
+                    return $owner === $item;
+                })), array($node, $peer));
+                if (count($toggles[0]) !== count($toggles[1])) continue;
+                foreach ($toggles[0] as $index => $toggle) $toggle->setAttribute('aria-expanded', $toggles[1][$index]->getAttribute('aria-expanded'));
             }
         }
         $root = $dom->getElementsByTagName('body')->item(0)?->firstElementChild;

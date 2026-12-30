@@ -886,7 +886,7 @@ final class NavigationItemExtractor
             }
 
             $submenuAttrs = array(
-                'label' => null !== $siblingLabel && 'a' !== strtolower($anchor->tagName)
+                'label' => null !== $siblingLabel && 'a' !== strtolower($anchor->tagName) && !$anchor->hasAttribute('aria-haspopup')
                     ? trim(preg_replace('/\s+/', ' ', $this->discovery->visibleText($anchor)) ?? '')
                     : $this->anchorLabel($anchor, $innerHtml, $navigationContext),
                 'url'   => SourceDom::safeNavigationUrl(null !== $titleLink ? $titleLink->getAttribute('href') : ($anchor->hasAttribute('href') ? $anchor->getAttribute('href') : '')),
@@ -1964,6 +1964,36 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether a list item's label declares the popup beside it: the label
+     * holds a control with `aria-haspopup`, and the sibling holds the one list
+     * it opens. The declaration names the submenu where no class does.
+     */
+    private function isDeclaredPopupList(?DOMElement $label, DOMElement $popup): bool
+    {
+        if ( ! $label instanceof DOMElement || ! $label->parentNode instanceof DOMElement || 'li' !== strtolower($label->parentNode->tagName) ) {
+            return false;
+        }
+        $lists = 0;
+        foreach ( array( 'ul', 'ol' ) as $tag ) {
+            $lists += ( $tag === strtolower($popup->tagName) ? 1 : 0 ) + $popup->getElementsByTagName($tag)->length;
+        }
+        if ( 1 !== $lists ) {
+            return false;
+        }
+
+        return array() !== self::popupControls($label);
+    }
+
+    /** @return list<DOMElement> The elements of an item's label that declare a popup, the label itself included. */
+    private static function popupControls(DOMElement $label): array
+    {
+        return array_values(array_filter(
+            array( $label, ...iterator_to_array($label->getElementsByTagName('*'), false) ),
+            static fn(mixed $control): bool => $control instanceof DOMElement && in_array(strtolower(trim(SourceDom::attr($control, 'aria-haspopup'))), array( 'true', 'menu' ), true)
+        ));
+    }
+
+    /**
      * A signalled submenu can be paired with a text label or a link carrier.
      * Empty capture-counterpart anchors do not supply or compete for its label.
      */
@@ -1982,7 +2012,8 @@ final class NavigationItemExtractor
             if ( ! $child instanceof DOMElement ) {
                 return null;
             }
-            if ( $this->discovery->hasSubmenuSignal($child) && 0 < $child->getElementsByTagName('a')->length ) {
+            if ( 0 < $child->getElementsByTagName('a')->length
+                && ( $this->discovery->hasSubmenuSignal($child) || $this->isDeclaredPopupList($label, $child) ) ) {
                 $hasSubmenu = true;
                 continue;
             }
@@ -2017,7 +2048,13 @@ final class NavigationItemExtractor
             return $links[0];
         }
 
-        return '' !== trim($this->discovery->visibleText($label)) ? $label : null;
+        if ( '' === trim($this->discovery->visibleText($label)) ) {
+            return null;
+        }
+        // Beside an icon control, the control holding the text is the label.
+        $named = array_values(array_filter(self::popupControls($label), fn(DOMElement $control): bool => '' !== trim($this->discovery->visibleText($control))));
+
+        return 1 === count($named) ? $named[0] : $label;
     }
 
     private function containsNavigationAnchor(DOMElement $element, callable $innerHtml): bool
