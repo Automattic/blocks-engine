@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
@@ -14,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
@@ -200,14 +202,18 @@ final class AuthorStylesheetProjector
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
         // Only important declarations count, so drop every other state rule
         // before matching the rest against each block's source elements.
-        $importantStateRules = array_filter(
-            $context->sourceStyles->navigationStateRules(),
-            static fn (array $rule): bool => array() !== array_filter($rule['declarations'], static fn (mixed $value): bool => CssValueInspector::isImportant((string) $value))
-        );
+        $importantStateRules = array();
+        foreach ($context->sourceStyles->navigationStateRules() as $rule) {
+            if (array() !== array_filter($rule['declarations'], static fn (mixed $value): bool => CssValueInspector::isImportant((string) $value))) {
+                $rule['parsed_selector'] = $context->sourceStyles->parsedSelector((string) ($rule['base_selector'] ?? ''));
+                $importantStateRules[] = $rule;
+            }
+        }
+        $importantStateIndex = CssSubjectIndex::build($importantStateRules, true);
         $projected = BlockOwnedImportantGuard::stylesheet(
             $projected,
             $emittedDocument,
-            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context, $importantStateRules),
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context, $importantStateIndex),
             $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
@@ -1514,7 +1520,7 @@ final class AuthorStylesheetProjector
 
         $css .= $this->editorOverrideRules($css, $context);
 
-        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
+        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
     }
 
     /**
@@ -1775,6 +1781,30 @@ final class AuthorStylesheetProjector
                     $rules .= EditorShellBoundary::css(EditorShellBoundary::rule($selector, $body, markup: $markup));
                 }
                 return $rules;
+            }
+        );
+    }
+
+    /**
+     * The editor puts an element of its own between a container and an empty
+     * Group in it, so a rule that reaches the Group as a child (its place in a
+     * grid, its margins) misses it. Restate that last step through the
+     * element, at the authored specificity.
+     */
+    private function editorEmptyGroupVariants(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return '';
+        }
+        return ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $variant = EditorShellBoundary::emptyGroupSelector($selector, $markup);
+                    if ( null !== $variant ) $selectors[] = $variant;
+                }
+                return array() === $selectors ? '' : implode(',', $selectors) . '{' . $body . '}';
             }
         );
     }
@@ -2672,9 +2702,9 @@ final class AuthorStylesheetProjector
      * and in any interaction state. The block then renders that value whichever
      * of those rules applies, so none of them has to override it.
      *
-     * @param array<int, array<string, mixed>> $importantStateRules State rules with an important declaration.
+     * @param array<string, mixed> $importantStateIndex Subject index of state rules with an important declaration.
      */
-    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context, array $importantStateRules): bool
+    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context, array $importantStateIndex): bool
     {
         $value = SourceDeclarations::inline($block)[$property] ?? '';
         // A group's colour keeps the preset its important rules read, so only
@@ -2693,7 +2723,8 @@ final class AuthorStylesheetProjector
         foreach ( $sources as $source ) {
             $comparable = fn (string $declared): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($declared), $source));
             $rules = $context->sourceStyles->matchingRules($source, 'static-conditional');
-            foreach ( $importantStateRules as $rule ) {
+            foreach ( CssSubjectIndex::entries($source, $importantStateIndex, $context->sourceStyles->selectorMatchCache) as ['rule' => $rule] ) {
+                ++$context->sourceStyles->importantStateRuleChecks;
                 if ( $context->sourceStyles->matches($source, (string) ( $rule['base_selector'] ?? '' )) ) $rules[] = $rule;
             }
             foreach ( $rules as $rule ) {

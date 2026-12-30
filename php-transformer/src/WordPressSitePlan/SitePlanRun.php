@@ -211,24 +211,30 @@ final class SitePlanRun
 
     /**
      * The width of the centered text column captured posts share, or null
-     * when no two of them share one.
+     * when no two of them share one, with those posts' measured columns.
      *
      * @param array<int,array<string,mixed>> $pages
+     * @return array{width:float,columns:list<list<array<string,mixed>>>}|null
      */
-    private function measuredPostColumn(array $pages): ?float
+    private function measuredPostColumn(array $pages): ?array
     {
-        $posts = $widths = array();
+        $posts = $widths = $columns = array();
         foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
         // Each post's own widest text, not a box every post merely carries: a
         // hidden phone copy is measured on desktop too.
         foreach ($this->initialDocuments as $document) {
             if (!isset($posts[$document['source_path'] ?? ''])) continue;
-            $width = AuthoredPostColumn::centeredWidth(self::proseColumn($document)['prose_columns'] ?? array());
-            if (null !== $width) $widths[] = (string) round($width);
+            $boxes = self::proseColumn($document)['prose_columns'] ?? array();
+            $width = AuthoredPostColumn::centeredWidth($boxes);
+            if (null === $width) continue;
+            $widths[] = (string) round($width);
+            $columns[(string) round($width)][] = $boxes;
         }
         $counts = array_count_values($widths);
         arsort($counts);
-        return array() === $counts || reset($counts) < 2 ? null : (float) array_key_first($counts);
+        if (array() === $counts || reset($counts) < 2) return null;
+        $shared = array_key_first($counts);
+        return array('width' => (float) $shared, 'columns' => $columns[$shared]);
     }
 
     /**

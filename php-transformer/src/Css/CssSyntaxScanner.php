@@ -333,6 +333,24 @@ final class CssSyntaxScanner
      */
     public static function closedAtEnd(string $css): string
     {
+        // Each stage joins the same few sheets, nearly all already closed.
+        static $closed = array();
+        $key = hash('xxh128', $css, true);
+        if ( isset($closed[ $key ]) ) return $css;
+        $result = self::closeAtEnd($css);
+        if ( $result === $css ) {
+            if ( count($closed) >= 4096 ) $closed = array();
+            $closed[ $key ] = true;
+        }
+        return $result;
+    }
+
+    /** Stylesheets read to their end, not counting ones known to be closed. */
+    public static int $sheetsReadToEnd = 0;
+
+    private static function closeAtEnd(string $css): string
+    {
+        ++self::$sheetsReadToEnd;
         $length = strlen($css);
         $state = self::state();
         $blocks = 0;

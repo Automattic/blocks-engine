@@ -33,17 +33,9 @@ final class CustomPropertyResolver
 
         // Conditional palette definitions are runtime values, not capture
         // constants. Keep their references live in every emitted carrier.
-        $live = array();
-        if ($element instanceof DOMElement) {
-            for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode instanceof DOMElement ? $node->parentNode : null) {
-                foreach ($this->session->sourceStyleResolutionState()->matchingRules($node, 'conditional') as $rule) {
-                    if (!str_contains(implode(' ', $rule['conditions'] ?? array()), 'prefers-color-scheme')) continue;
-                    foreach ($rule['cascadedDeclarations'] ?? array() as $name => $_declared) {
-                        if (str_starts_with((string) $name, '--')) $live[$name] = true;
-                    }
-                }
-            }
-        }
+        $live = $element instanceof DOMElement
+            ? $this->session->sourceStyleResolutionState()->liveColorSchemeProperties($element)
+            : array();
         return $this->expand($value, $customProperties, $live);
     }
 

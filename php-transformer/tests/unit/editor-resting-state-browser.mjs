@@ -67,6 +67,27 @@ try {
             image: {hidden: render({...image, clientId: 'image'}).props.wrapperProps?.hidden === true, linkClass: document.querySelector('a').className, height: style.height, radius: style.borderTopLeftRadius},
         };
     }, fixture);
+    // The menu item that links to the page being edited is the current one.
+    const currentItems = await page.evaluate(({script}) => {
+        let filter = null; let post = {type: 'page', link: 'https://example.com/about/'};
+        const editor = {getCurrentPostType: () => post.type, getCurrentPostAttribute: name => 'link' === name ? post.link : undefined};
+        window.wp = {
+            hooks: {addFilter: (name, namespace, callback) => { if ('editor.BlockListBlock' === name) filter = callback; }},
+            element: {createElement: (type, props) => ({type, props}), useEffect: effect => effect(), useState: value => [value, () => {}]},
+            data: {useSelect: read => read(name => 'core/editor' === name ? editor : {})},
+            compose: {createHigherOrderComponent: hoc => hoc},
+        };
+        new Function(script)();
+        const marked = (url, name = 'core/navigation-link') => {
+            document.body.innerHTML = '<div id="block-item"><a class="wp-block-navigation-item__content">Label</a><div><a class="wp-block-navigation-item__content">Nested</a></div></div>';
+            filter('BlockListBlock')({name, clientId: 'item', attributes: {url}});
+            return [...document.querySelectorAll('a')].map(link => link.getAttribute('aria-current'));
+        };
+        const page = {own: marked('/about/'), submenu: marked('https://example.com/about', 'core/navigation-submenu'), other: marked('/contact/'), anchor: marked('/about/#team'), elsewhere: marked('https://example.org/about/')};
+        post = {type: 'wp_template', link: 'https://example.com/about/'};
+        return {...page, template: marked('/about/')};
+    }, fixture);
+    assert.deepEqual(currentItems, {own: ['page', null], submenu: ['page', null], other: [null, null], anchor: [null, null], elsewhere: [null, null], template: [null, null]}, 'only the menu item that links to the edited page is current');
     assert.deepEqual(result.runtime, {rest: true, editing: false}, 'a runtime-hidden block is hidden at rest and shown while selected');
     assert.deepEqual(result.dialog, {rest: true, editing: false}, 'a closed dialog is hidden at rest and shown while selected');
     assert.deepEqual(result.dropdown, {rest: true, editing: false}, 'a panel adopted as a closed in-place dropdown is hidden at rest and shown while selected');

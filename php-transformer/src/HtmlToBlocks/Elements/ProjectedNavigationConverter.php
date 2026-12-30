@@ -1532,7 +1532,7 @@ final class ProjectedNavigationConverter implements ElementConverter
      * viewport, as a portable colour, or ''. A glyph that paints with
      * currentColor takes its own resolved text colour.
      */
-    private function sourceGlyphColor(DOMElement $toggle): string
+    public function sourceGlyphColor(DOMElement $toggle): string
     {
         $glyph = null;
         foreach ( $toggle->getElementsByTagName('svg') as $svg ) {

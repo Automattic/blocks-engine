@@ -129,10 +129,45 @@ final class GeneratedSupportStylesheetState
         $this->navigationEditorItemStyles[$marker] = compact('marker', 'declarations');
     }
 
+    /** @var array<string, true> Markers of submenu parents whose link fills its item. */
+    private array $navigationEditorFilledSubmenus = array();
+
+    /**
+     * The editor renders a submenu parent's link as a button, which shrinks to
+     * its text where the published link fills the item.
+     */
+    public function registerNavigationEditorFilledSubmenu(string $marker): void
+    {
+        if ('' !== $marker) $this->navigationEditorFilledSubmenus[$marker] = true;
+    }
+
+    /** @var array<string, array<string, list<string>>> Classes of the text elements inside a link, by the link's marker. */
+    private array $navigationEditorLabels = array();
+
+    /** Remember which source element the editor's plain label of a link stands for. */
+    public function registerNavigationEditorLabel(string $marker, string $classes): void
+    {
+        if ('' !== $marker) $this->navigationEditorLabels[$marker][$classes] = preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+    }
+
+    /**
+     * Markers of the links whose text element has all these classes.
+     *
+     * @param list<string> $classes
+     * @return list<string>
+     */
+    public function navigationEditorLabelMarkers(array $classes): array
+    {
+        return array_map(strval(...), array_keys(array_filter($this->navigationEditorLabels, static fn (array $labels): bool => array() !== array_filter($labels, static fn (array $own): bool => array() === array_diff($classes, $own)))));
+    }
+
     /** @return list<string> */
     public function navigationEditorItemStyleRules(): array
     {
         $rules = array();
+        if (array() !== $this->navigationEditorFilledSubmenus) {
+            $rules[] = ':root .wp-block-navigation .wp-block-navigation-item:is(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, array_keys($this->navigationEditorFilledSubmenus))) . ')>button.wp-block-navigation-item__content{width:-webkit-fill-available;width:stretch}';
+        }
         foreach ($this->navigationEditorItemStyles as $entry) {
             if ('' !== $entry['declarations']) {
                 $rules[] = ':root .wp-block-navigation .wp-block-navigation-item.' . $entry['marker'] . '{' . $entry['declarations'] . '}';
@@ -546,12 +581,13 @@ final class GeneratedSupportStylesheetState
         return $this->navigationLinkLeadingIcons[$className] ?? '';
     }
 
-    /** @var array<string, array{box: string, glyph: string, item: string, content: string}> */
+    /** @var array<string, array{box: string, glyph: string, item: string, content: string, drawn: bool}> */
     private array $navigationSubmenuIconGeometry = array();
 
-    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = ''): void
+    /** `$drawn`: the glyph declarations paint the source's drawing, and the item is a grid whose next line holds the submenu. */
+    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = '', bool $drawn = false): void
     {
-        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
+        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content, 'drawn' => $drawn);
     }
 
     /** @var array<string, string> */
@@ -562,12 +598,21 @@ final class GeneratedSupportStylesheetState
         $this->navigationPanelBoxes[$className] = $box;
     }
 
-    /** @var array<string, string> */
+    /** @var array<string, array{paint: string, below: bool}> */
     private array $navigationOpenSections = array();
 
-    public function registerNavigationOpenSection(string $className, string $paint): void
+    /** `$below`: open on the pages the submenu names, closed on the parent's own page. */
+    public function registerNavigationOpenSection(string $className, string $paint, bool $below = false): void
     {
-        $this->navigationOpenSections[$className] = $paint;
+        $this->navigationOpenSections[$className] = array('paint' => $paint, 'below' => $below);
+    }
+
+    /** @var array<string, array{panel: string, open_glyph: string}> */
+    private array $navigationInFlowSubmenus = array();
+
+    public function registerNavigationInFlowSubmenu(string $className, string $panel, string $openGlyph): void
+    {
+        $this->navigationInFlowSubmenus[$className] = array('panel' => $panel, 'open_glyph' => $openGlyph);
     }
 
     /** @var array<string, array{place: string, menu: bool}> */
@@ -698,6 +743,10 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
                 if ( '' !== $geometry['glyph'] ) $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( $geometry['drawn'] ) {
+                    $parts[] = $selector . '>svg>*{display:none}';
+                    $parts[] = $item . '>.wp-block-navigation__submenu-container{grid-area:2/1/3/-1}';
+                }
             }
         }
         foreach ($this->navigationPanelPlacements as $className => $placement) {
@@ -705,20 +754,35 @@ final class GeneratedSupportStylesheetState
                 $menu = '.wp-block-navigation:not(:has(.is-menu-open))';
                 $parts[] = $menu . ' :is(.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container):has(.' . $className . '),'
                     . $menu . ' .wp-block-navigation-item.' . $className . ($placement['menu'] ? ',' . $menu . ':has(.' . $className . ')' : '') . '{position:static!important}';
-                $parts[] = $menu . ' .wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
+                // The item is named twice: a menu whose submenus leave a clipping
+                // landmark resets their insets to `auto` at one class less.
+                $parts[] = $menu . ' .wp-block-navigation-item.wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
             }
         }
-        foreach ($this->navigationOpenSections as $className => $paint) {
+        foreach ($this->navigationInFlowSubmenus as $className => $submenu) {
             if (str_contains($serializedBlocks, $className)) {
-                $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
+                $item = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)';
+                // The editor draws no toggle: there core's own flyout shows the panel.
+                $parts[] = $item . '>.wp-block-navigation-submenu__toggle[aria-expanded="true"]~.wp-block-navigation__submenu-container{position:static!important;width:auto!important;height:auto!important;min-width:0!important;margin:0!important;border-width:0!important;' . $submenu['panel'] . '}';
+                $parts[] = $item . '>.wp-block-navigation-submenu__toggle:not([aria-expanded="true"])~.wp-block-navigation__submenu-container{display:none!important}';
+                if ('' !== $submenu['open_glyph']) $parts[] = $item . '>.wp-block-navigation-submenu__toggle[aria-expanded="true"]>svg{transform:' . $submenu['open_glyph'] . '}';
+            }
+        }
+        foreach ($this->navigationOpenSections as $className => ['paint' => $paint, 'below' => $below]) {
+            if (str_contains($serializedBlocks, $className)) {
+                $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item'
+                    . ($below ? ':has(>.wp-block-navigation__submenu-container [aria-current="page"])' : '');
                 $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
             }
         }
+        // Closed on its parent's own page, such a panel has no box there either.
+        $below = array() !== array_filter(array_column($this->navigationOpenSections, 'below'))
+            ? ':where(:not([class*="blocks-engine-navigation-section-open-below-"]),:has(>.wp-block-navigation__submenu-container [aria-current="page"]))' : '';
         foreach ($this->navigationPanelBoxes as $className => $box) {
             if (str_contains($serializedBlocks, $className)) {
                 // Closed, Core gives the panel no size; its box there would widen the page.
-                $parts[] = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . ':is(:hover,:focus-within,:has(>[aria-expanded="true"]),[class*="blocks-engine-navigation-section-open-"].current-menu-item)>.wp-block-navigation__submenu-container{' . $box . '}';
+                $parts[] = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . ':is(:hover,:focus-within,:has(>[aria-expanded="true"]),[class*="blocks-engine-navigation-section-open-"].current-menu-item' . $below . ')>.wp-block-navigation__submenu-container{' . $box . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {
