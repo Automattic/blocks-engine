@@ -555,6 +555,7 @@ final class PresetBlockBinding
             // `!important` one keeps winning over the inline preset.
             if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context', '!breakpoint'), true)) $observation = null;
             $slug = $this->values->matchBindingPresetSlug($property, 'fontSize' === $key && is_string($literal) ? $this->values->keywordFontSize($this->values->resolve($literal)) : $literal, $observation);
+            if (null === $slug && 'fontFamily' === $key && is_string($literal)) $slug = $this->theme->headingTypefaceSlug($html, $this->values->resolve($literal));
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without

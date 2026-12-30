@@ -1426,6 +1426,17 @@ final class PresetThemeStyles
     }
 
     /**
+     * The heading element's font preset when a heading's own stack renders the
+     * same typeface with other fallbacks: no preset holds that stack.
+     */
+    public function headingTypefaceSlug(string $html, string $value): ?string
+    {
+        if (!preg_match('/^<(h[1-6])\b/i', $html, $match)) return null;
+        $tag = strtolower($match[1]);
+        return $this->rendersDefaultTypeface($tag, $value) ? $this->fontDefaultSlugs[$tag] ?? null : null;
+    }
+
+    /**
      * Whether a rule on one of the element's classes still states its default
      * font in the published stylesheet, because yieldDefaults() cannot prove
      * that dropping it renders the same. It would hide a Global Styles edit
