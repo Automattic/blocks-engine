@@ -1627,8 +1627,8 @@ final class NavigationPatternContext
      * {@see self::navigationLinkBoxMarker()} applies to a carried side. A
      * router that marks the current link with a weight utility
      * (`font-semibold`) adds its font weight the same way; weight is not a
-     * box side, so it resets nothing on the item. Borders follow
-     * {@see self::currentItemBorder()}.
+     * box side, so it resets nothing on the item. A fill keeps its corners and
+     * its shadow. Borders follow {@see self::currentItemBorder()}.
      *
      * @param ?DOMElement $sourceItem The source element core's item stands in for.
      * @return array{content: string, item_reset: string}
@@ -1641,7 +1641,11 @@ final class NavigationPatternContext
             if ( isset($declarations['padding']) ) {
                 $declarations += array_combine($sides, CssValueInspector::expandBoxShorthand((string) $declarations['padding']));
             }
-            return array_intersect_key($declarations, array_flip(array_merge(array( 'background-color', 'font-weight' ), $sides)));
+            $fill = $this->solidFill($declarations);
+            if ( '' !== $fill ) $declarations += array( 'background-color' => $fill );
+            // A shorthand that states more than a colour paints as a whole.
+            if ( '' !== $fill || 0 === preg_match('/gradient\(/i', (string) ($declarations['background'] ?? '')) ) unset($declarations['background']);
+            return array_intersect_key($declarations, array_flip(array_merge(array( 'background', 'background-color', 'border-radius', 'box-shadow', 'font-weight' ), $sides)));
         };
         $resting = $box($this->restingStyle($anchor));
         $content = array();
@@ -1651,7 +1655,14 @@ final class NavigationPatternContext
             $value = trim((string) $value);
             if ( $value === trim((string) ($resting[$property] ?? '')) || ! $this->safeNavigationBoxValue($property, $value) ) continue;
             $content[] = $property . ':' . $value;
-            if ( ! str_starts_with($property, 'padding') || null === $sourceItem ) continue;
+            if ( null === $sourceItem ) {
+                // Core's item wears the classes of a link directly in the menu,
+                // so the link's own rule paints and pads the item as well.
+                $itemReset = str_starts_with($property, 'padding') ? '0' : array( 'background' => 'none', 'background-color' => 'transparent', 'box-shadow' => 'none' )[$property] ?? '';
+                if ( '' !== $itemReset ) $reset[] = $property . ':' . $itemReset;
+                continue;
+            }
+            if ( ! str_starts_with($property, 'padding') ) continue;
             $itemValue = trim((string) ($item[$property] ?? ''));
             $reset[] = $property . ':' . ( $this->safeNavigationBoxValue($property, $itemValue) ? $itemValue : '0' );
         }
