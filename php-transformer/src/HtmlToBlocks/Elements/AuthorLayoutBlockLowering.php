@@ -76,10 +76,12 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
             }
         }
         $attrs = $this->authorLayoutOwnership->cssOwnedGroupAttributes($element, false, $topologyChanged);
-        if ( 0 === count($children) && '' === SourceDom::renderedTextContent($element) ) {
-            // Empty source layout containers are visual boundaries, not new
-            // authoring targets. Mark them so the editor suppresses Core's
-            // layout picker without changing their saved frontend box.
+        if ( 0 === count($children) ) {
+            // Layout containers with no blocks (empty in the source, or left
+            // empty by content another block replaces, such as a closed menu
+            // dialog) are visual boundaries, not new authoring targets. Mark
+            // them so the editor suppresses Core's layout picker without
+            // changing their saved frontend box.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS

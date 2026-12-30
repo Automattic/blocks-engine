@@ -66,14 +66,18 @@ $assertions = array(
     array(! str_contains($ambiguousMarkup, '"overlayMenu":"mobile"'), 'ambiguous candidates do not fabricate a responsive menu association'),
 );
 
-$capturedMenu = ( new HtmlTransformer() )->transform(
-    '<header><a href="/">Northwind</a><button class="menu-toggle" id="menu-trigger" type="button" aria-label="Open menu" aria-controls="overlay" aria-expanded="false" data-blocks-engine-capture-disclosure-label="Open menu" data-blocks-engine-capture-dialog-trigger="overlay" aria-haspopup="dialog"><span></span><span></span><span></span></button>'
+$capturedMenuSource = '<header><a href="/">Northwind</a><button class="menu-toggle" id="menu-trigger" type="button" aria-label="Open menu" aria-controls="overlay" aria-expanded="false" data-blocks-engine-capture-disclosure-label="Open menu" data-blocks-engine-capture-dialog-trigger="overlay" aria-haspopup="dialog"><span></span><span></span><span></span></button>'
     . '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="overlay" data-blocks-engine-capture-dialog-panel="overlay"><div class="menu is-open" id="menu"><button type="button" aria-label="Close menu">Close</button><nav aria-label="Site"><a href="https://example.test/social"><!-- destination note --><span>Social</span></a><a href="mailto:hello@example.test">Contact</a></nav></div></div><button type="button" hidden data-blocks-engine-capture-dialog-close="overlay">Close</button></header>'
-    . '<dialog data-blocks-engine-captured-dialog="true" data-blocks-engine-triggers="menu-trigger"><nav><a href="/social">Social</a><a href="mailto:hello@example.test">Contact</a></nav></dialog>'
-)->toArray();
+    . '<dialog data-blocks-engine-captured-dialog="true" data-blocks-engine-triggers="menu-trigger"><nav><a href="/social">Social</a><a href="mailto:hello@example.test">Contact</a></nav></dialog>';
+$capturedMenu = ( new HtmlTransformer() )->transform($capturedMenuSource)->toArray();
 $capturedMenuMarkup = (string) ($capturedMenu['serialized_blocks'] ?? '');
 $assertions[] = array(str_contains($capturedMenuMarkup, '"overlayMenu":"always"') && str_contains($capturedMenuMarkup, 'Social') && str_contains($capturedMenuMarkup, 'Contact') && !str_contains($capturedMenuMarkup, '/captured-dialog') && !str_contains($capturedMenuMarkup, '<!-- wp:button'), 'a capture-wired CSS-bar trigger owns its hidden overlay navigation at every width');
 $assertions[] = array(!str_contains($capturedMenuMarkup, '<!-- destination note -->') && !str_contains($capturedMenuMarkup, '&lt;!-- destination note'), 'navigation labels exclude HTML comments');
+// The layout wrapper that held the superseded dialog stays, now with no blocks:
+// the editor must not show core's layout picker in it.
+$emptiedLayer = ( new HtmlTransformer() )->transform('<style>.layer{position:absolute;inset:0;display:flex}</style>' . str_replace(array('<dialog ', '</dialog>'), array('<div class="layer"><dialog ', '</dialog></div>'), $capturedMenuSource))->toArray();
+$emptiedLayerCss = implode("\n", array_column($emptiedLayer['assets'] ?? array(), 'content'));
+$assertions[] = array(1 === preg_match('/<div class="wp-block-group layer [^"]*\bblocks-engine-empty-visual-group\b[^"]*"><\/div>/', (string) ($emptiedLayer['serialized_blocks'] ?? '')) && str_contains($emptiedLayerCss, '.blocks-engine-empty-visual-group.wp-block-group__placeholder>*{display:none!important}'), 'a layout wrapper emptied by a superseded menu dialog hides the layout picker in the editor');
 // A capture-wired trigger keeps its source viewport: one visible at every
 // width opens an `always` overlay, while a mobile-first `md:hidden` trigger
 // beside a `hidden md:flex` desktop menu stays a mobile-only overlay whose
