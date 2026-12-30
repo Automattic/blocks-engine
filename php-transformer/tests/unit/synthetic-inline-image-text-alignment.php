@@ -107,6 +107,17 @@ if (1 !== preg_match('/ > a > img[^{}]*\{[^}]*vertical-align:middle/', $css)) {
     fwrite(STDERR, 'FAIL: linked image keeps its vertical alignment' . PHP_EOL);
 }
 
+// The image's own paint stays on the image: the figure can be wider, or have no box.
+foreach (array('<p>%s</p>', '<div>%s</div>', '<a href="b.html">%s</a>') as $frame) {
+    $result = (new HtmlTransformer())->transform(sprintf($frame, '<img src="a.jpg" alt="" style="background-color:white;padding:8px">'))->toArray();
+    $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+    preg_match_all('/([^{}]+)\{[^{}]*(?:background-color:white|padding[^:;}]*:8px)[^{}]*\}/', $css, $rules);
+    if (array() === $rules[1] || array() !== preg_grep('/> img\s*$/', $rules[1], PREG_GREP_INVERT)) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: image keeps its own background and padding: ' . $frame . PHP_EOL);
+    }
+}
+
 if (0 < $failures) {
     exit(1);
 }

@@ -167,13 +167,16 @@ final class GeneratedBlockStyleProjector
         if ( array() === $fallbackDeclarations ) {
             return $attrs;
         }
+        // The figure around a bare image is the engine's own. It can be wider
+        // than the image, or generate no box: the paint is the image's.
         $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $sourceElement,
             array_diff($this->styleResolver->inlineStyle()->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
             array_keys($fallbackDeclarations),
             $fallbackDeclarations,
             false,
-            'core/button' === $name
+            'core/button' === $name,
+            'core/image' === $name && 'img' === strtolower($sourceElement->tagName)
         );
         if ( '' !== $carrier ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
