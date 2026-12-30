@@ -437,6 +437,10 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $targetInline->removeAttribute('size');
             }
             $this->carryInlineTextShadow($sourceInline, $targetInline);
+            if ( '' === $marker && 'mark' === strtolower($targetInline->tagName) && $this->rulesOutreachCarrierStyle($sourceInline) ) {
+                // The rules written for `mark` are projected onto this class.
+                $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), $this->session->authorSelectorProjectionState()->tagMarker('mark')));
+            }
             $existing = SourceDeclarations::inline($targetInline);
             // So is whether a text metric only restates the inherited one.
             $restated = array_diff_key(array_intersect_key($existing, self::TEXT_METRIC_INITIALS), $projected);
@@ -749,23 +753,24 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
-     * Whether a rule written for `span` styles this one beyond what its carrier
-     * states in its own style: a position, an opacity, a drawn `::after`.
+     * Whether a rule written for this element's tag styles it beyond what its
+     * carrier states in its own style: a position, an opacity, a drawn `::after`.
      */
-    private function rulesOutreachCarrierStyle(DOMElement $span): bool
+    private function rulesOutreachCarrierStyle(DOMElement $element): bool
     {
         $styles = $this->session->sourceStyleResolutionState();
         // `*` reaches the mark as it is, and a class rule has its own marker.
-        $namesSpan = static function (array $rule) use ($styles): bool {
+        $tagName = strtolower($element->tagName);
+        $namesTag = static function (array $rule) use ($styles, $tagName): bool {
             $compounds = $styles->parsedSelector((string) ($rule['selector'] ?? ''))['compounds'] ?? array();
-            return 'span' === strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? ''));
+            return $tagName === strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? ''));
         };
         foreach ( $styles->pseudoElementRules() as $rule ) {
-            if ( $namesSpan($rule) && $styles->matches($span, (string) ($rule['selector'] ?? '')) ) {
+            if ( $namesTag($rule) && $styles->matches($element, (string) ($rule['selector'] ?? '')) ) {
                 return true;
             }
         }
-        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($span, null, $namesSpan);
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null, $namesTag);
         return array() !== array_diff(array_keys($declared), self::INLINE_VISUAL_PROPERTIES, array( 'vertical-align' ));
     }
 

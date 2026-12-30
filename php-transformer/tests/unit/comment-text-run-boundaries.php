@@ -62,7 +62,7 @@ foreach ( $marked['assets'] ?? array() as $asset ) {
 $markBlocks = (string) ($marked['serialized_blocks'] ?? '');
 $assert(0 === preg_match('/(?:^|[},])\s*(?:\.mark\s*,\s*)?mark\s*[{,]/', $markCss), 'no author mark rule keeps a bare mark subject that reaches engine carriers', $markCss);
 $assert(1 === preg_match('/:where\(\.blocks-engine-source-mark-[0-9a-f]+-\d+\)[^{]*\{padding:\.1875em/', $markCss), 'the author mark rule addresses the source mark marker', $markCss);
-$assert(str_contains($markBlocks, '<mark style="padding:.1875em;background-color:#fcf8e3;color:inherit">hit</mark>'), 'a source mark keeps its author presentation', $markBlocks);
+$assert(str_contains($markBlocks, '<mark style="padding:.1875em;background-color:#fcf8e3">hit</mark>'), 'a source mark keeps its author presentation', $markBlocks);
 
 // Resolve display through author CSS, not just inline declarations.
 foreach ( array(
