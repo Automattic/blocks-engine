@@ -100,7 +100,7 @@ final class ContextTextPaint
         // the theme's heading style gives the same font.
         $ownsFont = $paragraph || $group || $quote || in_array($name, array( 'core/heading', 'core/list-item' ), true);
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
-$setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
+        $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
             return $attrs;
         }

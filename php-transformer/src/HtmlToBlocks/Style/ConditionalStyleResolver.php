@@ -1305,9 +1305,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
 
     /**
      * Whether a conditional rule, or another captured device's sheet, gives
-     * the element another font than its resting family. A breakpoint that scales a heading often restates the
-     * whole shorthand (`@media(min-width:700px){.brand h1{font:700 62px
-     * serif}}`), which leaves the family as it was.
+     * the element another font than its resting family. A breakpoint that
+     * scales a heading often restates the whole shorthand
+     * (`@media(min-width:700px){.brand h1{font:700 62px serif}}`), which
+     * leaves the family as it was.
      */
     public function variesFontFamily(DOMElement $element, ?string $family): bool
     {
