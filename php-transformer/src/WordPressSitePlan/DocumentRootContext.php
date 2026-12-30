@@ -371,7 +371,7 @@ $blocks_engine_document_attributes = static function ( string $element ) use ( &
 };
 $blocks_engine_document_hooks = array();
 PHP;
-        $code = PresentationDonors::runtime() . "\n" . $code;
+        $code = PresentationDonors::runtime(isset($donors['author'])) . "\n" . $code;
         $code = str_replace('            SHARED_TAG_FALLBACK' . "\n", null === $tagFallback ? '' : '            if ( $presentation && is_tag() && is_object( $object ) && isset( $object->slug ) ) return ' . var_export($tagFallback, true) . ";\n", $code);
         if (null !== $tagFallback) $code = str_replace(array('function blocks_engine_archive_path()', '$archive_path = blocks_engine_archive_path();'), array('function blocks_engine_archive_path( bool $presentation = false )', '$archive_path = blocks_engine_archive_path( true );'), $code);
         $hooks = array();

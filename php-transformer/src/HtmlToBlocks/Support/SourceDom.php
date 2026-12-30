@@ -1737,7 +1737,8 @@ final class SourceDom
     {
         $name = strtolower($name);
         if ( str_starts_with($name, 'on') || self::isInteractivityAttribute($name) || 'srcdoc' === $name
-            || CaptureEvidence::CURRENT_SOURCE === $name || CaptureEvidence::NATIVE_LOSSES === $name || BoxTree::isEvidenceAttribute($name) ) {
+            || CaptureEvidence::CURRENT_SOURCE === $name || CaptureEvidence::NATIVE_LOSSES === $name
+            || CaptureEvidence::COMMENT_FORM === $name || BoxTree::isEvidenceAttribute($name) ) {
             return null;
         }
         $srcset = 'srcset' === $name || 'imagesrcset' === $name;
