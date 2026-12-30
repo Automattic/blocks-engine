@@ -839,13 +839,9 @@
             "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1
         },
         "48-desktop-os-sim": {
-            "added b": 1,
             "added div [blocks-engine-control]": 2,
-            "added div [wp-block-group]": 1,
             "added figure [blocks-engine-synthetic-image-figure]": 1,
-            "added h1 [wp-block-heading]": 1,
             "added img": 1,
-            "added p": 1,
             "removed svg": 1,
             "retagged span>mark": 4
         },
