@@ -2874,7 +2874,7 @@ final class NavigationPatternContext
      * inline SVG has nowhere to land. An icon-only anchor keeps its accessible
      * name as the saved label and has that icon replace it visually; an
      * anchor that ALSO shows a word keeps that word and gets the icon
-     * projected beside it as a leading mark, so neither is lost. Either way
+     * projected beside it, on the side the source has it. Either way
      * the owning transformer registers the recovered presentation and this
      * returns an opaque marker class.
      */
@@ -2936,24 +2936,66 @@ final class NavigationPatternContext
             return $marker;
         }
 
-        $gap = $this->navigationLinkLeadingIconGap($svg);
-        $declarations = 'content:"";display:inline-block;vertical-align:middle;margin-inline-end:' . $gap . ';' . $box . $background;
-        $marker = 'blocks-engine-navigation-link-leading-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
+        // One artwork colour that follows the link's text keeps following it,
+        // on hover too, when the drawing is a mask over that colour.
+        if ( self::paintsOnlyInTextColor($svg, $markup) ) {
+            $size = 1.0 === $scale ? 'contain' : round($scale * 100, 4) . '% ' . round($scale * 100, 4) . '%';
+            $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/' . $size . ' no-repeat';
+            $background = ';background-color:currentColor;-webkit-mask:' . $image . ';mask:' . $image;
+        }
+        $trailing = self::followsLinkText($svg, $element);
+        // The author's own mark on that side of the link keeps its place; the
+        // icon then goes inside the label.
+        $side = $trailing ? 'after' : 'before';
+        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
+        $margin = $this->navigationLinkIconGap($svg, $element, $trailing ? 'margin-left' : 'margin-right', ! $inLabel);
+        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:middle;margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $margin . ';' . $box . $background;
+        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
     }
 
-    /**
-     * The gap the source placed between a leading icon and its label, read
-     * from the nearest ancestor (up to the anchor) that declares one —
-     * commonly a flex wrapper's `gap`/`column-gap`. Falls back to a small
-     * default so a source that expressed the gap only as component internals
-     * (not CSS) still gets a readable, non-zero separation.
-     */
-    private function navigationLinkLeadingIconGap(DOMElement $svg): string
+    /** Whether all of a link's text comes before its icon. */
+    private static function followsLinkText(DOMElement $svg, DOMElement $anchor): bool
     {
+        for ( $node = $svg; $node !== $anchor && $node instanceof DOMElement; $node = $node->parentNode ) {
+            for ( $next = $node->nextSibling; null !== $next; $next = $next->nextSibling ) {
+                if ( '' !== trim($next->textContent ?? '') ) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether every shape of a drawing is painted in the text colour around it. */
+    private static function paintsOnlyInTextColor(DOMElement $svg, string $materialized): bool
+    {
+        $source = (string) $svg->ownerDocument?->saveHTML($svg);
+        if ( false === stripos($source, 'currentColor') || 1 !== preg_match('/^<svg\b[^>]*\sfill="/i', $materialized)
+            || 1 === preg_match('/<(?:image|style|mask|filter|text)\b|url\(/i', $materialized) ) {
+            return false;
+        }
+        preg_match_all('/(?:\s(?:fill|stroke)="|[";\s](?:fill|stroke):)\s*([^";]+)/i', $materialized, $paints);
+        return 1 === count(array_diff(array_unique(array_map(static fn (string $paint): string => strtolower(trim($paint)), $paints[1])), array( 'none', 'transparent' )));
+    }
+
+    /**
+     * The space the source placed between an icon and its label: none to add
+     * when the link itself lays both out, the icon's own margin, or the gap
+     * of the nearest ancestor (up to the anchor) that declares one. Falls
+     * back to a small default so a source that expressed the gap only as
+     * component internals (not CSS) still gets a readable separation.
+     */
+    private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, string $marginProperty, bool $besideLabel): string
+    {
+        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$marginProperty] ?? ''));
+        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]*$/i', $margin) ? $margin : '';
+        if ( $besideLabel && $svg->parentNode === $anchor
+            && 1 === preg_match('/^(?:inline-)?(?:flex|grid)$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($anchor)['display'] ?? ''))) ) {
+            return '' === $margin ? '0' : $margin;
+        }
+        if ( '' !== $margin && 0.0 !== (float) $margin ) return $margin;
         $node  = $svg->parentNode;
         $depth = 0;
         while ( $node instanceof DOMElement && $depth < 4 ) {
