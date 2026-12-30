@@ -13,7 +13,7 @@ $document = static fn(string $body): string => '<!doctype html><html><head><titl
 $plan = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
     'files' => array(
-        array('path' => 'style.css', 'content' => 'a{color:#ddbd0c}.post-footer .post-labels{display:block}.Label li,.Label span.label-size,.byline.post-labels a{background-color:#000;border:1px solid #000;border-radius:15px;display:inline-block;margin:4px 4px 4px 0;padding:3px 8px}.Label a,.byline.post-labels a{color:#fff}'),
+        array('path' => 'style.css', 'content' => 'a{color:#ddbd0c}.post-footer .post-labels{display:block}.Label li,.Label span.label-size,.byline.post-labels a{background-color:#000;border:1px solid #000;border-radius:15px;display:inline-block;margin:4px 4px 4px 0;padding:3px 8px}.Label a,.byline.post-labels a{color:#fff;font-size:10px}.post .post-footer a{font-size:12px}'),
         array('path' => 'index.html', 'content' => $document('<main><h1>Archive</h1><p>' . $labels . '</p></main>')),
         array('path' => 'archive.html', 'content' => $document('<main><h1>Another archive</h1><p>' . $labels . '</p></main>')),
         ...array_map(static function (int $day) use ($document, $labels): array {
@@ -68,7 +68,7 @@ $rendered = str_replace(
     $markup
 );
 $html = '<!doctype html><html class="' . $root . '"><head><style>' . $globalStyles . $css . '</style></head><body>' . $rendered
-    . '<script>document.body.dataset.labelColor=getComputedStyle(document.querySelector(".wp-block-post-terms a")).color;document.body.dataset.ordinaryColor=getComputedStyle(document.querySelector("a[href=\'/other/\']")).color;</script></body></html>';
+    . '<script>const label=getComputedStyle(document.querySelector(".wp-block-post-terms a"));document.body.dataset.labelColor=label.color;document.body.dataset.labelBox=label.fontSize+" "+label.paddingLeft;document.body.dataset.ordinaryColor=getComputedStyle(document.querySelector("a[href=\'/other/\']")).color;</script></body></html>';
 $chrome = HeadlessChrome::find(true);
 $base = tempnam(sys_get_temp_dir(), 'post-terms-color-');
 $temp = $base . '.html';
@@ -81,4 +81,5 @@ try {
 }
 if (!str_contains($output, 'data-ordinary-color="rgb(221, 189, 12)"')) throw new RuntimeException('Expected gold on the ordinary link: ' . $output);
 if (!str_contains($output, 'data-label-color="rgb(255, 255, 255)"')) throw new RuntimeException('Expected white on the post-terms link: ' . $output);
+if (!str_contains($output, 'data-label-box="12px 8px"')) throw new RuntimeException('Expected the chip padding and the later, equally specific font size on the post-terms link: ' . $output);
 fwrite(STDOUT, "Post terms link color contract passed\n");
