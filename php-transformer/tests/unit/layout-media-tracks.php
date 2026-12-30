@@ -25,7 +25,7 @@ $walk($result['blocks']);
 if (!str_contains($markup, 'is-not-stacked-on-mobile')) {
     $failures[] = 'Columns save shape must serialize the native stacking opt-out.';
 }
-if (!str_contains($markup, 'wp:table') || !str_contains($markup, '<thead><tr><th>Sample</th>') || !str_contains($markup, 'Measurements')) {
+if (!str_contains($markup, 'wp:table') || !str_contains($markup, '<thead><tr><th scope="col">Sample</th>') || !str_contains($markup, 'Measurements')) {
     $failures[] = 'Semantic data table must retain its native table, header section and caption.';
 }
 $validity = (new Runtime())->validateBlockSerialization($markup);
