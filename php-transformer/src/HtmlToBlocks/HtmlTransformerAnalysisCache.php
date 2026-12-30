@@ -77,6 +77,10 @@ final class HtmlTransformerAnalysisCache
     public int $authorSelectorMatchResultBuilds = 0;
 
     public int $authorSelectorMatchResultHits = 0;
+    /** Inline semantic line-participation decisions. */
+    public int $inlineSemanticLineChecks = 0;
+    /** Candidate important state rules tested against a block's source. */
+    public int $importantStateRuleChecks = 0;
 
     public int $authorStyleRuleBuilds = 0;
 

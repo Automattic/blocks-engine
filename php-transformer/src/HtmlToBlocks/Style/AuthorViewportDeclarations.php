@@ -39,13 +39,11 @@ final class AuthorViewportDeclarations
     private ?array $breakpointSource = null;
     /** @var list<float> */
     private array $breakpoints = array();
-    private readonly DeviceDocumentCopies $deviceCopies;
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly SourceCascade $cascade
     ) {
-        $this->deviceCopies = new DeviceDocumentCopies();
     }
 
     /**
@@ -289,8 +287,9 @@ final class AuthorViewportDeclarations
         }
         // A device the element is not shown on gives it no value at all.
         $captured = $devices;
-        $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
-        [ $reference, $elsewhere ] = $this->deviceCopies->of($element, $devices);
+        $copies = $this->session->sourceStyleResolutionState()->deviceCopies();
+        $devices = $copies->showing($element, $devices);
+        [ $reference, $elsewhere ] = $copies->of($element, $devices);
         if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
             $reference = $devices[0];
         }
