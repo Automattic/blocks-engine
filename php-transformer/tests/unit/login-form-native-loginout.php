@@ -64,6 +64,18 @@ $cases += array(
     'registration two submits' => array( $registration . '<button>Sign up</button>', false ),
 );
 
+// One form that signs in and signs up: buttons switch the mode, and the field
+// only sign-up needs is hidden while signing in.
+$modes = '<div><button type="button">Log in</button><button type="button">Create an account</button></div>';
+$hiddenName = '<label hidden>Your name<input autocomplete="name"></label>';
+$cases += array(
+    'sign-in with a sign-up mode' => array( $modes . $hiddenName . $username . $password . '<button>Log in</button>', true, 'Create an account' ),
+    'sign-up with a sign-in mode' => array( $modes . $identity . $password . '<button>Create an account</button>', true, 'Create an account' ),
+    'sign-up mode shows its extra field' => array( $modes . '<label>Your name<input autocomplete="name"></label>' . $username . $password . '<button>Log in</button>', false ),
+    'sign-up mode hides a non-identity field' => array( $modes . '<label hidden>Favorite color<input></label>' . $username . $password . '<button>Log in</button>', false ),
+    'hidden field without a sign-up mode' => array( $hiddenName . $username . $password . '<button>Log in</button>', false ),
+);
+
 foreach ( $cases as $label => $case ) {
     [$controls, $converted] = $case;
     $registrationText = $case[2] ?? null;

@@ -16,6 +16,10 @@ use DOMText;
 /** Replaces plain credential forms with destination-owned WordPress authentication. */
 final class LoginBlockConverter
 {
+    private const REGISTRATION_LABEL = '/\b(?:register|registration|sign[\s_-]*up|create[\s_-]*(?:an?[\s_-]*)?account)\b/i';
+    private const REGISTRATION_URL = '/wp-login.php?action=register';
+    private const SIGN_IN_LABEL = '/^(?:log|sign)[\s_-]*in$/i';
+
     public function __construct(private readonly SourceBlockCreator $createBlock)
     {
     }
@@ -34,6 +38,9 @@ final class LoginBlockConverter
         $identityOnly = true;
         $registrationText = '';
         $usernames = 0;
+        $hiddenIdentities = 0;
+        $registrationMode = false;
+        $submitText = '';
         $checkboxes = 0;
         $terms = false;
         $submits = 0;
@@ -62,7 +69,11 @@ final class LoginBlockConverter
                 }
                 if ( in_array($type, array( 'text', 'email' ), true) ) {
                     $identityOnly = $identityOnly && ('email' === $type || 1 === preg_match('/\b(?:name|first[ _-]*name|last[ _-]*name|full[ _-]*name|display[ _-]*name|user[ _-]*name|user[ _-]*login|email|e-mail|log|login)\b/i', $this->controlSignal($control)));
-                    ++$usernames;
+                    if ( $this->isHiddenAtRest($control, $form) ) {
+                        ++$hiddenIdentities;
+                    } else {
+                        ++$usernames;
+                    }
                     continue;
                 }
                 if ( 'checkbox' === $type ) {
@@ -79,14 +90,15 @@ final class LoginBlockConverter
                 }
             }
             if ( in_array($tag, array( 'input', 'button' ), true) && 'submit' === $type ) {
-                $text = trim('input' === $tag ? SourceDom::attr($control, 'value') : ($control->textContent ?? ''));
-                if ( preg_match('/\b(?:register|registration|sign[\s_-]*up|create[\s_-]*(?:an?[\s_-]*)?account)\b/i', $text) ) {
-                    $registrationText = $text;
+                $submitText = trim('input' === $tag ? SourceDom::attr($control, 'value') : ($control->textContent ?? ''));
+                if ( preg_match(self::REGISTRATION_LABEL, $submitText) ) {
+                    $registrationText = $submitText;
                 }
                 ++$submits;
                 continue;
             }
             if ( 'button' === $tag && 'button' === $type ) {
+                $registrationMode = $registrationMode || 1 === preg_match(self::REGISTRATION_LABEL, $control->textContent ?? '');
                 continue;
             }
             return null;
@@ -94,6 +106,8 @@ final class LoginBlockConverter
 
         $registration = '' !== $registrationText;
         if ( 1 !== $passwords || 1 > $usernames || 1 < $checkboxes || 1 !== $submits
+            // A field hidden while signing in belongs to the form's sign-up mode.
+            || (0 < $hiddenIdentities && (! $identityOnly || ! ($registration || $registrationMode)))
             || ($registration ? (! $identityOnly || 1 < $confirmations) : (1 !== $usernames || 0 !== $confirmations || $terms)) ) {
             return null;
         }
@@ -102,7 +116,7 @@ final class LoginBlockConverter
         // portable authentication contracts. WordPress supplies all of them.
         $blocks = array( $this->createBlock->createBlock('core/loginout', array( 'displayLoginAsForm' => true ), array(), $form) );
         if ( $registration ) {
-            $blocks[] = $this->buttons($registrationText, '/wp-login.php?action=register');
+            $blocks[] = $this->buttons($registrationText, self::REGISTRATION_URL);
         }
         // Collect prose after the submit, flushing it before the matching
         // secondary control. Credential labels remain owned by loginout.
@@ -123,12 +137,17 @@ final class LoginBlockConverter
             if ( '' === $text ) {
                 return null;
             }
+            // A mode switch for what WordPress's form or the registration
+            // link above already does has nothing left to switch.
+            if ( 0 === strcasecmp($text, $submitText) || ($registration && 1 === preg_match(self::SIGN_IN_LABEL, $text)) ) {
+                continue;
+            }
             $prose = trim(preg_replace('/\s+/', ' ', $prose) ?? '');
             if ( '' !== $prose ) {
                 $blocks[] = $this->createBlock->createBlock('core/paragraph', array( 'content' => htmlspecialchars($prose, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ));
             }
             $prose = '';
-            $blocks[] = $this->buttons($text);
+            $blocks[] = $this->buttons($text, 1 === preg_match(self::REGISTRATION_LABEL, $text) ? self::REGISTRATION_URL : null);
         }
         return 1 === count($blocks) ? $blocks[0] : $this->createBlock->createBlock('core/group', array(), $blocks, $form);
     }
@@ -143,9 +162,8 @@ final class LoginBlockConverter
             }
             if ( ! $child instanceof DOMElement
                 || in_array(strtolower($child->tagName), array( 'label', 'legend', 'script', 'style', 'template' ), true)
-                || $child->hasAttribute('hidden')
                 || SourceDom::isAriaHidden($child)
-                || CssValueInspector::hidesBox(SourceDeclarations::inline($child)) ) {
+                || $this->isHidden($child) ) {
                 continue;
             }
             if ( FormControlClassifier::isControlElement($child) ) {
@@ -156,6 +174,21 @@ final class LoginBlockConverter
             }
             yield from $this->signInContent($child);
         }
+    }
+
+    private function isHiddenAtRest(DOMElement $control, DOMElement $form): bool
+    {
+        for ( $element = $control; $element instanceof DOMElement && ! $element->isSameNode($form); $element = $element->parentNode ) {
+            if ( $this->isHidden($element) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function isHidden(DOMElement $element): bool
+    {
+        return $element->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($element));
     }
 
     /** @return array<string, mixed> */
