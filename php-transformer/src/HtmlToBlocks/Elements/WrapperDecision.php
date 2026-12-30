@@ -2031,14 +2031,17 @@ final class WrapperDecision
      * of {@see AnchorLowering::convertLinkWrapperGroup()}.
      *
      * @param Closure(): bool $isStretchedLinkCard
+     * @param (Closure(DOMElement): bool)|null $followsLink Whether a nested button does nothing but follow the link.
      */
-    public static function linkWrapper(DOMElement $anchor, Closure $isStretchedLinkCard): WrapperDisposition
+    public static function linkWrapper(DOMElement $anchor, Closure $isStretchedLinkCard, ?Closure $followsLink = null): WrapperDisposition
     {
         return self::firstMatch(array(
-            array(self::STAGE_IDENTITY, 'interactive_descendant', static function () use ($anchor): bool {
+            array(self::STAGE_IDENTITY, 'interactive_descendant', static function () use ($anchor, $followsLink): bool {
                 foreach ( array( 'a', 'button', 'input', 'select', 'textarea' ) as $tag ) {
-                    if ( 0 < $anchor->getElementsByTagName($tag)->length ) {
-                        return true;
+                    foreach ( $anchor->getElementsByTagName($tag) as $control ) {
+                        if ( 'button' !== $tag || null === $followsLink || ! $followsLink($control) ) {
+                            return true;
+                        }
                     }
                 }
                 return false;
