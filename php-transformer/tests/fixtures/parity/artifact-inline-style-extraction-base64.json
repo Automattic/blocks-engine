@@ -42,8 +42,8 @@
     { "path": "source_reports.artifact.files_by_source.inline-style", "assert": "equals", "value": 1 },
     { "path": "source_reports.artifact.files_by_intent.style", "assert": "equals", "value": 1 },
     { "path": "source_reports.compiled_site.theme.stylesheets.1", "assert": "equals", "value": "inline/11f37862ed78739ce0c1f97cdfaf79ff2c56388177e196123a8d1a477d32d58d.css" },
-    { "path": "source_reports.materialization_plan.assets.1.target_path", "assert": "equals", "value": "inline/11f37862ed78739ce0c1f97cdfaf79ff2c56388177e196123a8d1a477d32d58d.css" },
-    { "path": "source_reports.materialization_plan.assets.1.content", "assert": "contains", "value": ":root{--accent:var(--wp--preset--color--primary,#c4a35a)" },
+    { "path": "source_reports.materialization_plan.assets.2.target_path", "assert": "equals", "value": "inline/11f37862ed78739ce0c1f97cdfaf79ff2c56388177e196123a8d1a477d32d58d.css" },
+    { "path": "source_reports.materialization_plan.assets.2.content", "assert": "contains", "value": ":root{--accent:var(--wp--preset--color--primary,#c4a35a)" },
     { "path": "serialized_blocks", "assert": "contains", "value": "Styled Portfolio" },
     { "path": "serialized_blocks", "assert": "contains", "value": "hero" }
   ]
