@@ -42,7 +42,7 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
         foreach ( array( 'className', 'label', 'omitUrl' ) as $key ) {
             if ( array_key_exists( $key, $own ) && ! is_string( $own[ $key ] ) ) return $inner_blocks;
         }
-        foreach ( array( 'omit', 'current', 'entity' ) as $key ) {
+        foreach ( array( 'omit', 'current', 'entity', 'section' ) as $key ) {
             if ( array_key_exists( $key, $own ) && ! is_bool( $own[ $key ] ) ) return $inner_blocks;
         }
         if ( array_key_exists( 'typography', $own ) && ( ! is_array( $own['typography'] ) || $own['typography'] !== array_filter( $own['typography'], 'is_string' ) ) ) return $inner_blocks;
@@ -192,6 +192,13 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
             // A copy is current where its own link is, not where its original was.
             if ( in_array( $attrs['metadata']['__ITEM_KEY__']['position'] ?? null, $match, true ) ) unset( $attrs['metadata']['blocksEngineCurrentSources'] );
             if ( is_array( $attrs['style'] ?? array() ) && is_array( $attrs['style']['typography'] ?? array() ) && is_array( $sibling['style']['typography'] ?? null ) ) $own['typography'] = ( $own['typography'] ?? array() ) + $sibling['style']['typography'];
+        }
+        // This menu's own answer to whether the parent of the served page is current.
+        if ( isset( $own['section'] ) && ! $added ) {
+            if ( $own['section'] ) $attrs['metadata']['blocksEngineCurrentSection'] = true;
+            else unset( $attrs['metadata']['blocksEngineCurrentSection'] );
+            $block->parsed_block['attrs'] = $attrs;
+            unset( $block->attributes );
         }
         // Typography rests in either state, as the entity's own would.
         if ( isset( $own['typography'] ) && is_array( $attrs['style'] ?? array() ) && is_array( $attrs['style']['typography'] ?? array() ) ) {
