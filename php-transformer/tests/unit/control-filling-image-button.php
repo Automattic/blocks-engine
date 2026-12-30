@@ -69,5 +69,9 @@ $markup = $convert('<span class="spin"><img src="spinner.png" alt=""></span>Save
 if ( str_contains($markup, 'display:none') || ! str_contains($markup, '<!-- wp:group {"className":"spin') ) $fail('a class can still show the spinner');
 $markup = $convert('<span hidden="until-found"><img src="spinner.png" alt=""></span>Save');
 if ( str_contains($markup, '"hidden"') ) $fail('an inline box shows its picture with until-found');
+foreach ( array( 'span{display:inline-flex}' => false, '[hidden]{display:none!important}' => true ) as $css => $hides ) {
+    $markup = (string) ( new HtmlTransformer() )->transform("<style>$css</style><main><h1>Shop</h1><div><span hidden><img src=\"spinner.png\" alt=\"\"></span></div></main>")->toArray()['serialized_blocks'];
+    if ( $hides !== str_contains($markup, '"hidden":""') ) $fail('outside a button, an author display decides whether `hidden` hides: ' . $css);
+}
 
 echo "Control-filling image button passed\n";
