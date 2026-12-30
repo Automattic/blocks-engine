@@ -147,4 +147,13 @@ $html = '<!doctype html><html><head><style>:root{--menu:Arial,sans-serif}body{fo
 $markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
 if (!preg_match('/<!-- wp:list-item \{[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A list item owns the font a contextual rule gives it: ' . $markup);
 if (!preg_match('/<!-- wp:group \{"className":"blurb[^>]*"fontFamily":"[a-z0-9-]+"/', $markup)) throw new RuntimeException('A group owns the font a contextual rule gives it: ' . $markup);
+// Folding a card's body into the wrapper around its excerpt gives the group a
+// class list no source element had, so the group names the class's font itself.
+$html = '<!doctype html><html><head><style>body{font:16px/1.5 Arial,sans-serif}.body{margin:0}.excerpt{font:italic 14px Georgia,serif;color:#345}.lively{font:14px Georgia,serif}.lively:hover{font-family:monospace}</style></head><body><main><p>Body copy that is long enough to be the text of this page.</p>'
+    . '<div class="body"><div class="excerpt"><p>First.</p><p>Second.</p></div></div><div class="body"><div class="lively"><p>Third.</p><p>Fourth.</p></div></div></main></body></html>';
+$markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
+foreach (array('excerpt' => true, 'lively' => false) as $class => $ownsFont) {
+    if (!preg_match('/<!-- wp:group (\{[^>]*"className":"[^"]*\bbody\b[^"]*\b' . $class . '\b[^>]*\}) -->/', $markup, $match)) throw new RuntimeException("The two wrappers fold into one group: {$class}. " . $markup);
+    if ($ownsFont !== str_contains($match[1], '"fontFamily"')) throw new RuntimeException("A folded group's class font has the wrong owner: {$class}. " . $match[1]);
+}
 echo "Context text preset ownership passed.\n";

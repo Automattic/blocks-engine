@@ -113,13 +113,16 @@ final class AbsentNavigationHosts
 
     /**
      * @param array<mixed> $values
-     * @return array<string,true> Every word any string in `$values` holds.
+     * @return array<string,true> Every class name any string in `$values` could spell.
      */
     private static function words(array $values): array
     {
         $words = array();
         array_walk_recursive($values, static function (mixed $value) use (&$words): void {
-            if (is_string($value) && preg_match_all('/[\w-]+/', $value, $matches)) foreach ($matches[0] as $word) $words[$word] = true;
+            if (!is_string($value)) return;
+            if (preg_match_all('/[\w-]+/', $value, $matches)) foreach ($matches[0] as $word) $words[$word] = true;
+            // A name can hold any character but a space: `md:flex`, `w-1/2`, `content-['']`.
+            $words += self::classSet($value) + self::classSet(strtr(html_entity_decode($value, ENT_QUOTES | ENT_HTML5), '"\'`\\', '    '));
         });
         return $words;
     }

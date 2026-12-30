@@ -40,6 +40,12 @@ foreach (array('/\.menu\.wp-block-navigation [^{},]*__content/', '/\.social \.wp
 $extra = strlen($css) - strlen($navigationCss($compile($menuCss)));
 $assert($extra <= 200, 'Rules for links outside every menu add no navigation CSS: ' . $extra . ' bytes.');
 
+// A class name can hold punctuation: the rule that shows a menu on wide screens must ship.
+foreach (array('md:flex' => 'md\\:flex', 'md:w-1/2' => 'md\\:w-1\\/2', 'md:[display:flex]' => 'md\\:\\[display\\:flex\\]') as $class => $selector) {
+    $wide = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>Bakery</title><style>.hidden{display:none}@media(min-width:768px){.' . $selector . '{display:flex}}</style></head><body><header><nav class="hidden ' . $class . '"><a href="/">Home</a><a href="/bread">Bread</a><a href="/visit">Visit</a></nav></header><main><h1>Bread</h1></main></body></html>')))->toArray()['source_reports']['wordpress_site_plan'];
+    $assert(1 === preg_match('/\.wp-block-navigation\.' . preg_quote($selector, '/') . '[^{}]*\{[^{}]*display:flex/', $navigationCss($wide)), 'The rule that shows the menu ships for "' . $class . '".');
+}
+
 // The theme prefix is repeated in every published selector.
 $long = $navigationCss($compile($menuCss, 'riverside-bakery-and-sandwich-shop'));
 $assert(strlen($long) <= 1.05 * strlen($navigationCss($compile($menuCss))), 'A long theme name does not lengthen the navigation CSS.');
