@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
+use DOMNode;
 
 /** Button recognition evidence, backed by real collaborators. */
 final class ButtonPatternContext
@@ -646,9 +647,15 @@ final class ButtonPatternContext
         foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
             array_push($starts, $breakpoint, $breakpoint + 0.02);
         }
+        $last = $boxes[count($boxes) - 1];
+        $items = array_values(array_filter(iterator_to_array($last->childNodes), static fn (DOMNode $node): bool => $node instanceof DOMElement));
         $steps = array();
         foreach ( $starts as $start ) {
-            $rule = ButtonLabelInset::alignment($read($control, $start), array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes));
+            $rule = ButtonLabelInset::alignment(
+                $read($control, $start),
+                array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes),
+                array_map(static fn (DOMElement $item): array => $read($item, $start), $items)
+            );
             if ( array() === $steps || end($steps) !== $rule ) {
                 $steps[(string) $start] = $rule;
             }
