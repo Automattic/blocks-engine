@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetCascade;
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -34,11 +35,19 @@ $titled = static function (string $phoneFamily): string {
         'index.html' => $page('Bakery', ''),
         'menu.html' => $page('Menu', ''),
         'cakes.html' => $page('Cakes', ' class="title" data-blocks-engine-capture-device-class="' . $classes . '"'),
-        'site.css' => 'body{font-family:Inter,sans-serif}h1{font-family:Lora,serif}.title{font-family:Pacifico,cursive;font-size:40px}.title.title--sm{font-family:' . $phoneFamily . ';font-size:24px}',
+        'site.css' => 'body{font-family:Inter,sans-serif}h1{font-family:Lora,serif}.title{font-family:Pacifico,cursive;font-size:40px}.title.title--sm,.note.title--sm{font-family:' . $phoneFamily . ';font-size:24px}',
     )))->toWordPressSitePlanView()['wordpress_site_plan'];
     preg_match('/<!-- wp:heading (\{[^\n]*?\}) -->\s*<h1[^>]*>Cakes/', implode("\n", array_column($plan['pages'], 'canonical_block_markup')), $match);
     return (string) (json_decode($match[1] ?? '{}', true)['fontFamily'] ?? '');
 };
 $assert('' !== $titled('Pacifico,cursive'), 'A family both devices state is a preset of the block.');
 $assert('' === $titled('Inter,sans-serif'), 'A family only the desktop states stays in the stylesheet.');
+// The engine writes equal rules as one `:is(…)` compound; each alternative is a rule of its own.
+$cascade = new PresetCascade(array());
+$cascade->indexRule(':where(html) :is(.text.title,.text.note)', 'font-family:var(--title)');
+$cascade->indexRule(':where(html) :is(.text.title--sm.title,.text.title--sm.note)', 'font-family:var(--title)');
+$devices = '{"desktop":"text title","mobile":"text title title--sm"}';
+$assert($cascade->devicesShareFamily($devices), 'Grouped rules that state one family share it.');
+$cascade->indexRule('.text.title--sm:not(.plain)', 'font-family:var(--other)');
+$assert(!$cascade->devicesShareFamily($devices), 'Another family on the phone is not shared.');
 echo "Device class native style: values of swapped classes stay in the stylesheet.\n";

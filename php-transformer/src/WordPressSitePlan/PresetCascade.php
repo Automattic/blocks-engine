@@ -247,15 +247,27 @@ final class PresetCascade
         return false;
     }
 
+    /**
+     * Record the family a rule gives an element with certain classes. Rules
+     * grouped as `:is(.a.b,.c)` are one rule per alternative.
+     */
     private function indexClassFamily(string $selector, string $value): void
     {
-        $functional = '';
-        $plain = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $match) use (&$functional): string {
-            $functional .= $match[0];
-            return '';
-        }, self::subjectCompound($selector));
-        preg_match_all('/\.((?:\\\\.|[\w-])+)/', $plain, $classes);
-        if (array() !== $classes[1] || '' !== $functional) $this->classFamilyRules[] = array('plain' => array_map(stripslashes(...), $classes[1]), 'functional' => $functional, 'value' => trim($value));
+        $compound = self::subjectCompound($selector);
+        $classes = '(?:\.(?:\\\\.|[\w-])+)+';
+        $compounds = array($compound);
+        if (1 === preg_match('/:(?:is|where)\(\s*(' . $classes . '(?:\s*,\s*' . $classes . ')*)\s*\)/', $compound, $group)) {
+            $compounds = array_map(static fn(string $alternative): string => str_replace($group[0], trim($alternative), $compound), explode(',', $group[1]));
+        }
+        foreach ($compounds as $compound) {
+            $functional = '';
+            $plain = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $match) use (&$functional): string {
+                $functional .= $match[0];
+                return '';
+            }, $compound);
+            preg_match_all('/\.((?:\\\\.|[\w-])+)/', $plain, $names);
+            if (array() !== $names[1] || '' !== $functional) $this->classFamilyRules[] = array('plain' => array_map(stripslashes(...), $names[1]), 'functional' => $functional, 'value' => trim($value));
+        }
     }
 
     /**
