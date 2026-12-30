@@ -52,9 +52,11 @@ foreach ($cases as $case => $items) {
     if ('with content around it' === $case) $assert(1 === preg_match('/Before.*<details.*<\/details>.*After/s', $markup), "{$case}: the content keeps its place", $markup);
 }
 
-$markup = (string) (new HtmlTransformer())->transform($page($item($pair('panel-a', 'Delivery')) . $item($pair('panel-b', 'Returns'))))->toArray()['serialized_blocks'];
+$result = (new HtmlTransformer())->transform($page($item($pair('panel-a', 'Delivery')) . $item($pair('panel-b', 'Returns'))))->toArray();
+$markup = (string) $result['serialized_blocks'];
 $assert(2 === substr_count($markup, '<!-- wp:accordion-item') && !str_contains($markup, '<!-- wp:details'), 'a list of sections stays one accordion', $markup);
 $assert(1 === substr_count($markup, 'Text of Delivery') && 1 === substr_count($markup, 'Text of Returns'), 'accordion text is saved once', $markup);
+$assert(0 === preg_match($hiddenWrapper, (string) json_encode($result)), 'an opened accordion panel shows its text', $markup);
 
 $markup = (string) (new HtmlTransformer())->transform($page($item($pair('panel-a', 'Delivery'), ' style="display:flex;flex-direction:column"')))->toArray()['serialized_blocks'];
 $assert(!str_contains($markup, '<!-- wp:details') && 1 === substr_count($markup, 'Text of Delivery'), 'an item that lays out its own children keeps them', $markup);

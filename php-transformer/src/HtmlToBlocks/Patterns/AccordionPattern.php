@@ -238,9 +238,14 @@ final class AccordionPattern implements PatternRecognizerInterface
             return null;
         }
 
+        $concealed = $panel instanceof DOMElement && 'false' === strtolower($this->trimmedAttribute($stateControl, 'aria-expanded')) ? $this->revealPanelContent($panel) : array();
         $panelBlocks = $panel instanceof DOMElement
             ? $converter->children($panel, $fallbacks, true)
             : $converter->childrenWithoutTags($item, $fallbacks, array( 'summary' ));
+        // The list can still turn out to be no accordion.
+        foreach ( $concealed as list($wrapper, $style) ) {
+            $wrapper->setAttribute('style', $style);
+        }
         if ( array() === $panelBlocks && ! $panel instanceof DOMElement ) {
             return null;
         }
