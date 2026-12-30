@@ -7,8 +7,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $cases = array(
-    'a lower line height'         => array( '32px', 'background:white;line-height:15px', '32px' ),
-    'a higher line height'        => array( '15px', 'background:white;line-height:32px', null ),
+    'a lower line height'         => array( '32px', 'background:white;padding:2px;line-height:15px', '32px' ),
+    'a wrapper with only a colour' => array( '32px', 'background:white;line-height:15px', null ),
+    'a higher line height'        => array( '15px', 'background:white;padding:2px;line-height:32px', null ),
     'a wrapper without a box'     => array( '32px', 'line-height:15px', null ),
     'a wrapper that is a block'   => array( '32px', 'display:block;background:white;line-height:15px', null ),
 );

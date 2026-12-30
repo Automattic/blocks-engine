@@ -73,12 +73,13 @@ final class CustomImageHostLowering implements ElementConverter
         // interactive hosts must keep their original inline control topology.
         // An enclosing button is not such a host: a button whose children
         // reach block conversion carries them as native blocks, as it does a
-        // bare image.
+        // bare image. Author rules that match the host's own attributes are no
+        // reason either: they are projected onto a class that the figure or
+        // Group standing for the host carries.
         if (!$this->runtimeIslands->isSafeTransparentCustomElement($host)
             || ($this->hasBlockFigureDisplay($host) && !$host->hasAttribute('data-image-info'))
             || $this->runtimeIslands->isRuntimeDomTarget($host)
-            || array() !== $this->sourceElementDescription->interactiveAttributes($host)
-            || $this->hasHostSemanticMarker($host)) {
+            || array() !== $this->sourceElementDescription->interactiveAttributes($host)) {
             return null;
         }
         // Unknown host data may describe presentation that native media does
@@ -214,21 +215,6 @@ final class CustomImageHostLowering implements ElementConverter
         }
         $block['attrs']['className'] = SourceDom::mergeClassNames((string) ($block['attrs']['className'] ?? ''), $carrier);
         return $this->blockFactory->rebuild($block, $block['attrs']);
-    }
-
-    /**
-     * Author selector semantics that depend on the host itself. A marker placed
-     * only because an ancestor matched an attribute test (a captured device
-     * document's `[data-…] .host`) is a class on the host's own class list,
-     * which the retained host box keeps like any other class.
-     */
-    private function hasHostSemanticMarker(DOMElement $host): bool
-    {
-        $projections = $this->session->authorSelectorProjectionState();
-        return array() !== array_diff(
-            $projections->semanticMarkersForElement($host),
-            $projections->ancestorContextAttributeMarkers(SourceDom::sourceElementIdentity($host))
-        );
     }
 
     /**

@@ -517,8 +517,8 @@ final class InlineContentElementConverter implements ElementConverter
     }
 
     /**
-     * The loose text of a painted inline box carries the paint itself, on a
-     * line as high as the container's.
+     * The loose text of a painted inline box carries the paint itself. It
+     * stays inline, so the container's own line sets the line's height.
      *
      * @param array<int, array<string, mixed>> $children
      * @return array<int, array<string, mixed>>
@@ -530,9 +530,6 @@ final class InlineContentElementConverter implements ElementConverter
             return $children;
         }
         $declarations = array( 'background-color' => $paint, 'color' => 'inherit' );
-        if ( null !== $this->higherContainerLineHeight($element) ) {
-            $declarations['line-height'] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($element, 'line-height');
-        }
         $style = htmlspecialchars($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         foreach ( $children as $index => $child ) {
             if ( null === StandaloneBreakLowering::inlineParagraphIndex(array( $child )) ) {
@@ -543,7 +540,7 @@ final class InlineContentElementConverter implements ElementConverter
             $children[$index] = $this->createBlock->createBlock('core/paragraph', $attrs);
         }
 
-        return $this->withContainerLineHeight($element, $children);
+        return $children;
     }
 
     private function hasStructuralButtonDescendant(DOMElement $element): bool

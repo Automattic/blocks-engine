@@ -395,6 +395,9 @@ final class CaptureEvidence
     /** Marker on the capture's device-selection bootstrap `<script>` in `<head>`; without it, default-device stylesheets are activated. */
     public const DEVICE_SELECTION = 'data-blocks-engine-capture-device-selection';
 
+    /** On `<style>` in `<head>`: the rules of the dialogs the capture opened on this page. */
+    public const DIALOG_CSS = 'data-blocks-engine-capture-dialog-css';
+
     // Published for downstream importers; Blocks Engine does not read these.
 
     /** On `<html>`: set at runtime when no captured document applies to the device. */

@@ -1596,6 +1596,9 @@ final class SourceDom
         return str_starts_with(strtolower($name), 'data-wp-');
     }
 
+    /** Fragments sanitized, not counting remembered ones. */
+    public static int $fragmentsSanitized = 0;
+
     public static function safeFallbackHtmlString(string $html, bool $trim = true, bool $richText = false, bool $stripComments = false): string
     {
         if ( ! str_contains($html, '<') ) {
@@ -1604,10 +1607,13 @@ final class SourceDom
         // Wrapper provenance and chain matching often sanitize the very same
         // fragment. Key on the actual serialization (including external maps
         // and markers), not DOM identity: lowering can mutate the source.
+        // The key is a digest and an unchanged fragment is remembered without
+        // its text, so nested wrappers around large markup do not evict each other.
         static $cache = array();
         static $bytes = 0;
-        $key = (string) ((int) $trim | ((int) $richText << 1) | ((int) $stripComments << 2)) . $html;
-        if (isset($cache[$key])) return $cache[$key];
+        $key = (string) ((int) $trim | ((int) $richText << 1) | ((int) $stripComments << 2)) . hash('sha256', $html, true);
+        if (isset($cache[$key])) return true === $cache[$key] ? $html : $cache[$key];
+        ++self::$fragmentsSanitized;
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $changed = false;
         self::cleanSourceMarkup($document, $changed, $richText, $stripComments);
@@ -1625,13 +1631,14 @@ final class SourceDom
         // WordPress recognizes delimiters even inside attributes and raw text.
         $output = preg_replace('/<(?=!--\s*\/?wp:|\?)/i', '&lt;', $output) ?? '';
         $output = $trim ? trim($output) : $output;
-        $size = strlen($key) + strlen($output);
+        $unchanged = $output === $html;
+        $size = strlen($key) + ($unchanged ? 0 : strlen($output));
         if ($size <= 1024 * 1024) {
             if ($bytes + $size > 16 * 1024 * 1024 || count($cache) >= 4096) {
                 $cache = array();
                 $bytes = 0;
             }
-            $cache[$key] = $output;
+            $cache[$key] = $unchanged ? true : $output;
             $bytes += $size;
         }
         return $output;
@@ -2845,13 +2852,26 @@ final class SourceDom
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            $descendants[] = $child;
-            foreach ( self::descendantElements($child) as $grandchild ) {
-                $descendants[] = $grandchild;
-            }
+            self::collectElements($child, $descendants);
         }
 
         return $descendants;
+    }
+
+    /**
+     * Append the element and its descendants, in document order, to one list:
+     * returning a list per level would copy deep elements once per ancestor.
+     *
+     * @param list<DOMElement> $elements
+     */
+    private static function collectElements(DOMElement $element, array &$elements): void
+    {
+        $elements[] = $element;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                self::collectElements($child, $elements);
+            }
+        }
     }
 
     /**
