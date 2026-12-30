@@ -297,7 +297,7 @@ final class EngineSupportCss
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not([hidden])){display:contents}'
                 // Gutenberg selects the block root, not its img. A transparent
                 // root has no hit-test box and cannot expose the image toolbar.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block}';
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){display:block}';
             // The image's `max-width:none` competes with core's unlayered
             // image cap, so it is a core default reset (see coreDefaultResetCss()).
         }
@@ -310,8 +310,8 @@ final class EngineSupportCss
                 // Give Gutenberg a selectable block-root box over the same
                 // containing block the source image fills. Keep the image's
                 // authored flex/grid layout and percentage sizing intact.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){position:static}'
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){display:block;height:100%}'
                 // A plain author `position` that is more specific still wins
                 // over that default, as it does on the front end. An
                 // `!important` one beats it whatever the specificity, so put
@@ -483,7 +483,7 @@ final class EngineSupportCss
                 // carrier. Applying it to an editor box can stack block roots on
                 // top of each other, making the lower image impossible to select.
                 // In editor flow each image instead has its own hit-test box.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '.wp-block-image{display:inline-block;position:static}'
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){display:inline-block;position:static}'
                 // Editor figures keep real selection boxes. Their leaves must
                 // not escape those boxes when source icons are stacked.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '.wp-block-image img{position:static!important}'
@@ -520,7 +520,7 @@ final class EngineSupportCss
             $strutFigure = SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS;
             $parts[] = ':root .' . $strutFigure . ':where(:not([hidden])){display:contents}'
                 // Gutenberg still needs a selectable, shrink-wrapped block root.
-                . ':root .editor-styles-wrapper figure.' . $strutFigure . '.wp-block-image{display:inline-block}'
+                . ':root .editor-styles-wrapper figure.' . $strutFigure . ':where(.wp-block-image){display:inline-block}'
                 . ':root .' . $strutFigure . ' img{display:inline}'
                 // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
                 // image sits on the source baseline and keeps its line-box strut.
