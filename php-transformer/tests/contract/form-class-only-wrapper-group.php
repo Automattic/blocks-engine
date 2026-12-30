@@ -27,6 +27,8 @@ foreach ($cases as $class => $case) $html .= '<div class="' . $class . '"' . ($c
 $html .= '<div class="outer"><div class="inner"><label for="nested">Nested</label><input id="nested" name="nested"></div></div>';
 $html .= '<label for="phone">Phone</label><div class="phone-root"><div class="phone-frame"><button type="button" aria-label="Select a country code" aria-haspopup="listbox">+1</button><input id="phone" name="phone" type="tel"></div></div>';
 $html .= '<label class="agree" for="agree"><input id="agree" type="checkbox" name="agree" required> I agree</label>';
+$html .= '<label class="hooked" for="hooked" data-hook="choice"><input id="hooked" type="checkbox" name="hooked"> Gift wrap</label>';
+$html .= '<label class="titled" for="titled" title="keep"><input id="titled" type="checkbox" name="titled"> Card</label>';
 $html .= '<button type="submit">Send</button></form></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $assert = static function (bool $ok, string $message): void {
@@ -94,4 +96,9 @@ $assert(2 === count($phone['attrs']['wrappers'] ?? array()), 'The phone shell tr
 $agree = $blocks['agree'] ?? array();
 $assert('core/group' === ($agree['blockName'] ?? null) && !str_contains(json_encode($agree), 'layout-shell'), 'A class-only label field box becomes a native group.');
 $assert(isset($agree['innerBlocks'][0]['form_control_index']) && str_contains($agree['innerContent'][0] ?? '', 'wp-block-group agree'), 'The label field box group keeps its class and the SSI control index.');
+// A static data attribute on that label rides in the Group's runtime metadata.
+$hooked = $blocks['hooked'] ?? array();
+$assert('core/group' === ($hooked['blockName'] ?? null) && !str_contains(json_encode($hooked), 'layout-shell'), 'A label field box with a data attribute becomes a native group.');
+$assert(array('data-hook' => 'choice') === ($hooked['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null) && !str_contains(json_encode($hooked), '_form_box_attributes'), 'The group renders the data attribute from its runtime metadata.');
+$assert(str_ends_with($blocks['titled']['blockName'] ?? '', '/layout-shell'), 'A label attribute a Group cannot render keeps the shell.');
 echo "Class-only form wrapper group contract passed.\n";
