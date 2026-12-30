@@ -36,6 +36,9 @@ final class CaptureEvidence
     /** On `<html>`: `wordpress` when capture restored core runtime emoji images to text. */
     public const RUNTIME_EMOJI = 'data-blocks-engine-capture-runtime-emoji';
 
+    /** On an iframe: its src names an opaque captured document asset. */
+    public const EMBEDDED_DOCUMENT = 'data-blocks-engine-capture-embedded-document';
+
     // Document variants and responsive documents.
 
     /** Presence marks an element as a body-equivalent captured document root. */
@@ -269,6 +272,9 @@ final class CaptureEvidence
 
     /** `true` when capture observed no effect from activating this control. */
     public const INERT_CONTROL = 'data-blocks-engine-capture-inert-control';
+
+    /** Observed page-address copy or print action on a button. */
+    public const ACTION = 'data-blocks-engine-capture-action';
 
     /** Config key of a choice group the capture's choice runtime replays. */
     public const CHOICE_GROUP = 'data-blocks-engine-capture-choice-group';

@@ -660,6 +660,11 @@ final class SitePlanRun
         // Chrome is placed: device documents no longer pair by their shells.
         $pages = DeviceDocumentGroups::documents($pages, $assets);
         $pages = WholePageWrappers::mark($pages, $wholePageWrappers);
+        // A new core Group must not introduce a theme-wide flow gap that
+        // the shell did not apply to its children.
+        if (false === ($themeProjection['theme']['styles']['spacing']['blockGap'] ?? null)) {
+            $pages = DepthFoldedGroups::restore($pages, $runtimeDeclarations, $runtimeEntityRecords);
+        }
         $parts = DeviceDocumentGroups::documents($parts, $assets);
         $templates = DeviceDocumentGroups::documents($templates, $assets);
         // Article chrome moves shared post chrome out of each post body, which
@@ -705,6 +710,9 @@ final class SitePlanRun
         // Carriers are final: a marker list naming most of a kind's carriers
         // is written through that kind's role class instead.
         $assets = CompleteMarkerLists::compact($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        // Menus are final: a rule for one item names the item's own marker, so
+        // it follows the link when the owner reorders the menu.
+        $assets = NavigationItemAddresses::project($assets, self::markups(array_merge($pages, $parts, $templates, $syncedPatterns)), $menus, (string) json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         $assets = $this->finalStylesheets($assets, $navigationMarkup);
         $assets = EditorRestingStateRuntime::withDisabledButtons($assets, $navigationMarkup);
         // Readers are final: an author property no shipped sheet, markup,
@@ -861,6 +869,10 @@ final class SitePlanRun
             $css = CssSelectorListCompactor::factorDeliveredStylesheet($write['payload']['data']);
             if ($css !== $write['payload']['data']) $assetWrites[$index] = PlanWrites::inline('theme_asset', $write['target_path'], $css, $write['source_path'], 'utf8');
         }
+        // No later pass reads a rule: what a sheet and its route copies state
+        // alike is written once, ahead of each of them.
+        ['assets' => $assets, 'writes' => $assetWrites, 'leads' => $leadAssets] = RouteSharedRules::separate($assets, $assetWrites);
+        $tokens = array_merge($tokens, $this->tokens($leadAssets));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);

@@ -915,7 +915,7 @@ final class ArtifactReports
                     'stylesheet_parent' => $asset['stylesheet_parent'] ?? null,
                     'stylesheet_inline_order' => $asset['stylesheet_inline_order'] ?? null,
                 ),
-                static fn (mixed $value, string $key): bool => (in_array($key, array('content', 'source_media'), true) && is_string($value)) || (null !== $value && '' !== $value),
+                static fn (mixed $value, string $key): bool => (in_array($key, array('content', 'source_media', 'content_base64'), true) && is_string($value)) || (null !== $value && '' !== $value),
                 ARRAY_FILTER_USE_BOTH
             ),
             $assets

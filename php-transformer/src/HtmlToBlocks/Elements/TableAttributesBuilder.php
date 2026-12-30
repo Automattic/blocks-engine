@@ -358,7 +358,46 @@ final class TableAttributesBuilder
             $rules[] = '.' . $marker . '>figcaption{order:-1}';
         }
 
+        $caption = SourceDom::firstChildElement($table, 'caption');
+        if ( $caption instanceof DOMElement && '' !== trim($caption->textContent) ) {
+            // A browser centres a <caption> over its table, but not the
+            // <figcaption> core saves. That one is as wide as the figure, so
+            // centre it only when the table fills the figure too.
+            $width = trim((string) ($tableDeclarations['width'] ?? self::widthHint($table) ?? ''));
+            if ( in_array($width, array( '', 'auto' ), true) || str_ends_with($width, '%') ) {
+                $rules[] = '.' . $marker . '>figcaption{text-align:center}';
+            }
+            if ( $caption->hasAttribute('hidden') ) {
+                $rules[] = '.' . $marker . '>figcaption{display:none}';
+            }
+            $inline = $this->importantVisualDeclarations(SourceDeclarations::inline($caption));
+            if ( array() !== $inline ) {
+                $rules[] = '.' . $marker . '>figcaption{' . implode(';', $inline) . '}';
+            }
+        }
+
         $this->layoutGeometry()->registerRule($marker, implode("\n", $rules));
+    }
+
+    /**
+     * Inline presentation of a table part core/table saves without a style
+     * attribute, at the precedence it had inline.
+     *
+     * @param array<string, string> $declarations
+     * @return list<string>
+     */
+    private function importantVisualDeclarations(array $declarations): array
+    {
+        $important = array();
+        $presentation = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations) + array_intersect_key($declarations, array( 'vertical-align' => true ));
+        foreach ( $presentation as $property => $value ) {
+            $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', (string) $value));
+            if ( '' !== $value && 1 !== preg_match('/[{};<>]/', $value) ) {
+                $important[] = $property . ':' . $value . '!important';
+            }
+        }
+
+        return $important;
     }
 
     /**
@@ -577,18 +616,7 @@ final class TableAttributesBuilder
                         $geometry[] = $property . ':' . $value . '!important';
                     }
                 }
-                // core/table cells have no style attribute: the rest of the
-                // cell's inline presentation keeps its inline precedence here.
-                $presentation = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
-                if ( isset($declarations['vertical-align']) ) {
-                    $presentation['vertical-align'] = $declarations['vertical-align'];
-                }
-                foreach ( array_diff_key($presentation, array_flip(array_merge(array( 'width' ), $padding))) as $property => $value ) {
-                    $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', (string) $value));
-                    if ( '' !== $value && 1 !== preg_match('/[{};<>]/', $value) ) {
-                        $geometry[] = $property . ':' . $value . '!important';
-                    }
-                }
+                array_push($geometry, ...$this->importantVisualDeclarations(array_diff_key($declarations, array_flip(array_merge(array( 'width' ), $padding)))));
                 if ( array() !== $geometry ) {
                     $rules[] = $section . '>tr:nth-child(' . $rowIndex . ')>' . strtolower($cell->tagName) . ':nth-child(' . $cellIndex . '){' . implode(';', $geometry) . '}';
                 }

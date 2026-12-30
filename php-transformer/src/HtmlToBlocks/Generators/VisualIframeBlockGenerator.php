@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -79,7 +81,20 @@ final class VisualIframeBlockGenerator
         $customHost = 'iframe' !== strtolower($iframe->tagName) ? $iframe : null;
         $surface = $iframe;
         $url = '';
-        if ( $customHost instanceof DOMElement ) {
+        // A custom element may hold the captured frame; the frame decides then too.
+        if ($customHost instanceof DOMElement) {
+            $hosted = $this->customVisualIframeSurface($customHost, $runtimeIslands);
+            if ($hosted instanceof DOMElement && $hosted->hasAttribute(CaptureEvidence::EMBEDDED_DOCUMENT)) $surface = $hosted;
+        }
+        $embedded = $surface->hasAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
+        if ($embedded) {
+            $url = $surface->getAttribute('src');
+            $path = EmbeddedDocument::sourcePath($url);
+            $asset = $session->assetMaterializationState()->metadataForUrl($url);
+            if (null === $path || $surface->hasAttribute('srcdoc') || ($asset['path'] ?? null) !== $path || EmbeddedDocument::ROLE !== ($asset['role'] ?? null)) return null;
+            $surface->removeAttribute(CaptureEvidence::EMBEDDED_DOCUMENT);
+            $surface->setAttribute('sandbox', EmbeddedDocument::sandbox($surface->getAttribute('sandbox')));
+        } elseif ( $customHost instanceof DOMElement ) {
             $classification = $this->classifyCustomIframeSurface($customHost, $runtimeIslands, $isInertRuntimeMediaPlaceholder);
             if ( 'inert' === $classification['disposition'] ) {
                 return null;
@@ -93,7 +108,7 @@ final class VisualIframeBlockGenerator
         } else {
             $url = $this->customVisualIframeUrl($iframe, $surface);
         }
-        $providerNameSlug = '' === $url ? '' : $this->embedProviderSlug($url);
+        $providerNameSlug = $embedded || '' === $url ? '' : $this->embedProviderSlug($url);
         // A provider round-trip replaces the source iframe with a new box and
         // cannot preserve its conditional geometry. CSS-sized frames use the
         // existing editable iframe block so source selectors still own the box,
@@ -140,9 +155,9 @@ final class VisualIframeBlockGenerator
             return $customHost instanceof DOMElement ? $this->customVisualIframeHostBlock($customHost, $surface, $block, $styleResolver, $createBlock) : $block;
         }
 
-        $visualIframeAttributes = $this->boundedVisualIframeAttributes($surface, $url, $styleResolver);
+        $visualIframeAttributes = $this->boundedVisualIframeAttributes($surface, $url, $styleResolver, $embedded);
         if ( null !== $visualIframeAttributes ) {
-            $runtimeIslands->recordRuntimeIsland($iframe, 'iframe', 'iframe_requires_embed_runtime', 'third_party_embed_runtime', array(
+            if (!$embedded) $runtimeIslands->recordRuntimeIsland($iframe, 'iframe', 'iframe_requires_embed_runtime', 'third_party_embed_runtime', array(
                 'preservation_strategy' => 'typed_visual_iframe_companion',
                 'attributes' => array_merge($this->safeEmbedAttributes($surface), array( 'src' => $url )),
             ));
@@ -153,7 +168,7 @@ final class VisualIframeBlockGenerator
             $frame = $visualIframeAttributes;
             unset($frame['src'], $frame['className']);
             // A present but empty sandbox is more restrictive than no sandbox.
-            if ($iframe->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
+            if ($surface->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
             $block = $createBlock->createBlock(
                 'core/embed',
                 array_filter(array(
@@ -405,9 +420,9 @@ final class VisualIframeBlockGenerator
     /**
      * @return array<string, mixed>|null
      */
-    private function boundedVisualIframeAttributes(DOMElement $iframe, string $url, StyleResolver $styleResolver): ?array
+    private function boundedVisualIframeAttributes(DOMElement $iframe, string $url, StyleResolver $styleResolver, bool $embedded = false): ?array
     {
-        if ( ! $this->sourceElementClassifier->isSafeVisualIframeUrl($url) ) {
+        if ( !$embedded && ! $this->sourceElementClassifier->isSafeVisualIframeUrl($url) ) {
             return null;
         }
 
@@ -417,7 +432,7 @@ final class VisualIframeBlockGenerator
         $sourceSized = $this->sourceOwnsIframeGeometry($iframe, $styleResolver);
         $widthRuled = $this->sourceOwnsIframeGeometry($iframe, $styleResolver, array( 'width' ));
         $heightRuled = $this->sourceOwnsIframeGeometry($iframe, $styleResolver, array( 'height' ));
-        if ( ! $sourceSized && ( null === $width || null === $height ) ) {
+        if ( !$embedded && ! $sourceSized && ( null === $width || null === $height ) ) {
             return null;
         }
 
@@ -428,9 +443,11 @@ final class VisualIframeBlockGenerator
             'title' => $attributes['title'] ?? '',
             // Only CSS for the same axis replaces a size attribute. Position and
             // aspect-ratio do not override an explicit width or height.
-            'width' => $sourceSized ? ($widthRuled ? '' : SourceDom::attr($iframe, 'width')) : (SourceDom::attr($iframe, 'width') ?: $width),
-            'height' => $sourceSized ? ($heightRuled ? '' : SourceDom::attr($iframe, 'height')) : (SourceDom::attr($iframe, 'height') ?: $height),
-            'className' => $sourceSized ? ($styleResolver->presentationAttributes($iframe)['className'] ?? '') : ($attributes['class'] ?? ''),
+            'width' => $embedded ? SourceDom::attr($iframe, 'width') : ($sourceSized ? ($widthRuled ? '' : SourceDom::attr($iframe, 'width')) : (SourceDom::attr($iframe, 'width') ?: $width)),
+            'height' => $embedded ? SourceDom::attr($iframe, 'height') : ($sourceSized ? ($heightRuled ? '' : SourceDom::attr($iframe, 'height')) : (SourceDom::attr($iframe, 'height') ?: $height)),
+            'className' => $sourceSized
+                ? SourceDom::mergeClassNames((string) ($styleResolver->presentationAttributes($iframe)['className'] ?? ''), $embedded ? ($attributes['class'] ?? '') : '')
+                : ($attributes['class'] ?? ''),
             'allow' => $attributes['allow'] ?? '',
             'loading' => $attributes['loading'] ?? '',
             'sandbox' => $attributes['sandbox'] ?? '',

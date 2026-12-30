@@ -452,6 +452,11 @@ final class AuthoredFormControlBlockConverter
             'labelClassName' => $label instanceof DOMElement ? $this->foldedLabelClassName($label) : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : (is_bool($value) ? $value : '' !== $value));
+        // The space between a box to tick and its caption is drawn, so it stays in the label.
+        if ( !empty($attrs['labelAfterControl']) && in_array($attrs['type'] ?? '', array('checkbox', 'radio'), true)
+            && $input->nextSibling instanceof \DOMText && 1 === preg_match('/^\s/', $input->nextSibling->data) ) {
+            $attrs['labelMarkup'] = ' ' . ($attrs['labelMarkup'] ?? $this->runtime->escapeHtml((string) ($attrs['label'] ?? '')));
+        }
         // A hidden token the server issued for the captured page view is spent.
         // The field stays; publishing its value would serve every visitor one
         // capture's token.
@@ -721,9 +726,9 @@ final class AuthoredFormControlBlockConverter
         $drawn = $bound ? $this->hasWrappedSvg($button) : $iconOnlyArtwork;
         if ('button' === strtolower($button->tagName) && $drawn && $this->isCssDrawnControl($button)) {
             // The editor's selectable group publishes as the native button
-            // itself. A bound trigger composed of block containers keeps the
-            // box its dialog runtime already drives.
-            return $this->cssDrawnControlGroup($button, !$bound || 0 === $button->getElementsByTagName('div')->length);
+            // itself: a div in its place takes no keyboard focus and sets its
+            // icon on the line of the text around it.
+            return $this->cssDrawnControlGroup($button, true);
         }
 
         $generator = new AuthoredButtonBlockGenerator();

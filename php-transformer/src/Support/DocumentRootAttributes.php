@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+
 /** Source document selector identity shared by compilation and site planning. */
 final class DocumentRootAttributes
 {
@@ -49,6 +51,6 @@ final class DocumentRootAttributes
 
     public static function isSelectorAttribute(string $name): bool
     {
-        return SourceAttribute::isSelectorAttribute($name);
+        return CaptureEvidence::ACTION !== $name && SourceAttribute::isSelectorAttribute($name);
     }
 }

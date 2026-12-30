@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CoreBlockCapabilityMatrix;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -505,6 +506,9 @@ final class NavigationPatternContext
      * wrapper and the padded list inside it, so the closed list must drop its
      * block-axis padding and border to keep the source's zero footprint.
      */
+    /** The width the wide menu's panel is read at. */
+    private const PANEL_PLACEMENT_WIDTH = 1440.0;
+
     public const CLIPPED_SUBMENU_CLASS = 'blocks-engine-clipped-submenu';
 
     /**
@@ -892,6 +896,67 @@ final class NavigationPatternContext
         $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', ( $row['item'] ?? '' ) . $serialize($box) . $serialize($glyph)), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph), $row['item'] ?? '', $row['content'] ?? '');
         if ( array() === $placement ) $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
+        return $marker;
+    }
+
+    /**
+     * The box that paints a submenu panel: the panel itself, or the list
+     * that alone fills an unpainted panel (`.panel>ul{background:#c40}`).
+     */
+    public function submenuPaintBox(DOMElement $submenu): DOMElement
+    {
+        for ( $box = $submenu; $box instanceof DOMElement; $box = $only ) {
+            foreach ( SourceDeclarations::parse($this->resolvedStyle($box)) as $property => $value ) {
+                if ( in_array($property, array( 'background', 'background-color' ), true) && CssValueInspector::backgroundPaints(CssValueInspector::withoutImportant($value)) ) return $box;
+            }
+            $only = 1 === $box->childElementCount && ! in_array(strtolower($box->tagName), array( 'ul', 'ol' ), true) ? $box->firstElementChild : null;
+        }
+
+        return $submenu;
+    }
+
+    /**
+     * Carry the place of a panel the source stretches across the menu bar
+     * (`.bar{position:relative}.panel{position:absolute;left:0;right:0}`).
+     * Core positions every item, so its panel starts at the item and is 200px
+     * wide. The boxes below the source's containing block lose their position
+     * outside the open overlay, and the panel takes the author's offsets.
+     */
+    public function submenuPanelPlacementMarker(DOMElement $item, DOMElement $submenu): string
+    {
+        $values = function (DOMElement $box, array $properties): array {
+            $values = array();
+            foreach ( $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH) as $property => $value ) $values[$property] = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+            return $values;
+        };
+        $positioned = static fn (array $style): bool => ! in_array($style['position'] ?? 'static', array( 'static', 'initial', 'unset' ), true);
+        for ( $panel = $submenu; ! $positioned($style = $values($panel, array( 'position', 'top', 'right', 'bottom', 'left', 'width' ))); $panel = $panel->parentNode ) {
+            if ( ! $panel->parentNode instanceof DOMElement || $panel->parentNode->isSameNode($item) ) return '';
+        }
+        $offset = static fn (string $side): bool => 1 === preg_match('/^-?(?:\d+|\d*\.\d+)(?:px|%)?$/D', $style[$side] ?? '');
+        if ( 'absolute' !== $style['position'] || ! $offset('left') || ! $offset('right') || ! in_array($style['width'] ?? 'auto', array( 'auto', '100%' ), true) ) return '';
+
+        $menu = null;
+        for ( $box = $panel->parentNode; $box instanceof DOMElement && ! $positioned($values($box, array( 'position' ))); $box = $box->parentNode ) {
+            if ( 'nav' === strtolower($box->tagName) ) $menu = $box;
+        }
+        if ( ! $box instanceof DOMElement || $box->isSameNode($item) || SourceDom::elementContains($item, $box) ) return '';
+
+        $place = '';
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) if ( $offset($side) ) $place .= $side . ':' . $style[$side] . '!important;';
+        $list = strtolower($submenu->tagName) === 'ul' ? $submenu : ( $submenu->getElementsByTagName('ul')->item(0) ?? $submenu );
+        $flow = $values($list, array( 'display', 'flex-direction' ));
+        $entry = $list->firstElementChild instanceof DOMElement ? $values($list->firstElementChild, array( 'display', 'float' )) : array();
+        if ( ( in_array($flow['display'] ?? '', array( 'flex', 'inline-flex' ), true) && ! str_starts_with($flow['flex-direction'] ?? 'row', 'column') )
+            || in_array($entry['float'] ?? '', array( 'left', 'right' ), true) || str_starts_with($entry['display'] ?? '', 'inline') ) $place .= 'flex-direction:row!important;';
+
+        // Core draws a border the source panel does not have.
+        $borders = array( 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-style' );
+        if ( array() === array_filter(array_merge($values($panel, $borders), $values($this->submenuPaintBox($submenu), $borders)), static fn (string $value): bool => 1 !== preg_match('/^(?:0(?:px)?|none)\b/', $value)) ) $place .= 'border-width:0!important;';
+
+        $marker = 'blocks-engine-navigation-panel-place-' . substr(hash('sha256', $place . ( $menu ? 'nav' : '' )), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationPanelPlacement($marker, $place, null !== $menu);
+
         return $marker;
     }
 
@@ -1328,12 +1393,6 @@ final class NavigationPatternContext
         return false;
     }
 
-    /**
-     * Navigation inner blocks core renders as one list item each, in order,
-     * inside the menu's list.
-     */
-    private const NAVIGATION_LIST_ITEM_BLOCKS = array('core/navigation-link', 'core/navigation-submenu', 'core/home-link', 'core/site-title', 'core/site-logo', 'core/social-links');
-
     /** @var array<string, array{marker: string, target: string, source?: string}> */
     private array $pendingNavigationSubjects = array();
 
@@ -1357,7 +1416,7 @@ final class NavigationPatternContext
             $position = 0;
             // Core renders other items, such as a social icons row, as list
             // items too. They take a position but carry no item subject.
-            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
+            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', CoreBlockCapabilityMatrix::NAVIGATION_LIST_ITEMS, true)));
             $levelCounts[$parent] = count($listItems);
             // A link an owner adds after the last item renders with that item's
             // classes. The item's rules reach it when the author classes it as
@@ -1802,8 +1861,6 @@ final class NavigationPatternContext
         $style = SourceDeclarations::parse($this->restingStyle($anchor));
         $color = (string) ($style['background-color'] ?? '');
         if ( '' === $this->solidFill($style) && ( ! isset($style['padding']) || ! $this->safeNavigationBoxValue('background-color', $color) ) ) return '';
-        // Captured rules decide for themselves which box they belong on.
-        if ( str_contains(' ' . $anchor->getAttribute('class'), ' ' . RuleMatchSelectorCompilation::CLASS_PREFIX) ) return '';
         $placement = array();
         foreach ( $style as $property => $value ) {
             if ( 'margin' === $property ) {

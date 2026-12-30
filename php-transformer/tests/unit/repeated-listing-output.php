@@ -19,8 +19,9 @@ $output = (new HtmlTransformer())->transform($html, array())->toArray();
 // Each card's figure is a group marked to keep the browser's figure margins
 // (#10250).
 // Each card's image fills its link's container, so the link stays inline (#10365).
-if ( '034364ae2d535a5f5ce3ff6eaa07f9d5a4662cc4cac5e321d5c040c27c5786e1' !== hash('sha256', $output['serialized_blocks'])
-    || '997eada683d676845ea37655bcb33136316158e7b5e0760de69e1b8ac618f8bc' !== hash('sha256', serialize($output['fallbacks'])) ) {
+// Each card's compare box keeps the space before its caption (#10445).
+if ( 'ff915bae14b15d9528811b2d3c036243c6e2ec7dac4494dfbec59f434eb27a20' !== hash('sha256', $output['serialized_blocks'])
+    || 'd64fdfcc597e25131333183f4f3eb0da8b19caa493b20d70c8ac2eb2aa56e331' !== hash('sha256', serialize($output['fallbacks'])) ) {
     throw new RuntimeException('Repeated listing markup and fallbacks must remain byte-identical.');
 }
 echo "Repeated listing output passed.\n";

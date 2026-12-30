@@ -93,6 +93,29 @@ Two audiences read this vocabulary:
 | `blocks-engine-capture-width-gated` | query token on font `src` URLs | ignored | Marks a device variant of a linked stylesheet (for example a font service's mobile response). A `<style>` placed right after the default response's `<link>` gates it in with `@import url(variant) (<width condition>);` and the device's root font declarations. Which faces render belongs to the stylesheet URL, not the route, so a document the capture left without the gate receives the gate every other document links that stylesheet with, when they all agree. |
 | `data-blocks-engine-capture-compat-mode` | attribute on `<html>` | `BackCompat` | The source rendered in quirks mode. A block whose text is one sized `<font>` run takes the run's size, so its standards-mode lines keep the source's tight line boxes. |
 
+### Embedded documents
+
+| Name | Where | Value | Meaning |
+| --- | --- | --- | --- |
+| `data-blocks-engine-capture-embedded-document` | attribute on `<iframe>` | presence | `src` names an opaque captured document, not a page route. |
+
+Capture stores the original response bytes, including scripts, at
+`website/embedded-documents/<sha256 of the bytes>.html` (lowercase hex, up to
+10 MiB). Identical documents share one file. The frame uses
+`src="/embedded-documents/<sha256>.html"` and
+`sandbox="allow-scripts allow-forms allow-popups allow-downloads"`, retaining
+its other source attributes. Never set `allow-same-origin`. The file has no
+route in `capture-receipt.json` and is not included in page lists.
+
+The reserved directory is excluded from page intake before HTML parsing.
+Blocks Engine writes the referenced bytes unchanged to
+`assets/embedded-documents/<sha256>.txt` in the theme: a plain text file, so
+opening it runs nothing on the site's origin. The theme serves the document at
+`/?blocks-engine-document=<sha256>` as HTML with a `Content-Security-Policy:
+sandbox` header, which isolates it inside and outside the frame. The frame
+becomes a `core/embed` with a theme asset reference and no capture marker. Missing files
+and noncanonical frame paths are reported and do not produce a frame.
+
 ### Dialogs and dropdowns
 
 | Name | Kind | Value | Meaning |
@@ -189,6 +212,7 @@ See [Native control state](../native-control-state.md).
 | `data-blocks-engine-capture-choice-effect` | attribute | JSON | On an element outside a choice group that its choices hide, show or relabel: `{group, hidden?, text?}`. `group` is the group's config key; `hidden` and `text` hold one value per choice: whether the element has the `hidden` attribute, and its text. The element's own block stays native and the theme's choice runtime replays the values. Stripped from projected markup. |
 | `data-blocks-engine-capture-choice-runtime` | attribute (flag) on `<script>` | ignored | The capture's choice-group runtime. Its `configs[key].transitions[index]` is the group's markup after selecting choice `index`. Retired when its body is the recognized runtime (below) and every marked group projects. |
 | `data-blocks-engine-capture-inert-control` | attribute on a control | `true` | Activation had no observable effect during capture. Treat as static markup, not lost behavior; stripped from output. Other values do not establish inertness. |
+| `data-blocks-engine-capture-action` | attribute on `button` | `copy-page-address` or `print` | Observed button press. Copies the visitor's current page address at activation time or opens the browser's print dialog. Unknown values are ignored; the attribute never reaches output. |
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
 | `data-blocks-engine-capture-native-control-runtime` | attribute (flag) on `<script>` | ignored | The capture's native control helper. |
 
@@ -439,7 +463,16 @@ Automattic/data-liberation-agent#1039.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`) | Captured non-native disclosure binding. |
+| `data-blocks-engine-capture-component-disclosure` | attribute on toggle | config index (including `0`), or `clipped-<n>` | Captured non-native disclosure binding. |
+
+`clipped-<n>` marks a button that expands a visible, clipped panel in place. Several
+copies share a value: its panel is the only element with the id in `aria-controls`
+within their nearest shared ancestor. It stays a native button, and the theme replays
+the class change on that panel.
+
+A captured disclosure component with `container` (`add` and `remove` class lists) opens
+a concealed panel through a class on the nearest element around the button and the panel.
+The theme replays that change and shows the panel with its observed open `display`.
 
 Its presence identifies a bounded disclosure, not
 an application-shell runtime target. A single-item native accordion additionally

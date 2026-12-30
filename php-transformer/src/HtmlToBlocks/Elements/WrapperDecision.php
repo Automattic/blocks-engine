@@ -352,7 +352,7 @@ final class WrapperDecision
             array(self::STAGE_GEOMETRY, 'box_affecting_declarations_not_neutral', fn (): bool => null === $proof && ! $redundantNestedLayout && ($fullWidthTransparentShell ? ! $this->signals->hasOnlyFullWidthTransparentBoxAffectingDeclarations($element) : ! $this->signals->hasOnlyRenderNeutralBoxAffectingDeclarations($element))),
             array(self::STAGE_GEOMETRY, 'full_width_shell_child_not_normal_flow', fn (): bool => null === $proof && $fullWidthTransparentShell && ! $this->signals->isNormalFlowFullWidthShellChild($sourceChild), 'missing_matching_source_child'),
             array(self::STAGE_GEOMETRY, 'containing_block_dependent_declarations', fn (): bool => 'core/image' !== ($childBlock['blockName'] ?? null) && ! $redundantNestedLayout && $this->signals->hasContainingBlockDependentAuthorDeclarations($sourceChild), 'missing_matching_source_child'),
-            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => null === $proof && ! $this->signals->syntheticImageGeometryLeaf($childBlock) && ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $sourceChild, $fullWidthTransparentShell), 'missing_matching_source_child'),
+            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => null === $proof && ( ! $this->signals->syntheticImageGeometryLeaf($childBlock) || $this->signals->contextRulePaintsImageBox($sourceChild) ) && ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $sourceChild, $fullWidthTransparentShell), 'missing_matching_source_child'),
         );
     }
 
@@ -2519,7 +2519,7 @@ final class WrapperDecision
         $absent = '/^(?:0|none)\s*[a-z%]*\s*$/';
         $firstPaints = static function (array $properties, string $negation) use ($style): bool {
             $first = CssRuleAnalyzer::declarations($style, $properties)[0] ?? null;
-            return null !== $first && 1 !== preg_match($negation, $first['value']);
+            return null !== $first && 1 !== preg_match($negation, CssValueInspector::withoutImportant($first['value']));
         };
 
         return self::firstMatch(array(
@@ -2531,7 +2531,7 @@ final class WrapperDecision
                 }
                 return false;
             }),
-            array(self::STAGE_GEOMETRY, 'paints_border', fn (): bool => $firstPaints(array_merge(array( 'border' ), $sides('border', array( 'width', 'style', 'color' ))), $absent)),
+            array(self::STAGE_GEOMETRY, 'paints_border', fn (): bool => $firstPaints(array_merge(array( 'border', 'border-style', 'border-top', 'border-right', 'border-bottom', 'border-left' ), $sides('border', array( 'width', 'style', 'color' ))), $absent)),
             array(self::STAGE_GEOMETRY, 'paints_box_shadow', fn (): bool => $firstPaints(array( 'box-shadow' ), '/^none\s*$/')),
             array(self::STAGE_GEOMETRY, 'paints_outline', fn (): bool => $firstPaints(array( 'outline', 'outline-width', 'outline-style', 'outline-color' ), $absent)),
         ), WrapperDisposition::preserve(...))

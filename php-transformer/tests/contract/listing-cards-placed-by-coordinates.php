@@ -41,4 +41,29 @@ $checks = array(
         && in_array('Walks', $published['notes/river/index.html']['metadata']['post_meta'] ?? array(), true),
 );
 foreach ($checks as $name => $passed) if (!$passed) throw new RuntimeException($name . "\n" . $template . "\n" . json_encode(array_column($plan['pages'], 'metadata', 'source_path')));
+
+// One wide card with its picture beside the text: the picture keeps its own shape, not the card's.
+$wide = '<div class="link-wrapper"><div class="item" style="position:absolute;inset:0px auto auto 0px;overflow:hidden;width:940px;height:340px">'
+    . '<div class="media" style="float:left;width:454px;height:340px"><a href="/notes/river/"><img src="/river.png" alt="River" style="width:454px;height:340px"></a></div>'
+    . '<div class="info" style="float:left;width:480px"><h2><a href="/notes/river/">River</a></h2><p class="snippet">Notes from the river, written on the bank after a long wet morning of counting birds, drying boots and drawing</p></div></div></div>';
+$files['tag/field-notes/index.html'] = '<head><style>.gallery .item{position:absolute}</style></head><main><h1>Field Notes</h1><section><div class="gallery" id="gallery" style="position:relative;width:940px;height:340px">' . $wide . '</div></section></main>';
+$files['notes/wood/index.html'] = str_replace('<a rel="tag" href="/tag/field-notes/">Field Notes</a>', '', $files['notes/wood/index.html']);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
+if (!str_contains($template, '"aspectRatio":"454/340"')) throw new RuntimeException('A picture beside the text keeps its own box shape: ' . $template);
+// The text float copied the positioned card's outer height. Once the card
+// grows in flow, that height must not push the row past the media and borders.
+$files['tag/field-notes/index.html'] = str_replace(
+    array('overflow:hidden;width:940px', 'float:left;width:454px;height:340px', 'float:left;width:480px'),
+    array('overflow:hidden;box-sizing:border-box;border:2px solid #123456;width:940px', 'float:left;width:454px;height:336px', 'float:right;width:480px;height:340px'),
+    $files['tag/field-notes/index.html'],
+);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
+$themeFunctions = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'] ?? '';
+if (!preg_match('/class="[^"]*\binfo\b[^"]*\bblocks-engine-listing-flow-height\b/', $template)
+    || !preg_match('/<!-- wp:post-featured-image \{[^}]*"className":"[^"]*\bblocks-engine-listing-flow\b/', $template)
+    || !str_contains($themeFunctions, '.is-layout-grid>.wp-block-post:has(.wp-block-post-featured-image.blocks-engine-listing-flow img) .blocks-engine-listing-flow-height:not(#be-i-0):not(#be-i-0){height:auto!important}')) {
+    throw new RuntimeException('Only a row with its own rendered featured image can relinquish the text float height: ' . $template);
+}
 echo "listing-cards-placed-by-coordinates: passed\n";

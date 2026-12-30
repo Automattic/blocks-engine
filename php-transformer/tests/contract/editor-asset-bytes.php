@@ -118,7 +118,7 @@ $cases = array(
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
     'copy-to-clipboard' => array(
-        '0808a10841e65848cffd6ac22f37f51745e0a401251743dbc75795b3abb4c960',
+        '6541d03225ca592fcb58602bf4cd8470b79155ae733f5488bd6df328412dbabe',
         (new CopyToClipboardBlockGenerator())->definition('blocks-engine')['assets'],
     ),
     'custom' => array(

@@ -20,23 +20,27 @@ final class IframeEmbedRendererFixture
     /** @var array<int, callable> */
     public static array $actions = array();
 
+    /** @var list<string> */
+    public static array $headers = array();
+
     /** @var array<string, array{regex: string, callback: callable}> */
     public static array $handlers = array();
 
     /** Load the runtime the theme bootstrap ships for these documents' markup. */
-    public static function load(string $markup): bool
+    public static function load(string $markup, array $tokens = array()): bool
     {
         self::$filters = self::$actions = self::$handlers = array();
-        $source = IframeEmbedRuntime::source(array( array( 'canonical_block_markup' => $markup ) ));
+        $source = IframeEmbedRuntime::source(array( array( 'canonical_block_markup' => $markup ) ), $tokens);
         if ('' === $source) return false;
-        eval('namespace ' . __NAMESPACE__ . '\\IframeEmbedScope;' . $source);
+        // The served response ends the request; here it ends the action.
+        eval('namespace ' . __NAMESPACE__ . '\\IframeEmbedScope;' . str_replace('    exit;', '    return;', $source));
         foreach (self::$actions as $action) $action();
         return true;
     }
 
-    public static function render(string $markup): string
+    public static function render(string $markup, array $tokens = array()): string
     {
-        self::load($markup);
+        self::load($markup, $tokens);
         $render = static function (array $block) use (&$render): string {
             $content = '';
             $children = $block['innerBlocks'] ?? array();
@@ -77,6 +81,14 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\IframeEmbedRendererFixt
 function add_filter($name, $callback, ...$args) { IframeEmbedRendererFixture::$filters[$name] = $callback; }
 function add_action($name, $callback, ...$args) { IframeEmbedRendererFixture::$actions[] = $callback; }
 function wp_embed_register_handler($id, $regex, $callback, $priority = 10) { IframeEmbedRendererFixture::$handlers[$id] = array( 'regex' => $regex, 'callback' => $callback ); }
+function get_theme_file_uri($path) { return 'https://destination.test/theme/' . $path; }
+function get_theme_file_path($path) { return '/theme/' . $path; }
+function home_url($path = '') { return 'https://destination.test' . $path; }
+function is_readable($path) { return true; }
+function readfile($path) { echo basename($path, '.txt'); }
+function header($line) { IframeEmbedRendererFixture::$headers[] = $line; }
+function ini_set($name, $value) { return ''; }
+function ob_get_level() { return 0; }
 function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
 function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function esc_url($url) { return htmlspecialchars((string) $url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }

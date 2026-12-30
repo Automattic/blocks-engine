@@ -957,8 +957,9 @@ final class ImageLowering
         }
         $width = $this->imageDimensions->imageDisplayDimension($image, 'width');
         $height = $this->imageDimensions->imageDisplayDimension($image, 'height');
-        if ( '' !== $this->imageDimensions->parentSizedDimension($image, 'width')
-            || '' !== $this->imageDimensions->parentSizedDimension($image, 'height') ) {
+        if ( ( '' !== $this->imageDimensions->parentSizedDimension($image, 'width')
+                || '' !== $this->imageDimensions->parentSizedDimension($image, 'height') )
+            && ! $this->imageDimensions->fillsGridArea($image) ) {
             // An image that fills a fixed-size sizing wrapper on both axes (an
             // avatar `.av{width:36px;height:36px} .av img{width:100%;height:100%}`,
             // or `width:inherit;height:inherit` under the same wrapper)
@@ -1129,6 +1130,9 @@ final class ImageLowering
                     $this->styleResolver->imageBox()->figurePartInlineStyleClassName($caption, 'figcaption'),
                     $captionCarrier
                 );
+            }
+            if ( UserAgentMarginBox::figureKeepsBrowserMargin($figure, $this->styleResolver) ) {
+                $attrs = UserAgentMarginBox::withClass($attrs, $figure);
             }
         }
 

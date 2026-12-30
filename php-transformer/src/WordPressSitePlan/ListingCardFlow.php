@@ -23,6 +23,7 @@ final class ListingCardFlow
      * own class rules can place those too (`.gallery .item{position:absolute}`).
      */
     public const CONTAINER_CLASS = 'blocks-engine-listing-flow';
+    public const HEIGHT_CLASS = 'blocks-engine-listing-flow-height';
 
     private const GEOMETRY_CLASS = '/(?<![\w-])be-inline-geometry-[0-9a-f]{16}(?:-[0-9a-f]{16})?(?![\w-])/';
 
@@ -142,8 +143,11 @@ final class ListingCardFlow
                 for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) array_push($sizes, ...array_values(self::states(self::slice($index, $parent), $geometry)));
                 foreach ($sizes as $size) {
                     $height = self::pixels($size['height'] ?? null);
-                    if (null === $height || 0.0 >= $height || !self::fillsCard($size, $grid['width'])) continue;
-                    $ratio = self::pixels($size['width']) . '/' . $height;
+                    $width = self::pixels($size['width'] ?? null);
+                    // A picture beside the card's text is narrower than the card and keeps its own shape;
+                    // a box wider than the card is cropped by the one around it.
+                    if (null === $height || 0.0 >= $height || null === $width || 0.0 >= $width || $width > $grid['width'] + 2.0) continue;
+                    $ratio = $width . '/' . $height;
                     break;
                 }
                 if (null === $ratio) continue;
@@ -163,7 +167,8 @@ final class ListingCardFlow
             $fixed = array() !== array_filter($devices, static fn(array $state): bool => self::placesOrFills($state, $grid['width']));
             // An image in a box out of the flow would leave that box, and the card, without height.
             $holdsPicture = 'group' === $name && str_contains($slice, '<!-- wp:post-featured-image ');
-            if (array() === $drop && !$fixed && !$holdsPicture) continue;
+            $copiedHeight = 'group' === $name && !$holdsPicture && self::copiesCardHeight($index, $range, $geometry);
+            if (array() === $drop && !$fixed && !$holdsPicture && !$copiedHeight) continue;
             if ($fixed) {
                 unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE]);
                 if (array() === $attrs['metadata']['blocksEngineRuntimeAttributes']) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
@@ -171,7 +176,9 @@ final class ListingCardFlow
             }
             $length = self::openingLength($slice);
             $tag = substr($slice, (int) strpos($slice, '-->') + 3, $length - (int) strpos($slice, '-->') - 3);
-            if ('group' === $name) [$attrs, $tag] = self::flowing($attrs, $tag);
+            if ('group' === $name) {
+                [$attrs, $tag] = self::flowing($attrs, $tag, $copiedHeight && array() === $drop && !$fixed ? self::HEIGHT_CLASS : self::CONTAINER_CLASS);
+            }
             $edits[] = array($range['offset'], $length, UnreferencedEngineClasses::without('<!-- wp:' . $name . ' ' . BlockAttributes::encode($attrs) . ' -->' . $tag, $drop));
         }
         foreach (array_reverse($edits) as [$offset, $length, $markup]) $template = substr_replace($template, $markup, $offset, $length);
@@ -203,11 +210,29 @@ final class ListingCardFlow
         return $edits;
     }
 
-    /** @return array{0:array<string,mixed>,1:string} */
-    private static function flowing(array $attrs, string $tag): array
+    /** A side float copied the positioned card's height, including its borders. */
+    private static function copiesCardHeight(BlockMarkupIndex $index, array $range, array $geometry): bool
     {
-        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONTAINER_CLASS);
-        return array($attrs, (string) preg_replace('/(\sclass="[^"]*)"/', '$1 ' . self::CONTAINER_CLASS . '"', $tag, 1));
+        $parent = $index->parent($range);
+        if (null === $parent) return false;
+        $card = self::slice($index, $parent);
+        if (!str_contains($card, '<!-- wp:post-featured-image ')) return false;
+        $cardStates = self::states($card, $geometry);
+        foreach (self::states(self::slice($index, $range), $geometry) as $device => $state) {
+            if (!in_array($state['float'] ?? '', array('left', 'right'), true)) continue;
+            $box = $cardStates[$device] ?? array();
+            if ('absolute' !== ($box['position'] ?? '') || null === self::origin($box)[1]) continue;
+            $height = self::pixels($state['height'] ?? null);
+            if (null !== $height && $height > 0.0 && $height === self::pixels($box['height'] ?? null)) return true;
+        }
+        return false;
+    }
+
+    /** @return array{0:array<string,mixed>,1:string} */
+    private static function flowing(array $attrs, string $tag, string $class = self::CONTAINER_CLASS): array
+    {
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $class);
+        return array($attrs, (string) preg_replace('/(\sclass="[^"]*)"/', '$1 ' . $class . '"', $tag, 1));
     }
 
     private static function slice(BlockMarkupIndex $index, array $range): string

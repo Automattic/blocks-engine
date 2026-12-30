@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJour
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
@@ -733,6 +734,11 @@ trait StagedTransport
             unset($siteFiles);
         }
         $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)), null === $sharedPlan ? null : ArrayField::array($sharedPlan['analysis'] ?? array(), 'href_conditions'), $payloadReader);
+        // The evidence is read before `[href]` conditions become classes, and a
+        // rule whose class nothing names would be dropped as unused.
+        if ('shared' === $scope && array() !== $projection['href_conditions']) {
+            $selectorEvidence[] = '<a class="' . implode(' ', array_keys($projection['href_conditions'])) . '"></a>';
+        }
         $capturedDialogs = $projection['captured_dialogs'];
         $rawFiles = $projection['files'];
         // A later partition-envelope normalization must not lose the implicit
@@ -763,9 +769,9 @@ trait StagedTransport
             if ('' !== $safePath && is_string($file['provenance']['hash'] ?? null)) $canonicalProvenanceHashes[$safePath] = $file['provenance']['hash'];
             $ownership = $file['metadata']['compilation'] ?? null;
             $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-            $fileScope = is_array($ownership) && is_string($ownership['scope'] ?? null)
+            $fileScope = EmbeddedDocument::isSourcePath($path) ? 'shared' : (is_array($ownership) && is_string($ownership['scope'] ?? null)
                 ? $ownership['scope']
-                : (HtmlFragmentIncludes::isComponentPath($path) ? 'shared' : (in_array($extension, array('html', 'htm', 'md', 'markdown', 'mdx'), true) ? 'page' : 'shared'));
+                : (HtmlFragmentIncludes::isComponentPath($path) ? 'shared' : (in_array($extension, array('html', 'htm', 'md', 'markdown', 'mdx'), true) ? 'page' : 'shared')));
             $filePageId = is_array($ownership) && is_string($ownership['id'] ?? null) ? $ownership['id'] : $path;
             if ('page' === $fileScope) $pages[$filePageId][] = $file;
             else $shared[] = $file;
@@ -919,11 +925,11 @@ trait StagedTransport
         for ($index = 0; $index < count($queue); ++$index) {
             $path = $queue[$index];
             $file = $hydratedArtifact['files'][$byPath[$path]];
-            if (isset($scanned[$path]) || !preg_match('/\.html?$/i', $path) || !is_string($file['content'] ?? null)) continue;
+            if (isset($scanned[$path]) || EmbeddedDocument::isSourcePath($path) || !preg_match('/\.html?$/i', $path) || !is_string($file['content'] ?? null)) continue;
             $scanned[$path] = true;
             foreach (HtmlFragmentIncludes::directives($file['content'], $path, false) as $directive) {
                 $target = $includeRoot . substr($directive['virtual'], 1);
-                if (!isset($byPath[$target])) continue;
+                if (!isset($byPath[$target]) || EmbeddedDocument::isSourcePath($target)) continue;
                 $targetIndex = $byPath[$target];
                 if (!isset($hydratedArtifact['files'][$targetIndex]['payload_reference'])) continue;
                 $hydratedArtifact['files'][$targetIndex]['content'] = self::readPayload($this->payloadReference($hydratedArtifact['files'][$targetIndex]['payload_reference']), $payloadReader);
@@ -1052,7 +1058,7 @@ trait StagedTransport
             $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
             $sidecar = \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath($path);
             if (!isset($file['payload_reference'])) {
-                if (isset($reports[$path]) || $sidecar) {
+                if (!EmbeddedDocument::isSourcePath($path) && (isset($reports[$path]) || $sidecar)) {
                     $payload = $normalizer->payload($file, $path);
                     if ($sidecar && null !== BoxTreeIndex::boundDocument($path, $payload['content'], $documents)) continue;
                     if ($payload['accepted'] && $payload['bytes'] <= $maxReportFile && $reportTotal + $payload['bytes'] <= $maxReportTotal) $reportTotal += $payload['bytes'];

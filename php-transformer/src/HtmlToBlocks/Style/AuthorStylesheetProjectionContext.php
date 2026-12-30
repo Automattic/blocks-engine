@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEvidenceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -13,6 +14,9 @@ final class AuthorStylesheetProjectionContext
     private ?bool $emitsCssOwnedFlex = null;
 
     private ?bool $colorsTrailAtImport = null;
+
+    /** @var list<string>|null */
+    private ?array $restingPanelClasses = null;
 
     /** @var array<string, bool> Text => whether the emitted markup holds it. */
     private array $emitted = array();
@@ -47,6 +51,14 @@ final class AuthorStylesheetProjectionContext
     public function pathOf(\DOMElement $element): string
     {
         return $this->paths[$element] ??= $element->getNodePath() ?? '';
+    }
+
+    /** @return list<string> Classes a captured press of this page takes off an element. */
+    public function restingPanelClasses(): array
+    {
+        return $this->restingPanelClasses ??= $this->emits(CapturedPanelClassProjector::ATTRIBUTE)
+            ? CapturedPanelClassProjector::restingClasses($this->authorStyles->sourceBody())
+            : array();
     }
 
     /**

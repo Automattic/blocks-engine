@@ -26,6 +26,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
  */
 final class DisclosureControlPresentation
 {
+    /** Starts the class a core/details carries for the CSS of the control its summary replaces. */
+    public const SUMMARY_MARKER_PREFIX = 'blocks-engine-disclosure-summary-';
+
     public const SUMMARY_CONTENT_CARRIER_CLASS = 'blocks-engine-summary-content-carrier';
 
     /** Text that is only whitespace or a disclosure glyph is not label text. */
@@ -344,7 +347,7 @@ final class DisclosureControlPresentation
      */
     public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
     {
-        return $this->disclosureControlPresentation($summary, 'blocks-engine-disclosure-summary-', $header)['className'];
+        return $this->disclosureControlPresentation($summary, self::SUMMARY_MARKER_PREFIX, $header)['className'];
     }
 
     /**
@@ -361,7 +364,7 @@ final class DisclosureControlPresentation
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
         $conditionalDisplay = $this->styles->conditionalStyle()->conditionalDisplayRules($control);
-        $isSummary = str_starts_with($prefix, 'blocks-engine-disclosure-summary-');
+        $isSummary = str_starts_with($prefix, self::SUMMARY_MARKER_PREFIX);
         $isAccordionToggle = str_starts_with($prefix, 'blocks-engine-accordion-toggle-');
         $hasContentCarrier = $isSummary && $this->summaryHasContentCarrier($control);
         $css = $this->disclosureControlCarriedCss(

@@ -33,7 +33,7 @@ $result = $compiler->compile($artifact)->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
 // Separate page workers must agree on the classes the shared stylesheet uses.
 $shared = $compiler->prepareShared($artifact);
-$staged = $compiler->compose($shared, array($compiler->preparePage($artifact, $shared, 'index.html'), $compiler->preparePage($artifact, $shared, 'about.html')))->toArray();
+$staged = $compiler->compose($shared, array_values($compiler->compilePreparedPages($shared, $compiler->preparePages($artifact, $shared))))->toArray();
 $markup = static fn(array $result): array => array_map(static fn(string $rows): array => array_column($result['source_reports']['wordpress_site_plan'][$rows], 'canonical_block_markup'), array('pages', 'template_parts'));
 if ($markup($result) !== $markup($staged) || array_column($result['assets'], 'content') !== array_column($staged['assets'], 'content')) throw new RuntimeException('Staged compilation must select the same links as whole compilation.');
 $header = implode('', array_column(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), 'canonical_block_markup'));

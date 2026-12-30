@@ -265,12 +265,21 @@ final class BoxTreeWrapperEvidence
         $node = $this->node($wrapper);
         if (null === $node) return self::answer(self::LOAD_BEARING, 'no_evidence');
         $child = null;
+        $emptyBoxes = array();
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement || isset($this->omitted[$childNode]) || $this->isEmptyZeroBox($childNode) || $this->isUnseenOverlay($childNode)) continue;
+            if (! $childNode instanceof DOMElement || isset($this->omitted[$childNode])) continue;
+            if ($this->isEmptyZeroBox($childNode)) {
+                $emptyBoxes[] = $childNode;
+                continue;
+            }
+            if ($this->isUnseenOverlay($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
+        // An empty box that is all the wrapper holds, such as one that only
+        // clears floats, is the child the wrapper folds into.
+        if (null === $child && $restate && 1 === count($emptyBoxes)) $child = $emptyBoxes[0];
         if (null === $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
         $childNode = $this->node($child);
         if (null === $childNode) return self::answer(self::LOAD_BEARING, 'child_no_evidence');
@@ -2158,7 +2167,8 @@ final class BoxTreeWrapperEvidence
      * box of that run shares the wrapper's border box and has no border, so
      * all padding boxes coincide; the wrapper rounds no corner; and no box
      * below it paints outside its own edges, which only the wrapper would
-     * trim. A box that scrolls has scrollbars of its own and refuses. `$value`
+     * trim. A box that scrolls has scrollbars of its own and refuses, unless the
+     * child scrolls the same axis on the same box. `$value`
      * is a clip an inner fold already brought to the wrapper, which the
      * evidence of the source does not show there.
      */
@@ -2182,8 +2192,11 @@ final class BoxTreeWrapperEvidence
                 foreach (array('overflow-x', 'overflow-y') as $property) {
                     $own = self::style($outer['used_styles'], $property);
                     $clip = $value ?? $own;
-                    if (! in_array($clip, array('hidden', 'clip'), true) || ! in_array($own, array('visible', $clip), true)) return false;
                     $below = self::style($inner['used_styles'], $property);
+                    // Hiding one axis computes the other to `auto`. A child that
+                    // does so on the same box leaves the wrapper nothing to scroll.
+                    if ('auto' === $own && 'auto' === $below && $box->isSameNode($child)) continue;
+                    if (! in_array($clip, array('hidden', 'clip'), true) || ! in_array($own, array('visible', $clip), true)) return false;
                     if ($below === $clip) continue;
                     if ('visible' !== $below) return false;
                     $repeats = false;
