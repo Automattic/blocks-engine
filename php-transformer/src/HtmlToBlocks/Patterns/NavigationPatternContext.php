@@ -3012,8 +3012,9 @@ final class NavigationPatternContext
     /**
      * The gap the source placed between a leading icon and its label, read
      * from the nearest ancestor (up to the anchor) that declares one —
-     * commonly a flex wrapper's `gap`/`column-gap`. Falls back to a small
-     * default so a source that expressed the gap only as component internals
+     * commonly a flex wrapper's `gap`/`column-gap`. Without one, only the
+     * icon's own margin separates items of a flex box. Falls back to a small default
+     * elsewhere, so a source that expressed the gap only as component internals
      * (not CSS) still gets a readable, non-zero separation.
      */
     private function navigationLinkLeadingIconGap(DOMElement $svg): string
@@ -3038,6 +3039,13 @@ final class NavigationPatternContext
                 break;
             }
             $node = $node->parentNode;
+        }
+
+        $box = $svg->parentNode;
+        if ( $box instanceof DOMElement && 1 === preg_match('/^(?:inline-)?flex$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($box)['display'] ?? ''))) ) {
+            $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)['margin-right'] ?? ''));
+            // The label carries its own margin and padding.
+            return 1 === preg_match('/^\d*\.?\d+[a-z]+$/i', $margin) ? $margin : '0';
         }
 
         return '0.375rem';
