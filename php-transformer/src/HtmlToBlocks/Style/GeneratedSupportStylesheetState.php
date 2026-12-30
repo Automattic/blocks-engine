@@ -40,6 +40,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $disclosureSummaryContentCarrierPresentation = array();
 
+    /** @var array<string, array{icons: list<array{index: int, path: string, states: array<string, string>}>, hasCarrier: bool}> */
+    private array $disclosureSummaryIcons = array();
+
     /** @var array<string, array<string, string>> */
     private array $disclosureControlConditionalDisplay = array();
 
@@ -430,6 +433,12 @@ final class GeneratedSupportStylesheetState
         $this->disclosureSummaryMarkerSuppression[$className] = $suppressMarker;
     }
 
+    /** @param list<array{index: int, path: string, states: array<string, string>}> $icons {@see SvgDisclosureIndicator::replacedIcons()} */
+    public function registerDisclosureSummaryIcons(string $className, array $icons, bool $hasCarrier): void
+    {
+        $this->disclosureSummaryIcons[$className] = array('icons' => $icons, 'hasCarrier' => $hasCarrier);
+    }
+
     public function registerDisclosureSummaryContentCarrierPresentation(string $className, string $declarations): void
     {
         $this->disclosureSummaryContentCarrierPresentation[$className] = $declarations;
@@ -713,6 +722,18 @@ final class GeneratedSupportStylesheetState
                     // summary rule already states would apply twice when relative.
                     $inheritSize = preg_match('/(?:^|;)font-size:/', $declarations) ? 'font-size:inherit!important;' : '';
                     $parts[] = $summary . $carrier . '{' . $inheritSize . 'display:inline!important;padding:0!important;border:0!important;margin:0!important;background:none!important;box-shadow:none!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;position:static!important;float:none!important}';
+                }
+            }
+        }
+        foreach ($this->disclosureSummaryIcons as $className => ['icons' => $icons, 'hasCarrier' => $hasCarrier]) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            foreach ($icons as $icon) {
+                $path = '>summary' . ( $hasCarrier && '' !== $icon['path'] ? '>*' : '' ) . ( '' === $icon['path'] ? ' :is(svg,img)' : $icon['path'] );
+                foreach ($icon['states'] as $state => $declarations) {
+                    $box = '.wp-block-details.' . $className . ( 'open' === $state ? '[open]' : ':not([open])' ) . $path;
+                    // The icon's own artwork gives way in its box: an image's moves out of view, an SVG's is not displayed.
+                    $parts[] = $box . '{' . $declarations . ';object-position:-99999px 0}';
+                    $parts[] = $box . '>*{display:none}';
                 }
             }
         }

@@ -70,13 +70,32 @@ trait PatternDomHelpersTrait
         }
 
         foreach ( $kept as [ $node, $markup ] ) {
-            $image = '' === $markup ? null : HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
-            if ( null !== $image && null !== $label->ownerDocument ) {
-                $node->parentNode?->replaceChild($label->ownerDocument->importNode($image, true), $node);
-            }
+            $this->replaceWithImage($node, $markup);
         }
 
         return trim($innerHtml($label));
+    }
+
+    /** @param list<array{element: DOMElement, markup: string}> $drawings Drawings of the element and the image that replaces each. */
+    private function copyWithImages(DOMElement $element, array $drawings): DOMElement
+    {
+        $copy = $element->cloneNode(true);
+        $copies = iterator_to_array($copy->getElementsByTagName('*'), false);
+        foreach ( $element->getElementsByTagName('*') as $index => $source ) {
+            foreach ( $drawings as $drawing ) {
+                if ( $source->isSameNode($drawing['element']) ) $this->replaceWithImage($copies[ $index ], $drawing['markup']);
+            }
+        }
+
+        return $copy;
+    }
+
+    private function replaceWithImage(DOMElement $node, string $markup): void
+    {
+        $image = '' === $markup ? null : HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+        if ( null !== $image && null !== $node->ownerDocument ) {
+            $node->parentNode?->replaceChild($node->ownerDocument->importNode($image, true), $node);
+        }
     }
 
     private function isDecorativeDisclosureIcon(DOMElement $element): bool

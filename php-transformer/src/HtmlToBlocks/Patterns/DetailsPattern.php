@@ -46,7 +46,7 @@ final class DetailsPattern implements PatternRecognizerInterface
                 },
                 $context->presentationAttributes(...),
                 // The toggle's markup becomes the summary; its icons keep their sprite symbols.
-                static fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($toggle->cloneNode(true))),
+                fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($this->copyWithImages($toggle, $context->replacedIconImages($toggle)))),
                 $this->createBlock->createBlock(...),
                 $context->disclosureSummaryMarker(...),
                 static function (\DOMNode $sibling) use ($converter, &$fallbacks): array {
