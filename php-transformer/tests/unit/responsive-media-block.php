@@ -147,6 +147,29 @@ foreach (array(
 ) as $label => $css) {
     $assert('custom/responsive-media' === ($heightSized($css)['blockName'] ?? null), 'a width-descriptor family with ' . $label . ' keeps the responsive media carrier');
 }
+// A percentage height resolves against a parent of definite height (one
+// that states a length, or an absolutely positioned box pinned top and
+// bottom), so the width again follows the height and the aspect ratio.
+$fillSized = static function (string $css): ?string {
+    $html = '<!doctype html><style>' . $css . '</style><div class="viewer"><div class="frame"><img class="photo" alt="" src="photo.jpg" sizes="72vw" srcset="photo-500.jpg 500w, photo.jpg 1000w, photo-big.jpg 2000w"></div></div>';
+    $markup = (string) (( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray()['serialized_blocks'] ?? '');
+
+    return preg_match('/<!-- wp:(image|custom\/responsive-media) /', $markup, $match) ? ( 'image' === $match[1] ? 'core/image' : 'custom/responsive-media' ) : null;
+};
+foreach (array(
+    'an absolutely positioned parent pinned top and bottom' => '.frame { position: absolute; top: 2%; bottom: 2%; } .frame img { width: auto; height: 100%; }',
+    'a parent pinned by inset' => '.frame { position: fixed; inset: 0; } .frame img { width: auto; height: 100%; }',
+    'a parent with a length height' => '.frame { height: 600px; } .frame img { width: auto; height: 100%; }',
+) as $label => $css) {
+    $assert('core/image' === $fillSized($css), 'a width-descriptor family filling ' . $label . ' lowers to core/image');
+}
+foreach (array(
+    'a parent of auto height' => '.frame img { width: auto; height: 100%; }',
+    'a parent of percentage height' => '.frame { height: 50%; } .frame img { width: auto; height: 100%; }',
+    'a positioned parent pinned only at the top' => '.frame { position: absolute; top: 0; } .frame img { width: auto; height: 100%; }',
+) as $label => $css) {
+    $assert('custom/responsive-media' === $fillSized($css), 'a width-descriptor family filling ' . $label . ' keeps the responsive media carrier');
+}
 $unsafePlain = ( new HtmlTransformer() )->transform('<img src="safe.jpg" srcset="javascript:alert(1) 2x" alt="Unsafe">')->toArray();
 $assert(!str_contains((string) ($unsafePlain['serialized_blocks'] ?? ''), 'javascript:'), 'plain-img admission retains the existing unsafe-source policy');
 $responsivePair = ( new HtmlTransformer() )->transform('<div style="display:flex"><img src="small.jpg" srcset="small.jpg 480w, large.jpg 1920w" sizes="50vw"><div><p>Editable description</p></div></div>')->toArray();

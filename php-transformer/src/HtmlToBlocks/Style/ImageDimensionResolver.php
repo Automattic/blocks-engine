@@ -693,7 +693,8 @@ final class ImageDimensionResolver
      * height times the image's aspect ratio, whichever candidate is chosen,
      * not the intrinsic width a `w` descriptor derives from `sizes`. A
      * percentage height can resolve to `auto` against its container, so it
-     * does not count. A captured responsive
+     * counts only where the parent's height is definite (see
+     * {@see parentHeightIsDefinite()}). A captured responsive
      * document variant is displayed only inside its own viewport branch, so a
      * reference viewport where that document is `display:none` places no
      * demand on the image: a width declared in that branch's
@@ -721,12 +722,44 @@ final class ImageDimensionResolver
                 continue;
             }
             $height = $this->imageDimensionValue(CssValueInspector::withoutImportant($declarations['height'] ?? ''));
-            if ( '' === $height || str_ends_with($height, '%') || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
+            if ( '' === $height || ( str_ends_with($height, '%') && ! $this->parentHeightIsDefinite($image, $atViewport) ) || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
                 return false;
             }
         }
 
         return $displayed;
+    }
+
+    /**
+     * Whether the image's parent has a definite height at a reference
+     * viewport, so a percentage height on the image resolves against it
+     * instead of computing to `auto`: the parent states a non-percentage
+     * height, or it is absolutely or fixed positioned with both its top and
+     * bottom insets set (its containing block is always definite).
+     */
+    private function parentHeightIsDefinite(DOMElement $image, string $atViewport): bool
+    {
+        $parent = $image->parentNode;
+        if ( ! $parent instanceof DOMElement ) {
+            return false;
+        }
+        $declarations = array_map(
+            static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
+            $this->styles->authorViewport->$atViewport($parent, array( 'height', 'position', 'inset', 'top', 'bottom' ))
+        );
+        $height = $this->imageDimensionValue($declarations['height'] ?? '');
+        if ( '' !== $height ) {
+            return ! str_ends_with($height, '%');
+        }
+        if ( ! in_array($declarations['height'] ?? 'auto', array( '', 'auto' ), true)
+            || ! in_array($declarations['position'] ?? '', array( 'absolute', 'fixed' ), true) ) {
+            return false;
+        }
+        $inset = CssValueSplitter::splitTopLevelWhitespace($declarations['inset'] ?? '');
+        $top = $declarations['top'] ?? ( $inset[0] ?? '' );
+        $bottom = $declarations['bottom'] ?? ( $inset[2] ?? $inset[0] ?? '' );
+
+        return '' !== $this->imageDimensionValue($top) && '' !== $this->imageDimensionValue($bottom);
     }
 
     /**
