@@ -36,6 +36,12 @@ final class SocialSourceStyleProjector
     /** Transient attribute: that file's SVG markup or raster data URI, when the glyph's mask can paint its drawing. Never serialized. */
     public const IMAGE_ARTWORK = 'imageArtwork';
 
+    /** Transient attribute: the `image-set()` of a raster drawing with one file per screen density. Never serialized. */
+    public const IMAGE_ARTWORK_SET = 'imageArtworkSet';
+
+    /** Transient attribute: the icon colour a raster drawing already has. Never serialized. */
+    public const IMAGE_ARTWORK_COLOR = 'imageArtworkColor';
+
     /** Transient attribute: whether the source link shows its label beside the icon. Never serialized. */
     public const VISIBLE_LABEL = 'visibleLabel';
 
@@ -85,8 +91,10 @@ final class SocialSourceStyleProjector
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
         $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
+        $imageArtworkSet = (string) ($attrs[self::IMAGE_ARTWORK_SET] ?? '');
+        $imageArtworkColor = (string) ($attrs[self::IMAGE_ARTWORK_COLOR] ?? '');
         $labelled = !empty($attrs[self::VISIBLE_LABEL]);
-        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::VISIBLE_LABEL]);
+        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK], $attrs[self::IMAGE_ARTWORK_SET], $attrs[self::IMAGE_ARTWORK_COLOR], $attrs[self::VISIBLE_LABEL]);
         $attrs = $this->projectBox($attrs, $anchor, $marker, $labelled, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
@@ -158,7 +166,10 @@ final class SocialSourceStyleProjector
         if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
         $svgArtwork = str_starts_with($imageArtwork, 'data:') ? null : SvgDocument::parse($imageArtwork)?->documentElement;
         if (null !== $svgArtwork) $this->projectArtwork($svgArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
-        elseif ('' !== $imageArtwork) $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor');
+        elseif ('' !== $imageArtwork) {
+            $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor', $imageArtworkSet);
+            $this->projectOwnColors($imageArtworkSet ?: 'url("' . $imageArtwork . '")', $imageArtworkColor, SourceDom::elementSelector($anchor), $marker, $targets);
+        }
         if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize || '' !== $imageArtwork ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
@@ -331,13 +342,26 @@ final class SocialSourceStyleProjector
     }
 
     /** Paint the native glyph's box through the source drawing, in place of core's. */
-    private function projectMask(string $dataUri, string $fit, string $source, string $marker, SourceTargetProjectionState $targets, string $paint): void
+    private function projectMask(string $dataUri, string $fit, string $source, string $marker, SourceTargetProjectionState $targets, string $paint, string $imageSet = ''): void
     {
         // The class sits on the li on the frontend and on the button in the editor.
         $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
         $mask = 'url("' . $dataUri . '") center/' . $fit . ' no-repeat';
-        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask);
+        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask . ('' === $imageSet ? '' : ';mask-image:' . $imageSet));
         $targets->record($source, $glyph . '>*', 'display:none');
+    }
+
+    /**
+     * Draw the file itself while the icon keeps the source's colour: a file is
+     * rarely one exact colour throughout. The mask paints any other colour.
+     */
+    private function projectOwnColors(string $image, string $color, string $source, string $marker, SourceTargetProjectionState $targets): void
+    {
+        if (1 !== preg_match('/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i', $color, $channels)) return;
+        // Core writes the block's colour on the li: as chosen on the frontend, as the browser spells it in the editor.
+        $chosen = ':is([style*="color:' . $color . '" i],[style*="color: rgb(' . implode(', ', array_map('hexdec', array_slice($channels, 1))) . ')"])';
+        $glyph = ':root :is(.' . $marker . $chosen . '>a,' . $chosen . '>button.' . $marker . ')>svg';
+        $targets->record($source, $glyph, 'background:' . $image . ' center/contain no-repeat;-webkit-mask:none;mask:none');
     }
 
     /** Size the native glyph as the source drew it, until the owner chooses a preset. */
