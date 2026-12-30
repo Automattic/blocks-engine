@@ -1058,8 +1058,8 @@ final class WrapperCoalescer
             $color = $this->foldedClassValue($elements, $attrs, array('color'), $this->styleResolver->classRecipeTextColor(...));
             if (null !== $color) $named['style']['color']['text'] = $color;
         }
-        // A group's font reaches its text by inheritance only, so it stays in CSS.
-        if ('core/group' !== $folded['blockName'] && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])) {
+        // The text in a group inherits its font, so a group names it too.
+        if (! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])) {
             $family = $this->foldedClassValue($elements, $attrs, array('font-family', 'font'), $this->styleResolver->classRecipeFontFamily(...));
             if (null !== $family) $named['style']['typography']['fontFamily'] = $family;
         }
