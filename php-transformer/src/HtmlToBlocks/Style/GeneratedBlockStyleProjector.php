@@ -360,9 +360,14 @@ final class GeneratedBlockStyleProjector
             $keepsHeightBox = ( new ButtonStyleResolver() )->heightNeedsControlBox(array( 'box-sizing' => 'content-box' ) + $resolvedBox, 0.0)
                 && array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'height', 'min-height', 'max-height' ));
             $lineBoxSizing = $keepsHeightBox ? $sourceBoxSizing : 'border-box';
+            // The outer wrapper carries the control's margins. An automatic
+            // width fills the line inside them; a stated one adds them to it.
+            $fillsInsideMargins = $this->hasSideMargins($sourceControl);
             if ( '' !== $definiteAncestorWidth ) {
-                $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
-                $outerWrapperDeclarations[] = 'max-width:100%';
+                if ( ! $fillsInsideMargins ) {
+                    $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
+                    $outerWrapperDeclarations[] = 'max-width:100%';
+                }
                 $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( $stretchingFlex ) {
@@ -396,8 +401,10 @@ final class GeneratedBlockStyleProjector
                 // A block-level control in normal flow spans its container's
                 // line. core/buttons is a flex row, which would shrink it to its
                 // label instead, so every wrapper layer fills the line.
-                $outerWrapperDeclarations[] = 'width:100%';
-                $outerWrapperDeclarations[] = 'max-width:100%';
+                if ( ! $fillsInsideMargins ) {
+                    $outerWrapperDeclarations[] = 'width:100%';
+                    $outerWrapperDeclarations[] = 'max-width:100%';
+                }
                 $wrapperDeclarations[] = 'width:100%';
                 $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
@@ -1508,6 +1515,28 @@ final class GeneratedBlockStyleProjector
         }
         $parentDisplay = CssValueInspector::comparable((string) (SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($parent))['display'] ?? 'block'));
         return in_array($parentDisplay, array( '', 'block', 'flow-root', 'list-item' ), true);
+    }
+
+    /** Whether the control has a left or right margin other than zero or `auto` at any viewport. */
+    private function hasSideMargins(DOMElement $sourceControl): bool
+    {
+        $margins = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport(
+            $sourceControl,
+            array( 'margin', 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' )
+        );
+        foreach ( $margins as $property => $values ) {
+            foreach ( $values as $value ) {
+                $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($value, $sourceControl));
+                $sides = CssValueInspector::expandBoxShorthand($value);
+                foreach ( 'margin' === $property ? array( $sides[1], $sides[3] ) : array_unique($sides) as $side ) {
+                    if ( ! in_array($side, array( '', 'auto', 'initial', 'unset', 'revert' ), true) && ! CssValueInspector::isZeroLength($side) ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private function sourceParentIsBlockContainer(DOMElement $sourceControl): bool
