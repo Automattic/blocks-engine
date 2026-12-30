@@ -3784,7 +3784,11 @@ final class AuthorSelectorProjector
             }
         }
         $split = $this->splitNavigationItemCompound(substr($selector, $start, $bodyEnd - $start));
-        if ( null === $split || ( '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) ) {
+        if ( null === $split ) {
+            return null;
+        }
+        $anchorOnly = $typeLength > 0 ? substr($split['rest'], $typeLength) : ltrim($split['rest'], '*');
+        if ( '' === $anchorOnly && '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) {
             return null;
         }
         // Core renders a link's classes on its item, but a link that is a
@@ -3811,20 +3815,19 @@ final class AuthorSelectorProjector
             $lead = ' ';
         }
         if ( $itemSubject ) {
-            // The item itself, for the declarations the source link owned as
-            // its parent's flex item. Only a subject the item fully carries
-            // (no anchor-only attribute or dynamic state) is addressed; the
-            // type keeps its weight through the shim, and the native-subject
-            // baseline of a rendered list item outranks Core's item defaults.
-            $anchorOnly = $typeLength > 0 ? substr($rest, $typeLength) : ltrim($rest, '*');
-            if ( '' !== $anchorOnly || '' !== $trailingState ) {
+            // The link's box declarations belong to the item. Ask its direct
+            // content anchor for retained attributes. :has() carries the
+            // authored attribute weight, and :where() zeroes Core's class.
+            // Dynamic states still stay on the link.
+            if ( '' !== $trailingState ) {
                 return null;
             }
+            $anchorCondition = '' === $anchorOnly ? '' : ':has(>:where(.wp-block-navigation-item__content)' . $anchorOnly . ')';
             return $this->rewriteSourceTagTypes($selector, $parsed, $context, '', array(
                 $replaceStart => array(
                     'end' => $end,
                     'value' => $lead . '.wp-block-navigation-item' . str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 3)
-                        . $split['item'] . $negations . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ),
+                        . $split['item'] . $negations . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ) . $anchorCondition,
                 ),
             ));
         }
