@@ -3122,16 +3122,19 @@ final class NavigationPatternContext
 
         // One artwork colour that follows the link's text keeps following it,
         // on hover too, when the drawing is a mask over that colour.
-        if ( self::paintsOnlyInTextColor($svg, $markup) ) {
+        if ( self::paintsOnlyInTextColor($svg, $markup) && $this->takesLinkColor($svg, $element) ) {
             $size = 1.0 === $scale ? 'contain' : round($scale * 100, 4) . '% ' . round($scale * 100, 4) . '%';
             $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/' . $size . ' no-repeat';
             $background = ';background-color:currentColor;-webkit-mask:' . $image . ';mask:' . $image;
         }
         $trailing = self::followsLinkText($svg, $element);
-        // The author's own mark on that side of the link keeps its place; the
-        // icon then goes inside the label.
-        $side = $trailing ? 'after' : 'before';
-        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
+        // The author's own mark on that side of the link keeps its place, and one
+        // on the other side keeps the link's gap; the icon then goes inside the label.
+        $gapped = '' !== $this->declaredColumnGap($element);
+        $mark = $this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'before' : 'after');
+        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'after' : 'before')['content'])
+            || ( $gapped && isset($mark['content']) && ! in_array($mark['position'] ?? '', array( 'absolute', 'fixed' ), true) );
+        $holdsGap = $gapped && ! $inLabel;
         // In a line of text an icon stands where its own alignment puts it.
         $align = 'middle';
         if ( $this->sitsInLinkLine($svg, $element) ) {
@@ -3139,8 +3142,8 @@ final class NavigationPatternContext
             $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
         }
         $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
-        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
-        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
+        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes) . ( $holdsGap ? 'gap' : '' )), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations, $holdsGap);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
@@ -3169,6 +3172,16 @@ final class NavigationPatternContext
         return 1 === count(array_diff(array_unique(array_map(static fn (string $paint): string => strtolower(trim($paint)), $paints[1])), array( 'none', 'transparent' )));
     }
 
+    /** Whether a drawing and its shapes keep the text colour of their link. */
+    private function takesLinkColor(DOMElement $svg, DOMElement $anchor): bool
+    {
+        $color = $this->styleResolver->resolvedInheritedSvgPaintValue($anchor, 'color');
+        foreach ( SourceDom::subtreeElements($svg) as $shape ) {
+            if ( $color !== $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'color') ) return false;
+        }
+        return true;
+    }
+
     /** Whether an icon is set in the link's own line of text, not in a flex or grid box. */
     private function sitsInLinkLine(DOMElement $svg, DOMElement $anchor): bool
     {
@@ -3186,29 +3199,33 @@ final class NavigationPatternContext
      */
     private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
     {
-        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing ? 'margin-left' : 'margin-right'] ?? ''));
-        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]+$/i', $margin) && 0.0 !== (float) $margin ? $margin : '';
+        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing === $this->styleResolver->isRightToLeft($anchor) ? 'margin-right' : 'margin-left'] ?? ''));
+        $length = '/^(?=.*[1-9])\d*\.?\d+[a-z]+$/i';
+        $margin = 1 === preg_match($length, $margin) ? $margin : '';
         $beside = $trailing ? $svg->previousSibling : $svg->nextSibling;
         $spaced = $beside instanceof \DOMText && 1 === preg_match($trailing ? '/\s$/' : '/^\s/', $beside->data);
         if ( $spaced && $this->sitsInLinkLine($svg, $anchor) ) {
             return '' === $margin ? '0.25em' : 'calc(0.25em + ' . $margin . ')';
         }
-        if ( '' !== $margin ) return $margin;
+        if ( '' !== $margin ) {
+            // The flex or grid box that holds both adds its gap to the margin.
+            $box = $svg->parentNode;
+            while ( $box !== $anchor && $box instanceof DOMElement && trim($box->textContent) === trim($svg->textContent) ) {
+                $box = $box->parentNode;
+            }
+            $layout = $box instanceof DOMElement ? $this->styleResolver->resolvedPresentationDeclarations($box) : array();
+            $gap = 1 === preg_match('/(?:flex|grid)$/i', trim((string) ($layout['display'] ?? '')))
+                && ! str_starts_with(strtolower(trim((string) ($layout['flex-direction'] ?? ''))), 'column')
+                ? $this->declaredColumnGap($box) : '';
+            return 1 === preg_match($length, $gap) ? 'calc(' . $gap . ' + ' . $margin . ')' : $margin;
+        }
         $node  = $svg->parentNode;
         $depth = 0;
         while ( $node instanceof DOMElement && $depth < 4 ) {
             ++$depth;
-            $declarations = $this->styleResolver->resolvedPresentationDeclarations($node);
-            foreach ( array( 'column-gap', 'gap' ) as $property ) {
-                $value = trim((string) ($declarations[$property] ?? ''));
-                if ( '' === $value || preg_match('/[{}<>;]/', $value) ) {
-                    continue;
-                }
-                $parts = preg_split('/\s+/', $value) ?: array( $value );
-                $columnGap = trim((string) end($parts));
-                if ( '' !== $columnGap && 1 === preg_match('/^\d/', $columnGap) ) {
-                    return $columnGap;
-                }
+            $columnGap = $this->declaredColumnGap($node);
+            if ( '' !== $columnGap ) {
+                return $columnGap;
             }
             if ( 'a' === strtolower($node->tagName) ) {
                 break;
@@ -3217,6 +3234,25 @@ final class NavigationPatternContext
         }
 
         return '0.375rem';
+    }
+
+    /** The space an element's own gap puts between its columns, or an empty string. */
+    private function declaredColumnGap(DOMElement $element): string
+    {
+        $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
+        foreach ( array( 'column-gap', 'gap' ) as $property ) {
+            $value = trim((string) ($declarations[$property] ?? ''));
+            if ( '' === $value || preg_match('/[{}<>;]/', $value) ) {
+                continue;
+            }
+            $parts = preg_split('/\s+/', $value) ?: array( $value );
+            $columnGap = trim((string) end($parts));
+            if ( '' !== $columnGap && 1 === preg_match('/^\.?\d/', $columnGap) ) {
+                return $columnGap;
+            }
+        }
+
+        return '';
     }
 
     /**
