@@ -21,9 +21,9 @@ $assert = static function (bool $condition, string $message): void {
     }
 };
 $gate = ':where([data-blocks-engine-capture-device-document="desktop"])';
-/** Published author rules whose whole selector is the device document's gate. */
-$standIn = static function (string $css) use ($gate): string {
-    $page = static fn (string $title): string => '<!doctype html><html lang="en"><head><title>' . $title . '</title>'
+/** Published author rules for the device document itself, not for text inside it. */
+$standIn = static function (string $css, ?string $contactCss = null) use ($gate): string {
+    $page = static fn (string $title, string $css): string => '<!doctype html><html lang="en"><head><title>' . $title . '</title>'
         . '<style data-blocks-engine-capture-device-style="desktop tablet mobile" data-blocks-engine-capture-source-media="all" media="not all">' . $css
         // The caption's font is around text in the site font, so the site font has a competitor.
         . $gate . ' .caption{font-family:Karla,sans-serif}' . $gate . ' .plain{font-family:Lora,serif}</style>'
@@ -32,12 +32,13 @@ $standIn = static function (string $css) use ($gate): string {
         . '<p>Bread is baked every morning and sold until noon.</p><div class="caption"><p>Rye</p><p class="plain">Wheat</p></div></main></div></body></html>';
     $plan = (new ArtifactCompiler())->compile(array(
         'entrypoint' => 'index.html',
-        'files' => array('index.html' => $page('Bakery'), 'about/index.html' => $page('About')),
+        'files' => array('index.html' => $page('Bakery', $css), 'about/index.html' => $page('About', $css), 'contact/index.html' => $page('Contact', $contactCss ?? $css)),
     ))->toWordPressSitePlanView();
     $rules = array();
     array_walk_recursive($plan, static function (mixed $value, int|string $key) use (&$rules): void {
         if ('content' !== $key || !is_string($value) || str_contains($value, '<?php')) return;
-        preg_match_all('/(?:^|})\s*:where\(\[data-be-d="desktop"\]\)(?::where\([^{}]*\))?\{[^}]*\}/', $value, $found);
+        preg_match_all('/(?<=^|})[^{}]*\[data-be-d="desktop"\][^{}]*\{[^}]*\}/', $value, $found);
+        $found[0] = array_filter($found[0], static fn (string $rule): bool => 1 !== preg_match('/\.(?:caption|plain)\b/', $rule));
         array_push($rules, ...$found[0]);
     });
 
@@ -50,9 +51,9 @@ $assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family'), '
 $css = $standIn('body{font:400 18px/1.5 Lora,serif}' . $gate . '{font:400 18px/1.5 Lora,serif}');
 $assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family') && !str_contains($css, 'Lora'), 'A font shorthand yields its family too. Got: ' . $css);
 
-// Negative: a document with a font of its own is not the site's body.
-$css = $standIn('body{font-family:Lora,serif}' . $gate . '{font-family:Karla,sans-serif}');
-$assert(str_contains($css, 'font-family'), 'A document font that differs from the body stays. Got: ' . $css);
+// Negative: one page whose document has a font of its own keeps it. Karla is the theme's second font.
+$css = $standIn('body{font-family:Lora,serif}' . $gate . '{font-family:Lora,serif}', 'body{font-family:Lora,serif}' . $gate . '{font-family:Karla,sans-serif}');
+$assert(str_contains($css, 'font-family--heading'), 'A document font that differs from the site font stays. Got: ' . $css);
 
 // Negative: without the last rule the group would show the one before it.
 $css = $standIn('body{font-family:Lora,serif}' . $gate . '{font-family:Karla,sans-serif}' . $gate . '{font-family:Lora,serif}');
