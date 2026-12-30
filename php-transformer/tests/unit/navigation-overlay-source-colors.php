@@ -143,12 +143,8 @@ $expectNoOverlay('inherited text colour says nothing', $collapsed('color:inherit
 // An unpainted source can still own its open list's content box. Padding must
 // survive the native list reset without manufacturing panel background/colour.
 [ $blocks, $afterAuthorCss ] = $transform($collapsed(''), $header($toggle . $nav));
-$markers = $overlayMarkers($blocks);
-$assert(1 === count($markers), 'unpainted padded panel retains its content box', $blocks);
-foreach ( $markers as $marker ) {
-    $assert(array() === $overlayRules($afterAuthorCss, $marker), 'padding does not manufacture overlay paint', $afterAuthorCss);
-    $assert(str_contains($afterAuthorCss, $marker . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) .wp-block-navigation__container{padding:20px!important}'), 'open list retains source padding', $afterAuthorCss);
-}
+$assert(array() === $overlayMarkers($blocks), 'padding does not manufacture overlay paint', $blocks);
+$assert(1 === preg_match('/\.wp-block-navigation__responsive-container-content\{[^}]*padding:20px!important/', $afterAuthorCss), 'the dropped-down panel retains source padding', $afterAuthorCss);
 
 // Two menus with different collapsed paint get their own markers and rules.
 $twoMenus = $transform(
