@@ -393,7 +393,8 @@ final class RichTextStylingHookNormalizer
             // out-ranks every stylesheet rule — a base value projected here
             // would freeze the breakpoint it came from onto the mark and
             // silence the responsive class rule at every other width.
-            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations);
+            // A source mark also keeps the rules for its tag, through its marker.
+            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations, $sourceTagWasMark);
         }
         if ( ! $carrierReplacesSource && ! $sourceIsLink ) {
             $declarations = $this->richTextMaterializer->withoutKeptFormatTagDeclarations($element, $declarations);

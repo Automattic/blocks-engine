@@ -21,6 +21,7 @@ $cases = array(
     'a line drawn after it' => array( $lined, '<h1>Hello <mark>word</mark></h1>', 'border-top:6px', array( 'word' ) ),
     'in a list and a quote' => array( $lined, '<ul><li>A <mark>one</mark></li></ul><blockquote><p>B <mark>two</mark></p></blockquote>', 'border-top:6px', array( 'one', 'two' ) ),
     'beside a coloured span' => array( $lined . 'h1 span{color:#00f}', '<h1><span>blue</span> <mark>word</mark></h1>', 'border-top:6px', array( 'word' ) ),
+    'beside a coloured list item' => array( $lined . 'strong{color:#036}', '<ul><li><strong>blue</strong></li><li>A <mark>word</mark></li></ul>', 'border-top:6px', array( 'word' ) ),
     'in a state' => array( 'mark:hover{opacity:.5}', '<p>Say <mark>word</mark></p>', 'opacity:.5', array( 'word' ) ),
 );
 $failures = array();
@@ -45,11 +46,13 @@ foreach ( $cases as $case => list( $css, $content, $declaration, $expected ) ) {
     }
 }
 
-// A highlight its author left alone keeps the browser's own paint.
-foreach ( array( 'mark{position:relative}' => '<mark>', '.x{font-weight:700}' => '<mark class="x">' ) as $css => $mark ) {
+// A highlight its author left alone keeps the browser's own paint, and one with
+// a rule per width or colour scheme has no inline paint that would outrank it.
+$themed = 'mark{background:#ff0;color:#000}@media (prefers-color-scheme:dark){mark{background:#333;color:#fff}}';
+foreach ( array( 'mark{position:relative}' => '<mark>', '.x{font-weight:700}' => '<mark class="x">', $themed => '<mark>' ) as $css => $mark ) {
     $markup = ( new HtmlTransformer() )->transform('<style>' . $css . '</style>' . sprintf($page, '<h1>Hello ' . $mark . 'word</mark></h1>'))->toArray()['serialized_blocks'];
-    if ( ! str_contains($markup, 'word</mark>') || str_contains($markup, 'background-color:transparent') || str_contains($markup, 'color:inherit') ) {
-        $failures[] = $css . ' keeps the highlight: ' . $markup;
+    if ( ! str_contains($markup, 'word</mark>') || 1 === preg_match('/background|color:/', $markup) ) {
+        $failures[] = $css . ' leaves the paint alone: ' . $markup;
     }
 }
 if ( array() !== $failures ) {
