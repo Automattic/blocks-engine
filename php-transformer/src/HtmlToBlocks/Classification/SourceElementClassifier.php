@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use DOMElement;
@@ -1020,9 +1021,10 @@ final class SourceElementClassifier
     /** Whether sibling media must stay together as responsive alternatives. */
     public function hasResponsiveMediaAlternatives(DOMElement $element): bool
     {
-        if ( $this->hasPictureSourceSelection($element) ) {
+        if ( ContainerFacts::mayHave($element, ContainerFacts::MEDIA) && $this->hasPictureSourceSelection($element) ) {
             return true;
         }
+        if (!ContainerFacts::mayHave($element, ContainerFacts::VARIANT)) return false;
 
         // Capture duplicates are alternatives, not independent gallery items,
         // unless each copy names its device: a core image carries that itself.

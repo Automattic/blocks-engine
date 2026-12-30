@@ -1369,7 +1369,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $normalizedHtml = CaptureReplayScripts::withoutReplayScripts(
             SourceDom::normalizeHtml5VoidElements($this->documentEnvelope->documentBodyHtml($this->documentEnvelope->protectHeadingParagraphs($this->documentEnvelope->normalizeExplicitPlaintextElements($html)), $this->session->boxTreeWrapperEvidence()->hasEvidence()))
         );
-        $document = HtmlSerialization::parseFragment('<body>' . $normalizedHtml . '</body>');
+        $document = HtmlSerialization::parseFragment('<body>' . $normalizedHtml . '</body>', Support\ConversionElement::class);
         Support\SourceDocumentEnvelope::restoreHeadingParagraphs($document);
         // Site evidence names source boxes: find them before lowering edits the document.
         $sourceBody = $document->getElementsByTagName('body')->item(0);
@@ -1500,6 +1500,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         );
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DocumentReferenceIndex::install($document, $this->documentAuthorCss);
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\InteractiveSurface::indexDocument($document);
+        $this->runtimeIslands->installContainerFacts($document, $body);
         try {
             FormRuntimeRequirementAnalyzer::indexSourceBehavior($document, (string) ($options['declarative_state_html'] ?? ''));
             // Sub-steps name the conversion work that precedes the body walk.
@@ -1517,6 +1518,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 : array();
             $blocks = $this->navigationBlockNormalizer->normalize($this->convertChildren($body, $fallbacks, true), $this->session->transformationProvenanceState()->sources(), $this->session->transformationProvenanceState()->sourceBaseHiddenStates(), $this->session->transformationProvenanceState()->sourceCollapsedWrapperHiddenStates());
         } finally {
+            Support\ContainerFacts::release($document);
             FormRuntimeRequirementAnalyzer::releaseSourceBehavior($document);
             \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\InteractiveSurface::releaseDocument($document);
             \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DocumentReferenceIndex::release($document);

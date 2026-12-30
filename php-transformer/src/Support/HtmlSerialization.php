@@ -39,22 +39,29 @@ final class HtmlSerialization
         return self::parse($html, 0);
     }
 
-    /** A UTF-8 document whose top-level nodes are the markup's own: no implied html, body or doctype. */
-    public static function parseFragment(string $html): DOMDocument
+    /**
+     * A UTF-8 document whose top-level nodes are the markup's own: no implied html, body or doctype.
+     *
+     * @param class-string<DOMElement>|null $elementClass
+     */
+    public static function parseFragment(string $html, ?string $elementClass = null): DOMDocument
     {
-        return self::parse($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+        return self::parse($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD, $elementClass);
     }
 
     /**
      * loadHTML() never fails behind the hint, so the document is always
      * returned; parse warnings are discarded and the caller's libxml error
      * mode is left as it was.
+     *
+     * @param class-string<DOMElement>|null $elementClass
      */
-    private static function parse(string $html, int $options): DOMDocument
+    private static function parse(string $html, int $options, ?string $elementClass = null): DOMDocument
     {
         $html = self::declareUtf8($html);
         $protected = self::protectHeadingParagraphs($html);
         $document = new DOMDocument('1.0', 'UTF-8');
+        if (null !== $elementClass) $document->registerNodeClass(DOMElement::class, $elementClass);
         $previous = libxml_use_internal_errors(true);
         $document->loadHTML('<?xml encoding="UTF-8">' . $protected, $options | LIBXML_NONET);
         libxml_clear_errors();

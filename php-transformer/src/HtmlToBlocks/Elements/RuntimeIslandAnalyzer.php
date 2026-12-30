@@ -5,7 +5,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use DOMDocument;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
@@ -116,8 +118,44 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         return false;
     }
 
+    public function installContainerFacts(DOMDocument $document, DOMElement $body): void
+    {
+        // A small document has little repeated subtree work to share.
+        if (64 > $body->getElementsByTagName('*')->length) return;
+        $ids = $classes = $other = array();
+        foreach (array_keys($this->session->runtimeSelectorState()->domSelectors()) as $key) {
+            $selector = (string) $key;
+            if (str_starts_with($selector, '#')) {
+                $ids[substr($selector, 1)] = true;
+            } elseif (str_starts_with($selector, '.')) {
+                $classes[substr($selector, 1)] = true;
+            } else {
+                $other[] = $selector;
+            }
+        }
+        if (array() === $ids && array() === $classes && array() === $other) {
+            ContainerFacts::install($document);
+            return;
+        }
+        ContainerFacts::install($document, function (DOMElement $element) use ($ids, $classes, $other): bool {
+            if (isset($ids[$element->getAttribute('id')])) return true;
+            if (array() !== $classes) {
+                foreach (SourceDom::classNames($element) as $class) {
+                    if (isset($classes[$class])) return true;
+                }
+            }
+            foreach ($other as $selector) {
+                if ($this->elementMatchesRuntimeSelector($element, $selector)) return true;
+            }
+            return false;
+        });
+    }
+
     public function hasRuntimeTargetInSubtree(DOMElement $element): bool
     {
+        if ($this->session->runtimeSelectorState()->domSelectors() === array()) return false;
+        $indexed = ContainerFacts::has($element, ContainerFacts::RUNTIME_TARGET);
+        if (null !== $indexed) return $indexed;
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( $descendant instanceof DOMElement && $this->isDeclaredRuntimeDomTarget($descendant) ) {
                 return true;

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
@@ -177,6 +178,19 @@ trait PatternDomHelpersTrait
     /** @param array<int, string> $allowedTags runtime-heavy tags the caller has already made inert */
     private function hasRuntimeHeavyDescendant(DOMElement $element, array $allowedTags = array()): bool
     {
+        $mask = ContainerFacts::RUNTIME_HEAVY;
+        foreach ($allowedTags as $tag) {
+            $mask &= ~match ($tag) {
+                'script' => ContainerFacts::SCRIPT,
+                'canvas' => ContainerFacts::CANVAS,
+                'template' => ContainerFacts::TEMPLATE,
+                'iframe' => ContainerFacts::IFRAME,
+                'form' => ContainerFacts::FORM,
+                default => 0,
+            };
+        }
+        $indexed = ContainerFacts::has($element, $mask);
+        if (null !== $indexed) return $indexed;
         $heavy = array_diff(array( 'script', 'canvas', 'template', 'iframe', 'form' ), $allowedTags);
         foreach ( $element->getElementsByTagName('*') as $candidate ) {
             if ( $candidate instanceof DOMElement && in_array(strtolower($candidate->tagName), $heavy, true) ) {

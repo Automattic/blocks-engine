@@ -24,6 +24,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CarouselLoopCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -1411,6 +1412,7 @@ JS;
         if ( $this->sourceElementClassifier->hasCarouselIdentity($element) ) {
             return true;
         }
+        if (!ContainerFacts::mayHave($element, ContainerFacts::CAROUSEL)) return false;
         [$identityList] = $this->richestCarouselList($element);
         for ( $candidate = $identityList; $candidate instanceof DOMElement && $candidate !== $element; $candidate = $candidate->parentNode ) {
             if ( $this->sourceElementClassifier->hasCarouselIdentity($candidate) ) {

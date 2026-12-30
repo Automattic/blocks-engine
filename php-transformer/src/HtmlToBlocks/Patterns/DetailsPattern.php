@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use DOMElement;
@@ -332,6 +333,7 @@ final class DetailsPattern implements PatternRecognizerInterface
     private function disclosureToggles(DOMElement $element): array
     {
         $toggles = array();
+        if (!ContainerFacts::mayHave($element, ContainerFacts::DISCLOSURE)) return $toggles;
         foreach ( $element->getElementsByTagName('*') as $candidate ) {
             if ( $candidate instanceof DOMElement && $this->isDisclosureToggle($candidate) ) {
                 $toggles[] = $candidate;

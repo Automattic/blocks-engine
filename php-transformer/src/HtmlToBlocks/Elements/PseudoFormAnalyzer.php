@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ContainerFacts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -17,7 +18,7 @@ final class PseudoFormAnalyzer
 
     public function isPseudoForm(DOMElement $element): bool
     {
-        if ( 'form' === strtolower($element->tagName) ) {
+        if ( 'form' === strtolower($element->tagName) || !ContainerFacts::mayHave($element, ContainerFacts::ENTRY) ) {
             return false;
         }
 
@@ -135,6 +136,7 @@ final class PseudoFormAnalyzer
     /** @return array{0: bool, 1: ?DOMElement} Whether entry pairs with a submit, and the implicit submit. */
     private function scanDataEntry(DOMElement $element): array
     {
+        if (!ContainerFacts::mayHave($element, ContainerFacts::ENTRY)) return array(false, null);
         $hasDataEntry = false;
         $hasFieldLabel = false;
         $hasSubmit = false;
