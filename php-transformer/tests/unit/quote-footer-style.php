@@ -21,4 +21,13 @@ foreach (array(
     if ($cite !== str_contains($markup, '<cite>Sam, Leeds</cite>') || $kept === $cite) throw new RuntimeException($case . ': the name must be ' . ($cite ? 'the quote\'s citation' : 'its own paragraph') . ".\n" . $markup);
 }
 
+// The paragraph is still the footer (or section) to rules an inline style cannot hold.
+foreach (array('footer', 'section') as $tag) {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'index.html' => "<title>T</title><style>blockquote $tag{color:red}blockquote $tag::before{content:'-'}</style><main><blockquote><p>Great work.</p><$tag>Sam, Leeds</$tag></blockquote></main>",
+    )))->toArray();
+    $css = implode('', array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'content'));
+    if (!preg_match('~\.(blocks-engine-subject-tag-' . $tag . ')\)\)::before~', $css, $match) || !preg_match('~<p class="[^"]*' . $match[1] . '[^>]*>Sam~', $result['serialized_blocks'])) throw new RuntimeException("$tag::before must reach the paragraph.\n" . $result['serialized_blocks'] . $css);
+}
+
 fwrite(STDOUT, "Quote footer style passed\n");
