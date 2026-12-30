@@ -3183,8 +3183,8 @@ final class NavigationPatternContext
     /**
      * The space the source placed between an icon and its label: its own
      * margin and the space character in a line of text, or the gap of the
-     * nearest ancestor (up to the anchor) that declares one. Falls back to a
-     * small default so a source that expressed the gap only as component
+     * nearest ancestor (up to the anchor) that declares one. A flex box with
+     * neither has none. Falls back to a small default elsewhere, so a source that expressed the gap only as component
      * internals (not CSS) still gets a readable, non-zero separation.
      */
     private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
@@ -3217,6 +3217,12 @@ final class NavigationPatternContext
                 break;
             }
             $node = $node->parentNode;
+        }
+
+        $box = $svg->parentNode;
+        if ( $box instanceof DOMElement && 1 === preg_match('/^(?:inline-)?flex$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($box)['display'] ?? ''))) ) {
+            // The label carries its own margin and padding.
+            return '0';
         }
 
         return '0.375rem';
