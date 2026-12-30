@@ -1999,7 +1999,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $formSuccessPanelMetadataBuilder,
             $pseudoFormAnalyzer
         );
-        $loginBlockConverter = new LoginBlockConverter($this);
+        $loginBlockConverter = new LoginBlockConverter(
+            $this,
+            $this->session,
+            $this->styleResolver,
+            fn (DOMElement $form): array => $this->authorLayoutOwnership->isAuthorOwnedLayout($form)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($form, topologyChanged: true)
+                : $this->styleResolver->presentationAttributes($form),
+            function (DOMElement $control): ?array {
+                $fallbacks = array();
+                return $this->patterns($control, $fallbacks, array( Patterns\ButtonPattern::class ));
+            }
+        );
         return new FormDispatcher(new FormDispatchContext(
             $loginBlockConverter->loginBlockFromForm(...),
             $searchBlockConverter->searchBlockFromForm(...),
