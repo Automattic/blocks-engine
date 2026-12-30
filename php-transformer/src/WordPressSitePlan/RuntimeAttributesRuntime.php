@@ -61,7 +61,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
             $processor->remove_attribute( 'class' );
             $processor->remove_attribute( 'style' );
             foreach ( $box as $name => $value ) {
-                if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'class', 'style', 'id', 'type', 'name', 'title', 'tabindex', 'disabled', 'hidden', 'role' ), true, true, true ) ) continue;
+                if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'class', 'style', 'id', 'type', 'name', 'title', 'tabindex', 'disabled', 'hidden', 'inert', 'role' ), true, true, true ) ) continue;
                 $processor->set_attribute( $name, 'style' === $name ? safecss_filter_attr( $value ) : $value );
             }
             $content = $processor->get_updated_html();

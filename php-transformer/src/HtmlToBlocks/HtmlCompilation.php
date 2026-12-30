@@ -2782,6 +2782,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
         if (!isset($attributes['type'])) $attributes['type'] = 'submit';
+        // The published box keeps the button's look. Without a name, a tab
+        // stop or anything it does, it must not offer itself as a control.
+        if (Classification\FormControlClassifier::isUnansweredPictureButton($button) && !$this->runtimeIslands->isRuntimeDomTarget($button)) $attributes['inert'] = '';
         return $this->createBlock('core/group', array(
             'tagName' => 'button',
             'className' => SourceDom::attr($button, 'class'),
