@@ -800,16 +800,27 @@ PHP;
         if (array() !== $parts) {
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
-        // Decorative boxes must remain direct DOM children of their frame:
-        // display:contents alone cannot preserve child or sibling selectors.
+        // Decorative boxes, and chrome the source styles through its frame,
+        // must remain direct DOM children of that frame: display:contents
+        // alone cannot preserve child or sibling selectors.
         $unwrapped = array_column(array_filter($parts, static fn(array $part): bool => !empty($part['placement']['unwrap_frontend'])), 'slug');
+        $framed = array_values(array_diff(FrameChildParts::slugs($assets, $parts, $documents), $unwrapped));
+        array_push($unwrapped, ...$framed);
         if (array() !== $unwrapped) {
             $slugs = var_export($unwrapped, true);
             $lines[] = "add_filter( 'render_block_core/template-part', static function ( string \$content, array \$block ): string {";
             $lines[] = "    \$attrs = \$block['attrs'] ?? array();";
             $lines[] = "    if ( ! is_array( \$attrs ) || ! in_array( \$attrs['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$attrs['className'] ?? '' ) || 'div' !== ( \$attrs['tagName'] ?? '' ) ) return \$content;";
             $lines[] = "    if ( isset( \$attrs['theme'] ) && get_stylesheet() !== \$attrs['theme'] ) return \$content;";
-            $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            if (array() === $framed) {
+                $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            } else {
+                // An added landmark element is a wrapper too. The source's own
+                // box takes over its role.
+                $lines[] = '    if ( ! preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ) return $content;';
+                $lines[] = '    if ( ! preg_match( \'~^\\s*<(header|footer)\\s[^>]*\\bblocks-engine-shell-landmark\\b[^>]*>(.*)</\\1>\\s*$~sD\', $match[1], $landmark ) ) return $match[1];';
+                $lines[] = '    return preg_replace( \'~^\s*<div\b(?![^>]*\srole=)~\', \'$0 role="\' . ( \'header\' === $landmark[1] ? \'banner\' : \'contentinfo\' ) . \'"\', $landmark[2], 1 );';
+            }
             $lines[] = "}, 10, 2 );";
         }
         // A capture scopes a part's rules to the device document around it,
