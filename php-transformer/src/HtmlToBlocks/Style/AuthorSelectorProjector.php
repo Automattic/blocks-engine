@@ -410,6 +410,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
+        $arms = $this->withoutOwnImageLeaves($selector, $arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         $arms = $this->withoutRenderedLoginForm($arms, $context);
@@ -652,6 +653,52 @@ final class AuthorSelectorProjector
             }
         }
         return $guarded;
+    }
+
+    /**
+     * Keep `.x img` off an image that carried `x` itself.
+     *
+     * An image is never its own descendant, but core/image saves its classes
+     * and id on the figure around it. Every opacity, filter, mask or border of
+     * the rule would then apply to the figure and again to the image inside.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutOwnImageLeaves(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( 1 !== preg_match('/[\s>+~]img(?![\w-])/i', $selector) || ! $context->emits('wp-block-image') ) {
+            return $arms;
+        }
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $tokens = CssSelectorTokenizer::tokenize($target);
+                $last = count($tokens['compounds']) - 1;
+                $names = array();
+                if ( $last > 0 && 1 === preg_match('/^img(?![\w-])/i', $tokens['compounds'][$last]) && ! str_contains($target, '.wp-block-image') ) {
+                    preg_match_all('/[.#][\w-]+/', implode(' ', array_slice($tokens['compounds'], 0, $last)), $ancestors);
+                    $names = array_filter(array_unique($ancestors[0]), fn (string $name): bool => $this->imageFigureTookName($name, $context) && ! $this->matchesImageNamed($selector, $name, $context));
+                }
+                $leaves = array_map(static fn (string $name): string => NativeImageLeafPresentation::selectors($name . '.wp-block-image'), $names);
+                $guarded[] = array() === $leaves ? $target
+                    : substr_replace($target, ':not(:where(' . implode(',', $leaves) . '))', (int) $tokens['compound_spans'][$last]['end'], 0);
+            }
+        }
+        return $guarded;
+    }
+
+    /** Whether the source rule reaches an image that also carries the class (`.x`) or id (`#x`). */
+    private function matchesImageNamed(string $selector, string $name, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( $this->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
+            if ( 'img' === strtolower($element->tagName) && ( '#' === $name[0]
+                ? substr($name, 1) === $element->getAttribute('id')
+                : in_array(substr($name, 1), preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true) ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether some source image's class (`.x`) or id (`#x`) now sits on its core/image figure. */
