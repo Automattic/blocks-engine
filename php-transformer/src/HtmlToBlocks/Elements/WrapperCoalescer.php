@@ -123,11 +123,11 @@ final class WrapperCoalescer
     public function compressProjectedGroupChains(array $blocks): array
     {
         $this->documentFloor = $this->foldedDepth($blocks, 1);
-        return $this->compressGroupChains($blocks, 1);
+        return $this->compressGroupChains($blocks, 1, 1);
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false, bool $insideRegionChain = false): array
+    private function compressGroupChains(array $blocks, int $depth, int $savedDepth, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -143,20 +143,22 @@ final class WrapperCoalescer
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
         // height of the tallest of them at its most compressed.
-        $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block), $blocks)) : null;
-        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight, $insideDialog, $insideRegionChain), $blocks));
+        $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block, includeFrame: true), $blocks)) : null;
+        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $savedDepth, $siblingHeight, $insideDialog, $insideRegionChain), $blocks));
     }
 
     /**
      * @param array<string, mixed> $block
+     * @param int $depth Depth excluding the prospective shared frame.
+     * @param int $savedDepth Depth including the frame, which may remain in post content.
      * @param ?int $siblingHeight The compressed height of the block's tallest sibling, itself included.
      * @param bool $insideDialog Whether this block is a direct child of a captured dialog Group.
      * @param bool $insideRegionChain Whether a region heads this unbroken run of native wrappers.
      * @return array<string, mixed>
      */
-    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null, bool $insideDialog = false, bool $insideRegionChain = false): array
+    private function normalizeWrapperChain(array $block, int $depth, int $savedDepth, ?int $siblingHeight = null, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
-        $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block);
+        $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block, includeFrame: true);
         // Spend shared ancestry once before charging its depth to each branch.
         $ancestorChain = array();
         $cursor = $block;
@@ -177,11 +179,13 @@ final class WrapperCoalescer
         // below could bring this branch within the budget it exceeds.
         // Depth is measured over the document, so a branch no deeper than
         // the deepest one stays with everything folded needs no fold.
-        $fewestLevels = $depth - 1 + $compressedHeight;
+        // A shared frame is not necessarily extracted. Do not pay for a
+        // shell that cannot meet the budget with those boxes still saved.
+        $fewestLevels = $savedDepth - 1 + $compressedHeight;
         if (WrapperDecision::ancestorChainCompression($nativeNavigationChain || $semanticRegion, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
                 && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
-            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1), $depth);
+            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1, $savedDepth + 1), $depth);
         }
 
         $candidate = $this->collectWrapperChain($block, $depth);
@@ -196,7 +200,7 @@ final class WrapperCoalescer
         // no deeper than the document then stays, gains nothing from a shell.
         $withinDepthBudget = $this->isSemanticRegionChain($chain, $insideRegionChain)
             || $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
-            || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
+            || $fewestLevels > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
@@ -228,7 +232,7 @@ final class WrapperCoalescer
             // turn otherwise native descendants into generated shells.
             $folded = ($insideDialog && !$withinDepthBudget && 'core/freeform' === $terminalName ? $this->foldCapturedDialogState($chain) : null)
                 ?? $this->foldWrapperChain($chain, $terminal, !$withinDepthBudget ? $depth : null);
-            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
+            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1, $savedDepth + 1);
             return $folded;
         }
 
@@ -243,6 +247,7 @@ final class WrapperCoalescer
             $block['innerBlocks'] = $this->compressGroupChains(
                 $block['innerBlocks'],
                 $depth + $this->ownLevels($block),
+                $savedDepth + $this->ownLevels($block, includeFrame: true),
                 isset($block['attrs']['metadata']['blocksEngineDialog']),
                 1 === count($block['innerBlocks']) && $semanticRegion
             );
@@ -313,15 +318,15 @@ final class WrapperCoalescer
      * The levels a block itself adds to the depth its content is charged for.
      *
      * A freeform fragment is not saved: its children take its place. The
-     * shared page frame moves to the template, so its boxes are no part of a
-     * page's own content: charging them would fold boxes of a page that is
-     * within the budget once saved.
+     * prospective shared frame is omitted when deciding whether the page's
+     * own content needs folding. Include it when checking that the fold can
+     * reach the budget even if the frame stays in the page.
      *
      * @param array<string,mixed> $block
      */
-    private function ownLevels(array $block): int
+    private function ownLevels(array $block, bool $includeFrame = false): int
     {
-        return 'core/freeform' === ($block['blockName'] ?? null) || $this->isSharedPageFrame($block) ? 0 : 1;
+        return 'core/freeform' === ($block['blockName'] ?? null) || (!$includeFrame && $this->isSharedPageFrame($block)) ? 0 : 1;
     }
 
     /**
@@ -347,7 +352,7 @@ final class WrapperCoalescer
      *
      * @param array<string,mixed> $block
      */
-    private function compressedBlockHeight(array $block): int
+    private function compressedBlockHeight(array $block, bool $includeFrame = false): int
     {
         $run = 0;
         $cursor = $block;
@@ -367,11 +372,11 @@ final class WrapperCoalescer
             $own = 1;
         } else {
             $inner = ArrayField::array($block, 'innerBlocks');
-            $own = $this->ownLevels($block);
+            $own = $this->ownLevels($block, $includeFrame);
         }
         $height = 0;
         foreach ($inner as $child) {
-            if (is_array($child)) $height = max($height, $this->compressedBlockHeight($child));
+            if (is_array($child)) $height = max($height, $this->compressedBlockHeight($child, $includeFrame));
         }
 
         return $own + $height;
