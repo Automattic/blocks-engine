@@ -740,7 +740,7 @@ final class SitePlanRun
                 if ($content !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $content);
             }
         }
-        $assets = EditorCanvasStylesheets::split($assets);
+        $assets = EditorCanvasStylesheets::split($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')) . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Two devices' sheets are both downloaded on every view: the rules they
         // state alike ship once, in a sheet each of them loads.
         $assets = DeviceSharedRules::separate($assets);
