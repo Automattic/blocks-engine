@@ -23,6 +23,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationListPadd
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SideNavigationPanel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -543,6 +544,11 @@ final class ProjectedNavigationConverter implements ElementConverter
             // move only the open button, which carries them already.
             $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! preg_match('/^(?:margin|float)/', $declaration)));
         }
+        $rowPanel = $this->session->navigationProjectionState()->foldForRow($navigation)?->plainRowPanel();
+        if ( null !== $rowPanel && null !== $source && ! $mixed && array() !== preg_grep('/^margin/', $slotDeclarations) ) {
+            // The row carries these margins, so the button inside it does not repeat them.
+            $source['button'] = array_map(static fn (array $styles): array => array_filter($styles, static fn (string $property): bool => ! str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), $source['button']);
+        }
         $wrapperSlot = $always ? null : $this->nativeNavigationToggleWrapperSlot($toggle, $navigation);
         if ( null !== $wrapperSlot ) {
             $slotDeclarations = array_merge($slotDeclarations, $wrapperSlot['host']);
@@ -573,7 +579,9 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $offsetClose .= $this->dropdownFrameCss($offsetPanel, $navigation, $slotDeclarations);
             }
         }
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
+        $sidePanel = null === $rowPanel ? null : SideNavigationPanel::resolve($this->session, $this->styleResolver, $presentation, $rowPanel);
+        $sidePanelPaint = null === $sidePanel ? '' : ( ( $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '' ) ?: '#fff' );
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose ) . ( null === $sidePanel ? '' : ';side:' . $sidePanel->css('', $sidePanelPaint) )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -741,6 +749,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         // their existing panel projection within the collapsed range.
         $drawerRules = ! $always && $bindsPanel && null === $offsetPanel ? $this->nativeNavigationBoundPanelCss($host, $navigation) : '';
         $drawerRules .= null === $offsetPanel ? $this->nativeNavigationDrawerCss($host, $navigation, $toggle) : '';
+        if ( null !== $sidePanel ) {
+            $drawerRules = $sidePanel->css($host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)', $sidePanelPaint);
+        }
         $panelRule = $this->collapsePanelVisibilityRule($host, $navigation, $always);
         if ( $always ) {
             $rule = $hostRule . $openRule . $extraRules . $panelRule;
@@ -1051,13 +1062,13 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( ! isset($attrs['customOverlayTextColor']) && isset($attrs['customOverlayBackgroundColor']) ) {
             // Core paints an opened menu's text black when the block states no
             // colour, and links that inherit theirs would turn black with it.
-            $color = $this->inheritedLabelColor($navigation);
+            $color = $this->inheritedLabelColor($navigation, $attrs['customOverlayBackgroundColor'], $state);
             if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
         }
         if ( isset($attrs['customOverlayTextColor']) && ! isset($attrs['customOverlayBackgroundColor']) ) {
             // The source text was painted for the surface behind the menu,
             // not for Core's white overlay: open the panel on that surface.
-            $surface = $this->opaqueSurfaceBehind($navigation);
+            $surface = $this->opaqueSurfaceBehind($navigation, $state);
             if ( '' !== $surface ) $attrs['customOverlayBackgroundColor'] = $surface;
         }
 
@@ -1088,30 +1099,68 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $shared;
     }
 
-    /** The one colour every link in the menu takes from around it (`a{color:inherit}`), or empty. */
-    private function inheritedLabelColor(DOMElement $navigation): string
+    /**
+     * The one colour the menu's links take from around it (`a{color:inherit}`),
+     * or empty. A link that states its own keeps that; when all of them do, the
+     * menu's surroundings colour its Close button if it shows better in that
+     * than in Core's black.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function inheritedLabelColor(DOMElement $navigation, string $background, ?array $state): string
     {
         $shared = '';
         foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
-            $value = 'inherit';
-            for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
-                // Without a colour of its own a link has the browser's, not its parent's.
-                $value = (string) ($this->styleResolver->authorViewport->collapsed($node, array('color'))['color'] ?? ($node === $anchor ? '' : 'inherit'));
-                if ( ! in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true) || $node === $anchor->ownerDocument?->documentElement ) break;
-            }
-            $color = $node === $anchor ? '' : $this->portableCollapsedPaint($node, $value);
+            $value = $this->openColor($anchor, $state);
+            // Without a colour of its own a link has the browser's, not its parent's.
+            if ( '' === $value ) return '';
+            if ( ! self::takesParentColor($value) ) continue;
+            $color = $this->surroundingColor($anchor, $state);
             if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) return '';
             $shared = $color;
         }
 
-        return $shared;
+        if ( '' !== $shared ) return $shared;
+        $color = $this->surroundingColor($navigation, $state);
+
+        return '' !== $color && CssColor::contrastRatio($color, $background) > CssColor::contrastRatio('#000', $background) ? $color : '';
     }
 
-    /** The nearest opaque background colour painted by an ancestor of the menu. */
-    private function opaqueSurfaceBehind(DOMElement $navigation): string
+    /**
+     * The colour an element without one of its own has while the menu is open, or empty.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function surroundingColor(DOMElement $element, ?array $state): string
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $value = $this->openColor($node, $state);
+            if ( '' !== $value && ! self::takesParentColor($value) ) return $this->portableCollapsedPaint($node, $value);
+        }
+
+        return '';
+    }
+
+    /** @param array{0: DOMElement, 1: list<string>}|null $state */
+    private function openColor(DOMElement $element, ?array $state): string
+    {
+        return $this->openPanelDeclarations($element, array('color'), $state)['color'] ?? '';
+    }
+
+    private static function takesParentColor(string $value): bool
+    {
+        return in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true);
+    }
+
+    /**
+     * The nearest opaque background colour an ancestor paints behind the open menu.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function opaqueSurfaceBehind(DOMElement $navigation, ?array $state = null): string
     {
         for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $values = $this->styleResolver->authorViewport->collapsed($node, array('background', 'background-color'));
+            $values = $this->openPanelDeclarations($node, array('background', 'background-color'), $state);
             $paint = $this->portableCollapsedPaint($node, $this->backgroundColorLayer($node, (string) ($values['background-color'] ?? $values['background'] ?? '')));
             if ( '' !== $paint && CssColor::opaque($paint) ) return $paint;
         }

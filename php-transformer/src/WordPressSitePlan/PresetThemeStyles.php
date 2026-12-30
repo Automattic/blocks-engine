@@ -552,6 +552,12 @@ final class PresetThemeStyles
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                } elseif (!isset($raised['body']['font-family']) && $this->restatesBodyFontOnStandIn($selector, $rawValue)) {
+                    // Nothing sits between body and the group that stands
+                    // for a captured document's body, so it inherits the
+                    // font. Its own rule would stop a Global Styles edit
+                    // above everything the document holds.
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif ($this->mayYieldRootFont($selector, $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
@@ -616,6 +622,24 @@ final class PresetThemeStyles
         return $yields ? $rules : $prelude;
     }
 
+    /**
+     * Whether a selector is only the gate of a captured device document and
+     * the font it states there is the body's. The group carrying that gate
+     * stands for the captured `<body>`, so a capture copies the body rule
+     * onto it. It keeps the font where another rule states a different one
+     * there, which the yield would expose. Its fallbacks may differ from the
+     * theme's, as they may on `body`, whose rule yields the same way.
+     */
+    private function restatesBodyFontOnStandIn(string $selector, string $value): bool
+    {
+        if ('' === trim($selector) || '' !== EngineMarker::withoutDeviceDocumentGate($selector) || !$this->rendersDefaultTypeface('body', $value)) return false;
+        foreach ($this->fontRules as $rule) {
+            if ($rule['inherits'] || '' !== EngineMarker::withoutDeviceDocumentGate($rule['selector'])) continue;
+            if (null === $rule['value'] || !$this->rendersDefaultTypeface('body', $rule['value'])) return false;
+        }
+        return true;
+    }
+
     /** Whether a selector restating the root font styles elements that can inherit it instead. */
     private function mayYieldRootFont(string $selector, string $value): bool
     {
@@ -669,10 +693,11 @@ final class PresetThemeStyles
     private function restatesBodyPaint(string $body): bool
     {
         if (array() === $this->bodyClasses) return false;
-        foreach (PresetValues::declarationPairs($body) as [$property, $literal]) {
+        $declarations = PresetValues::declarationPairs($body);
+        foreach ($declarations as [$property, $literal]) {
             $expected = $this->bodyColorDefaults['background' === $property ? 'background-color' : $property] ?? null;
             if ('background' === $property && null !== $expected && null !== $this->backgroundWithoutColor($literal, $expected)) return true;
-            if (null !== $expected && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($expected)) return true;
+            if (null !== $expected && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($expected)) return true;
         }
         return false;
     }
@@ -719,8 +744,8 @@ final class PresetThemeStyles
                 continue;
             }
             $owned = !isset($raised['body'][$property]) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && match ($property) {
-                'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults[$property]),
-                'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults['background-color']),
+                'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($this->bodyColorDefaults[$property]),
+                'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($this->bodyColorDefaults['background-color']),
                 'font-family' => $this->rendersDefaultFont('body', $literal),
                 default => false,
             };
@@ -1015,7 +1040,6 @@ final class PresetThemeStyles
     {
         foreach ($this->fontRules as $rule) {
             $subject = PresetCascade::subjectCompound($rule['selector']);
-            if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $match) && strtolower($match[1]) !== $tag) continue;
             if (self::selectsDocumentRoot($subject)) continue;
             $tokens = PresetCascade::subjectTokens($rule['selector']);
             if (null === $tokens) continue;
@@ -1023,9 +1047,13 @@ final class PresetThemeStyles
             // `wp-block-navigation__responsive-container-open`) never selects
             // a core/heading, whose only block class is `wp-block-heading`.
             if (array() !== preg_grep('/^class:wp-block-(?!heading$)[a-z0-9_-]+$/', $tokens['tokens'])) continue;
-            // A RichText carrier is an inline format inside a block, never a heading.
-            if (array() === array_filter(self::subjectArms($subject), static fn(string $arm): bool => 1 !== preg_match('/^' . CssSelectorListCompactor::RICHTEXT_CARRIER . '/', $arm))) continue;
-            if ($this->classNeverOnHeading($subject)) continue;
+            // The rule competes through an arm that can select this heading: not
+            // one of another type, nor a RichText carrier, which is an inline
+            // format inside a block.
+            $reaches = fn(string $arm): bool => !(preg_match(PresetCascade::TYPE_SELECTOR, $arm, $match) && strtolower($match[1]) !== $tag)
+                && 1 !== preg_match('/^' . CssSelectorListCompactor::RICHTEXT_CARRIER . '/', $arm)
+                && !$this->classNeverOnHeading($arm);
+            if (array() === array_filter(self::subjectArms($subject), $reaches)) continue;
             // Yielding `$withClass` on headings only changes headings that
             // carry it: a rule needing a class never rendered on such a
             // heading (`.font-serif` on other headings than `.font-heading`'s)
@@ -1039,16 +1067,18 @@ final class PresetThemeStyles
     }
 
     /**
-     * Whether a subject compound requires a class the documents render on
-     * some element (or on `<body>`) but never on a heading (`.font-logo` on a brand span). Classes inside functional pseudo-classes (`:not()`, `:is()`)
-     * and attribute selectors are not required. A class the markup never shows may still be
-     * published later, so it proves nothing, unless the compiler generated it for given elements.
+     * Whether a subject compound cannot select a heading of the documents: it
+     * requires a class, or tests the class attribute for a text, that no
+     * heading has (`.font-logo` on a brand span, `[class^=icon-]` on icons).
+     * Classes inside functional pseudo-classes (`:not()`, `:is()`) are not
+     * required. A class named only by a block the server renders proves
+     * nothing, unless the compiler generated it for given elements.
      */
     private function classNeverOnHeading(string $subject): bool
     {
         if (null === $this->renderedClasses) return false;
         foreach (self::requiredSubjectClasses($subject) as $class) {
-            if ((isset($this->renderedClasses['all'][$class]) || isset($this->bodyClasses[$class])) && !isset($this->renderedClasses['headings'][$class])) return true;
+            if (!isset($this->renderedClasses['headings'][$class]) && (isset($this->renderedClasses['all'][$class]) || isset($this->bodyClasses[$class]) || !isset($this->fontResetClasses[$class]))) return true;
             // A compiled match class is put only on the captured elements its
             // selector matched: when no document renders it (their blocks
             // dropped it), it reaches nothing, and is never published later.
@@ -1056,6 +1086,14 @@ final class PresetThemeStyles
             // A device-copy carrier is likewise only on kept elements. A
             // navigation box holds it in block attributes, not in the markup.
             if (1 === preg_match(self::DEVICE_COPY_CARRIER, $class) && !isset($this->renderedClasses['headings'][$class])) return true;
+        }
+        // `[class^=icon-]`, `[class*=" icon-"]`: whatever the operator, the element
+        // has a class holding the text.
+        foreach (CssSelectorMatcher::parse($subject)['compounds'][0]['attributes'] ?? array() as $test) {
+            $text = trim((string) ($test['value'] ?? ''));
+            if ('class' !== $test['name'] || '' === $text || 1 === preg_match('/\s/', $text) || null !== $test['flag']) continue;
+            $held = static fn(array $classes): bool => array() !== array_filter(array_keys($classes), static fn(int|string $class): bool => str_contains((string) $class, $text));
+            if (!$held($this->renderedClasses['headings']) && ($held($this->renderedClasses['all']) || !$held($this->fontResetClasses))) return true;
         }
         return false;
     }

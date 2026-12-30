@@ -736,6 +736,30 @@ final class AuthorStyleAnalysis
         return $this->subjectVariantProperties[$key] = $properties;
     }
 
+    /**
+     * Whether saving the element without its content would change what
+     * `:empty` answers for it, and an author rule for it asks. Whitespace and
+     * elements count as content for `:empty`; comments do not.
+     */
+    public function emptyingChangesRules(DOMElement $element): bool
+    {
+        $hasContent = false;
+        foreach ( $element->childNodes as $child ) {
+            $hasContent = $hasContent || $child instanceof DOMElement || ( $child instanceof \DOMText && '' !== $child->data );
+        }
+        if ( ! $hasContent ) {
+            return false;
+        }
+        foreach ( $this->subjectRuleCandidates($element) as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                if ( 1 === preg_match('/:empty(?![\w-])/i', (string) ( $selector['selector'] ?? '' )) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Whether any author selector names this element type, at any place in it. */
     public function namesType(string $tag): bool
     {

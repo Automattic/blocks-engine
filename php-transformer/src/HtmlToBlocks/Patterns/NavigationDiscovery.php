@@ -63,7 +63,7 @@ final class NavigationDiscovery
             return true;
         }
 
-        return $this->isWrappedLandmarkLinkRun($element) || MenuVocabulary::isCurrentPageLinkRun($element) || MenuVocabulary::isHeaderLinkRun($element) || $this->hasHeaderLinkCluster($element) || $this->hasRepeatedLinkItems($element) || $this->hasButtonDropdownChild($element) || $this->holdsAriaMenu($element);
+        return $this->isWrappedLandmarkLinkRun($element) || MenuVocabulary::isCurrentPageLinkRun($element) || MenuVocabulary::isHeaderLinkRun($element) || $this->hasHeaderLinkCluster($element) || $this->hasRepeatedLinkItems($element) || $this->hasButtonDropdownChild($element) || $this->holdsAriaMenu($element) || self::isCapturedMenuRow($element);
     }
 
     /**
@@ -745,7 +745,31 @@ final class NavigationDiscovery
             return null;
         }
 
+        $anchors = $this->withoutSubmenuToggles($element, $anchors);
+
         return 1 === count($anchors) ? $anchors[0] : null;
+    }
+
+    /**
+     * A menu item's links without the wordless one that opens its submenu
+     * beside the page link (`<a href="/a/">A</a><a href="#"><i></i></a><ul>…`).
+     * Like a disclosure button, that link is the submenu's arrow, not a second
+     * destination.
+     *
+     * @param array<int, DOMElement> $anchors
+     * @return array<int, DOMElement>
+     */
+    public function withoutSubmenuToggles(DOMElement $item, array $anchors): array
+    {
+        $links = array_values(array_filter($anchors, fn (DOMElement $anchor): bool => ! $this->isWordlessPlaceholderLink($anchor)));
+
+        return 1 === count($links) && $this->leadsToPage($links[0]) && array() !== $this->submenuContainers($item, $links[0]) ? $links : $anchors;
+    }
+
+    /** Whether a link shows no words and leads to no page. */
+    public function isWordlessPlaceholderLink(DOMElement $anchor): bool
+    {
+        return 'a' === strtolower($anchor->tagName) && ! $this->leadsToPage($anchor) && '' === trim($this->visibleText($anchor));
     }
 
     /**
@@ -1788,7 +1812,7 @@ final class NavigationDiscovery
             return true;
         }
 
-        if ( $this->isWrappedLandmarkLinkRun($element) || MenuVocabulary::isCurrentPageLinkRun($element) || MenuVocabulary::isHeaderLinkRun($element) || $this->hasHeaderLinkCluster($element) || $this->hasRepeatedLinkItems($element) || $this->isMenuPanelContent($element) || $this->hasButtonDropdownChild($element) ) {
+        if ( $this->isWrappedLandmarkLinkRun($element) || MenuVocabulary::isCurrentPageLinkRun($element) || MenuVocabulary::isHeaderLinkRun($element) || $this->hasHeaderLinkCluster($element) || $this->hasRepeatedLinkItems($element) || $this->isMenuPanelContent($element) || $this->hasButtonDropdownChild($element) || self::isCapturedMenuRow($element) ) {
             return true;
         }
 
@@ -1845,6 +1869,73 @@ final class NavigationDiscovery
         }
 
         return false;
+    }
+
+    /**
+     * A plain row of links beside an icon-only toggle whose captured menu
+     * panel holds the same links in the same order. The toggle declares the
+     * panel a menu, so the row that repeats it is that menu's wide form.
+     */
+    public static function isCapturedMenuRow(DOMElement $element): bool
+    {
+        // Most elements hold no such row, so they skip the sibling scan.
+        $first = $element->firstElementChild;
+        if ( ! $first instanceof DOMElement || ( 'a' !== strtolower($first->tagName) && 1 !== $first->getElementsByTagName('a')->length ) ) {
+            return false;
+        }
+        foreach ( $element->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( $sibling instanceof DOMElement && self::capturedMenuRowPanel($element, $sibling) instanceof DOMElement ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The captured panel the toggle opens when it repeats the row, see isCapturedMenuRow(). */
+    public static function capturedMenuRowPanel(DOMElement $row, DOMElement $toggle): ?DOMElement
+    {
+        if ( 'menu' !== strtolower(trim($toggle->getAttribute('aria-haspopup')))
+            || ! $toggle->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+            || '' !== trim($toggle->textContent ?? '') ) {
+            return null;
+        }
+        $panel = $row->ownerDocument?->getElementById(trim($toggle->getAttribute('aria-controls')));
+        // A panel that is on the page while closed keeps its own resting state.
+        if ( ! $panel instanceof DOMElement || $panel->isSameNode($row)
+            || $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute('data-blocks-engine-resting') ) {
+            return null;
+        }
+        $links = self::menuRowLinks($row);
+
+        return 1 < count($links)
+            && self::holdsOnlyMenuLinks($panel) && $links === self::menuLinks($panel) ? $panel : null;
+    }
+
+    /** @return list<string> The links of a row whose every child holds one link and nothing else. */
+    private static function menuRowLinks(DOMElement $row): array
+    {
+        foreach ( $row->childNodes as $child ) {
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return array();
+            }
+            if ( $child instanceof DOMElement && 'a' !== strtolower($child->tagName) && 1 !== $child->getElementsByTagName('a')->length ) {
+                return array();
+            }
+        }
+
+        return self::holdsOnlyMenuLinks($row) ? self::menuLinks($row) : array();
+    }
+
+    /** @return list<string> */
+    private static function menuLinks(DOMElement $element): array
+    {
+        $links = array();
+        foreach ( $element->getElementsByTagName('a') as $anchor ) {
+            $links[] = strtolower(trim(preg_replace('/\s+/u', ' ', $anchor->textContent ?? '') ?? '')) . '|' . trim($anchor->getAttribute('href'));
+        }
+
+        return $links;
     }
 
     /** Whether everything in a captured menu panel is a labelled link or the panel's own chrome. */

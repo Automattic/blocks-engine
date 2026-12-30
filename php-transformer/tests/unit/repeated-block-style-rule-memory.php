@@ -19,7 +19,7 @@ for ($rule = 0; $rule < 100; ++$rule) {
 }
 $assets = array();
 for ($copy = 0; $copy < 40; ++$copy) $assets[] = array('kind' => 'css', 'source_path' => 'route-' . $copy . '.css', 'content' => $sheet);
-$documents = array('pages:0' => array('markup' => '<!-- wp:paragraph --><p>Neutral copy</p><!-- /wp:paragraph -->', 'strippable' => true));
+$documents = array('pages:0' => array('markup' => '<!-- wp:paragraph --><p>Neutral copy</p><!-- /wp:paragraph -->'));
 
 gc_collect_cycles();
 $start = memory_get_usage();

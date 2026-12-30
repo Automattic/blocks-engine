@@ -1,0 +1,169 @@
+@font-face{font-family:"Anybody";src:url("../fonts/anybody.woff2") format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:swap}
+@font-face{font-family:"Schibsted Grotesk";src:url("../fonts/schibsted-grotesk.woff2") format("woff2");font-weight:400 900;font-display:swap}
+
+/* Change the site's colours and fonts here */
+:root{
+  --ink:#2C1A33;
+  --lilac:#D6CFEE;
+  --mist:#F4F2FB;
+  --yellow:#F4BC24;
+  --blue:#2F4FC0;
+  --red:#C9341F;
+  --display:"Anybody","Arial Black",sans-serif;
+  --text:"Schibsted Grotesk",Arial,sans-serif;
+  --gutter:clamp(1.25rem,4vw,4rem);
+  --gap:clamp(4rem,9vw,8rem);
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:var(--ink);font:400 1.125rem/1.55 var(--text)}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3,p,ul,ol,table,address{margin:0}
+ul,ol{padding:0;list-style:none}
+address{font-style:normal}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+h1,h2{font-family:var(--display);font-stretch:115%;font-weight:750;line-height:1.05;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(2.6rem,8vw,6.5rem)}
+h2{font-size:clamp(1.7rem,3.4vw,2.75rem)}
+h3{font-size:1.375rem;font-weight:700;line-height:1.25}
+.wrap{width:100%;max-width:90rem;margin-inline:auto;padding-inline:var(--gutter)}
+.section{padding-block:var(--gap)}
+.section + .section{padding-top:0}
+.lede{font-size:clamp(1.15rem,1.6vw,1.375rem);max-width:36em;margin-top:1.25rem;text-wrap:pretty}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:1rem;top:1rem;z-index:5;background:#fff;padding:.75rem 1rem}
+
+.site-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 2rem;padding:1rem var(--gutter);background:var(--lilac)}
+.brand{display:flex;align-items:center;gap:.75rem;font:700 1.25rem/1 var(--display);font-stretch:110%;text-decoration:none}
+.site-header ul{display:flex;gap:clamp(1rem,2.5vw,2.25rem)}
+.site-header nav a{display:block;padding:.65rem 0;font-weight:600;text-decoration:none;border-bottom:3px solid transparent}
+.site-header nav a:hover,.site-header nav a[aria-current]{border-color:var(--ink)}
+
+.actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.75rem}
+.button{display:inline-block;padding:.85rem 1.5rem;border:2px solid var(--ink);border-radius:99px;background:var(--ink);color:#fff;font-weight:650;line-height:1.3;text-decoration:none}
+.button:hover{background:var(--blue);border-color:var(--blue)}
+.button.quiet{background:transparent;color:var(--ink)}
+.button.quiet:hover{background:var(--ink);border-color:var(--ink);color:#fff}
+
+/* Home */
+.hero{background:var(--lilac);padding-top:clamp(1.5rem,4vw,3.5rem);overflow:hidden}
+.hero h1{font-size:clamp(1.4rem,8.6vw,8.6rem);line-height:.98}
+.hero h1 span{display:block;white-space:nowrap;animation:lengthen 1.4s cubic-bezier(.2,.8,.2,1) both}
+@keyframes lengthen{from{font-stretch:50%}to{font-stretch:115%}}
+.hero-text{max-width:31rem;margin-top:clamp(1.5rem,3vw,2.5rem);font-size:1.25rem}
+.hero > img{width:min(100%,100rem);margin:2rem auto 0}
+.class-list{margin-top:clamp(2rem,4vw,3.5rem);border-top:2px solid var(--ink)}
+.class-list li{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr) 7rem;gap:.5rem 2rem;align-items:start;padding-block:1.5rem;border-bottom:1px solid #2c1a3340}
+.class-list h3{font-size:clamp(1.375rem,2.2vw,1.875rem)}
+.class-list p{max-width:34em}
+.pace{justify-self:end;padding:.3rem 1rem;border-radius:99px;font-size:1rem;font-weight:650}
+.triptych{display:grid;grid-template-columns:repeat(3,1fr)}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3rem clamp(2rem,8vw,8rem);align-items:start}
+.split h2 + p,.split h2 + ul,.split h2 + address{margin-top:1.25rem}
+.split p + p,.split ul + p,.split address + p{margin-top:1rem}
+.split > div > p:not(.actions){max-width:34em}
+.split > div > .actions{margin-top:1.75rem}
+.mini-prices{width:100%;border-collapse:collapse}
+.mini-prices caption{text-align:left;font-weight:700;padding-bottom:.75rem}
+.mini-prices th,.mini-prices td{padding:.9rem 0;border-top:1px solid #2c1a3340;text-align:left;font-weight:400}
+.mini-prices td{text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
+h2 + .mini-prices{margin-top:1.5rem}
+
+/* Class colours: filled = reformer, outlined = mat */
+.gentle{--c:var(--yellow);--on:var(--ink)}
+.steady{--c:var(--blue);--on:#fff}
+.strong{--c:var(--red);--on:#fff}
+.reformer{background:var(--c);color:var(--on);border:3px solid var(--c)}
+.mat{background:#fff;color:var(--ink);border:3px solid var(--c)}
+
+/* Timetable */
+.page-head{padding-block:clamp(2.5rem,6vw,5rem) clamp(2rem,4vw,3.5rem)}
+.tools{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:1rem 2rem;margin-bottom:2rem}
+.filters{display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;border:0}
+.filters legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.filters label{position:relative;cursor:pointer}
+.filters input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+.filters span{display:block;padding:.6rem 1.1rem;border:2px solid var(--ink);border-radius:99px;font-size:1rem;font-weight:600;line-height:1.3}
+.filters input:checked + span{background:var(--ink);color:#fff}
+.filters input:focus-visible + span{outline:3px solid var(--blue);outline-offset:3px}
+.key{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;font-size:1rem}
+.key li{display:flex;align-items:center;gap:.5rem}
+.key i{width:1rem;height:1rem;border-radius:50%;background:var(--c)}
+.key .outline{background:#fff;border:3px solid var(--ink)}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:auto repeat(3,auto);column-gap:.6rem}
+.day{display:grid;grid-row:span 4;grid-template-rows:subgrid}
+.day h2{font:700 1.125rem/1.3 var(--text);letter-spacing:0;padding-bottom:.6rem}
+.band{display:flex;flex-direction:column;gap:.5rem;padding-block:.75rem;border-top:2px solid var(--ink)}
+.slot{border-radius:.5rem}
+.slot a{display:flex;flex-direction:column;min-height:7.25rem;padding:.55rem .65rem;font-size:1rem;line-height:1.25;text-decoration:none}
+.slot time{font-weight:750;font-variant-numeric:tabular-nums}
+.slot .book{margin-top:auto;padding-top:.4rem;text-decoration:underline;text-underline-offset:.2em}
+.slot a:hover .book{text-decoration-thickness:3px}
+.timetable:has(#show-reformer:checked) .slot:not(.reformer),
+.timetable:has(#show-mat:checked) .slot:not(.mat),
+.timetable:has(#show-gentle:checked) .slot:not(.gentle){display:none}
+
+/* Prices */
+.price-table table{width:100%;border-collapse:collapse}
+.price-table thead th{padding-bottom:.75rem;text-align:left;font-size:1rem;font-weight:600}
+.price-table tbody th,.price-table tbody td{padding:1.25rem 1.5rem 1.25rem 0;border-top:1px solid #2c1a3340;text-align:left;vertical-align:middle}
+.price-table tbody tr:first-child > *{border-top:2px solid var(--ink)}
+.price-table tbody th{font-size:1.375rem;font-weight:700;line-height:1.25}
+.price-table small{display:block;font-size:1rem;font-weight:400;line-height:1.4}
+.price{font:750 clamp(1.75rem,3vw,2.5rem)/1 var(--display);font-stretch:110%}
+.price small{font-family:var(--text);margin-top:.25rem}
+.per{width:46%}
+.per > span:last-child{font-weight:650;white-space:nowrap}
+/* Every bar has 16 coils. --per is the cost of one class: the cheaper it is, the tighter the spring. */
+.coil{display:inline-block;vertical-align:middle;width:calc((100% - 8.5rem) * (var(--per) - 20) / 14);height:2.25rem;margin-right:1rem;background:url("../images/coil.svg") 0 0/6.25% 100% repeat-x}
+.note{margin-top:1.25rem}
+.unlimited{margin-top:var(--gap);background:var(--yellow);padding-block:clamp(3rem,6vw,5.5rem)}
+.unlimited h2{font-size:clamp(2rem,5.4vw,4.75rem)}
+.unlimited p:not(.actions){margin-top:1.25rem;font-size:1.25rem;max-width:32em}
+
+/* First visit */
+.visit-head{background:var(--lilac)}
+.visit-head .wrap{display:grid;grid-template-columns:1.1fr 1fr;gap:2rem;align-items:center;max-width:none;padding-left:max(var(--gutter),calc((100vw - 90rem)/2 + var(--gutter)));padding-right:0}
+.visit-head .wrap > div{padding-block:3rem}
+.visit-head h1{font-size:clamp(2.6rem,6.4vw,5.75rem)}
+.steps{counter-reset:s;display:grid;grid-template-columns:repeat(3,1fr);gap:2.5rem clamp(1.5rem,4vw,4rem);margin-top:2.5rem}
+.steps li{counter-increment:s}
+.steps li::before{content:counter(s);display:block;margin-bottom:.75rem;font:750 3.5rem/1 var(--display);color:var(--blue)}
+.steps p{margin-top:.5rem}
+.plain li{padding-block:.6rem;border-top:1px solid #2c1a3340}
+
+.site-footer{background:var(--ink);color:#fff;padding-block:clamp(2.5rem,5vw,4rem)}
+.footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:2rem}
+.footer-name{font:700 clamp(1.5rem,3vw,2.25rem)/1.1 var(--display);font-stretch:115%}
+.site-footer a{display:inline-block;padding-block:.15rem}
+.site-footer :focus-visible{outline-color:var(--yellow)}
+
+@media (max-width:68rem){
+  .week{display:block}
+  .day{display:block;padding-bottom:2.25rem}
+  .day h2{font-size:1.5rem}
+  .band{gap:.5rem;padding-block:.25rem;border:0}
+  .band.empty{display:none}
+  .slot a{flex-direction:row;align-items:center;gap:.75rem;min-height:3.25rem;padding:.6rem .9rem}
+  .slot time{flex:0 0 5.25rem}
+  .slot .book{margin:0 0 0 auto;padding:0}
+}
+@media (max-width:48rem){
+  .split,.steps,.visit-head .wrap,.footer-grid{grid-template-columns:minmax(0,1fr)}
+  .visit-head .wrap{gap:0;padding-inline:var(--gutter)}
+  .visit-head .wrap > div{padding-block:2.5rem 1.5rem}
+  .visit-head img{width:calc(100% + 2 * var(--gutter));max-width:none;margin-inline:calc(-1 * var(--gutter))}
+  .hero > img{width:135%;max-width:none;margin-left:-12%}
+  .class-list li{grid-template-columns:1fr auto}
+  .class-list p{grid-column:1/-1;grid-row:2}
+  .steps li{display:grid;grid-template-columns:3.5rem 1fr}
+  .steps li::before{grid-row:span 2;margin:0}
+  .price-table thead{display:none}
+  .price-table tr{display:grid;grid-template-columns:1fr auto;border-top:1px solid #2c1a3340;padding-block:1.1rem}
+  .price-table tbody tr > *,.price-table tbody tr:first-child > *{border:0;padding:0}
+  .price-table .price{text-align:right}
+  .per{grid-column:1/-1;width:auto;margin-top:.6rem}
+}
+@media (prefers-reduced-motion:reduce){.hero h1 span{animation:none;font-stretch:115%}}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 64 64">
+<circle r="32" fill="#123f32"/>
+<circle r="29.6" stroke="#ffffe5" fill="none" stroke-width=".75"/>
+<defs><g id="racquet" fill="none" stroke="#fffdef" stroke-linecap="round"><ellipse cy="-15" rx="6.9" ry="10.2" stroke-width="2"/><path d="M0 -4.8V19M-4 -6.5Q0 -1 0 5Q0 -1 4 -6.5" stroke-width="1.8"/><path d="M0 8V20" stroke-width="3.6"/><path d="M-3 -23.8v17.6 M0 -25v20 M3 -23.8v17.6M-6.5 -12h13M-6.5 -18h13M-5 -21h10M-5 -9h10M-6.5 -15h13" stroke-width=".65"/></g></defs>
+<g transform="translate(0 3)"><use href="#racquet" transform="rotate(42)"/><use href="#racquet" transform="rotate(-42)"/></g>
+<circle cy="-17" r="3.5" fill="#deff74"/></svg>

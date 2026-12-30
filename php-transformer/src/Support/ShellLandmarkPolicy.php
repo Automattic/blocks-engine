@@ -131,6 +131,8 @@ final class ShellLandmarkPolicy
     {
         if (XML_TEXT_NODE === $node->nodeType) return '' !== trim($node->textContent);
         if (!$node instanceof \DOMElement) return false;
+        // A closed dialog takes no place on the page.
+        if ('dialog' === strtolower($node->tagName) && !$node->hasAttribute('open')) return false;
         // Only grouping containers are empty outlets. Keep other elements
         // (including media, controls and document resources) as boundaries.
         if (!self::isFlowContainerTag($node->tagName)) return true;

@@ -1,0 +1,99 @@
+/* الخطوط: Lalezar للعناوين وMada للنصوص، برخصة SIL OFL */
+@font-face{font-family:Lalezar;src:url(fonts/lalezar-arabic-400-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Lalezar;src:url(fonts/lalezar-latin-400-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Mada;font-weight:400;src:url(fonts/mada-arabic-400-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Mada;font-weight:400;src:url(fonts/mada-latin-400-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Mada;font-weight:700;src:url(fonts/mada-arabic-700-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Mada;font-weight:700;src:url(fonts/mada-latin-700-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+
+/* الألوان: غيّريها من هنا */
+:root{
+  --ground:#f7c1cd;   /* وردي: الخلفية */
+  --letter:#cf1f17;   /* أحمر: الحروف الكبيرة */
+  --ink:#470b1a;      /* رمّاني غامق: النصوص */
+  --gutter:clamp(1.1rem,3.2vw,3rem);
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 clamp(1.125rem,.35vw + 1.03rem,1.32rem)/1.75 Mada,Tahoma,sans-serif}
+img{display:block;width:100%;height:auto}
+a{color:inherit}
+p{margin:0 0 1em;max-width:34em}
+h1,h2,h3{margin:0;font-weight:400}
+:focus-visible{outline:4px solid var(--ink);outline-offset:6px}
+.skip{position:absolute;right:-999px}
+.skip:focus{right:1rem;top:1rem;background:#fff;padding:.5rem 1rem;z-index:2}
+
+/* الكشيدة: تمتدّ لتملأ العرض المتاح مهما كان حجم الشاشة */
+.kashida{display:flex;font-family:Lalezar,Tahoma,sans-serif;line-height:1.25;white-space:nowrap;color:var(--letter)}
+.kashida span{flex:none}
+.kashida i{flex:1 1 0;width:0;min-width:0;overflow-x:clip;font-style:normal;margin-inline:-2px}
+
+/* الترويسة */
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:1.1rem var(--gutter);font-weight:700}
+.top a{text-decoration:none;padding:.45rem 0;display:inline-block}
+.top a:hover,.facts a:hover,.back:hover{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.35em}
+.top nav{display:flex;gap:clamp(1.1rem,3vw,2.5rem)}
+
+/* الواجهة */
+.hero{padding:0 var(--gutter)}
+.hero .kashida{font-size:clamp(11rem,35vw,40rem);line-height:.92;margin-top:-.11em}
+.hero .kashida i{animation:stretch 1.5s cubic-bezier(.7,0,.15,1) both}
+@keyframes stretch{from{max-width:0}to{max-width:100vw}}
+.intro{display:grid;grid-template-columns:repeat(12,1fr);gap:1.5rem;padding-block:clamp(.5rem,2vw,2rem) clamp(3rem,7vw,6.5rem)}
+.intro p{grid-column:1/8;margin:0;max-width:none;font-size:clamp(1.55rem,2.75vw,2.9rem);line-height:1.45;font-weight:700;text-wrap:balance}
+
+/* الأعمال */
+.works{display:grid;grid-template-columns:repeat(12,1fr);column-gap:clamp(1.25rem,3.4vw,3.5rem);row-gap:clamp(3rem,6.5vw,6.5rem);padding:0 var(--gutter);margin:0;list-style:none;align-items:end}
+.works li{grid-column:span 5}
+.works .wide{grid-column:span 7}
+.works a{display:block;text-decoration:none}
+.works .kashida{font-size:clamp(5rem,8.2vw,9rem);line-height:1.18;margin-top:.06em}
+.works p{margin:0;font-weight:700;line-height:1.5}
+.works a:hover p{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.35em}
+
+/* عنّي */
+.about{background:#fff;margin-top:clamp(4rem,9vw,9rem);padding:clamp(3.5rem,8vw,8rem) var(--gutter);display:grid;grid-template-columns:repeat(12,1fr);column-gap:clamp(1.25rem,3.4vw,3.5rem);row-gap:2.5rem}
+.about h2{grid-column:1/-1;font:400 clamp(2.6rem,5.6vw,5.6rem)/1.3 Lalezar,Tahoma,sans-serif;color:var(--letter);max-width:15em;text-wrap:balance}
+.about .story{grid-column:1/7}
+.about .does{grid-column:8/-1}
+.about h3{font-weight:700;font-size:1.15em;margin-bottom:.5rem}
+.about ul{margin:0;padding:0;list-style:none}
+.about li{padding:.6rem 0;border-top:3px solid var(--ground)}
+
+/* تواصل */
+.contact{padding:clamp(3rem,7vw,7rem) var(--gutter) clamp(2rem,4vw,3.5rem)}
+.contact .kashida{font-size:clamp(5.5rem,20vw,23rem);line-height:1.12;text-decoration:none}
+.contact .kashida:hover{color:var(--ink)}
+.contact .row{display:flex;flex-wrap:wrap;gap:.5rem 3rem;margin-top:1.5rem;font-weight:700}
+.contact .row p{margin:0}
+
+/* صفحة المشروع */
+.project header{padding:0 var(--gutter)}
+.project h1.kashida{font-size:clamp(8rem,22vw,25rem);line-height:1.02}
+.project .brief{display:grid;grid-template-columns:repeat(12,1fr);column-gap:clamp(1.25rem,3.4vw,3.5rem);row-gap:2rem;padding:clamp(1rem,2vw,2rem) var(--gutter) clamp(2.5rem,5vw,5rem)}
+.brief .text{grid-column:1/8}
+.brief .text p:first-child{font-size:1.35em;line-height:1.6;font-weight:700}
+.facts{grid-column:9/-1;margin:0}
+.facts div{display:flex;justify-content:space-between;gap:1rem;padding:.6rem 0;border-top:3px solid currentColor}
+.facts dt{font-weight:700}
+.facts dd{margin:0}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:clamp(1.25rem,3.4vw,3.5rem);padding:0 var(--gutter)}
+.shots .full{grid-column:1/-1}
+.shots .tall{width:min(100%,62rem);margin-inline:auto}
+.next{display:block;text-decoration:none;padding:clamp(3.5rem,7vw,7rem) var(--gutter) clamp(2rem,4vw,3.5rem);font-weight:700}
+.next .kashida{font-size:clamp(5.5rem,15vw,17rem);line-height:1.15}
+.next:hover .kashida{color:var(--ink)}
+
+@media (max-width:46rem){
+  .hero .kashida{font-size:52vw;line-height:1}
+  .intro p,.works li,.works .wide,.about .story,.about .does,.brief .text,.facts{grid-column:1/-1}
+  .works .kashida{font-size:27vw}
+  .project h1.kashida{font-size:36vw}
+  .shots{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .hero .kashida i{animation:none}
+}

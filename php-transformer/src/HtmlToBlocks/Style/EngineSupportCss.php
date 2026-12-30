@@ -173,8 +173,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, 'blocks-engine-accordion-panel') ) {
             // Core owns the panel's hidden state. Projected source display rules
             // describe its open box and must not expose padding or borders while
-            // Core has concealed the panel.
-            $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
+            // Core has concealed the panel. The id in `:is()` matches nothing
+            // and outranks a repair that opens the panel by its source classes.
+            $parts[] = '.blocks-engine-accordion-panel[hidden]:is([hidden],#blocks-engine-accordion-panel){display:none!important}';
         }
         if ( str_contains($serializedBlocks, 'has-visible-labels') ) {
             // Labelled links inherit their text size through the row, not core's

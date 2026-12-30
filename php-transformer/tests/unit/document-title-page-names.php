@@ -276,6 +276,31 @@ foreach ( array('', 'website/') as $root ) {
     }
 }
 
+// Routes that share one title keep the page part of it when the site's links
+// call the route that, or when the route has no heading of its own. A heading
+// in the sidebar is not the route's own.
+$albumPage = static fn (string $title, string $main): string => '<!doctype html><html><head><title>' . $title . ' - www.example.com</title></head><body>'
+    . '<div class="top"><ul><li><a href="/index.html">Home</a></li><li><a href="/album.html">Garden Pictures</a></li><li><a href="/about.html">About</a></li></ul></div>'
+    . '<div class="row"><div class="span9">' . $main . '</div><div class="span3"><div class="sidebar"><h4>Follow us</h4></div></div></div></body></html>';
+$named = $titles(array(
+    'index.html' => $albumPage('Home', '<h3>Welcome</h3>'),
+    'home.html' => $albumPage('Home', '<p>Copy of the front page.</p>'),
+    'about.html' => $albumPage('About', '<p>Body.</p>'),
+    'album.html' => $albumPage('Garden Pictures', '<h3>A long line that describes the pictures below.</h3><a href="/album_1.html"><img src="1.jpg" alt=""></a>'),
+    'album_1.html' => $albumPage('Garden Pictures', '<img src="1.jpg" alt="">'),
+    'album_2.html' => $albumPage('Garden Pictures', '<img src="2.jpg" alt="">'),
+    'album_3.html' => $albumPage('Garden Pictures', '<h2>Roses in June</h2><img src="3.jpg" alt="">'),
+));
+foreach ( array(
+    'album.html' => 'Garden Pictures',
+    'album_1.html' => 'Garden Pictures',
+    'album_2.html' => 'Garden Pictures',
+    'album_3.html' => 'Roses in June',
+    'home.html' => 'Home',
+) as $path => $expected ) {
+    $assert($expected === ($named[$path] ?? null), "shared title with a site name $path", json_encode($named));
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "document title page names: {$failures} failed, {$passes} passed\n");
     exit(1);

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142832">
+  <meta name="description" content="Still Tides, a photography exhibition by Elin Vale at Northlight Gallery, Vancouver. May 7 to June 6, 2027. View five works from the Icelandic coast and plan your visit.">
+  <title>Still Tides — Elin Vale at Northlight Gallery</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="gallery.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="mark" viewBox="0 0 44 38">
+    <g fill="none" stroke="currentColor" stroke-width="2.2">
+      <path d="M2 36V2l24 34V2M10 36V2l24 34V2M18 36V2l24 34V2" stroke-linejoin="bevel"/>
+    </g>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 28 28">
+    <path d="M2 14h23m-9-9 9 9-9 9" stroke="currentColor" stroke-width="1.4" fill="none"/>
+  </symbol>
+</svg>
+<a class="skip" href="#exhibition">Skip to exhibition details</a>
+<main>
+  <section class="hero" id="top" aria-label="Still Tides exhibition highlights" aria-roledescription="carousel">
+    <div class="backdrops" aria-hidden="true">
+      <img class="active" src="images/01-headland.jpg" alt="" fetchpriority="high">
+      <img src="images/02-swell.jpg" alt="">
+      <img src="images/03-last-house.jpg" alt="">
+      <img src="images/04-ebb.jpg" alt="">
+      <img src="images/05-nightfall.jpg" alt="">
+    </div>
+    <header>
+      <a class="logo" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Northlight Gallery</a>
+      <nav aria-label="Main">
+        <a class="section-link" href="#exhibition">Exhibition</a>
+        <a class="section-link" href="#works">Selected works</a>
+        <a class="outline" href="#visit">Plan your visit <svg class="arr diagonal" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </nav>
+    </header>
+    <div class="poster">
+      <p class="label"><span class="dash"></span>Photography exhibition</p>
+      <h1>Still <i>Tides</i></h1>
+      <p class="artist">Photographs by Elin Vale</p>
+      <p class="date"><time datetime="2027-05-07">May 7</time> – <time datetime="2027-06-06">June 6, 2027</time><span class="sep"></span>Vancouver, BC</p>
+    </div>
+    <div class="hero-bottom">
+      <a href="#exhibition" class="scroll" aria-label="Explore the exhibition"><svg class="arr down" aria-hidden="true"><use href="#arrow"/></svg><span>Explore the exhibition</span></a>
+      <div class="controls">
+        <span id="announcement" class="sr" aria-live="polite" aria-atomic="true"></span>
+        <span class="count" aria-hidden="true"><span id="current">01</span><span class="track"></span>05</span>
+        <button class="round previous" aria-label="Previous photograph"><svg class="arr left"><use href="#arrow"/></svg></button>
+        <button class="round next" aria-label="Next photograph"><svg class="arr"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <section class="intro inner" id="exhibition" aria-labelledby="about-heading">
+    <h2 class="label" id="about-heading"><span class="dash"></span>The exhibition</h2>
+    <div>
+      <p class="lead">On the south coast of Iceland, Elin Vale kept returning to the same stretch of black sand.</p>
+      <p>Some mornings the water left a thin line of foam. On others it swallowed the beach entirely. Over three winters, Vale photographed the coast from the cliffs, from the road and from just beyond the reach of the waves.</p>
+      <p>In <i>Still Tides</i>, a red coat and the roof of a solitary house are the only hints of company. Look closely at the photograph of the sea stack and you’ll see the birds that give it scale.</p>
+    </div>
+  </section>
+  <section class="inner" id="works" aria-labelledby="works-title">
+    <div class="works-heading">
+      <h2 id="works-title">Selected <i>works</i></h2>
+      <button class="view-all" aria-haspopup="dialog"><svg class="arr" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6M15 3h6v6M3 15v6h6m12-6v6h-6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>View slideshow</button>
+    </div>
+    <div class="grid">
+      <figure>
+        <button class="art" aria-haspopup="dialog" aria-label="Enlarge Headland"><img src="images/01-headland.jpg" width="1774" height="887" alt="A figure in a red raincoat stands on a dark headland facing cliffs and rough seas."></button>
+        <figcaption><span>Headland</span>2026</figcaption>
+      </figure>
+      <figure>
+        <button class="art" aria-haspopup="dialog" aria-label="Enlarge Swell"><img src="images/02-swell.jpg" width="764" height="508" alt="A curling teal wave throws white spray into the wind."></button>
+        <figcaption><span>Swell</span>2025</figcaption>
+      </figure>
+      <figure>
+        <button class="art" aria-haspopup="dialog" aria-label="Enlarge Last House"><img src="images/03-last-house.jpg" width="764" height="508" alt="A white house with a red roof sits alone on the coast below misty mountains."></button>
+        <figcaption><span>Last House</span>2024</figcaption>
+      </figure>
+      <figure>
+        <button class="art" aria-haspopup="dialog" aria-label="Enlarge Ebb"><img src="images/04-ebb.jpg" width="764" height="508" alt="A lace-like edge of sea foam spreads across a beach of black sand."></button>
+        <figcaption><span>Ebb</span>2025</figcaption>
+      </figure>
+      <figure>
+        <button class="art" aria-haspopup="dialog" aria-label="Enlarge Nightfall"><img src="images/05-nightfall.jpg" width="764" height="508" alt="A flock of distant birds passes a tall black sea stack in the blue evening mist."></button>
+        <figcaption><span>Nightfall</span>2026</figcaption>
+      </figure>
+    </div>
+  </section>
+  <section id="visit" aria-labelledby="visit-title">
+    <div class="inner">
+      <h2 id="visit-title">Plan your <i>visit</i></h2>
+      <div class="details">
+        <div><h3 class="label">Location</h3><p>Northlight Gallery<br>28 Lantern Quay<br>Vancouver, BC</p></div>
+        <div><h3 class="label">Gallery hours</h3><p>Wednesday – Sunday<br>11 am – 6 pm<br>Free admission</p></div>
+        <div><h3 class="label">Opening reception</h3><p>Friday, May 7, 2027<br>6 – 8 pm with Elin Vale</p><a class="calendar" href="opening.ics" download="Still-Tides-Opening.ics">Add to calendar <svg class="arr down" aria-hidden="true"><use href="#arrow"/></svg></a></div>
+      </div>
+      <footer>
+        <a class="logo" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Northlight Gallery</a>
+        <a href="#top">Back to top <svg class="arr up" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </footer>
+    </div>
+  </section>
+</main>
+<dialog aria-label="Photograph viewer">
+  <div class="lightbox">
+    <div class="bar"><span>Still Tides <span class="muted"> / Elin Vale</span></span><button class="close" aria-label="Close viewer" autofocus><svg viewBox="0 0 30 30" width="30" height="30"><path d="M5 5l20 20M5 25L25 5" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
+    <img id="enlarged" alt="">
+    <div class="bar">
+      <p id="caption" aria-live="polite"></p>
+      <div class="controls">
+        <button class="round previous" aria-label="Previous work"><svg class="arr left"><use href="#arrow"/></svg></button>
+        <button class="round next" aria-label="Next work"><svg class="arr"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

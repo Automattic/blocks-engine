@@ -89,4 +89,27 @@ foreach ($hiddenOut['assets'] ?? array() as $asset) {
         $check(!str_contains($asset['content'], 'viewBox='), 'linked stylesheet hidden overflow is not expanded');
     }
 }
+// A 1px line drawn in CSS pixels fills its box edge to edge, so the browser
+// paints part of it outside the box when a transform places it between two
+// device pixels. The image keeps one pixel of room for it on every side.
+$line = '<style>.rule{position:absolute;top:0;left:0;width:300px;height:1px;transform:translate(20.3px,40.684px)}.fit{width:100%;height:100%}.rule svg{display:block;position:absolute;width:100%;height:100%;overflow:visible;stroke:#000}</style>'
+    . '<div class="rule"><div class="fit"><svg><path d="M0,0.5L300,0.5" stroke-width="1" fill="none"/></svg></div></div>';
+$imageBox = static function (string $html) use ($convert): array {
+    [$blocks, $svg, $css] = $convert($html);
+    $dom = new DOMDocument();
+    @$dom->loadHTML($blocks);
+    $image = $dom->getElementsByTagName('img')->item(0);
+    return array($svg, (new StaticCssCascade($dom, $css))->resolve($image, array('width', 'height', 'max-width', 'margin'), array()));
+};
+[$asset, $box] = $imageBox($line);
+$check(str_contains($asset, '<g transform="translate(1 1)"><path'), 'edge line is drawn one pixel inside its image: ' . $asset);
+$check(array('calc(100% + 2px)', 'calc(100% + 2px)', 'none', '-1px') === array($box['width'] ?? '', $box['height'] ?? '', $box['max-width'] ?? '', $box['margin'] ?? ''), 'image is one pixel larger than the SVG on every side: ' . json_encode($box));
+foreach (array(
+    'hidden overflow' => str_replace('overflow:visible', 'overflow:hidden', $line),
+    'a scaled drawing' => str_replace('<svg>', '<svg viewBox="0 0 300 1">', $line),
+    'percentage coordinates' => str_replace('<path d="M0,0.5L300,0.5"', '<line x2="100%" y1="0.5" y2="0.5"', $line),
+) as $case => $html) {
+    [$asset, $box] = $imageBox($html);
+    $check(!str_contains($asset, 'translate(1 1)') && '100%' === ($box['width'] ?? ''), $case . ' keeps the image at the SVG box: ' . json_encode($box));
+}
 echo "SVG visible overflow tests passed.\n";

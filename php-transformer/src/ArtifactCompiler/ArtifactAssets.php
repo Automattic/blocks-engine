@@ -498,9 +498,15 @@ final class ArtifactAssets
             // as glyph artwork, even when other references still need decoding
             // for their colour (for example, in another responsive snapshot).
             if ( 'image/svg+xml' !== $mimeType && ( isset($annotatedGlyphPaths[$path]) || '' !== $glyph['color'] ) ) {
-                $sharpest = $glyphSources[$path] ?? $file;
+                $sharpest = $glyphSources[$path]['file'] ?? $file;
                 $asset['glyph_image'] = $this->rasterDataUri($sharpest, (string) ($sharpest['mime_type'] ?? $mimeType), self::GLYPH_ARTWORK_MAX_BYTES)
                     ?: $this->rasterDataUri($file, $mimeType, self::GLYPH_ARTWORK_MAX_BYTES);
+                // An ordinary screen shows the plain file. The sharper one
+                // scaled down draws other edges.
+                $plain = isset($glyphSources[$path]) ? $this->rasterDataUri($file, $mimeType, self::GLYPH_ARTWORK_MAX_BYTES) : '';
+                if ( ! in_array($plain, array( '', $asset['glyph_image'] ), true) ) {
+                    $asset['glyph_image_set'] = 'image-set(url("' . $plain . '") 1x,url("' . $asset['glyph_image'] . '") ' . $glyphSources[$path]['density'] . 'x)';
+                }
             }
 
             if ( isset($widthFamilyPaths[$path]) || ( 'image/svg+xml' === $mimeType && isset($capturedGlyphPaths[$path]) ) ) {
@@ -678,7 +684,7 @@ final class ArtifactAssets
             $asset = '' === $sharpest ? null : $this->fileIndex->findAssetByHtmlReference($attributes['src'] ?? '', $sourcePath, $files);
             $file = null === $asset ? null : $this->fileIndex->findAssetByHtmlReference($sharpest, $sourcePath, $files);
             if ( is_array($file) ) {
-                $sources[(string) ($asset['path'] ?? '')] = $file;
+                $sources[(string) ($asset['path'] ?? '')] = array( 'file' => $file, 'density' => $density );
             }
         }
 

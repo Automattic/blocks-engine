@@ -71,11 +71,12 @@ $assert(! array_key_exists('legend', $oversized), 'oversized-caption-is-dropped-
 $atLimit = $fieldsetNode($radioGroup('<legend>' . str_repeat('x', 200) . '</legend>'));
 $assert(str_repeat('x', 200) === ($atLimit['legend'] ?? ''), 'caption-at-the-bound-is-carried');
 
+// A disabled fieldset keeps its question, or a consumer loses the whole group.
+$disabled = $fieldsetNode('<form><fieldset disabled><legend>Subject</legend><label><input type="radio" name="topic"></label></fieldset></form>');
+$assert('labelled_group' === ($disabled['fieldset_semantics'] ?? '') && 'Subject' === ($disabled['legend'] ?? ''), 'disabled-fieldset-keeps-its-caption');
+
 // Semantics that supersede `labelled_group` report no caption: a consumer keys
 // group projection off the labelled semantics, so the two must agree.
-$disabled = $fieldsetNode('<form><fieldset disabled><legend>Subject</legend><label><input type="radio" name="topic"></label></fieldset></form>');
-$assert('disabled_group' === ($disabled['fieldset_semantics'] ?? ''), 'disabled-fieldset-keeps-disabled-semantics');
-$assert(! array_key_exists('legend', $disabled), 'disabled-fieldset-reports-no-caption');
 
 $attributed = $fieldsetNode('<form><fieldset name="topic-group"><legend>Subject</legend><label><input type="radio" name="topic"></label></fieldset></form>');
 $assert('attributed_group' === ($attributed['fieldset_semantics'] ?? ''), 'attributed-fieldset-keeps-attributed-semantics');

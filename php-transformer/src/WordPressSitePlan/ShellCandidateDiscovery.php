@@ -548,6 +548,20 @@ final class ShellCandidateDiscovery
     }
 
     /**
+     * A page's one header or footer that no landmark names: chrome found by its
+     * place and its menu. Repeated or per-device copies are not a single row.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function unlabeledChromeRows(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, string $sourcePath, string $area): array
+    {
+        return array_values(array_filter(
+            $this->unlabeledChromeCandidates($index, $sourcePath, array('header' === $area ? 'footer' : 'header')),
+            static fn (array $row): bool => array() === $row['additional_ranges'] && !$row['device_document_bundle'] && !isset($row['device_copies'])
+        ));
+    }
+
+    /**
      * @param array<int,string> $occupiedAreas
      * @return array<int,array<string,mixed>>
      */

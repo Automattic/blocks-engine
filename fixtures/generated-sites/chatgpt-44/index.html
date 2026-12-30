@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#faf8f0">
+  <title>Dayroom — Coworking in Mount Pleasant, Vancouver</title>
+  <meta name="description" content="Explore Dayroom in Mount Pleasant, Vancouver. Compare day passes, flexible memberships and dedicated desks, then request a tour.">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body id="top">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <symbol id="sun" viewBox="0 0 54 29">
+   <path d="M3 26h9m30 0h9M27 2v9M4.83 16.82l8.31 3.44m27.72 0 8.31-3.44M10.03 9.03l6.37 6.37m21.2 0 6.37-6.37M17.82 3.83l3.44 8.31m11.48 0 3.44-8.31" stroke="currentColor" stroke-width="4.2"/>
+   <path d="M15 28a12 12 0 0 1 24 0Z" fill="currentColor"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+ </defs>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+ <div class="wrap navline">
+  <a class="brand" href="#top" aria-label="Dayroom home"><svg aria-hidden="true"><use href="#sun"/></svg>Dayroom</a>
+  <nav id="nav" aria-label="Main">
+   <a href="#space">The space</a><a href="#plans">Plans</a><a href="#faq">FAQs</a><a href="#tour">Visit us</a>
+  </nav>
+  <a class="button dark" href="#tour">Request a tour <svg class="ico up"><use href="#arrow"/></svg></a>
+  <button class="toggle" type="button" aria-controls="nav" aria-expanded="false" aria-label="Open menu"><span></span><span></span></button>
+ </div>
+</header>
+<main id="main">
+ <section class="hero" aria-label="Dayroom coworking">
+  <div class="photos">
+   <img src="images/workspace.jpg" alt="Members working at an oak table beside the studio windows" class="active" fetchpriority="high" data-name="Shared studio">
+   <img src="images/meeting-room.jpg" alt="Glass-walled meeting room with an oval table and six seats" data-name="Meeting room" aria-hidden="true">
+   <img src="images/lounge.jpg" alt="Sunlit lounge with bookshelves and a leather sofa" data-name="Lounge" aria-hidden="true">
+  </div>
+  <div class="wrap hero-inner">
+   <div class="intro">
+    <p class="label"><svg class="ico"><use href="#pin"/></svg>Mount Pleasant, Vancouver</p>
+    <h1>Work better,<br><em>together<span>.</span></em></h1>
+    <p class="lead">A neighbourhood coworking space for freelancers, remote workers and small teams.</p>
+    <div class="actions">
+     <a class="button accent" href="#plans">Explore plans <svg class="ico down"><use href="#arrow"/></svg></a>
+     <a class="tour-link" href="#tour">Request a tour <svg class="ico up"><use href="#arrow"/></svg></a>
+    </div>
+   </div>
+   <div class="controls" role="group" aria-label="Workspace photos">
+    <span class="counter"><span id="number">01</span><span class="progress"></span>03</span>
+    <span class="sr" role="status" id="slide-status">Shared studio, 1 of 3</span>
+    <button type="button" aria-label="Previous photo" id="prev"><svg class="ico back"><use href="#arrow"/></svg></button>
+    <button type="button" aria-label="Next photo" id="next"><svg class="ico"><use href="#arrow"/></svg></button>
+   </div>
+  </div>
+ </section>
+ <div class="perks">
+  <ul class="wrap" aria-label="Amenities">
+   <li><svg class="ico" viewBox="0 0 28 28"><path d="M1 9q13-12 26 0M5 14q9-9 18 0M9 19q5-5 10 0"/><circle cx="14" cy="23" r="1" fill="currentColor"/></svg>High-speed Wi-Fi</li>
+   <li><svg class="ico" viewBox="0 0 28 28"><path d="M3 10h16v7a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7ZM20 11h2a4 4 0 1 1 0 8h-3M6 6V3m5 3V2m5 4V3"/></svg>Local coffee</li>
+   <li><svg class="ico" viewBox="0 0 28 28"><rect x="4" y="2" width="20" height="24" rx="2"/><path d="M8 26V6h12v20m-3-11v3"/></svg>Phone booths</li>
+   <li><svg class="ico" viewBox="0 0 28 28"><rect x="9" y="4" width="10" height="20" rx="2"/><path d="M12 1h4m-4 26h4M5 7H3v5h2m0 4H3v5h2M23 7h2v5h-2m0 4h2v5h-2"/></svg>Meeting rooms</li>
+   <li><svg class="ico" viewBox="0 0 28 28"><circle cx="6" cy="18.5" r="5"/><circle cx="22" cy="18.5" r="5"/><path d="m6 18.5 5-9h8l-5.5 9H6Zm7.5 0L9 6M6 6h6m10 12.5L17.5 4H22"/></svg>Bike storage</li>
+  </ul>
+ </div>
+ <section id="plans" class="wrap section">
+  <div class="section-heading">
+   <div><p class="kicker">Plans &amp; pricing</p><h2>Pick your <em>pace.</em></h2></div>
+   <p>From a single afternoon to a desk of your own.<br>All prices are in Canadian dollars.</p>
+  </div>
+  <div class="cards">
+   <article>
+    <svg class="plan-icon" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="13"/><path d="M30 3v8m0 38v8M3 30h8m38 0h8M11 11l6 6m26 26 6 6m0-38-6 6M17 43l-6 6"/></svg>
+    <h3>Day pass</h3><p>For a change of scenery.</p>
+    <p class="price"><b>$35</b> / day</p>
+    <ul><li>One weekday, 8 am to 6 pm</li><li>Any available shared desk</li><li>Access to the lounge and booths</li></ul>
+    <a href="#tour" data-plan="Day pass" class="button outline">Request a tour <svg class="ico up"><use href="#arrow"/></svg></a>
+   </article>
+   <article>
+    <svg class="plan-icon" viewBox="0 0 60 60" aria-hidden="true"><path d="m30 5 26 14-26 14L4 19Zm-26 25 26 14 26-14M4 41l26 14 26-14"/></svg>
+    <h3>Flex desk</h3><p>For a few days each week.</p>
+    <p class="price"><b>$245</b> / month</p>
+    <ul><li>10 weekdays per month</li><li>Any available shared desk</li><li>2 meeting room hours per month</li></ul>
+    <a href="#tour" data-plan="Flex desk" class="button dark">Request a tour <svg class="ico up"><use href="#arrow"/></svg></a>
+   </article>
+   <article>
+    <svg class="plan-icon" viewBox="0 0 60 60" aria-hidden="true"><path d="M3 33h54M8 33v22m44-22v22M9 43h42M24 33v-6L13 16l10-9 8 6M26 23a10 10 0 0 1 15-14l-15 14Z"/><circle cx="13" cy="16" r="3"/></svg>
+    <h3>Dedicated desk</h3><p>For a permanent setup.</p>
+    <p class="price"><b>$425</b> / month</p>
+    <ul><li>Unlimited access, 24/7</li><li>Your own desk and lockable storage</li><li>6 meeting room hours per month</li></ul>
+    <a href="#tour" data-plan="Dedicated desk" class="button outline">Request a tour <svg class="ico up"><use href="#arrow"/></svg></a>
+   </article>
+  </div>
+ </section>
+ <section class="space" id="space">
+  <div class="wrap section">
+   <div class="section-heading"><div><p class="kicker">The space</p><h2>A look <em>inside.</em></h2></div>
+   <p>Settle in at the long table, take a call in a quiet booth or pull up a chair in the lounge.</p></div>
+   <div class="gallery">
+    <figure><img src="images/lounge.jpg" alt="Olive armchairs and a sofa beside a wall of books" loading="lazy"><figcaption><h3>The lounge</h3>Swap your desk for a softer seat between calls.</figcaption></figure>
+    <figure><img src="images/meeting-room.jpg" alt="Six chairs around a table under an orange pendant light" loading="lazy"><figcaption><h3>The meeting room</h3>Bring up to six people together behind closed doors.</figcaption></figure>
+   </div>
+  </div>
+ </section>
+ <section id="faq" class="wrap section split">
+  <div><p class="kicker">FAQs</p><h2>Good to <em>know.</em></h2></div>
+  <div class="questions">
+   <details><summary>Can I try the space for a day?</summary><p>Yes. A day pass gives you a shared desk from 8 am to 6 pm on a weekday. If you’d like to look around first, <a href="#tour">request a free tour</a>.</p></details>
+   <details><summary>When can I come in?</summary><p>Day pass and flex desk members can work here Monday to Friday, 8 am to 6 pm. Dedicated desk members have their own key and can come in any time.</p></details>
+   <details><summary>Where can I take calls?</summary><p>Use a phone booth for a private call. If you need to meet a client or get the team together, ask the host to reserve the meeting room.</p></details>
+   <details><summary>Can I change my plan?</summary><p>Yes. Monthly memberships run one month at a time. Let the host know before your next billing date to change plans or pause. Dedicated desks are subject to availability.</p></details>
+  </div>
+ </section>
+ <section id="tour">
+  <div class="wrap section split">
+   <div class="tour-copy"><p class="kicker">Visit us</p><h2>Request a <em>tour.</em></h2>
+    <p>Come by for a coffee and a 20-minute walk through Dayroom. Pick a weekday that works for you and we’ll email to confirm a time.</p>
+    <p class="location"><svg class="ico"><use href="#pin"/></svg>Mount Pleasant, Vancouver, BC</p>
+    <p>Monday to Friday, 10 am to 4 pm Pacific</p>
+   </div>
+   <div>
+    <form id="request">
+     <label>Full name<input type="text" name="fullName" autocomplete="name" placeholder="Your name" required maxlength="90" pattern=".*\S.*"></label>
+     <label>Email address<input type="email" name="email" autocomplete="email" placeholder="you@example.com" required maxlength="160"></label>
+     <div class="pair">
+      <label>Preferred date<input type="date" name="date" required></label>
+      <label>Time of day<select name="time"><option>Any time</option><option>Morning (10 am – noon)</option><option>Afternoon (noon – 4 pm)</option></select></label>
+     </div>
+     <label>Plan of interest<select name="plan" id="plan"><option>Still exploring</option><option>Day pass</option><option>Flex desk</option><option>Dedicated desk</option></select></label>
+     <label>Anything else? <span>(optional)</span><textarea rows="3" name="notes" maxlength="600" placeholder="Team size, access needs or questions"></textarea></label>
+     <button type="submit" class="button accent">Review tour request <svg class="ico"><use href="#arrow"/></svg></button>
+     <small id="notice">Preview only. You can review and copy your request. Nothing will be sent.</small>
+     <noscript>Enable JavaScript to review a tour request.</noscript>
+    </form>
+    <div id="review" hidden>
+     <h3 tabindex="-1">Your tour request</h3>
+     <p id="description"></p>
+     <p id="summary"></p>
+     <div class="actions"><a id="email" class="button accent" hidden>Open email app <svg class="ico up"><use href="#arrow"/></svg></a><button type="button" id="copy" class="button accent">Copy request</button><button id="edit" type="button">Edit details</button></div>
+     <small id="feedback" role="status"></small>
+    </div>
+   </div>
+  </div>
+ </section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><svg aria-hidden="true"><use href="#sun"/></svg>Dayroom</a><span>Design preview · Sample plans and location</span><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>

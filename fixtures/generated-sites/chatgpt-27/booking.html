@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en-CA"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Booking | Shift Driving School Vancouver</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="images/shift.svg"><link rel="stylesheet" href="styles.css">
+</head><body><a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap"><a class="brand" href="index.html" aria-label="Shift Driving School home"><svg viewBox="0 0 55 38" fill="currentColor" aria-hidden="true"><path d="M0 38 16 0H31L15 38Zm22 0L38 0h15L37 38Z"/></svg><span>Shift<small>Driving School</small></span></a><nav id="menu" aria-label="Main"><a href="index.html">Home</a><a href="lessons.html">Lessons</a><a href="prices.html">Prices</a><a href="instructors.html">Instructors</a><a href="faq.html">FAQ</a></nav><a href="booking.html" class="btn ">Book a lesson<svg class="icon arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><button class="mobile-toggle" aria-expanded="false" aria-controls="menu" aria-label="Menu"><svg class="icon menu" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h20M2 12h20M2 18h20"/></svg><svg class="icon close" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m4 4 16 16M4 20 20 4"/></svg></button></div></header>
+ <main id="main"><div class="wrap booking">
+ <div><div class="intro"><div class="tag"><svg viewBox="0 0 55 38" fill="currentColor" aria-hidden="true"><path d="M0 38 16 0H31L15 38Zm22 0L38 0h15L37 38Z"/></svg>Booking</div><h1>Book a lesson<em>.</em></h1><p>Choose a lesson and tell us when you’d like to drive. For packages, pick a date for your first session.</p></div>
+ <aside><b>Preview only</b><p>Use sample details to try the form. No information is sent and no time is reserved.</p></aside></div>
+ <form id="booking-form" autocomplete="off">
+ <h2>Lesson details</h2>
+ <label>Lesson type<select name="lesson" required><option value="beginner">Beginner lessons</option><option value="test">Road test prep</option><option value="refresher">Refresher lessons</option></select></label>
+ <label>Package<select name="package" required><option value="single">Single lesson — $95 CAD</option><option value="five">5 lessons — $450 CAD</option><option value="ten">10 lessons — $850 CAD</option></select></label>
+ <label>Preferred instructor<select name="instructor" required><option value="any">First available</option><option value="mei">Mei Chen</option><option value="raj">Raj Khanna</option><option value="nina">Nina Brooks</option></select></label>
+ <div class="pair"><label>Preferred date<input type="date" name="date" required></label>
+ <label>Preferred time<select name="time" required><option value="">Select a time</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label></div>
+ <h2>Your details</h2>
+ <label>Full name<input type="text" name="fullname" placeholder="Alex Lee" maxlength="80" required pattern=".*\S.*"></label>
+ <label>Email address<input type="email" name="email" placeholder="alex@example.com" required maxlength="130"></label>
+ <label>Pickup neighbourhood<input name="pickup" placeholder="e.g. Mount Pleasant" required maxlength="80" pattern=".*\S.*"></label>
+ <button disabled type="submit" class="btn">Review request<svg class="icon arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></form>
+ <section class="review" hidden><h2 tabindex="-1">Review your request</h2><dl></dl><p>This is a preview. Your request hasn’t been sent.</p><div class="actions"><button class="btn outline" id="edit">Edit details</button><button class="btn" id="reset">Start over</button></div></section>
+ </div></main>
+ <footer><div class="wrap"><div class="between"><a class="brand" href="index.html" aria-label="Shift Driving School home"><svg viewBox="0 0 55 38" fill="currentColor" aria-hidden="true"><path d="M0 38 16 0H31L15 38Zm22 0L38 0h15L37 38Z"/></svg><span>Shift<small>Driving School</small></span></a><nav aria-label="Footer"><a href="index.html">Home</a><a href="lessons.html">Lessons</a><a href="prices.html">Prices</a><a href="instructors.html">Instructors</a><a href="faq.html">FAQ</a><a href="booking.html">Booking</a></nav></div><div class="between credits"><span>© Shift Driving School · Vancouver, BC</span><span>Design preview · Sample school, instructors, prices and policies</span></div></div></footer>
+<script src="site.js"></script></body></html>

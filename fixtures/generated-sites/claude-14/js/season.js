@@ -1,0 +1,20 @@
+// Shows the current month's produce. Without this script the pages still work and show December.
+(function(){
+var data=[{"line": "In January we’re picking leeks, kale, parsnips and savoy cabbage.", "items": [["leek", "Leeks", 1], ["kale", "Kale", 1], ["parsnip", "Parsnips", 1], ["savoy", "Savoy cabbage", 1], ["sprouts", "Brussels sprouts", 1], ["beetroot", "Beetroot", 0]]}, {"line": "In February we’re picking leeks, rhubarb, kale and purple sprouting.", "items": [["leek", "Leeks", 1], ["rhubarb", "Rhubarb", 1], ["kale", "Kale", 1], ["psb", "Purple sprouting", 1], ["parsnip", "Parsnips", 1], ["apple", "Apples", 0]]}, {"line": "In March we’re picking purple sprouting, leeks, rhubarb and kale.", "items": [["psb", "Purple sprouting", 1], ["leek", "Leeks", 1], ["rhubarb", "Rhubarb", 1], ["kale", "Kale", 1], ["savoy", "Savoy cabbage", 1], ["carrot", "Carrots", 0]]}, {"line": "In April we’re picking asparagus, purple sprouting, rhubarb and radishes.", "items": [["asparagus", "Asparagus", 1], ["psb", "Purple sprouting", 1], ["rhubarb", "Rhubarb", 1], ["radish", "Radishes", 1], ["leek", "Leeks", 1], ["kale", "Kale", 1]]}, {"line": "In May we’re picking asparagus, radishes, lettuce and potatoes.", "items": [["asparagus", "Asparagus", 1], ["radish", "Radishes", 1], ["lettuce", "Lettuce", 1], ["potato", "Potatoes", 1], ["rhubarb", "Rhubarb", 1], ["strawberry", "Strawberries", 1]]}, {"line": "In June we’re picking strawberries, peas, lettuce and beetroot.", "items": [["strawberry", "Strawberries", 1], ["peas", "Peas", 1], ["lettuce", "Lettuce", 1], ["beetroot", "Beetroot", 1], ["courgette", "Courgettes", 1], ["asparagus", "Asparagus", 1]]}, {"line": "In July we’re picking tomatoes, peas, runner beans and courgettes.", "items": [["tomato", "Tomatoes", 1], ["peas", "Peas", 1], ["beans", "Runner beans", 1], ["courgette", "Courgettes", 1], ["carrot", "Carrots", 1], ["strawberry", "Strawberries", 1]]}, {"line": "In August we’re picking sweetcorn, tomatoes, plums and runner beans.", "items": [["sweetcorn", "Sweetcorn", 1], ["tomato", "Tomatoes", 1], ["plum", "Plums", 1], ["beans", "Runner beans", 1], ["blackberry", "Blackberries", 1], ["onion", "Onions", 1]]}, {"line": "In September we’re picking apples, sweetcorn, blackberries and squash.", "items": [["apple", "Apples", 1], ["sweetcorn", "Sweetcorn", 1], ["blackberry", "Blackberries", 1], ["squash", "Squash", 1], ["pear", "Pears", 1], ["beetroot", "Beetroot", 1]]}, {"line": "In October we’re picking squash, apples, pears and leeks.", "items": [["squash", "Squash", 1], ["apple", "Apples", 1], ["pear", "Pears", 1], ["leek", "Leeks", 1], ["carrot", "Carrots", 1], ["kale", "Kale", 1]]}, {"line": "In November we’re picking parsnips, squash, sprouts and beetroot.", "items": [["parsnip", "Parsnips", 1], ["squash", "Squash", 1], ["sprouts", "Brussels sprouts", 1], ["beetroot", "Beetroot", 1], ["savoy", "Savoy cabbage", 1], ["leek", "Leeks", 1]]}, {"line": "In December we’re picking sprouts, parsnips, leeks and kale.", "items": [["sprouts", "Brussels sprouts", 1], ["parsnip", "Parsnips", 1], ["leek", "Leeks", 1], ["kale", "Kale", 1], ["savoy", "Savoy cabbage", 1], ["squash", "Squash", 0]]}];
+var now=new Date().getMonth();
+document.querySelectorAll('.chart [data-col="'+now+'"]').forEach(function(c){c.classList.add('now')});
+var tray=document.getElementById('tray'),h=document.getElementById('now');
+if(!tray)return;
+var links=document.querySelectorAll('.months a');
+function show(m,byHand){
+  h.textContent=data[m].line;
+  tray.innerHTML=data[m].items.map(function(v,i){
+    return '<li style="--i:'+i+'"><img src="images/'+v[0]+'.webp" width="720" height="864" alt=""><span class="ticket'+(v[2]?'':' store')+'"><b>'+v[1]+'</b> '+(v[2]?'picked here':'from our store')+'</span></li>';
+  }).join('');
+  tray.classList.toggle('changed',!!byHand);
+  links.forEach(function(a){ if(+a.dataset.month===m)a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current'); });
+}
+h.setAttribute('aria-live','polite');
+links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();show(+a.dataset.month,true);});});
+if(now!==11)show(now,false);
+})();
