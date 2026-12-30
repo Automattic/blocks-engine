@@ -176,6 +176,7 @@ $unread = static fn (string $page, string $opened = ''): string => str_replace('
 foreach ( array(
     'sheet' => $dropdown('position:absolute;top:0;left:0;right:0;height:100vh'),
     'drawer' => $dropdown('position:absolute;top:60px;left:-100%;width:100%'),
+    'drawer past the far edge' => $dropdown('position:absolute;top:60px;left:100%;width:100%'),
     'closed by a clip' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;clip-path:inset(0 0 100% 0)'), 'clip-path:none;'),
     'closed by a shift' => $unread($dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(110%)'), 'transform:none;'),
     'sheet placed by its open rule' => $unread($dropdown(''), 'position:fixed;inset:0;height:100dvh;'),
@@ -185,6 +186,8 @@ foreach ( array(
 }
 // The open class may be one another element has, when the rule is not about that element.
 $shared = $dropdown('position:fixed;top:80px;left:0;width:280px', '%button%<nav id="menu" class="menu"><a class="active" href="#a">One</a><a href="#b">Two</a></nav>');
-$shared = $compile(array('index.html' => str_replace('.menu.open{display:grid}', 'header>.active{display:grid;width:100%}', $shared)))['css'];
-$assert(str_contains($shared, $panelTop), 'A current link with the open class does not hide the open rule.');
+foreach ( array('header>.active', 'header .active') as $opening ) {
+    $css = $compile(array('index.html' => str_replace('.menu.open{display:grid}', $opening . '{display:grid;width:100%}', $shared)))['css'];
+    $assert(str_contains($css, $panelTop), 'A current link with the open class does not hide the open rule: ' . $opening);
+}
 echo "navigation-offset-panel: ok\n";

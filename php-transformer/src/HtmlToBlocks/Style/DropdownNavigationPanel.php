@@ -137,6 +137,9 @@ final class DropdownNavigationPanel
             return false;
         }
         $sides = array_filter(array( $box['left'] ?? 'auto', $box['right'] ?? 'auto' ), static fn (string $side): bool => 'auto' !== strtolower($side));
+        if ( array() !== array_filter($sides, static fn (string $side): bool => 1 === preg_match('/^\d{3,}(?:\.\d+)?(?:%|vw)$/iD', $side)) ) {
+            return false; // Past the far edge.
+        }
         $moved = array_filter($sides, static fn (string $side): bool => str_starts_with($side, '-'));
 
         // Pinned to one edge from outside it, the box waits off screen. Pinned
