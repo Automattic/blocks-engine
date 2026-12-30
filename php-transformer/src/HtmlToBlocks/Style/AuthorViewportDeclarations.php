@@ -86,9 +86,16 @@ final class AuthorViewportDeclarations
                 $compounds = $record['parsed']['compounds'] ?? array();
                 $subject = $compounds[count($compounds) - 1] ?? array();
                 $added = array_values(array_diff($subject['classes'] ?? array(), $own));
+                if ( 1 !== count($added) ) {
+                    continue;
+                }
+                // The class has to make this rule reach the element: `.card
+                // .button{display:flex}` says nothing about a menu elsewhere.
+                $worn = new CssSelectorMatchCache();
+                $worn->assumeClasses($element, $added);
                 // A rule that already matches an element elsewhere at rest
                 // (`.menu-button{display:block}`, `nav.active`) is about it.
-                if ( 1 === count($added) && ! $this->matchesElsewhereAtRest($element, $added[0], $record['parsed']) ) {
+                if ( CssSelectorMatcher::matches($element, $record['parsed'], cache: $worn)['matches'] && ! $this->matchesElsewhereAtRest($element, $added[0], $record['parsed']) ) {
                     $candidates[$added[0]] = true;
                 }
             }
