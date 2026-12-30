@@ -484,8 +484,9 @@ final class TaxonomyProjection
             // (an id), which groups nothing.
             if (in_array(ContentDecisions::LISTING_ANCESTOR, array_column($page['content_decision']['evidence'] ?? array(), 'source'), true)) continue;
             $parent = ArtifactPath::directory($page['route']['path']);
-            // Calendar permalink parents are core date archives, not categories.
-            if (preg_match('~^/[0-9]{4}(?:/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?)?$~', $parent)) continue;
+            // Calendar permalink parents are core date archives, not categories,
+            // also below a blog folder and with unpadded months and days.
+            if (preg_match('~/[0-9]{4}(?:/(?:0?[1-9]|1[0-2])(?:/(?:0?[1-9]|[12][0-9]|3[01]))?)?$~', $parent)) continue;
             $sections[$parent][] = $page['source_path'];
         }
         if (count($sections) < 2) return array();
