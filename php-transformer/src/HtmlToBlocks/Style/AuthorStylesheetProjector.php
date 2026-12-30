@@ -1116,7 +1116,7 @@ final class AuthorStylesheetProjector
             return $mediaTextImagePrelude . '{' . $body . '}'
                 . (array() === $others ? '' : $this->emitProjectedStyleRule(implode(',', $others), $authoredBody, $context, $inConditional, $conditions));
         }
-        $imagePrelude = $this->projectAuthorImageSelectorPrelude($prelude, $context);
+        $imagePrelude = self::isUncontestedReset($prelude, $body, $context) ? '' : $this->projectAuthorImageSelectorPrelude($prelude, $context);
         $imagePlacement = $this->imageLeafPlacementProjection($prelude, $body, $declarations, $imagePrelude, $context);
         $body = $imagePlacement['body'];
         if ( '' !== $imagePlacement['rules'] ) {
@@ -1858,6 +1858,9 @@ final class AuthorStylesheetProjector
             // a custom property needs, and outrank the author's own setters.
             return trim($prelude) . '{' . $body . '}';
         }
+        if ( null === $controls && self::isUncontestedReset($prelude, $body, $context) ) {
+            return $this->uncontestedResetPrelude($prelude, $context) . '{' . $body . '}';
+        }
         $buttonPresentationPseudoPrelude = $this->buttonPresentationPseudoPrelude($prelude, $context);
         if ( '' !== $buttonPresentationPseudoPrelude ) {
             return $buttonPresentationPseudoPrelude . '{' . $body . '}';
@@ -2234,6 +2237,12 @@ final class AuthorStylesheetProjector
      */
     private static function isUniversalCustomPropertyRule(string $prelude, string $body): bool
     {
+        return self::isUniversalRule($prelude) && self::declaresOnlyCustomProperties($body);
+    }
+
+    /** Whether every selector of a rule is a bare universal subject, or a pseudo-element of one. */
+    private static function isUniversalRule(string $prelude): bool
+    {
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
         if ( null === $selectors || array() === $selectors ) {
             return false;
@@ -2243,7 +2252,60 @@ final class AuthorStylesheetProjector
                 return false;
             }
         }
-        return self::declaresOnlyCustomProperties($body);
+        return true;
+    }
+
+    /**
+     * Whether a rule is a universal reset that no WordPress or engine rule
+     * overrides, so the authored `*` needs no extra weight.
+     *
+     * Projected arms give a universal reset the weight to survive the class
+     * rules core puts on blocks. That matters for `margin` or `padding`, not
+     * where core has nothing different to say:
+     *
+     * - `box-sizing:border-box`: the only value core's block styles declare.
+     *   The engine gives a lowered layout-table cell the source cell's
+     *   content box, so a page with one keeps its arms.
+     * - `scroll-behavior`: core's block styles never declare it.
+     * - `!important` transitions and animations: core's are normal
+     *   declarations. Its one important set, inside the playlist player,
+     *   repeats the reduced-motion reset.
+     */
+    private static function isUncontestedReset(string $prelude, string $body, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( ! self::isUniversalRule($prelude) ) {
+            return false;
+        }
+        $declarations = CssRuleAnalyzer::declarationList($body);
+        foreach ( $declarations as [ 'name' => $name, 'value' => $value ] ) {
+            $uncontested = match ( true ) {
+                in_array($name, array( 'box-sizing', '-webkit-box-sizing', '-moz-box-sizing' ), true) => 'border-box' === CssValueInspector::comparable($value) && ! $context->emits(LayoutTableLowering::LAYOUT_TABLE_CELL_CLASS),
+                'scroll-behavior' === $name || str_starts_with($name, '--') => true,
+                default => 1 === preg_match('/^(?:-webkit-)?(?:transition|animation)(?:-|$)/', $name) && CssValueInspector::isImportant($value),
+            };
+            if ( ! $uncontested ) {
+                return false;
+            }
+        }
+        return array() !== $declarations;
+    }
+
+    /**
+     * The authored universal selectors, which already match every emitted
+     * element. A source element that a native block draws as a pseudo-element
+     * keeps its arm unless the rule names that pseudo-element too.
+     */
+    private function uncontestedResetPrelude(string $prelude, AuthorStylesheetProjectionContext $context): string
+    {
+        $pseudoElement = static fn (string $selector): string => 1 === preg_match('/:{1,2}(before|after|backdrop)$/i', trim($selector), $name) ? strtolower($name[1]) : '';
+        $authored = array_map('trim', CssStylesheetTransformer::splitSelectorList($prelude) ?? array());
+        $reached = array_map($pseudoElement, $authored);
+        $unreached = array_filter(
+            CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($prelude, $context, false, true, true)) ?? array(),
+            static fn (string $arm): bool => ! in_array($pseudoElement($arm), $reached, true)
+        );
+
+        return implode(',', array_unique(array( ...$authored, ...$unreached )));
     }
 
     /** Whether a non-empty rule body declares custom properties only. */
