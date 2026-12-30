@@ -539,6 +539,13 @@ final class NavigationPatternContext
     public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
 
     /**
+     * Marks a navigation whose source shows no submenu icon although a parent
+     * in it links nowhere. Nothing but core's toggle can open that submenu from
+     * a keyboard or by touch, so the toggle renders, unseen until it has focus.
+     */
+    public const UNSEEN_SUBMENU_TOGGLE_CLASS = 'blocks-engine-navigation-unseen-submenu-toggle';
+
+    /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
      * label, so it must survive the label's inline reduction.
@@ -1254,6 +1261,25 @@ final class NavigationPatternContext
             $this->unindicatedSubmenuParents[$toggle->getNodePath() ?? ''] = true;
         }
         $this->submenuParentLabels[$toggle->getNodePath() ?? ''] = $isLabelToggle;
+    }
+
+    /** @var array<string, true> Submenu parents whose label links nowhere. */
+    private array $linklessSubmenuParents = array();
+
+    public function recordLinklessSubmenuParent(DOMElement $item): void
+    {
+        $this->linklessSubmenuParents[$item->getNodePath() ?? ''] = true;
+    }
+
+    /** Whether a submenu parent under this source element has a label that links nowhere. */
+    public function hasLinklessSubmenuParentWithin(DOMElement $source): bool
+    {
+        $root = $source->getNodePath() ?? '';
+        if ( '' === $root ) return false;
+        foreach ( $this->linklessSubmenuParents as $path => $_ ) {
+            if ( $path === $root || str_starts_with((string) $path, $root . '/') ) return true;
+        }
+        return false;
     }
 
     /** A submenu parent core's own submenu icon stands in for (a separate source glyph, or the item itself). */
