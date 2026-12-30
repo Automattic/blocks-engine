@@ -309,11 +309,9 @@ final class EngineSupportCss
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '){width:100%}'
                 // Give Gutenberg a selectable block-root box over the same
                 // containing block the source image fills. Keep the image's
-                // authored flex/grid layout and percentage sizing intact. As in
-                // projectImageSelector(), the core class adds no weight, so a
-                // page's `.card img{position:absolute}` still wins here.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){position:static}'
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ':where(.wp-block-image){display:block;height:100%}'
+                // authored flex/grid layout and percentage sizing intact.
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
                 // A plain author `position` that is more specific still wins
                 // over that default, as it does on the front end. An
                 // `!important` one beats it whatever the specificity, so put

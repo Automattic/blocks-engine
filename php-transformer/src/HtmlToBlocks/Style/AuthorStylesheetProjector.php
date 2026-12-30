@@ -1564,6 +1564,9 @@ final class AuthorStylesheetProjector
                     // specificity, not only copies of static-state repairs.
                     if ( '' !== $position ) {
                         $selector = ScopedAnchorSelectorProjection::selector($selector, $ids);
+                        // The engine's editor defaults for image figures carry the
+                        // core class. Give it its weight back to rank among them.
+                        $selector = str_replace(':where(.wp-block-image)', '.wp-block-image', $selector);
                     }
                     if ( 1 === preg_match('/^body(?=$|[.#:\[])/', $selector) ) {
                         $editorSelectors[] = preg_replace('/^body/', ':root body.editor-styles-wrapper', $selector, 1) ?? $selector;
