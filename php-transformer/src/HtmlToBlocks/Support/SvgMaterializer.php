@@ -508,6 +508,12 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $dimensions = $this->cssOwnsMediaBox($element) ? array() : $this->svgImageDimensions($element, $html);
         $presentation = $this->styleResolver->presentationDeclarations($element);
+        // The label keeps none of the boxes around the SVG, so an inherited
+        // size would come from the link or paragraph that holds the image.
+        $inheritedBox = $richTextImage ? $this->inheritedMediaBox($element, $presentation) : array();
+        foreach ( $inheritedBox as $property => $inherited ) {
+            $presentation[$property] = $inherited['value'];
+        }
         $sourceDisplay = CssValueInspector::declared($presentation, 'display');
         // An absolutely positioned SVG is blockified and sits on no line, so
         // its image must not keep an inline line box: its strut would grow
@@ -654,6 +660,9 @@ final class SvgMaterializer implements SvgElementMaterializer
             $mediaBox = ( '' === $carriedProperties ? '' : ';' . $carriedProperties ) . $mediaBox;
             $rule = ($richTextImage ? '' : '>img') . '{display:' . $imageDisplay . ($preserveInlineGeometry ? ';vertical-align:' . $this->sourceVerticalAlign($element) : '') . $mediaBox . '}';
             $conditionedBox = array() === $dimensions ? $this->mediaConditionedBoxRules($element, $richTextImage ? '' : '>img') : array();
+            foreach ( array() === $dimensions ? array_reverse($inheritedBox, true) : array() as $property => $inherited ) {
+                array_unshift($conditionedBox, ...$this->mediaConditionedBoxRules($inherited['holder'], '', array( $property )));
+            }
             $conditionedBox = array_merge($conditionedBox, $this->conditionedUnpaintedRules($element, $richTextImage ? '' : '>img'));
             $conditionedItemDisplay = $preserveInlineGeometry && ! $richTextImage && $parent instanceof DOMElement
                 ? $this->mediaConditionedItemDisplay($parent, $imageDisplay)
@@ -991,6 +1000,38 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         return $dimensions;
+    }
+
+    /**
+     * The sizes an SVG takes from the boxes around it with `inherit`, each with
+     * the ancestor that states it. An ancestor that states none leaves the
+     * property at its initial value.
+     *
+     * @param array<string, string> $presentation
+     * @return array<string, array{value: string, holder: DOMElement}>
+     */
+    private function inheritedMediaBox(DOMElement $element, array $presentation): array
+    {
+        $initial = array( 'width' => 'auto', 'height' => 'auto', 'min-width' => 'auto', 'max-width' => 'none', 'min-height' => 'auto', 'max-height' => 'none', 'aspect-ratio' => 'auto' );
+        $inherited = array();
+        foreach ( $initial as $property => $unset ) {
+            if ( 'inherit' !== CssValueInspector::declared($presentation, $property) ) {
+                continue;
+            }
+            for ( $holder = $element->parentNode; $holder instanceof DOMElement; $holder = $holder->parentNode ) {
+                $declarations = $this->styleResolver->structuralPresentationDeclarations($holder);
+                if ( 'inherit' === CssValueInspector::declared($declarations, $property) ) {
+                    continue;
+                }
+                $value = trim((string) ($declarations[$property] ?? ''));
+                // An inherited percentage resolves against the dropped box.
+                $resolved = $this->richTextSvgDimensions($element, array( $property => '' === $value ? $unset : $value ));
+                $inherited[$property] = array( 'value' => $resolved[$property], 'holder' => $holder );
+                break;
+            }
+        }
+
+        return $inherited;
     }
 
     /** @return array<string, string> */
