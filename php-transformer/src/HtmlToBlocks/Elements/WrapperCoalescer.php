@@ -127,7 +127,7 @@ final class WrapperCoalescer
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false): array
+    private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -144,16 +144,17 @@ final class WrapperCoalescer
         // sibling can come within the budget too, so siblings share the
         // height of the tallest of them at its most compressed.
         $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block), $blocks)) : null;
-        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight, $insideDialog), $blocks));
+        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight, $insideDialog, $insideRegionChain), $blocks));
     }
 
     /**
      * @param array<string, mixed> $block
      * @param ?int $siblingHeight The compressed height of the block's tallest sibling, itself included.
      * @param bool $insideDialog Whether this block is a direct child of a captured dialog Group.
+     * @param bool $insideRegionChain Whether a region heads this unbroken run of native wrappers.
      * @return array<string, mixed>
      */
-    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null, bool $insideDialog = false): array
+    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
         $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block);
         // Spend shared ancestry once before charging its depth to each branch.
@@ -170,7 +171,7 @@ final class WrapperCoalescer
             && array() !== array_filter($ancestorChain, static fn (array $entry): bool => 'nav' === $entry['descriptor']['tagName'])
             && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], array('div', 'nav'), true))
             && $depth - 1 + $this->nativeBlockHeight($block) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
-        $semanticRegion = $this->isSemanticRegionChain($ancestorChain);
+        $semanticRegion = $this->isSemanticRegionChain($ancestorChain, $insideRegionChain);
         $wrapperHeight = $depth - 1 + $this->nativeBlockHeight($block);
         // A shell is only worth its non-core block when folding every chain
         // below could bring this branch within the budget it exceeds.
@@ -193,7 +194,7 @@ final class WrapperCoalescer
         $terminalName = (string) ($terminal['blockName'] ?? '');
         // A branch that stays over budget once every chain in it folds, or is
         // no deeper than the document then stays, gains nothing from a shell.
-        $withinDepthBudget = $this->isSemanticRegionChain($chain)
+        $withinDepthBudget = $this->isSemanticRegionChain($chain, $insideRegionChain)
             || $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
@@ -239,10 +240,13 @@ final class WrapperCoalescer
         // Freeform is a conversion fragment, not a saved block level. Its
         // children serialize in place, just as nativeBlockHeight accounts for.
         if (is_array($block['innerBlocks'] ?? null)) {
+            // Keep protecting the run when visiting its div suffix; stop at a
+            // branch or a non-native boundary so unrelated chains can still fold.
             $block['innerBlocks'] = $this->compressGroupChains(
                 $block['innerBlocks'],
                 $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1),
-                isset($block['attrs']['metadata']['blocksEngineDialog'])
+                isset($block['attrs']['metadata']['blocksEngineDialog']),
+                1 === count($block['innerBlocks']) && $semanticRegion
             );
         }
         return $block;
@@ -276,15 +280,17 @@ final class WrapperCoalescer
     }
 
     /**
-     * Nested landmarks (`main`, `article`, `section`, `aside`) stay core Groups
-     * at any depth: a shell would save a level by hiding them from the editor.
+     * Keep a region and its native container boxes editable as separate Groups.
+     * A depth-only fold must not hide the region just because its content
+     * starts with a generic div.
      *
      * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
      */
-    private function isSemanticRegionChain(array $chain): bool
+    private function isSemanticRegionChain(array $chain, bool $insideRegionChain): bool
     {
-        return 2 <= count($chain)
-            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
+        return array() !== $chain
+            && ($insideRegionChain || in_array($chain[0]['descriptor']['tagName'], array('main', 'section', 'article', 'aside'), true))
+            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], self::NATIVE_GROUP_TAGS, true));
     }
 
     /** @param array<string,mixed> $block */
