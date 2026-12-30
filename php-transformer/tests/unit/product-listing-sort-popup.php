@@ -51,6 +51,11 @@ foreach (array('menu' => $menu($orders), 'radio panel' => $radios($orders), 'cap
     $assert(str_contains($result['markup'], 'Sortieren') && str_contains($result['markup'], 'arrange'), "The {$kind} keeps its caption and box.");
 }
 
+// Cards drawn with inline artwork are recognized before the page's styles are analyzed.
+$artwork = preg_replace('/<img src="[^"]*" alt="([^"]*)">/', '<svg width="200" height="200" viewBox="0 0 24 24" role="img" aria-label="$1"><path fill="currentColor" d="M2 2h20v20H2z"/></svg>', $grid('<p>$20.00</p>'));
+$result = $compile($menu($orders), $artwork);
+$assert(in_array('sort', array_column($result['listings'][0]['controls'] ?? array(), 'kind'), true), 'A listing of cards with inline artwork is sorted.');
+
 // A listing page without its own cart buttons is a listing because the site's
 // product pages sell; a staged page compile must know that too.
 $page = static fn (string $body): string => '<!doctype html><html><head><title>Shop</title></head><body><main>' . $body . '</main></body></html>';

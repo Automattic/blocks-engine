@@ -444,6 +444,7 @@ final class ResponsiveDocumentVariants
     /** @param array<int|string,mixed> $files */
     private function fileIndex(array $files, string $path): int|string|null
     {
+        if (\Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument::isSourcePath($path)) return null;
         foreach ($files as $index => $file) {
             if ($path === $this->filePath($file, $index)) {
                 return $index;

@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassPr
 
 /**
  * Presses of a captured button change the class tokens of a panel that stays in
- * place. The button's block carries the change on its root; the state lives on
+ * place, or of the element around both and so open a concealed panel. The button's block carries the change on its root; the state lives on
  * the native control. Front end only: the editor paints the resting state and
  * lists every item as a block of its own.
  */
@@ -16,14 +16,28 @@ final class PanelClassToggleRuntime
     public static function script(): string
     {
         return str_replace('__TOGGLE__', CapturedPanelClassProjector::ATTRIBUTE, <<<'JS'
+// A repeated listing gives every panel the same id: the button's own is the nearest.
+function toggledPanel(root, id) {
+    if (typeof id !== 'string' || id === '') return null;
+    for (let near = root.parentElement; near; near = near.parentElement) {
+        const panels = near.querySelectorAll('#' + CSS.escape(id));
+        if (panels.length) return panels.length === 1 ? panels[0] : null;
+    }
+    return null;
+}
+
 function replayPanelClassToggles() {
     for (const root of document.querySelectorAll('[__TOGGLE__]')) {
         let toggle;
         try { toggle = JSON.parse(root.getAttribute('__TOGGLE__')); } catch (_) { continue; }
         const button = root.matches('button') ? root : root.querySelector('button');
-        const panel = toggle && document.getElementById(toggle.panel);
+        const panel = toggle && toggledPanel(root, toggle.panel);
         if (!button || !panel || !Array.isArray(toggle.closed) || !Array.isArray(toggle.open)) continue;
-        let open = toggle.open.every(name => panel.classList.contains(name)) && !toggle.closed.some(name => panel.classList.contains(name));
+        const display = typeof toggle.display === 'string' ? toggle.display : '';
+        let target = panel;
+        while (display && target && !target.contains(button)) target = target.parentElement;
+        if (!target) continue;
+        let open = toggle.open.every(name => target.classList.contains(name)) && !toggle.closed.some(name => target.classList.contains(name));
         // Only the observed label is swapped, so a label edited since stays as written.
         const text = value => value.replace(/\s+/g, ' ').trim();
         const labels = Array.isArray(toggle.labels) ? toggle.labels : [];
@@ -34,8 +48,10 @@ function replayPanelClassToggles() {
         button.setAttribute('aria-expanded', String(open));
         button.addEventListener('click', () => {
             open = !open;
-            panel.classList.remove(...(open ? toggle.closed : toggle.open));
-            panel.classList.add(...(open ? toggle.open : toggle.closed));
+            target.classList.remove(...(open ? toggle.closed : toggle.open));
+            target.classList.add(...(open ? toggle.open : toggle.closed));
+            if (display && open) panel.style.setProperty('display', display, 'important');
+            else if (display) panel.style.removeProperty('display');
             button.setAttribute('aria-expanded', String(open));
             if (label) label.nodeValue = labels[open ? 1 : 0];
         });

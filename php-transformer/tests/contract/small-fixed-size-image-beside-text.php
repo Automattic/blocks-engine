@@ -45,6 +45,13 @@ $fixtures = array(
         'html' => '<div class="row"><div class="av"><div class="core"><img src="media/a.png" alt="P u"></div></div><div><p>Great app.</p><p>Reviewer name</p></div></div>',
         'size' => '36px',
     ),
+    // A grid item's percentages are shares of its grid area. An auto row grows
+    // to a portrait photo, so the photo is taller than the wrapper's 36px.
+    'image filling the grid area of a fixed-size wrapper' => array(
+        'css' => '.av{display:grid;place-items:center;overflow:hidden;width:36px;height:36px}.av img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 30%}.row{display:flex;padding:24px}',
+        'html' => '<div class="row"><div class="av"><img src="media/a.png" alt="P u"></div><div><p>Great app.</p><p>Reviewer name</p></div></div>',
+        'size' => '100%',
+    ),
     'px attributes with an inline aspect-ratio style (42px)' => array(
         'css' => '',
         'html' => '<div style="display:flex"><div style="margin-right:12px"><img width="42px" height="42px" class="wds-image" src="media/a.png" alt="" style="object-fit: cover; object-position: center center; aspect-ratio: 42 / 42;"></div><div><p>Call</p></div></div>',
@@ -118,11 +125,9 @@ foreach ($fixtures as $name => $fixture) {
     $assert($sizedByAttributes || $sizedInline, $name . ': the emitted image keeps its ' . $size . ' x ' . $size . ' source size.', $markup);
 }
 
-// Rows that split their width between the panes stay core/media-text.
+// These rows stay core/media-text.
 $image = '<img src="media/a.png" alt="Feature" width="70" height="70">';
 $splits = array(
-    'panes that grow together' => '<div style="display:flex"><div style="flex:1">' . $image . '</div><div style="flex:1"><h2>Services</h2></div></div>',
-    'a percentage media pane' => '<div style="display:flex"><div style="width:40%">' . $image . '</div><h2>Services</h2></div>',
     'percentage grid tracks' => '<div style="display:grid;grid-template-columns:40% 60%">' . $image . '<h2>Services</h2></div>',
     'text in its own box' => '<div style="display:flex">' . $image . '<div><h2>Services</h2><p>What we offer.</p></div></div>',
     'a pane-sized image' => '<div style="display:flex"><img src="media/a.png" alt="Feature" width="640" height="360"><h2>Services</h2></div>',

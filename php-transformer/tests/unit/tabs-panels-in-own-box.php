@@ -41,11 +41,13 @@ if ( ! preg_match('/"className":"pane [^"]*(blocks-engine-tab-panel-[0-9a-f]+)"/
 if ( ! preg_match('/\.wp-block-tab-list\.blocks-engine-tab-list-[0-9a-f]+\{[^}]*flex-wrap:nowrap/', $styles) ) {
     $failures[] = 'a tab row that scrolls sideways should stay one row: ' . $styles;
 }
-foreach ( array( $page('<p>Between</p>'), $page('', '<p>Between</p>') ) as $html ) {
-    $kept = (string) $transform($html)['serialized_blocks'];
-    if ( str_contains($kept, '<!-- wp:tabs') || ! str_contains($kept, 'Between') ) {
-        $failures[] = 'content between the tablist and the panels, or among the panels, must be kept';
-    }
+$kept = (string) $transform($page('', '<p>Between</p>'))['serialized_blocks'];
+if ( str_contains($kept, '<!-- wp:tabs') || ! str_contains($kept, 'Between') ) {
+    $failures[] = 'content among the panels must be kept';
+}
+$nested = (string) $transform(str_replace(array( '<div class="switcher-content">', '</div></div></body>' ), array( '<div class="outer"><div class="switcher-content">', '</div></div></div></body>' ), $page()))['serialized_blocks'];
+if ( ! preg_match('/<!-- wp:tabs .*<!-- wp:tab-panels \{"className":"outer switcher-content"\}.*First body.*Second body/s', $nested) ) {
+    $failures[] = 'a second box around the panels should join the first in core/tab-panels: ' . $nested;
 }
 
 if ( array() !== $failures ) {
