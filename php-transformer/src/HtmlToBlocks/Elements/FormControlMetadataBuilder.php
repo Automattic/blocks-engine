@@ -1276,6 +1276,10 @@ final class FormControlMetadataBuilder
             if ( SourceDom::elementContains($control, $node) || SourceDom::elementContains($node, $control) ) {
                 continue;
             }
+            // A choice list can hold hundreds of options, none of them help text.
+            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
+                continue;
+            }
             if ( $this->isValidationFeedbackCopy($node) ) {
                 continue;
             }
@@ -1283,9 +1287,6 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( $this->isControlOwnedCopy($node, $this->collapsedElementText($node), $excludedLabels, array()) ) {
-                continue;
-            }
-            if ( $listbox instanceof DOMElement && $this->isOwnedListboxCopy($node, $listbox) ) {
                 continue;
             }
             if ( $labelElement instanceof DOMElement ) {
