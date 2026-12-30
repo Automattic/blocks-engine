@@ -2451,16 +2451,20 @@ final class StyleResolver implements ElementPresentationResolver
         // The winners depend only on the matched rules, the viewport and the
         // inline style, so they are remembered with the matched rules. An
         // exclusion callback is opaque and always resolves afresh.
-        $declarations = null === $excludeSelector
-            ? $state->derivedFromMatchingRules(
-                $element,
-                $collection,
-                'cascade-style' . "\0" . $viewportWidth . "\0" . $style,
-                fn (array $rules): array => $this->cascadeWinners($rules, $viewportWidth, null, $style)
-            )
-            : $this->cascadeWinners($state->matchingRules($element, $collection), $viewportWidth, $excludeSelector, $style);
+        $hints = SourceCascade::presentationalHints($element);
+        if ( null !== $excludeSelector ) {
+            $winners = $this->cascadeWinners($state->matchingRules($element, $collection), $viewportWidth, $excludeSelector, $style);
+            return $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace($hints, $winners));
+        }
 
-        return $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace(SourceCascade::presentationalHints($element), $declarations));
+        return $state->derivedFromMatchingRules(
+            $element,
+            $collection,
+            'cascade-style' . "\0" . $viewportWidth . "\0" . $style . "\0" . implode("\0", $hints),
+            fn (array $rules): array => array(
+                'style' => $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace($hints, $this->cascadeWinners($rules, $viewportWidth, null, $style))),
+            )
+        )['style'];
     }
 
     /**
