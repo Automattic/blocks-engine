@@ -6,9 +6,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // The boxes pages share around their content are saved alike on every page:
-// one page's depth or wrapper ratio must not fold them into a layout shell.
-// Budgets still fold a page's own wrappers, and a page without peers has no
-// shared frame, so its outer wrappers still fold.
+// one page's wrapper ratio must not fold them into a layout shell. The ratio
+// still folds a page's own wrappers. Depth folds nothing.
 $nest = static function (string $class, int $levels, string $inner, string $beside = ''): string {
     for ($i = $levels; $i > 0; --$i) $inner = '<div class="shade ' . $class . '-' . $i . '">' . $beside . $inner . '</div>';
     return $inner;
@@ -25,7 +24,7 @@ $post = static fn (string $current, int $related, string $content): string => '<
 $visual = $nest('art', 7, '<div style="background:red;min-height:20px"></div>');
 
 $cases = array(
-    'one page is a level over the budget that folding its frame would meet' => array(
+    'pages of different depth' => array(
         'pages' => array($frame($deep(17)), $frame($deep(18)), $frame($deep(19))),
         'shells' => array(0, 0, 0),
         'depths' => array(20, 21, 22),
@@ -35,7 +34,7 @@ $cases = array(
         'shells' => array(0, 0, 0),
         'depths' => array(7, 21, 22),
     ),
-    'a frame of containers above a region, against the local budget' => array(
+    'a frame of containers above a region' => array(
         'pages' => array(
             '<div class="app shade"><div class="view shade"><main class="page shade">' . $deep(1) . '</main></div></div>',
             '<div class="app shade"><div class="view shade"><main class="page shade">' . $deep(5) . '</main></div></div>',
@@ -54,32 +53,13 @@ $cases = array(
         'depths' => array(6, 11),
         'native' => array('frame', 'edge'),
     ),
-    'own content that folds into the depth budget' => array(
+    'deep own wrappers' => array(
         'pages' => array($frame($deep(2)), $frame($nest('own', 6, $deep(14)))),
-        'shells' => array(0, 1),
-        'depths' => array(5, 18),
-        'native' => array('frame', 'edge'),
-    ),
-    'own wrappers within the budget once the frame is not counted' => array(
-        'pages' => array($frame($deep(2)), $frame($nest('own', 4, $deep(14)))),
         'shells' => array(0, 0),
-        'depths' => array(5, 21),
+        'depths' => array(5, 23),
         'native' => array('frame', 'edge'),
     ),
-    'own wrappers that exactly meet the budget below the frame' => array(
-        'pages' => array($frame($deep(2)), $frame($nest('own', 5, $deep(14)))),
-        'shells' => array(0, 0),
-        'depths' => array(5, 22),
-        'native' => array('frame', 'edge'),
-    ),
-    'boxes with different attributes are no shared frame' => array(
-        'pages' => array($frame($deep(2)), str_replace('frame shade', 'other shade', $frame($deep(18)))),
-        'shells' => array(0, 1),
-        'depths' => array(5, 20),
-    ),
-    'a page compiled alone at the budget' => array('pages' => array($frame($deep(17))), 'shells' => array(0), 'depths' => array(20)),
-    'a page compiled alone a level over it' => array('pages' => array($frame($deep(18))), 'shells' => array(1), 'depths' => array(20)),
-    'a page compiled alone beyond its reach' => array('pages' => array($frame($deep(19))), 'shells' => array(0), 'depths' => array(22)),
+    'a deep page compiled alone' => array('pages' => array($frame($deep(18))), 'shells' => array(0), 'depths' => array(21)),
 );
 
 $depth = static function (string $markup): int {

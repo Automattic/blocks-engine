@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * WrapperDecision (#7471, stage 1 slice 3) owns the group-chain compression,
+ * WrapperDecision (#7471, stage 1 slice 3) owns the group-chain fold,
  * proof-backed, inherited-text and neutral-child coalescing guards, plus the
  * flow-container, author-layout and list-item single-child decisions, the
  * script-state guard and the sole-element-child skip. This pins the
@@ -26,7 +26,6 @@ $assert     = static function (bool $condition, string $label, string $detail = 
 
 $tables = WrapperDecision::loweringGuardStages();
 $assert(array(
-    'ancestor_chain_compression',
     'projected_chain_fold',
     'proof_backed_coalescing',
     'inherited_text_coalescing',
@@ -56,15 +55,6 @@ foreach ( $tables as $table => $guards ) {
 }
 
 $never = static fn (): bool => throw new LogicException('guard evaluated after an earlier match');
-
-// Ancestor-chain compression: exemptions short-circuit the budget guard.
-$d = WrapperDecision::ancestorChainCompression(true, 5, $never);
-$assert($d->isPreserve() && 'native_navigation_chain' === $d->reason, 'ancestor-native-navigation', $d->reason);
-$d = WrapperDecision::ancestorChainCompression(false, 1, $never);
-$assert($d->isPreserve() && 'single_wrapper_ancestry' === $d->reason, 'ancestor-single', $d->reason);
-$d = WrapperDecision::ancestorChainCompression(false, 3, static fn (): bool => true);
-$assert($d->isFold() && 'saved_depth_exceeds_nesting_budget' === $d->reason && WrapperDecision::STAGE_RESTATEMENT === $d->stage, 'ancestor-fold', $d->reason);
-$assert(! WrapperDecision::ancestorChainCompression(false, 3, static fn (): bool => false)->isFold(), 'ancestor-within-budget');
 
 // Projected chain fold mirrors `!native && (count >= 2 || (count && shell))`.
 foreach ( array(

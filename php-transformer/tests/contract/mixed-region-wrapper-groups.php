@@ -58,7 +58,7 @@ foreach (array('aside', 'section', 'article', 'main', 'div') as $tag) {
     }
 }
 
-// Depth counts against the one document budget, whatever tags the chain mixes.
+// Depth alone never folds a chain, whatever tags it mixes.
 $chain = static function (int $divs, string $tag): string {
     $html = "<{$tag} id=\"region\"><div id=\"box\">" . str_repeat("<p>Text</p>", 12) . "</div></{$tag}>";
     for ($i = $divs - 1; $i >= 0; --$i) $html = "<div id=\"level-{$i}\">{$html}</div>";
@@ -66,24 +66,14 @@ $chain = static function (int $divs, string $tag): string {
 };
 foreach (array('aside', 'section', 'article', 'main', 'div') as $tag) {
     // Enough paragraphs keep the wrapper-to-content ratio out of it.
-    // 17 divs, the region, its box and a paragraph fill the budget of 20.
-    $within = $transform($chain(17, $tag));
-    if (str_contains($within['markup'], 'layout-shell') || 19 !== count($path($within['blocks'], 'box'))) {
-        throw new RuntimeException("A {$tag} chain that fills the nesting budget must stay core Groups: " . $within['markup']);
-    }
-    $over = $transform($chain(18, $tag));
-    if (1 !== substr_count($over['markup'], '<!-- wp:custom/layout-shell ')) {
-        throw new RuntimeException("A {$tag} chain over the nesting budget must fold into one shell: " . $over['markup']);
-    }
-    $dom = new DOMDocument();
-    @$dom->loadHTML($over['markup']);
-    if (1 !== (new DOMXPath($dom))->query('//div[@id="level-0"]//div[@id="level-17"]/' . $tag . '[@id="region"]/div[@id="box"]')->length) {
-        throw new RuntimeException("The folded {$tag} chain must keep its source boxes: " . $over['markup']);
+    $deep = $transform($chain(30, $tag));
+    if (str_contains($deep['markup'], 'layout-shell') || 32 !== count($path($deep['blocks'], 'box'))) {
+        throw new RuntimeException("A deep {$tag} chain must stay core Groups: " . $deep['markup']);
     }
 }
 
-// The document's wrapper-to-content ratio still folds a mixed chain that fits
-// the nesting budget but holds next to no content.
+// The document's wrapper-to-content ratio still folds a mixed chain that holds
+// next to no content.
 $sparse = $transform(str_replace(str_repeat('<p>Text</p>', 12), '<p>One</p><p>Two</p>', $chain(17, 'aside')));
 if (1 !== substr_count($sparse['markup'], '<!-- wp:custom/layout-shell ')) {
     throw new RuntimeException('A mixed chain over the document wrapper ratio must still fold: ' . $sparse['markup']);

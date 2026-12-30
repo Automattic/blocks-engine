@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EditorShellBoundary;
 
-// Past the nesting budget, so native Groups cannot hold the chain.
+// Next to no content, so the document's wrapper ratio folds the chain.
 $open = '';
 for ($i = 0; $i < 20; ++$i) $open .= '<div id="outer-' . $i . '">';
 $files = array();
