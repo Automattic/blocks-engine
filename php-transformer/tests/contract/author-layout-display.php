@@ -12,7 +12,7 @@ $plan = (new ArtifactCompiler())->compile(array(
 ))->toWordPressSitePlanView()['wordpress_site_plan'];
 $markup = implode("\n", array_column(array_merge($plan['pages'], $plan['templates'], $plan['template_parts']), 'canonical_block_markup'));
 $css = implode("\n", array_column(array_filter($plan['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
-if ( ! str_contains($markup, '<!-- wp:gallery {"className":"icon"}') ) {
+if ( ! str_contains($markup, '<!-- wp:gallery {"className":"icon blocks-engine-plain-gallery"}') ) {
     throw new RuntimeException('The source icon must still lower to a native gallery.');
 }
 // Two root pseudo-classes outrank body .is-layout-flex (0,1,1).

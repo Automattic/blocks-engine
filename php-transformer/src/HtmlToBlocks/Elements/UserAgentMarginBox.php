@@ -28,11 +28,15 @@ final class UserAgentMarginBox
     /** On the image figure that stands for a `<p>` with no authored margin. */
     public const PARAGRAPH_IMAGE_CLASS = 'blocks-engine-paragraph-image-margin';
 
+    /** On the gallery figure that stands for an element without margins of its own. */
+    public const PLAIN_GALLERY_CLASS = 'blocks-engine-plain-gallery';
+
     /** The margins each class restates, in em of the element's own font size where the browser's are. */
     public const MARGINS = array(
         self::FIGURE_CLASS => 'margin-block-start:1em;margin-block-end:1em;margin-inline-start:40px;margin-inline-end:40px',
         self::DESCRIPTION_LIST_CLASS => 'margin-block-start:1em;margin-block-end:1em',
         self::PARAGRAPH_IMAGE_CLASS => 'margin-block-start:1em;margin-block-end:1em',
+        self::PLAIN_GALLERY_CLASS => 'margin:0',
     );
 
     /**
