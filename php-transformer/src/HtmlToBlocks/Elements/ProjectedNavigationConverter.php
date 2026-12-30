@@ -23,6 +23,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationListPadd
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SideNavigationPanel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -543,6 +544,11 @@ final class ProjectedNavigationConverter implements ElementConverter
             // move only the open button, which carries them already.
             $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! preg_match('/^(?:margin|float)/', $declaration)));
         }
+        $rowPanel = $this->session->navigationProjectionState()->foldForRow($navigation)?->plainRowPanel();
+        if ( null !== $rowPanel && null !== $source && ! $mixed && array() !== preg_grep('/^margin/', $slotDeclarations) ) {
+            // The row carries these margins, so the button inside it does not repeat them.
+            $source['button'] = array_map(static fn (array $styles): array => array_filter($styles, static fn (string $property): bool => ! str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), $source['button']);
+        }
         $wrapperSlot = $always ? null : $this->nativeNavigationToggleWrapperSlot($toggle, $navigation);
         if ( null !== $wrapperSlot ) {
             $slotDeclarations = array_merge($slotDeclarations, $wrapperSlot['host']);
@@ -573,7 +579,9 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $offsetClose .= $this->dropdownFrameCss($offsetPanel, $navigation, $slotDeclarations);
             }
         }
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose )), 0, 12);
+        $sidePanel = null === $rowPanel ? null : SideNavigationPanel::resolve($this->session, $this->styleResolver, $presentation, $rowPanel);
+        $sidePanelPaint = null === $sidePanel ? '' : ( ( $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '' ) ?: '#fff' );
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose ) . ( null === $sidePanel ? '' : ';side:' . $sidePanel->css('', $sidePanelPaint) )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -741,6 +749,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         // their existing panel projection within the collapsed range.
         $drawerRules = ! $always && $bindsPanel && null === $offsetPanel ? $this->nativeNavigationBoundPanelCss($host, $navigation) : '';
         $drawerRules .= null === $offsetPanel ? $this->nativeNavigationDrawerCss($host, $navigation, $toggle) : '';
+        if ( null !== $sidePanel ) {
+            $drawerRules = $sidePanel->css($host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)', $sidePanelPaint);
+        }
         $panelRule = $this->collapsePanelVisibilityRule($host, $navigation, $always);
         if ( $always ) {
             $rule = $hostRule . $openRule . $extraRules . $panelRule;
