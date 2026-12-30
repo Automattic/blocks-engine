@@ -144,8 +144,10 @@ final class PresetStylesheetBinding
         if (null === $arms || array() === $arms) return null;
         $slug = null;
         foreach ($arms as $arm) {
-            // Projection excludes generated roles without changing source matches.
-            $arm = preg_replace('/' . preg_quote(':not(:where(.blocks-engine-role-control))', '/') . '$/', '', trim($arm)) ?? $arm;
+            // Projection excludes generated roles, and a body class
+            // restatement excludes the body (PresetThemeStyles::yieldBodyRestatement()),
+            // without changing what the remaining elements observed.
+            $arm = preg_replace('/(?::not\(:where\((?:\.blocks-engine-role-control|body)\)\))+$/', '', trim($arm)) ?? $arm;
             if (!preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$/', $arm)) return null;
             $classes = explode('.', substr($arm, 1));
             $matched = false;

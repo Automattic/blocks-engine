@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\NavigationLabel
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\HiddenStateResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -1280,7 +1281,7 @@ final class NavigationItemExtractor
     }
 
     /**
-     * Whether the source item has a button that stands in for its label or
+     * Whether the source item has a control that stands in for its label or
      * opens the submenu beside it.
      */
     private function hasSubmenuDisclosureControl(DOMElement $item, DOMElement $anchor, ?DOMElement $submenuContainer, ?NavigationPatternContext $navigationContext): bool
@@ -1289,9 +1290,12 @@ final class NavigationItemExtractor
         // its submenu opens on hover/focus. So is a link that is not a button
         // whose submenu the source reveals on the item's hover/focus.
         if ( $this->isSubmenuToggleControl($anchor) && ! $this->discovery->leadsToPage($anchor) && ! $this->isHoverRevealedLabel($item, $anchor, $submenuContainer, $navigationContext) ) return true;
-        foreach ( $item->getElementsByTagName('button') as $button ) {
+        foreach ( $item->getElementsByTagName('*') as $button ) {
+            if ( 'button' !== strtolower($button->tagName) && ( $button->isSameNode($anchor) || ! $this->discovery->isWordlessPlaceholderLink($button) ) ) continue;
             // A visually hidden button is a keyboard affordance; it paints no indicator.
-            if ( ! $button instanceof DOMElement || $navigationContext?->styleResolver()->hiddenState()->isVisuallyHiddenAtRest($button) ) continue;
+            // One hidden only where the menu collapses paints it in the row.
+            if ( $navigationContext?->styleResolver()->hiddenState()->isVisuallyHiddenAtRest($button)
+                && HiddenStateResolver::visuallyHidden($navigationContext->styleResolver()->authorViewport->reference($button, HiddenStateResolver::VISUAL_HIDING_PROPERTIES)) ) continue;
             for ( $node = $button; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( null !== $submenuContainer && $node->isSameNode($submenuContainer) ) continue 2;
             }
@@ -1300,13 +1304,13 @@ final class NavigationItemExtractor
         return false;
     }
 
-    /** The one button beside a link label, outside its submenu, or null when the label is no link or there is not exactly one. */
+    /** The one button, or wordless link leading nowhere, beside a link label, outside its submenu, or null when the label is no link or there is not exactly one. */
     private function separateSubmenuToggle(DOMElement $item, DOMElement $anchor, DOMElement $submenuContainer): ?DOMElement
     {
         if ( 'a' !== strtolower($anchor->tagName) || $item->isSameNode($anchor) ) return null;
         $toggle = null;
         foreach ( $item->getElementsByTagName('*') as $control ) {
-            if ( ! $control instanceof DOMElement || ( 'button' !== strtolower($control->tagName) && 'button' !== SourceDom::role($control) )
+            if ( ! $control instanceof DOMElement || ( 'button' !== strtolower($control->tagName) && 'button' !== SourceDom::role($control) && ! $this->discovery->isWordlessPlaceholderLink($control) )
                 || SourceDom::elementContains($anchor, $control) || SourceDom::elementContains($submenuContainer, $control)
                 || SourceDom::elementContains($control, $anchor) || SourceDom::elementContains($control, $submenuContainer) ) continue;
             if ( null !== $toggle ) return null;
@@ -1453,11 +1457,14 @@ final class NavigationItemExtractor
         }
         if ( $submenuContainer instanceof DOMElement ) {
             $itemAttrs = $navigationContext?->withSubmenuItemInlineBox($itemAttrs, $item) ?? $itemAttrs;
-            $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
+            $toggle = $this->separateSubmenuToggle($item, $anchor, $submenuContainer);
+            $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $toggle, $isCurrentNavigationItem);
             if ( '' === ( $baseAttrs['url'] ?? '' ) ) $navigationContext?->recordLinklessSubmenuParent($item);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
-            $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
-            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '');
+            $colorMarker = '' === $iconMarker && null !== $toggle ? ($navigationContext?->submenuToggleLinkColorMarker($item, $toggle) ?? '') : '';
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker . $colorMarker);
+            $panelPlace = $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '';
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, trim($panelPlace . ' ' . ( $navigationContext?->submenuPanelBoxMarker($item, $submenuContainer, '' !== $panelPlace) ?? '' )));
             if ( true === $navigationContext?->clipsSubmenuAtRest($item, $submenuContainer) ) {
                 $itemAttrs = $this->responsive->withClassName($itemAttrs, NavigationPatternContext::CLIPPED_SUBMENU_CLASS);
             }
@@ -2088,6 +2095,6 @@ final class NavigationItemExtractor
         $anchors = array();
         $submenuContainers = $this->discovery->submenuContainers($element, $primaryAnchor);
         $this->discovery->collectAnchorsExcluding($element, $anchors, $submenuContainers);
-        return $anchors;
+        return $this->discovery->withoutSubmenuToggles($element, $anchors);
     }
 }
