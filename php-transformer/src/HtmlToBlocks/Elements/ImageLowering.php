@@ -1131,6 +1131,9 @@ final class ImageLowering
                     $captionCarrier
                 );
             }
+            if ( UserAgentMarginBox::figureKeepsBrowserMargin($figure, $this->styleResolver) ) {
+                $attrs = UserAgentMarginBox::withClass($attrs, $figure);
+            }
         }
 
         $linkAnchor = '';
