@@ -2948,8 +2948,13 @@ final class NavigationPatternContext
         // icon then goes inside the label.
         $side = $trailing ? 'after' : 'before';
         $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
-        $margin = $this->navigationLinkIconGap($svg, $element, $trailing ? 'margin-left' : 'margin-right', ! $inLabel);
-        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:middle;margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $margin . ';' . $box . $background;
+        // In a line of text an icon stands where its own alignment puts it.
+        $align = 'middle';
+        if ( $this->sitsInLinkLine($svg, $element) ) {
+            $align = strtolower(trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)['vertical-align'] ?? '')));
+            $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
+        }
+        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
         $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
@@ -2980,22 +2985,31 @@ final class NavigationPatternContext
         return 1 === count(array_diff(array_unique(array_map(static fn (string $paint): string => strtolower(trim($paint)), $paints[1])), array( 'none', 'transparent' )));
     }
 
-    /**
-     * The space the source placed between an icon and its label: none to add
-     * when the link itself lays both out, the icon's own margin, or the gap
-     * of the nearest ancestor (up to the anchor) that declares one. Falls
-     * back to a small default so a source that expressed the gap only as
-     * component internals (not CSS) still gets a readable separation.
-     */
-    private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, string $marginProperty, bool $besideLabel): string
+    /** Whether an icon is set in the link's own line of text, not in a flex or grid box. */
+    private function sitsInLinkLine(DOMElement $svg, DOMElement $anchor): bool
     {
-        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$marginProperty] ?? ''));
-        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]*$/i', $margin) ? $margin : '';
-        if ( $besideLabel && $svg->parentNode === $anchor
-            && 1 === preg_match('/^(?:inline-)?(?:flex|grid)$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($anchor)['display'] ?? ''))) ) {
-            return '' === $margin ? '0' : $margin;
+        return $svg->parentNode === $anchor
+            && 1 !== preg_match('/(?:flex|grid)$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($anchor)['display'] ?? '')))
+            && 'block' !== ($this->styleResolver->resolvedPresentationDeclarations($svg)['display'] ?? '');
+    }
+
+    /**
+     * The space the source placed between an icon and its label: its own
+     * margin and the space character in a line of text, or the gap of the
+     * nearest ancestor (up to the anchor) that declares one. Falls back to a
+     * small default so a source that expressed the gap only as component
+     * internals (not CSS) still gets a readable, non-zero separation.
+     */
+    private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
+    {
+        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing ? 'margin-left' : 'margin-right'] ?? ''));
+        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]+$/i', $margin) && 0.0 !== (float) $margin ? $margin : '';
+        $beside = $trailing ? $svg->previousSibling : $svg->nextSibling;
+        $spaced = $beside instanceof \DOMText && 1 === preg_match($trailing ? '/\s$/' : '/^\s/', $beside->data);
+        if ( $spaced && $this->sitsInLinkLine($svg, $anchor) ) {
+            return '' === $margin ? '0.25em' : 'calc(0.25em + ' . $margin . ')';
         }
-        if ( '' !== $margin && 0.0 !== (float) $margin ) return $margin;
+        if ( '' !== $margin ) return $margin;
         $node  = $svg->parentNode;
         $depth = 0;
         while ( $node instanceof DOMElement && $depth < 4 ) {
