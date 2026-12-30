@@ -129,10 +129,25 @@ final class GeneratedSupportStylesheetState
         $this->navigationEditorItemStyles[$marker] = compact('marker', 'declarations');
     }
 
+    /** @var array<string, true> Markers of submenu parents whose link fills its item. */
+    private array $navigationEditorFilledSubmenus = array();
+
+    /**
+     * The editor renders a submenu parent's link as a button, which shrinks to
+     * its text where the published link fills the item.
+     */
+    public function registerNavigationEditorFilledSubmenu(string $marker): void
+    {
+        if ('' !== $marker) $this->navigationEditorFilledSubmenus[$marker] = true;
+    }
+
     /** @return list<string> */
     public function navigationEditorItemStyleRules(): array
     {
         $rules = array();
+        if (array() !== $this->navigationEditorFilledSubmenus) {
+            $rules[] = ':root .wp-block-navigation .wp-block-navigation-item:is(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, array_keys($this->navigationEditorFilledSubmenus))) . ')>button.wp-block-navigation-item__content{width:-webkit-fill-available;width:stretch}';
+        }
         foreach ($this->navigationEditorItemStyles as $entry) {
             if ('' !== $entry['declarations']) {
                 $rules[] = ':root .wp-block-navigation .wp-block-navigation-item.' . $entry['marker'] . '{' . $entry['declarations'] . '}';

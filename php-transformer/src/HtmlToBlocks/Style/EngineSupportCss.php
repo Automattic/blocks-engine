@@ -1117,7 +1117,11 @@ final class EngineSupportCss
             // duplicate list is transport only; retaining a second flex box
             // would change source inline/block item packing. Overlay lists keep
             // Core's responsive interaction layout.
-            $parts[] = '.wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{display:contents!important}';
+            $parts[] = '.wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{display:contents!important}'
+                // Published, that list repeats the host's classes, and an item
+                // that inherits its flex from the list gets the host's. The
+                // editor's list has no such classes.
+                . ':root .editor-styles-wrapper .wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{flex:inherit}';
         }
 
         return $parts;

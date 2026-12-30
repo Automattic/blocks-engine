@@ -2366,12 +2366,25 @@ final class NavigationPatternContext
         // its own label markup at render time only.
         $label = self::soleTextElement($anchor);
         if (!$label->isSameNode($anchor)) $this->registerEditorTypography($anchor, $label);
+        if ($submenuParent && $this->fillsItsRow($anchor)) $this->session->generatedSupportStylesheetState()->registerNavigationEditorFilledSubmenu($this->navigationSubjectMarker($anchor, 'anchor'));
         $node = $anchor->parentNode;
         foreach ($boxes as $box) {
             $this->pendingNavigationSubjects[$node->getNodePath() ?? ''] = array('marker' => $box['marker'], 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $box['marker']);
             $node = $node->parentNode;
         }
         return array_reverse($boxes);
+    }
+
+    /** Whether the link takes all the width its row or its block has left. */
+    private function fillsItsRow(DOMElement $anchor): bool
+    {
+        $row = $anchor->parentNode;
+        if ($row instanceof DOMElement && in_array(strtolower($this->restingDeclaration($row, 'display')), array('flex', 'inline-flex'), true)) {
+            $grow = $this->restingDeclaration($anchor, 'flex-grow');
+            return 0.0 < (float) ('' !== $grow ? $grow : $this->restingDeclaration($anchor, 'flex'));
+        }
+
+        return in_array(strtolower($this->restingDeclaration($anchor, 'display')), array('block', 'flex', 'grid'), true) && '' === $this->restingDeclaration($anchor, 'width');
     }
 
     /** The innermost element that alone holds all of an anchor's text. */
@@ -2413,6 +2426,7 @@ final class NavigationPatternContext
                 $typography[$property] = $value;
             }
             $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
+            if ($inLabel && array() === $conditions) $typography += $this->editorLabelBox($anchor, $source);
             if (array() === $typography) continue;
             $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
                 $this->navigationSubjectMarker($anchor, 'anchor'),
@@ -2421,6 +2435,27 @@ final class NavigationPatternContext
                 $inLabel
             );
         }
+    }
+
+    /**
+     * A flex box between the link and its text places the text in the link.
+     * The published label holds that box; the editor's holds the text alone,
+     * so the label takes the box's own layout there.
+     *
+     * @return array<string, string>
+     */
+    private function editorLabelBox(DOMElement $anchor, DOMElement $text): array
+    {
+        $box = $text->parentNode;
+        if (!$box instanceof DOMElement || !($box->parentNode?->isSameNode($anchor) ?? false)
+            || !in_array(strtolower($this->restingDeclaration($box, 'display')), array('flex', 'inline-flex'), true)) return array();
+        $layout = array();
+        foreach (array('display', 'align-items', 'justify-content', 'height', 'min-height') as $property) {
+            $value = $this->restingDeclaration($box, $property);
+            if ('' !== $value && 1 === preg_match('/^[\w\s.%()+*\/-]+$/', $value)) $layout[$property] = $value;
+        }
+
+        return $layout;
     }
 
     /**
