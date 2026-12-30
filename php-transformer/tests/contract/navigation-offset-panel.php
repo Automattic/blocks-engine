@@ -181,7 +181,7 @@ foreach ( array(
     'placed by its header\'s class' => $named($dropdown(''), 'position:absolute;top:100%;left:0;right:0;', '.site-head.open nav'),
     'under a header that is always fixed' => $named(str_replace('.site-head{position:relative;', '.site-head{position:fixed;top:0;left:0;width:100%;', $dropdown('position:absolute;top:100%;left:0;right:0')), '', '.site-head.open nav'),
     'beside another menu shown by its own class' => str_replace(array( '.menu.open{', '<main>' ), array( 'nav.active{display:flex}.menu.open{transform:none;', '<main><nav class="active"><a href="#z">Other</a></nav>' ), $dropdown('position:absolute;top:100%;left:0;right:0;transform:translateX(100%)')),
-    'beside a button styled again in a card' => str_replace(array( '</style>', '<main>' ), array( '.button{display:inline-flex;height:52px;padding:0 40px;border-radius:99px}.card .button{display:flex}</style>', '<main><a class="button" href="#z">Join</a>' ), $named($dropdown('position:absolute;top:100%;left:0;right:0'), '')),
+    'beside a button styled again in a card' => str_replace(array( '<style>', '<main>' ), array( '<style>.card .button{display:flex}body .button{display:inline-flex;height:52px;padding:0 40px;border-radius:99px}', '<main><a class="button" href="#z">Join</a><div class="card"><p>Card</p></div>' ), $named($dropdown('position:absolute;top:100%;left:0;right:0'), '')),
     'a low row, stacked here' => $named($dropdown('position:absolute;top:100%;left:0;right:0'), 'height:64px;max-height:64px;overflow:hidden;', '.menu.open'),
 ) as $case => $page ) {
     $open = $measure($render($compile(array('index.html' => $page)), 'ltr', 3, '', true), 390);
