@@ -446,14 +446,15 @@ final class AuthorSelectorProjector
      * WordPress prints its login form with bare `p`, `label` and `input` tags
      * and the classes `input` and `button`. The rules of the source form reach
      * those parts through their own arms, so a rule left naming such a tag or
-     * class was written for other elements and stays off them.
+     * class was written for other elements and stays off them. Routes share
+     * their stylesheets, so the rules of every page of the site do.
      *
      * @param array<int, string> $arms
      * @return array<int, string>
      */
     private function withoutRenderedLoginForm(array $arms, AuthorStylesheetProjectionContext $context): array
     {
-        if ( ! $context->selectorProjections->rendersLoginForm() ) {
+        if ( ! $context->selectorProjections->rendersLoginForm() && true !== $context->authorStyles->siteSelectorPruner?->hasPasswordField ) {
             return $arms;
         }
         $guarded = array();

@@ -31,7 +31,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  */
 final class UnreachableSelectorPruner
 {
-    private const MINTED = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-|login-(?:username|password|remember|submit)$)/';
+    private const MINTED = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-)/';
     /** Names WordPress mints as element state, which its own runtime scripts may add to WordPress output. */
     private const WORDPRESS_STATE = '/^(?:is|has)-/';
     /** A token only WordPress output spells: block classes, the site root or core asset paths. */
@@ -58,6 +58,8 @@ final class UnreachableSelectorPruner
     /** @var array<string, bool> */
     private array $evidenceContains = array();
     private ?UnusedCustomPropertyPruner $propertyPruner = null;
+    /** Whether any document of the site asks for a password, so that a page may sign in. */
+    public readonly bool $hasPasswordField;
 
     /**
      * @param list<string> $texts Every non-stylesheet file of the site, including its metadata.
@@ -81,6 +83,7 @@ final class UnreachableSelectorPruner
             if (preg_match_all('/[A-Za-z][\w-]*[-_](?=["\'`$+])/', $text, $matches)) $prefixes += array_fill_keys($matches[0], true);
         }
         $this->livePrefixes = array_keys($prefixes);
+        $this->hasPasswordField = isset($this->live['password']) && 1 === preg_match('/<input\b[^>]*\btype\s*=\s*["\']?password\b/i', $this->evidenceText);
         // Markup names still evidence attribute subjects, never classes or ids.
         foreach ($markup as $token => $_) {
             if (isset($this->live[$token])) continue;

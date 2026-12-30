@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 // A converted login form keeps its author's look on the markup WordPress prints.
 $chrome = HeadlessChrome::resolve();
@@ -40,7 +41,7 @@ $forms = array(
     // A class on every part; each field has a wrapper and a separate label.
     'classed controls' => array(
         $reset . '.box{width:360px;padding:30px;border:2px solid #345;background:#f4f1ea}.row{margin-bottom:20px}.caption{display:block;margin-bottom:4px;color:#345;font-size:13px;letter-spacing:.5px}'
-        . '.field{display:block;width:100%;height:40px;padding:0 10px;border:0;border-bottom:2px solid #345;background:#fffdf7;color:#123}.field:focus{border-bottom-color:#c30}'
+        . '.field{display:block;width:100%;height:40px;padding:0 10px;border:0;border-bottom:2px solid #345;background:#ffe9b0;color:#123}.field:focus{border-bottom-color:#c30}'
         . '.check{width:20px;height:20px;margin:0 8px 0 0}.check-label{display:flex;align-items:center;color:#567;font-size:14px}.send{height:42px;padding:0 28px;border:2px solid #345;border-radius:4px;background:transparent;color:#345}',
         '<form class="box"><div class="row"><label class="caption" for="u" data-part="identity-label">User</label><input class="field" id="u" name="username" data-part="identity"></div>'
         . '<div class="row"><label class="caption" for="p" data-part="password-label">Password</label><input class="field" id="p" type="password" name="password" data-part="password"></div>'
@@ -101,24 +102,42 @@ $measure = static function (string $page, array $selectors) use ($chrome, $prope
 
 $failures = 0;
 foreach ( $forms as $name => [ $css, $form, $extra ] ) {
-    $source = '<!doctype html><html><head><title>Members</title><style>' . $css . '</style></head><body><main><h1>Members</h1>' . $form . '</main></body></html>';
-    $site = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => str_replace(' data-part', ' data-unused', $source) ) ))->toArray()['source_reports']['compiled_site'];
+    $page = static fn (string $head, string $body): string => '<!doctype html><html><head><title>Members</title>' . $head . '</head><body><main><h1>Members</h1>' . $body . '</main></body></html>';
+    $link = '<link rel="stylesheet" href="style.css">';
+    // A page without the form shares its stylesheet, and must not send it rules of its own.
+    $plan = ( new WordPressSitePlan() )->fromCompilerResult(( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array(
+        'index.html' => $page($link, '<p>Welcome to the members area.</p>'),
+        'login.html' => $page($link, str_replace(' data-part', ' data-unused', $form)),
+        'style.css' => $css,
+    ) ))->toArray());
+    $login = array_column($plan['pages'], null, 'source_path')['login.html'];
+    // The presets WordPress prints from the theme's theme.json.
     $styles = '';
-    foreach ( $site['assets'] as $asset ) {
-        if ( 'css' === $asset['kind'] ) {
+    $tokens = $plan['theme']['design_system'];
+    foreach ( array( array( 'color', $tokens['palette'], 'color' ), array( 'font-size', $tokens['font_sizes'], 'size' ), array( 'spacing', $tokens['spacing'], 'size' ) ) as [ $preset, $entries, $key ] ) {
+        foreach ( $entries as $entry ) {
+            $styles .= ":root{--wp--preset--{$preset}--{$entry['slug']}:{$entry[$key]}}";
+        }
+    }
+    foreach ( $tokens['palette'] as [ 'slug' => $slug ] ) {
+        $styles .= ".has-{$slug}-color{color:var(--wp--preset--color--{$slug})!important}.has-{$slug}-background-color{background-color:var(--wp--preset--color--{$slug})!important}";
+    }
+    foreach ( $plan['assets'] as $asset ) {
+        $delivered = array_filter($asset['scopes'] ?? array(), static fn (array $scope): bool => 'global' === $scope['kind'] || 'login.html' === ($scope['source_path'] ?? ''));
+        if ( 'css' === $asset['kind'] && array() !== $delivered ) {
             $styles .= $asset['content'] . "\n";
         }
     }
-    $markup = str_replace('<!-- wp:loginout {"displayLoginAsForm":true} /-->', $wordpress, $site['pages'][0]['block_markup'], $rendered);
+    $markup = str_replace('<!-- wp:loginout {"displayLoginAsForm":true} /-->', $wordpress, $login['canonical_block_markup'], $rendered);
     if ( 1 !== $rendered || str_contains($markup, 'wp:html') ) {
         throw new RuntimeException("{$name}: expected one native login form.");
     }
 
-    $expected = $measure($source, array( 'card' => 'form', ...$extra ) + array_combine(
+    $expected = $measure($page('<style>' . $css . '</style>', $form), array( 'card' => 'form', ...$extra ) + array_combine(
         $parts = array( 'identity-label', 'password-label', 'remember-label', 'identity', 'password', 'remember', 'submit' ),
         array_map(static fn (string $part): string => "[data-part={$part}]", $parts)
     ));
-    $actual = $measure('<!doctype html><style>' . $core . '</style><style>' . $styles . '</style><body>' . $markup, array(
+    $actual = $measure('<!doctype html><html class="' . $login['document_metadata']['root_attributes']['class'] . '"><style>' . $core . '</style><style>' . $styles . '</style><body>' . $markup, array(
         'card' => '.wp-block-group:has(> .wp-block-loginout)',
         'identity-label' => '.login-username label',
         'password-label' => '.login-password label',

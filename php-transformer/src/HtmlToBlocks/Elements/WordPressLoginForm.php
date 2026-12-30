@@ -17,8 +17,12 @@ use DOMElement;
  */
 final class WordPressLoginForm
 {
-    /** Source part => the paragraph WordPress prints around its counterpart. */
-    private const PARAGRAPHS = array( 'identity' => 'login-username', 'password' => 'login-password', 'remember' => 'login-remember', 'submit' => 'login-submit' );
+    /**
+     * Source part => the paragraph WordPress prints around its counterpart.
+     * No emitted markup carries these classes, so a class selector naming one
+     * would be dropped from the stylesheets as dead.
+     */
+    private const PARAGRAPHS = array( 'identity' => '[class~=login-username]', 'password' => '[class~=login-password]', 'remember' => '[class~=login-remember]', 'submit' => '[class~=login-submit]' );
 
     /** Theme button properties a source submit may leave to the browser. */
     private const BUTTON_TEXT = array( 'letter-spacing', 'text-transform', 'text-decoration', 'box-shadow' );
@@ -32,13 +36,11 @@ final class WordPressLoginForm
         $marker = 'blocks-engine-login-form-' . substr(hash('sha256', $form->ownerDocument?->saveHTML($form) ?: ''), 0, 12);
         $projections = $session->authorSelectorProjectionState();
         $projections->guardRenderedLoginForm();
-        $bound = array();
         // Two classes outrank the theme's button styles and Core's block styles
         // and keep the author's rules in their own order among themselves.
         $host = '.' . $marker . '.' . $marker;
-        $bind = static function (DOMElement $element, string $target) use ($form, $host, $projections, &$bound): void {
+        $bind = static function (DOMElement $element, string $target) use ($form, $host, $projections): void {
             $path = $element->getNodePath() ?? '';
-            $bound[$path] = true;
             if ( $element->parentNode?->isSameNode($form) ) {
                 $projections->installInnerHostChild($element, $host, ':where(' . $target . ')');
             } else {
@@ -56,38 +58,32 @@ final class WordPressLoginForm
         // The lowest specificity that beats a bare type rule.
         $scope = '.' . $marker . ' ';
         $css = '';
-        foreach ( self::PARAGRAPHS as $name => $class ) {
+        foreach ( self::PARAGRAPHS as $name => $paragraph ) {
             $control = $parts[$name] ?? null;
             if ( null === $control ) {
-                $css .= $scope . '.' . $class . '{margin:0}';
+                $css .= $scope . $paragraph . '{margin:0}';
                 continue;
             }
-            $bind($control, '.' . $class . '>' . ('remember' === $name ? 'label>input' : 'input'));
+            $bind($control, $paragraph . '>' . match ( $name ) { 'remember' => 'label>input', 'submit' => '[type=submit]', default => 'input' });
             $label = 'submit' === $name ? null : FormControlLabel::element($control);
             $wrapper = self::ownWrapper($control, $fields, $label);
             if ( null !== $wrapper ) {
-                $bind($wrapper, '.' . $class);
+                $bind($wrapper, $paragraph);
             }
             if ( null !== $label && $label !== $wrapper ) {
-                $bind($label, '.' . $class . '>label');
+                $bind($label, $paragraph . '>label');
             }
             // Without a source box of its own, the paragraph has none either:
             // its label and control stay items of the form's layout.
             $css .= match ( true ) {
-                null === $wrapper => $scope . '.' . $class . '{display:contents}',
-                $wrapper === $label => $scope . '.' . $class . '{display:inline;margin:0}',
+                null === $wrapper => $scope . $paragraph . '{display:contents}',
+                $wrapper === $label => $scope . $paragraph . '{display:inline;margin:0}',
                 'p' === strtolower($wrapper->tagName) => '',
-                default => $scope . '.' . $class . '{margin:0}',
+                default => $scope . $paragraph . '{margin:0}',
             };
         }
-        // WordPress prints nothing for the rest of the source form's controls.
-        foreach ( $form->getElementsByTagName('*') as $element ) {
-            if ( ! isset($bound[$element->getNodePath() ?? '']) && in_array(strtolower($element->tagName), array( 'input', 'label' ), true) ) {
-                $projections->installInnerSubject($element->getNodePath() ?? '', $host . ' :where(.blocks-engine-login-form-omitted)');
-            }
-        }
         $css .= $scope . ':where(' . implode(',', $boxless) . '){display:contents}';
-        $css .= self::browserSubmitRules($parts['submit'], $scope . ':where(.login-submit>input)', $resolver);
+        $css .= self::browserSubmitRules($parts['submit'], $scope . ':where(' . self::PARAGRAPHS['submit'] . '>[type=submit])', $resolver);
         $session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
 
         return $marker;
