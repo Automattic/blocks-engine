@@ -1415,7 +1415,9 @@ final class FormPresentationGraphBuilder
         $checked = array_merge($rest, ($facts = $this->checkedFacts($control, $proxy, $svg, $base, $rules, $paint)) ? $this->styles($facts, $svg, self::CHECKED_STATE, $customRules) : array());
         $size = array();
         foreach ( array( 'width', 'height' ) as $axis ) {
-            $value = $rest[$axis] ?? (null !== ($pixels = $this->dimension(SourceDom::attr($svg, $axis))) ? $pixels . 'px' : null);
+            // An SVG size attribute is a number of pixels, whole or not.
+            $attribute = trim(SourceDom::attr($svg, $axis));
+            $value = $rest[$axis] ?? (1 === preg_match('/^\d+(?:\.\d+)?$/D', $attribute) ? round((float) $attribute, 4) . 'px' : null);
             if ( ! is_string($value) || ! self::validGlyphLength($value) ) return null;
             $size[$axis] = $value;
         }

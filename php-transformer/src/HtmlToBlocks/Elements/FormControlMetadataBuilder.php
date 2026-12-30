@@ -245,6 +245,15 @@ final class FormControlMetadataBuilder
         return $metadata;
     }
 
+    /** Whether the element that holds a label's whole text, or one around it inside the label, is visually hidden. */
+    private function hidesText(DOMElement $label): bool
+    {
+        for ( $element = FormPresentationGraphBuilder::soleTextCarrier($label); $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode ) {
+            if ( $this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($element) ?? false ) return true;
+        }
+        return false;
+    }
+
     /**
      * Copy a source puts inside its own form — an introduction above the
      * fields, a "required field" note — is content the reader sees, but it is
@@ -642,6 +651,11 @@ final class FormControlMetadataBuilder
         // label element must keep that name for assistive technology only.
         if ( isset($metadata['label']) && ! $labelElement instanceof DOMElement && null === $this->precedingLabel($control) && ! in_array($type, array( 'button', 'reset', 'submit', 'hidden' ), true) ) {
             $metadata['label_visible'] = false;
+        }
+
+        // A choice drawn as a picture can keep its text for assistive technology only.
+        if ( $labelElement instanceof DOMElement && in_array($type, array( 'radio', 'checkbox' ), true) && $this->hidesText($labelElement) ) {
+            $metadata['choice_text_visible'] = false;
         }
 
         // A provider that renders its label before every control must restore
