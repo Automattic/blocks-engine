@@ -83,7 +83,7 @@ $fieldsetRow = $rowFor($fieldset(' aria-labelledby="days"'), 0);
 $assert(null !== $fieldsetRow && '14px' === ($fieldsetRow['styles']['font_size'] ?? null) && '17px' === ($fieldsetRow['styles']['line_height'] ?? null), 'a fieldset is a group without a role, so the caption it references has a row', json_encode($fieldsetRow ?? null));
 $assert('0' === ($fieldsetRow['styles']['margin'] ?? null) && '8px' === ($fieldsetRow['styles']['margin_bottom'] ?? null), 'the caption row keeps the distance to the choices', json_encode($fieldsetRow['styles'] ?? null));
 $assert(array() === ($fieldset('')['group_captions'] ?? array()), 'an unnamed fieldset owns no caption row');
-$assert(1 === count($fieldset(' aria-labelledby="days"', '<legend>Days</legend>')['group_captions'] ?? array()), 'a fieldset with its own legend is captioned by that legend');
+$assert(array() === ($fieldset(' aria-labelledby="days"', '<legend>Days</legend>')['group_captions'] ?? array()), 'a fieldset with its own legend is captioned by that legend');
 // A legend's text can sit in elements of its own, which carry its type.
 $legend = $graph($compile('<!doctype html><html><head><style>legend { color: #123456; } .title { font: 600 17px/24px Georgia, serif; }</style></head><body><main>'
     . '<form method="post" action="/rate"><fieldset><legend><div><p class="title"><span style="letter-spacing:1px">How was it?</span></p></div></legend><label><input type="radio" name="rating" value="1">Bad</label><label><input type="radio" name="rating" value="2">Good</label></fieldset>'
