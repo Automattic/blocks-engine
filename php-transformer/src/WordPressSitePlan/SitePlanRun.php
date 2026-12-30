@@ -844,7 +844,7 @@ final class SitePlanRun
         ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames'], $droppedClasses);
         $taxonomyProjection = TaxonomyProjection::withFinalPresentation($taxonomyProjection, $templates);
         // Template markup is final: the slot now holds what each post keeps.
-        $templates = AuthoredPostColumn::project($templates, $authoredPostColumn, $measuredPostColumn);
+        $templates = AuthoredPostColumn::project($templates, $authoredPostColumn, $measuredPostColumn, $runtimeDeclarations, $runtimeEntityRecords);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);

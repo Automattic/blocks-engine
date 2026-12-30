@@ -957,37 +957,12 @@ final class ThemeTemplates
             }
             $shared[] = self::sharedContentPart($slug, self::partTitle($markup, 'Article chrome', array_column(array_merge($parts, $shared), 'title')), $markup, array_map(static fn(int $index): string => $templates[$index]['slug'], array_keys($owners)), true);
         }
-        if (array() === $shared) return $bindings;
-        $rewritten = $templates;
-        $before = array();
-        $after = array();
-        $sources = array();
-        foreach ($edits as $index => $replacements) {
-            krsort($replacements);
-            $markup = $templates[$index]['canonical_block_markup'];
-            foreach ($replacements as $offset => [$reference, $length]) $markup = substr_replace($markup, $reference, $offset, $length);
-            $rewritten[$index]['canonical_block_markup'] = $markup;
-            $rewritten[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
-            if (!isset($templates[$index]['source_path'])) continue;
-            $source = $templates[$index]['source_path'];
-            $before[$source] = $templates[$index]['canonical_block_markup'];
-            $after[$source] = $markup;
-            $sources[$source] = $replacements;
-        }
-        if (array() !== $before) {
-            $bindings = BindingAnchors::reproject($declarations, $records, $before, $after, static function (string $source, int $offset) use ($sources): array {
-                $moved = $offset;
-                foreach ($sources[$source] as $start => [$reference, $length]) if ($start < $offset) $moved += strlen($reference) - $length;
-                return array($source, $moved);
-            });
-            if (null === $bindings) return array('declarations' => $declarations, 'records' => $records);
-        }
-        $templates = $rewritten;
+        if (array() === $shared || !BindingAnchors::rewriteDocuments($templates, $edits, $declarations, $records)) return $bindings;
         foreach ($shared as $part) {
             $parts[] = $part;
             $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
         }
-        return $bindings;
+        return array('declarations' => $declarations, 'records' => $records);
     }
 
     /**
