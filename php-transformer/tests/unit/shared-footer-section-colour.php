@@ -21,7 +21,7 @@ $compile = static function (string $dialog): array {
 $failures = array();
 $footer = $compile('dialog')['parts/footer.html'] ?? '';
 if (!str_contains($footer, 'has-base-color has-contrast-background-color')) $failures[] = 'The footer part keeps the section colours: ' . $footer;
-preg_match_all('/(\S*):has\(> \.blocks-engine-css-owned-layout\)[^{]*\{([^}]*)\}/', implode("\n", $compile('dialog open')), $rules, PREG_SET_ORDER);
+preg_match_all('/([^{}]*):has\(> \.blocks-engine-css-owned-layout\)[^{]*\{([^}]*)\}/', implode("\n", $compile('dialog open')), $rules, PREG_SET_ORDER);
 if (array() === $rules) $failures[] = 'A rule moves the section colour to the footer part';
 foreach ($rules as $rule) {
     if (!str_contains($rule[1], '.wp-block-template-part')) $failures[] = 'Page content takes the footer colour: ' . $rule[0];

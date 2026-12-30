@@ -304,7 +304,8 @@ final class SharedChromeStylesheets
     /**
      * The element holding a part whose root has one of these hooks. An id is
      * the root's own; a class can sit on page content too (`.bar` and `footer`
-     * share one lowered rule), so only a template part's wrapper answers it.
+     * share one lowered rule), so only a template part's wrapper answers it:
+     * the part, or the group in it that holds one device document's copy.
      *
      * @param list<string> $hooks
      */
@@ -312,7 +313,7 @@ final class SharedChromeStylesheets
     {
         $anchor = '.' . EngineMarker::editorAnchorClass('');
         $shared = array_filter($hooks, static fn (string $hook): bool => '.' === $hook[0] && !str_starts_with($hook, $anchor));
-        return (array() === $shared ? '' : '.wp-block-template-part') . ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
+        return (array() === $shared ? '' : ':is(.wp-block-template-part,.wp-block-template-part *)') . ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
     }
 
     /** The variant scope a compound names, as a compound the wrapper arm can require. */
