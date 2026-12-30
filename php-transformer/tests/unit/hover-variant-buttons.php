@@ -35,13 +35,14 @@ foreach (array(
     'no resting rule' => $state,
     'different resting colour' => '.paint{background-color:#fff}' . $state,
     'conditional-only resting rule' => '@media(min-width:800px){.paint{background-color:#2563eb}}' . $state,
+    'style declaration observer' => '.paint{background-color:#2563eb}[style*="background-color"]{background-color:#fff}' . $state,
 ) as $label => $css) {
     $inline = $bind($css, $button);
     if (!str_contains($inline, '"background":"var:preset|color|') || !str_contains($inline, 'background-color:var(--wp--preset--color--') || 1 === preg_match('/has-[a-z0-9-]+-background-color/', $inline)) $errors[] = 'Must bind an inline preset variable: ' . $label;
 }
 foreach (array(
     'important competitor' => '.paint{background-color:#2563eb}.paint{background-color:#fff!important}' . $state,
-    'style text observer' => '.paint{background-color:#2563eb}[style*="background-color"]{background-color:#fff}' . $state,
+    'style value observer' => '.paint{background-color:#2563eb}[style*="background-color:#2563eb"]{background-color:#fff}' . $state,
 ) as $label => $css) {
     if ($button !== $bind($css, $button)) $errors[] = 'Must preserve literal: ' . $label;
 }

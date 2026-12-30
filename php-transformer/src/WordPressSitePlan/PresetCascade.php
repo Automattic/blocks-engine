@@ -410,8 +410,8 @@ final class PresetCascade
             }
         }
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
-            if (preg_match_all('/\[\s*style\s*[*^$~|]?=\s*["\']?([^"\'\]]*)/i', $selector, $matches)) {
-                $this->indexStyleReader($selector, $matches[1]);
+            if (preg_match_all('/\[\s*style\s*([*^$~|]?=)\s*["\']?([^"\'\]]*)/i', $selector, $matches, PREG_SET_ORDER)) {
+                $this->indexStyleReader($selector, $matches);
             }
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
             if ($paintsBackground) {
@@ -698,17 +698,22 @@ final class PresetCascade
         return array($weight['ids'], $weight['classes'], $weight['types']) < array(0, 1, 0);
     }
 
-    /** @param list<string> $fragments */
-    private function indexStyleReader(string $selector, array $fragments): void
+    /** @param list<array{0:string,1:string,2:string}> $readers */
+    private function indexStyleReader(string $selector, array $readers): void
     {
         // One selector may read several fragments of a family. It blocks an
         // inline handoff if any of those fragments tests more than presence.
         $families = array();
         $sides = array();
-        foreach ($fragments as $fragment) {
+        foreach ($readers as [, $operator, $fragment]) {
             $lower = strtolower($fragment);
             $trimmed = trim($lower, ' :;');
-            $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
+            // Only a substring or prefix test for a declaration name can
+            // be assumed to survive an in-place value change. This includes
+            // the `font` prefix used by projected typography guards. A suffix
+            // or exact match can read the value even without a colon.
+            $presenceOnly = in_array($operator, array('*=', '^='), true)
+                && 1 === preg_match('/^;? *(?:color|background(?:-color)?|font(?:-size|-family)?|(?:padding|margin)(?:-(?:top|right|bottom|left))?):?$/', $lower);
             $sides[$trimmed] = true;
             foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
                 // `border-color` or `background-color` names another property;

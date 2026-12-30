@@ -311,6 +311,17 @@ final class PresetBlockBinding
                 }
                 $reason ??= 'inconsistent_source';
             }
+            if (!$safe && 'style_selector' === $reason && null !== $slug && is_string($literal)
+                && null === CssColor::lightDark($literal) && $slug === $this->values->matchValuePresetSlug('color', $literal)
+                && PresetMarkup::attribute($html, 'style') === PresetValues::declarationText($d->declarations)
+                && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true)
+                && $this->values->inlinePreset($style->color, $key, 'color', $slug, $d->declarations, $property, $literal)) {
+                // A selector that reads the declaration's presence still sees
+                // it in the same inline slot. A reader of its value (or an
+                // unproven literal) must keep the original declaration.
+                ++$d->bound;
+                continue;
+            }
             if (!$safe) {
                 $this->tally->refuse($reason);
                 continue;
