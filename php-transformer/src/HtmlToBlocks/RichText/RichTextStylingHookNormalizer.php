@@ -448,14 +448,15 @@ final class RichTextStylingHookNormalizer
         // reset would erase the author's paint (a CSS-drawn dot or bar). The
         // same holds when a rule the replacing mark keeps matching paints it:
         // that author rule already outranks the user-agent mark background.
-        if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
+        // A source mark is a highlight: its own background and colour stay.
+        if ( ! $sourceTagWasMark && '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
             $carrierDeclarations['background-color'] = 'transparent';
         }
         // When projected rules still own colour, leave them in charge. When
         // the source simply inherited, restate that over the UA mark colour.
-        if ( '' === $marker && ! isset($declarations['color'])
+        if ( ! $sourceTagWasMark && '' === $marker && ! isset($declarations['color'])
             && ( ! $semanticCarrier || ( null !== $semanticSource
                 && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($semanticSource, array( 'color', '-webkit-text-fill-color' ))
                 && ! $this->styleResolver->hasStateStyleFamily($semanticSource, 'color') ) ) ) {

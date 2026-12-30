@@ -316,6 +316,14 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
+            // A list item comes through again with the marks its first pass added,
+            // which have role="none".
+            $markMarker = 'mark' === strtolower($sourceInline->tagName) && 'none' !== SourceDom::attr($sourceInline, 'role') ? $this->session->authorSelectorProjectionState()->tagMarker('mark') : '';
+            if ( '' !== $markMarker ) {
+                // Author rules for `mark` are written onto this marker, so they
+                // never reach the marks the conversion adds.
+                $targetInline->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($targetInline, 'class'), $markMarker));
+            }
             $inline = $this->inlineVisualDeclarations($sourceInline);
             $inline = $this->withoutKeptFormatTagDeclarations($sourceInline, $inline);
             $marker = $this->inlinePolicy->richTextMarker($sourceInline);
