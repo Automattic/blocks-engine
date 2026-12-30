@@ -701,8 +701,9 @@ final class SitePlanRun
         // loading its sheet carries is dead in that sheet.
         $assets = AbsentRouteSelectors::prune($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments));
         // A source arm guarded against role carriers is dead once every
-        // element naming its class is one of them.
-        $assets = ConvertedSourceClassSelectors::prune($assets, $navigationMarkup, array($runtimeDeclarations, $runtimeEntityRecords));
+        // element naming its class is one of them. Menus keep their markup in
+        // `block_markup`: their links are emitted too.
+        $assets = ConvertedSourceClassSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
         // A carrier arm restating an emitted image figure on a carrier it
         // never becomes matches nothing on any route. Menus keep their markup
         // in `block_markup`: their figures are emitted too.
