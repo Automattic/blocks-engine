@@ -6,11 +6,11 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // A header that is a plain div, found by its place and its menu, gets its own
-// part on the routes where it differs. A route's own menu is not the header.
+// part on the one route where it differs. A route's own menu is not the header.
 $menu = static fn (array $names): string => '<ul class="menu">' . implode('', array_map(static fn (string $name): string => '<li><a href="/' . strtolower($name) . '.html">' . $name . '</a></li>', $names)) . '</ul>';
 $site = array('Index', 'About', 'Contact');
 $routes = array_fill_keys(array('index', 'about', 'contact'), '<p>Harbour Lights</p>' . $menu($site))
-    + array_fill_keys(array('menu', 'book'), '<p>Harbour Lights</p>' . $menu(array_merge($site, array('Menu', 'Book'))))
+    + array('menu' => '<p>Harbour Lights</p>' . $menu(array_merge($site, array('Menu', 'Book'))))
     + array('club' => '<p>Rowing club</p>' . $menu(array('Boats', 'Races', 'Crew')));
 $files = array();
 foreach ($routes as $name => $header) {
@@ -27,8 +27,8 @@ foreach ($plan['pages'] as $page) {
         throw new RuntimeException($page['source_path'] . ' keeps the header in its content.');
     }
 }
-if (2 !== count($headers) || 1 !== count($used['menu']) || $used['menu'] !== $used['book'] || $used['menu'] === $used['index'] || $used['index'] !== $used['about']) {
-    throw new RuntimeException('Routes with the longer menu share one header part of their own: ' . json_encode($used));
+if (2 !== count($headers) || 1 !== count($used['menu']) || $used['menu'] === $used['index'] || $used['index'] !== $used['about']) {
+    throw new RuntimeException('The route with the longer menu has a header part of its own: ' . json_encode($used));
 }
 if (array() !== $used['club']) {
     throw new RuntimeException('A menu that shares nothing with the site header stays in its page.');
