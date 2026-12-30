@@ -541,6 +541,9 @@ final class NavigationPatternContext
     /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
     public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
 
+    /** Starts the class of a submenu the source keeps open on the pages of its section; `below-` follows where the parent's own page keeps it closed. */
+    public const OPEN_SECTION_CLASS_PREFIX = 'blocks-engine-navigation-section-open-';
+
     /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
@@ -1016,7 +1019,8 @@ final class NavigationPatternContext
      */
     public function openSectionMarker(DOMElement $item, DOMElement $submenu): string
     {
-        $classes = array_values(array_filter(explode(' ', $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE))));
+        $section = SourceDom::tokens($item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE));
+        $classes = array_values(array_unique(array_merge($section, SourceDom::tokens($item->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE)))));
         if ( array() === $classes ) return '';
         $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
             return array_map(
@@ -1031,13 +1035,15 @@ final class NavigationPatternContext
         $visibility = array( 'display', 'visibility', 'opacity', 'height', 'max-height' );
         if ( ! $hides($values($submenu, $visibility, array())) || $hides($values($submenu, $visibility, $classes)) ) return '';
 
+        // Closed on the parent's own page, open on those its submenu names.
+        $below = $section !== $classes && ( array() === $section || $hides($values($submenu, $visibility, $section)) );
         $paint = '';
         $painted = $values($item, array( 'background', 'background-color' ), $classes);
         if ( $painted !== $values($item, array( 'background', 'background-color' ), array()) ) {
             foreach ( $painted as $property => $value ) if ( ! str_contains($value, 'url(') ) $paint .= $property . ':' . $value . ';';
         }
-        $marker = 'blocks-engine-navigation-section-open-' . substr(hash('sha256', $paint), 0, 16);
-        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint);
+        $marker = self::OPEN_SECTION_CLASS_PREFIX . ( $below ? 'below-' : '' ) . substr(hash('sha256', $paint), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint, $below);
 
         return $marker;
     }

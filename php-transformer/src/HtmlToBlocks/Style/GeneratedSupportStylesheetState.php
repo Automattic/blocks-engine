@@ -555,12 +555,13 @@ final class GeneratedSupportStylesheetState
         $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content, 'drawn' => $drawn);
     }
 
-    /** @var array<string, string> */
+    /** @var array<string, array{paint: string, below: bool}> */
     private array $navigationOpenSections = array();
 
-    public function registerNavigationOpenSection(string $className, string $paint): void
+    /** `$below`: open on the pages the submenu names, closed on the parent's own page. */
+    public function registerNavigationOpenSection(string $className, string $paint, bool $below = false): void
     {
-        $this->navigationOpenSections[$className] = $paint;
+        $this->navigationOpenSections[$className] = array('paint' => $paint, 'below' => $below);
     }
 
     /** @var array<string, array{place: string, menu: bool}> */
@@ -707,9 +708,10 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $menu . ' .wp-block-navigation-item.wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
             }
         }
-        foreach ($this->navigationOpenSections as $className => $paint) {
+        foreach ($this->navigationOpenSections as $className => ['paint' => $paint, 'below' => $below]) {
             if (str_contains($serializedBlocks, $className)) {
-                $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
+                $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item'
+                    . ($below ? ':has(>.wp-block-navigation__submenu-container [aria-current="page"])' : '');
                 $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
             }
