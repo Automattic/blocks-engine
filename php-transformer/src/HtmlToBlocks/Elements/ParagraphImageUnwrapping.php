@@ -59,8 +59,10 @@ final class ParagraphImageUnwrapping
         // The figure stands in for the paragraph, a real source box with its
         // own margins. A box-less figure (`display:contents`) would drop that
         // box; the image instead stays on the figure's line, as it sat on the
-        // paragraph's.
-        $classes = SourceDom::tokens((string) $attrs['className']);
+        // paragraph's. A paragraph that is itself a flex or grid box places the
+        // image inside the figure the same way.
+        $classes = array_diff(SourceDom::tokens((string) $attrs['className']), array( SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS ));
+        $attrs['className'] = implode(' ', $classes);
         $boxless = array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS );
         $onLine = array() !== array_intersect($classes, $boxless) && $this->imageIsStatic($image);
         if ( $onLine || $this->paragraphImageSetsLineBox($paragraph, $ignoreLineBreaks) ) {
