@@ -236,7 +236,11 @@ final class AuthorSelectorSemanticPreparer
                 $contextualFormat = count($compounds) > 1
                     && array() !== array_intersect(SourceDom::tokens(SourceDom::attr($element, 'class')), $compounds[array_key_last($compounds)]['classes'] ?? array())
                     && in_array($inlineTag, array( 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup' ), true);
-                if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) || (! in_array($inlineTag, array( 'span', 'font' ), true) && ! $contextualFormat && ! $directAuthorLayoutItem) ) {
+                // A link or button of phrasing content keeps the element itself.
+                $control = SourceDom::ancestorElement($element, 'a') ?? SourceDom::ancestorElement($element, 'button');
+                $emptyBlock = $this->context->lowersToEmptyBlock($element)
+                    && ! ( $control instanceof DOMElement && $this->sourceElementClassifier->hasOnlyPhrasingChildren($control) );
+                if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) || (! in_array($inlineTag, array( 'span', 'font' ), true) && ! $contextualFormat && ! $directAuthorLayoutItem && ! $emptyBlock) ) {
                     continue;
                 }
                 if ( '' === $path ) {
@@ -266,6 +270,7 @@ final class AuthorSelectorSemanticPreparer
                 } elseif ( $directAuthorLayoutItem
                     || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
                         && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
+                    || $emptyBlock
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
                     $projections->ensureSemanticMarker($path);
