@@ -1649,6 +1649,7 @@ final class NavigationItemExtractor
         // its submenu displays.
         if ( $submenuContainer instanceof DOMElement && ! isset($itemAttrs['metadata']['blocksEngineCurrentSources']) && $item->hasAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->openSectionMarker($item, $submenuContainer) ?? '');
         }
 
         if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {

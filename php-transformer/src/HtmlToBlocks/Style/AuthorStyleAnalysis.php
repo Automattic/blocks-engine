@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -547,12 +548,13 @@ final class AuthorStyleAnalysis
         return $this->hasDisclosureControl;
     }
 
-    /** @return list<string> Classes the document's captured panels gain by opening. */
+    /** @return list<string> Classes the document's captured panels gain by opening, and its menu items on the pages of their section. */
     private function openedPanelClasses(): array
     {
         if ( null === $this->openedPanelClasses ) {
             $this->openedPanelClasses = array();
             foreach ( $this->sourceElements as $element ) {
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
                 if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
                 $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
                 array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));
