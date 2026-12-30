@@ -21,6 +21,11 @@ $cases = array(
     'author-blockified wrapper' => array('<span id="wrap" class="as-block">' . $track . '</span>', false),
     'flex item wrapper' => array('<div style="display:flex;height:100%"><span id="wrap">' . $track . '</span></div>', false),
 );
+// Around an image the colour shows on a strip of text height, so the wrapper stays an inline box.
+$result = (new HtmlTransformer())->transform('<div><span style="background-color:#fff"><a href="b.html"><img src="a.png" width="40" height="20"></a></span></div>')->toArray();
+$css = implode("\n", array_column($result['assets'], 'content'));
+if (!preg_match('/<div class="[^"]*blocks-engine-inline-paint-wrapper[^"]*" style="background-color:#fff"/', (string) $result['serialized_blocks']) || !str_contains($css, ':where(.blocks-engine-inline-paint-wrapper){display:inline}')) throw new RuntimeException('A text background around an image keeps its inline box: ' . $result['serialized_blocks']);
+
 foreach ($cases as $name => [$body, $transparent]) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
         array('path' => 'index.html', 'kind' => 'html', 'content' => '<!doctype html><html><head><link rel="stylesheet" href="s.css"></head><body><div class="host">' . $body . '</div></body></html>'),
@@ -31,11 +36,6 @@ foreach ($cases as $name => [$body, $transparent]) {
     $isTransparent = str_contains($wrapper[1], 'blocks-engine-inline-flow-wrapper') && str_contains($css, ':where(.blocks-engine-inline-flow-wrapper){display:contents}');
     if ($transparent !== $isTransparent) throw new RuntimeException("$name: " . ($transparent ? 'generates no box around its flow content' : 'keeps the box its source gives it') . " (classes: {$wrapper[1]}).");
 }
-
-// Around an image the colour shows on a strip of text height, so the wrapper stays an inline box.
-$result = (new HtmlTransformer())->transform('<div><span style="background-color:#fff"><a href="b.html"><img src="a.png" width="40" height="20"></a></span></div>')->toArray();
-$css = implode("\n", array_column($result['assets'], 'content'));
-if (!preg_match('/<div class="[^"]*blocks-engine-inline-paint-wrapper[^"]*" style="background-color:#fff"/', (string) $result['serialized_blocks']) || !str_contains($css, ':where(.blocks-engine-inline-paint-wrapper){display:inline}')) throw new RuntimeException('A text background around an image keeps its inline box: ' . $result['serialized_blocks']);
 
 // The wrapper's own text keeps the colour, on the container's line.
 $html = '<div style="line-height:32px"><span style="background-color:#fff;line-height:15px"><div>Milk</div>Sugar</span></div>';
