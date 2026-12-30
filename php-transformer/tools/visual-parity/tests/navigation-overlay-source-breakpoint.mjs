@@ -151,8 +151,9 @@ try {
             document.querySelector('.wp-block-navigation__responsive-container').classList.add('is-menu-open');
             return (${probe.toString()})();
         })()`);
-        assert.equal(await page.locator('.wp-block-navigation__container').evaluate(el => getComputedStyle(el).padding),
-            '12px 20px', 'the open overlay keeps its padding even when the menu has many classes');
+        // `nav.open` opens in the bar itself, so the panel wears the padding and its list adds none.
+        assert.deepEqual(await page.locator('.wp-block-navigation__responsive-container-content, .wp-block-navigation__container').evaluateAll(els => els.map(el => getComputedStyle(el).padding)),
+            ['12px 20px', '0px'], 'the open panel keeps its padding, once, even when the menu has many classes');
         assert.equal(opened.visibleLinks, labels.length, `${width}px imported open overlay must show every link: ${JSON.stringify(opened)}`);
         await page.close();
     }
