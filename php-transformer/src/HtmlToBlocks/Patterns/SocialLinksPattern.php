@@ -236,12 +236,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             return null;
         }
         $iconColor = $iconOnly ? $this->uniformIconColor($linkAnchors, $context, $artworkPaint) : '';
-        // Icons drawn at their files' sizes keep them until a preset is chosen.
-        $imageSizes = match (true) {
-            ! $iconOnly => array(),
-            $sourceRow || $split => $this->imageFileSizes($linkAnchors, $element, $context),
-            default => $this->oversizedImageSizes($linkAnchors, $element, $context),
-        };
+        // Image icons keep the size they are drawn at until a preset is chosen.
+        $imageSizes = $iconOnly && ($sourceRow || $split) ? $this->imageFileSizes($linkAnchors, $element, $context) : array();
+        if ($iconOnly && array() === $imageSizes) $imageSizes = $this->drawnImageSizes($linkAnchors, $element, $context);
         $links = array();
         foreach ( $social as $index => [$sourceElement, $socialAttrs] ) {
             $linkAttrs = $context->presentationAttributes($sourceElement);
@@ -939,13 +936,13 @@ final class SocialLinksPattern implements PatternRecognizerInterface
     }
 
     /**
-     * Each link's icon size when every icon is an image drawn larger than the
-     * largest preset, which would shrink it.
+     * Each link's icon size when every icon is an image and no preset draws
+     * them all at their size; the nearest one would shrink or enlarge them.
      *
      * @param array<int,DOMElement> $anchors
-     * @return array<int,float> By anchor index; empty when a preset can size one, or its size changes with the viewport.
+     * @return array<int,float> By anchor index; empty when a preset fits, or a size is unknown or changes with the viewport.
      */
-    private function oversizedImageSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
+    private function drawnImageSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
     {
         $sizes = array();
         foreach ($anchors as $index => $anchor) {
@@ -956,10 +953,11 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 if ($context->hasConditionalSize($box)) return array();
             }
             $size = $this->drawnImageSize($image, $this->cssBoxSize($anchor, $context) ?? $this->cssBoxSize($item, $context), $context);
-            if ($size <= max(self::ICON_SIZE_PRESETS)) return array();
+            if ($size <= 0) return array();
             $sizes[$index] = $size;
         }
-        return $sizes;
+        $drawn = array_values(array_unique($sizes));
+        return 1 === count($drawn) && in_array($drawn[0], self::ICON_SIZE_PRESETS, true) ? array() : $sizes;
     }
 
     /** The size an icon's image is drawn at in its link's box, if that box has one. Zero when unknown. */
