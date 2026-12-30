@@ -450,6 +450,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             // reaches that mark by this tag class, also for a value left to
             // the stylesheet because a width changes it.
             if ( array() !== $declarations && '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS)
+                && $this->becomesMark($targetInline)
                 && ( array() !== array_diff_key($projected, $inline) || $this->rulesOutreachCarrierStyle($sourceInline) ) ) {
                 $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
                 // Undo the browser's own mark paint where the source has none.
@@ -756,6 +757,17 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $declared->isConditional() || in_array(strtolower(CssValueInspector::withoutImportant($value)), array( '', 'baseline', 'initial', 'unset' ), true)
             ? array()
             : array( 'vertical-align' => $value );
+    }
+
+    /** A span with an attribute no mark carries (`aria-hidden`, `role`) stays a span, and its own rules keep matching it. */
+    private function becomesMark(DOMElement $span): bool
+    {
+        foreach ( $span->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'class', 'id', 'style' ), true) && ! str_starts_with(strtolower($attribute->nodeName), 'data-') ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
