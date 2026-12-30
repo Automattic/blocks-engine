@@ -4,8 +4,7 @@ declare(strict_types=1);
 /**
  * A <figure>, <dl> or image paragraph written as another block keeps the browser's default
  * margins on every side the author leaves unset, and no others: each text
- * renders where the source page puts it. A gallery that stands for another
- * element adds none.
+ * renders where the source page puts it.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -37,15 +36,16 @@ $cases = array(
     'everything reset in a layer'        => array('@layer base{*{margin:0}.card{margin-top:7px}}', $cards . $quote),
     'caption above a quotation'          => array('.verse{padding-block:3rem}', '<section style="background:#123;color:#fff"><figure class="verse"><figcaption>Title</figcaption><blockquote><p>Line</p></blockquote></figure></section>'),
     'figure in a background section'     => array('.band{background:linear-gradient(#123c,#123c),url(b.jpg) center/cover;color:#fff}@media(max-width:800px){.band{display:block}}', '<section class="band">' . $cards . '</section>'),
+    // A gallery that stands for another element adds no margin.
+    'images in a box'                    => array('', "<div>$photos</div>"),
+    'images in a box with a margin'      => array('.photos{margin:0 0 30px}', "<div class=\"photos\">$photos</div>"),
+    'images in a box inside a section'   => array('', "<section><p>Text</p><div>$photos</div><p>More</p></section>"),
     'quotation reset, figure not'        => array('blockquote{margin:0}', $quote),
     'plain quotation reset, figure not'  => array('blockquote{margin:0}', $plainQuote),
     'figure reset, quotation not'        => array('figure{margin:0}', $quote),
     'image paragraph'                    => array('', $image),
     'image paragraph reset'              => array('p{margin:0}', $image),
     'image paragraph, everything reset'  => array('*{margin:0}', $image),
-    'images in a box'                    => array('', "<div>$photos</div>"),
-    'images in a box with a margin'      => array('.photos{margin:0 0 30px}', "<div class=\"photos\">$photos</div>"),
-    'images in a box inside a section'   => array('', "<section><p>Text</p><div>$photos</div><p>More</p></section>"),
 );
 
 $frames = array();
