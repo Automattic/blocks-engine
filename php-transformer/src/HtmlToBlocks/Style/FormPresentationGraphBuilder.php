@@ -1767,6 +1767,8 @@ final class FormPresentationGraphBuilder
             }
         }
         $provenance = array_values($provenance);
+        $scale = self::relativeFontSize($carried['styles']['font_size'] ?? '');
+        if ( null !== $scale && isset($styles['font_size']) ) $carried['styles']['font_size'] = self::scaledFontSize($styles['font_size'], $scale, $carried['styles']['font_size']);
         $styles = array_merge($styles, $carried['styles']);
         ksort($styles);
         $provenance = array_merge($provenance, $carried['provenance']);
@@ -1776,6 +1778,22 @@ final class FormPresentationGraphBuilder
             $this->diagnostics[] = 'provenance_limit';
         }
         return array($styles, $provenance);
+    }
+
+    /** The factor an `em` or percentage font size applies to the size around it. */
+    private static function relativeFontSize(string $value): ?float
+    {
+        return 1 === preg_match('/^(\d+\.?\d*|\.\d+)(em|%)$/iD', trim($value), $size) ? (float) $size[1] / ( '%' === $size[2] ? 100 : 1 ) : null;
+    }
+
+    private static function decimal(float $value): string { return rtrim(rtrim(sprintf('%.4F', $value), '0'), '.'); }
+
+    /** `$outer` scaled by a relative size inside it, or `$relative` when `$outer` is a keyword that cannot be scaled. */
+    private static function scaledFontSize(string $outer, float $scale, string $relative): string
+    {
+        if ( 1.0 === $scale ) return $outer;
+        if ( 1 === preg_match('/^(\d+\.?\d*|\.\d+)([a-z]+|%)$/iD', trim($outer), $size) ) return self::decimal((float) $size[1] * $scale) . $size[2];
+        return str_contains($outer, '(') ? 'calc(' . $outer . ' * ' . self::decimal($scale) . ')' : $relative;
     }
 
     /**
@@ -1875,13 +1893,23 @@ final class FormPresentationGraphBuilder
             $styles = array(); $provenance = array(); $precedence = array(); $device = array();
             $encoded = null === $condition ? '' : json_encode($condition);
             foreach ( $chain as $row ) {
+                $stated = self::withResetLonghands(array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles))));
+                // A relative size scales the size around it, so the next element out still counts.
+                $scale = self::relativeFontSize($styles['font_size'] ?? '');
+                if ( null !== $scale ) unset($stated['font-size']);
                 $facts = array_diff_key(
                     array_replace($row['base'], $row['conditional'][$encoded] ?? array()),
                     $row['own'][$encoded] ?? array(),
-                    self::withResetLonghands(array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles))))
+                    $stated
                 );
-                $styles += $this->styles($facts, $row['element'], $condition, $customPropertyRules, null === $condition);
-                if ( null === $condition ) $device += $this->deviceStyles($facts, $row['element'], $customPropertyRules);
+                $added = $this->styles($facts, $row['element'], $condition, $customPropertyRules, null === $condition);
+                $live = null === $condition ? $this->deviceStyles($facts, $row['element'], $customPropertyRules) : array();
+                if ( null !== $scale && isset($added['font_size']) ) {
+                    $styles['font_size'] = self::scaledFontSize($added['font_size'], $scale, $styles['font_size']);
+                    if ( isset($live['font_size']) ) $live['font_size'] = self::scaledFontSize($live['font_size'], $scale, $styles['font_size']);
+                }
+                $styles += $added;
+                $device += $live;
                 $provenance = array_merge($provenance, $this->provenance($facts, $condition));
                 $precedence += $this->precedence($facts);
             }
