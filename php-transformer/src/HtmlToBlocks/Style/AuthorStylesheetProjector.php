@@ -1790,7 +1790,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $table ) {
-                $marker = $context->selectorProjections->tableMarker($context->pathOf($table));
+                $marker = $context->savedTableMarker($table);
                 if ( '' === $marker ) {
                     continue;
                 }

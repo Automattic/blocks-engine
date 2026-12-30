@@ -3189,7 +3189,7 @@ final class AuthorSelectorProjector
         ) {
             return null;
         }
-        $marker = $table instanceof DOMElement ? $context->selectorProjections->tableMarker($context->pathOf($table)) : '';
+        $marker = $table instanceof DOMElement ? $context->savedTableMarker($table) : '';
         if ( 'caption' === $tag ) {
             return '' === $marker ? null : '.' . $marker . '>figcaption' . $this->selectorSpecificityShims($parsed, $context)
                 . ( null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']) );
@@ -3250,7 +3250,7 @@ final class AuthorSelectorProjector
         if ( ! $table instanceof DOMElement ) {
             return null;
         }
-        $marker = $context->selectorProjections->tableMarker($context->pathOf($table));
+        $marker = $context->savedTableMarker($table);
         $path = $this->serializedTableDescendantPath($table, $element, $context);
         $prefix = '.' . $marker . '>table>' . $path;
         if ( '' === $marker || '' === $path || ! str_starts_with($projected, $prefix) ) {
