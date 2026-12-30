@@ -126,6 +126,17 @@ final class CssSelectorCompoundInspector
     }
 
     /**
+     * Whether the compound itself names a position among its siblings.
+     *
+     * @param array<string, mixed>|null $compound
+     */
+    public static function readsPosition(?array $compound): bool
+    {
+        return !empty($compound['first_child']) || !empty($compound['last_child'])
+            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type']);
+    }
+
+    /**
      * Live class conditions left after binding a source compound to a marker.
      * Complex predicates cannot safely move to a generated carrier.
      *
@@ -140,8 +151,7 @@ final class CssSelectorCompoundInspector
      */
     public static function markerClassConditions(array $compound, bool $classOnly = false): ?string
     {
-        $positional = !empty($compound['first_child']) || !empty($compound['last_child'])
-            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type']);
+        $positional = self::readsPosition($compound);
         if (!empty($compound['has']) || !empty($compound['resting_state_negations']) || !empty($compound['root'])
             || ($classOnly && ($positional || !empty($compound['type']) || self::hasLiveAttributePredicate($compound) || !empty($compound['empty'])))) {
             return null;

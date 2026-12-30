@@ -91,4 +91,24 @@ foreach (array(
     }
 }
 
+// A span's background covers its text. On the host it would cover the whole
+// line, so the painted box stays inline while the text style still moves.
+$paints = array(
+    'paragraph' => '<p><span style="background-color:#fff">Leek soup</span></p>',
+    'heading' => '<h3><span style="background-color:#fff"><span style="font-weight:normal">Leek</span> soup</span></h3>',
+    'list item' => '<ul><li><span style="background:#fff;font-size:20px">Leek soup</span></li></ul>',
+    'text division' => '<div style="line-height:22px"><span style="background-color:#fff">Leek soup</span></div>',
+    'blank line' => '<p><span style="background-color:#fff"><br></span></p>',
+);
+foreach ($paints as $name => $html) {
+    $markup = (string) (new HtmlTransformer())->transform('<main>' . $html . '<p>Serve hot.</p></main>')->toArray()['serialized_blocks'];
+    if (str_contains($markup, 'has-background') || 1 !== preg_match('/<mark\b[^>]*style="[^"]*background(?:-color)?:#fff/', $markup)) {
+        throw new RuntimeException($name . ': a text background must stay on the text: ' . $markup);
+    }
+}
+$markup = (string) (new HtmlTransformer())->transform('<main><p><span style="background-color:#fff;color:#123456">Leek soup</span></p></main>')->toArray()['serialized_blocks'];
+if (! str_contains($markup, '"color":{"text":"#123456"}')) {
+    throw new RuntimeException('The colour of a painted span must stay a block control: ' . $markup);
+}
+
 echo "Hoisted font sizes passed.\n";

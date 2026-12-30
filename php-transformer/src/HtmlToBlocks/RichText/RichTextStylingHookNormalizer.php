@@ -681,7 +681,13 @@ final class RichTextStylingHookNormalizer
                     }
                     $hoistedFontSizes[] = $size;
                 }
-                $hoistedDeclarations = array_merge($hoistedDeclarations, $wrapperDeclarations);
+                $painted = $this->paintedInlineBox($wrapper, $wrapperDeclarations);
+                $hoistedDeclarations = array_merge($hoistedDeclarations, array_diff_key($wrapperDeclarations, $painted));
+                if ( array() !== $painted ) {
+                    $wrapper->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($painted));
+                    $wrapper->removeAttribute('class');
+                    break;
+                }
             }
             SourceDom::unwrapElement($wrapper);
         }
@@ -746,6 +752,24 @@ final class RichTextStylingHookNormalizer
         }
 
         return $attrs;
+    }
+
+    /**
+     * The declarations of a painted inline span that only hold on an inline
+     * box: the background covers the text there and the full line width on a
+     * block, and the span's padding and border are drawn around that text.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function paintedInlineBox(DOMElement $wrapper, array $declarations): array
+    {
+        $paint = (string) ($declarations['background'] ?? $declarations['background-color'] ?? '');
+        if ( '' === $paint || ! CssValueInspector::backgroundPaints($paint) || ! in_array(strtolower(trim((string) ($declarations['display'] ?? 'inline'))), array( 'inline', 'inline-block' ), true) ) {
+            return array();
+        }
+
+        return array_filter($declarations, static fn (string $property): bool => 1 === preg_match('/^(?:background|padding|border|box-shadow|display$)/', $property), ARRAY_FILTER_USE_KEY);
     }
 
     /**

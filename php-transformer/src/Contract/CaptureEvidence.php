@@ -36,6 +36,9 @@ final class CaptureEvidence
     /** On `<html>`: `wordpress` when capture restored core runtime emoji images to text. */
     public const RUNTIME_EMOJI = 'data-blocks-engine-capture-runtime-emoji';
 
+    /** On an iframe: its src names an opaque captured document asset. */
+    public const EMBEDDED_DOCUMENT = 'data-blocks-engine-capture-embedded-document';
+
     // Document variants and responsive documents.
 
     /** Presence marks an element as a body-equivalent captured document root. */
