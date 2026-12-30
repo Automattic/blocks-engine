@@ -15,12 +15,16 @@ use DOMElement;
  */
 final class DeviceDocumentCopies
 {
+    /** @var \WeakMap<DOMElement, array{showing: array<string, list<string>>, document: string|null}> */
+    private \WeakMap $ancestry;
+
     /** @var \WeakMap<\DOMDocument, list<string>> Devices with a captured document of their own. */
     private \WeakMap $deviceDocuments;
 
     public function __construct()
     {
         $this->deviceDocuments = new \WeakMap();
+        $this->ancestry = new \WeakMap();
     }
 
     /**
@@ -52,18 +56,51 @@ final class DeviceDocumentCopies
      *
      * @return list<string>
      */
-    public static function devicesReading(DOMElement $element): array
+    public function devicesReading(DOMElement $element): array
     {
-        $showing = self::devicesShowing($element, EngineMarker::CORE_VIEWPORTS);
-        $reading = 'desktop';
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) {
-                $reading = $node->getAttribute(CaptureEvidence::DEVICE_DOCUMENT);
-                break;
-            }
-        }
+        $showing = $this->showing($element, EngineMarker::CORE_VIEWPORTS);
+        $reading = $this->documentDevice($element) ?? 'desktop';
 
         return in_array($reading, $showing, true) || array() === $showing ? array( $reading ) : $showing;
+    }
+
+    /**
+     * Apply only this element's gates to the devices its parent shows.
+     * The caller drops this index when source selector inputs change.
+     *
+     * @param list<string> $devices
+     * @return list<string>
+     */
+    public function showing(DOMElement $element, array $devices): array
+    {
+        $key = implode("\0", $devices);
+        if (isset($this->ancestry[$element]['showing'][$key])) {
+            return $this->ancestry[$element]['showing'][$key];
+        }
+        $parent = $element->parentNode;
+        $showing = $parent instanceof DOMElement ? $this->showing($parent, $devices) : $devices;
+        $only = $element->getAttribute(CaptureEvidence::DEVICE_ONLY);
+        if ('' !== $only) {
+            $showing = array_intersect($showing, SourceDom::tokens($only));
+        }
+        $showing = array_values(array_diff($showing, SourceDom::tokens($element->getAttribute(CaptureEvidence::DEVICE_HIDE))));
+        if ($element->isConnected) {
+            $this->ancestry[$element] ??= array('showing' => array(), 'document' => $this->documentDevice($element));
+            $this->ancestry[$element]['showing'][$key] = $showing;
+        }
+        return $showing;
+    }
+
+    private function documentDevice(DOMElement $element): ?string
+    {
+        if (isset($this->ancestry[$element])) {
+            return $this->ancestry[$element]['document'];
+        }
+        if ($element->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT)) {
+            return $element->getAttribute(CaptureEvidence::DEVICE_DOCUMENT);
+        }
+        $parent = $element->parentNode;
+        return $parent instanceof DOMElement ? $this->documentDevice($parent) : null;
     }
 
     /**

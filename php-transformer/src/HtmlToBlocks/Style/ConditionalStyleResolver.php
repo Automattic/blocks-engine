@@ -1681,10 +1681,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return array();
         }
         $state = $this->session->sourceStyleResolutionState();
-        $reading = DeviceDocumentCopies::devicesReading($element);
+        $reading = $state->deviceCopies()->devicesReading($element);
         $resting = $this->boxDeclarationsByCondition($element, $state->matchingRules($element, 'image-shape'), array( $property ), true);
         $differing = array();
-        foreach ( array_diff(DeviceDocumentCopies::devicesShowing($element, $devices), $reading) as $device ) {
+        foreach ( array_diff($state->deviceCopies()->showing($element, $devices), $reading) as $device ) {
             $entries = $this->boxDeclarationsByCondition($element, $state->matchingRulesOnDevice($element, 'image-shape', $device), array( $property ), true);
             if ( $entries !== $resting && array() !== $entries ) {
                 $differing[$device] = $entries;

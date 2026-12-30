@@ -211,6 +211,7 @@ final class AuthorSelectorSemanticPreparer
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorInlineSemanticPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
+        $staysOnParentLine = new \WeakMap();
         foreach ( $authorSelectors as $authorSelector ) {
             $host = CssSelectorMatcher::pseudoElementHost($authorSelector['selector']);
             $selector = $host['selector'] ?? $authorSelector['selector'];
@@ -273,7 +274,7 @@ final class AuthorSelectorSemanticPreparer
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( $directAuthorLayoutItem
                     || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
-                        && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
+                        && ! ($staysOnParentLine[$element] ??= $this->inlineStaysOnParentLine($element)))
                     || $emptyBlock
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
@@ -284,6 +285,12 @@ final class AuthorSelectorSemanticPreparer
                 }
             }
         }
+    }
+
+    private function inlineStaysOnParentLine(DOMElement $element): bool
+    {
+        ++$this->analysisCache->inlineSemanticLineChecks;
+        return $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element);
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
