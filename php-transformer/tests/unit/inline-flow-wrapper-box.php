@@ -15,7 +15,6 @@ $track = '<div class="track" style="overflow:hidden;height:100%"><div class="sli
 $cases = array(
     'plain inline wrapper' => array('<span id="wrap">' . $track . '</span>', true),
     'wrapper with a text background' => array('<span id="wrap" style="background:#eee">' . $track . '</span>', true),
-    'image with a text background' => array('<span id="wrap" style="background:#eee"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="20"></span>', true),
     'wrapper with a background picture' => array('<span id="wrap" style="background:#eee url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)">' . $track . '</span>', false),
     'positioned wrapper' => array('<span id="wrap" style="position:relative">' . $track . '</span>', false),
     'painted wrapper' => array('<span id="wrap" style="padding:4px;background:#eee">' . $track . '</span>', false),
@@ -32,6 +31,11 @@ foreach ($cases as $name => [$body, $transparent]) {
     $isTransparent = str_contains($wrapper[1], 'blocks-engine-inline-flow-wrapper') && str_contains($css, ':where(.blocks-engine-inline-flow-wrapper){display:contents}');
     if ($transparent !== $isTransparent) throw new RuntimeException("$name: " . ($transparent ? 'generates no box around its flow content' : 'keeps the box its source gives it') . " (classes: {$wrapper[1]}).");
 }
+
+// Around an image the colour shows on a strip of text height, so the wrapper stays an inline box.
+$result = (new HtmlTransformer())->transform('<div><span style="background-color:#fff"><a href="b.html"><img src="a.png" width="40" height="20"></a></span></div>')->toArray();
+$css = implode("\n", array_column($result['assets'], 'content'));
+if (!preg_match('/<div class="[^"]*blocks-engine-inline-paint-wrapper[^"]*" style="background-color:#fff"/', (string) $result['serialized_blocks']) || !str_contains($css, ':where(.blocks-engine-inline-paint-wrapper){display:inline}')) throw new RuntimeException('A text background around an image keeps its inline box: ' . $result['serialized_blocks']);
 
 // The wrapper's own text keeps the colour, on the container's line.
 $html = '<div style="line-height:32px"><span style="background-color:#fff;line-height:15px"><div>Milk</div>Sugar</span></div>';

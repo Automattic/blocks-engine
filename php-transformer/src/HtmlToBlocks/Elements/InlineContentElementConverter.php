@@ -277,8 +277,9 @@ final class InlineContentElementConverter implements ElementConverter
                 $attrs = $this->styleResolver->presentationAttributes($element);
                 $line = $this->higherContainerLineHeight($element);
                 if ( null !== $this->inlineTextPaint($element) && $this->generatesNoBoxAroundFlowContent($element) ) {
-                    // The container's own line then holds the images.
-                    $attrs = $this->withoutBox($attrs);
+                    // The container's own line holds the images, and the
+                    // colour shows only on the strip of text height below them.
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS);
                 } elseif ( null !== $line ) {
                     $attrs['style']['typography']['lineHeight'] = $line;
                 }

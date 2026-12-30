@@ -658,6 +658,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS) ) {
+            $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_PAINT_WRAPPER_CLASS . '){display:inline}';
+        }
         foreach ( ButtonsPattern::HOST_FLOATS as $float ) {
             $class = ButtonsPattern::FLOATED_HOST_CLASS_PREFIX . $float;
             if ( str_contains($serializedBlocks, $class) ) {

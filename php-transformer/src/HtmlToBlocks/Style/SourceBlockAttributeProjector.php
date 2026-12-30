@@ -140,6 +140,8 @@ final class SourceBlockAttributeProjector
     public const BUTTONS_LINE_BOX_CLASS = 'blocks-engine-buttons-line-box';
     /** A group standing in for an inline wrapper around flow content; it generates no box. */
     public const INLINE_FLOW_WRAPPER_CLASS = 'blocks-engine-inline-flow-wrapper';
+    /** A group standing in for a coloured inline wrapper around images; it stays an inline box. */
+    public const INLINE_PAINT_WRAPPER_CLASS = 'blocks-engine-inline-paint-wrapper';
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
     /** What core's `elements.button` style sets, apart from the text decoration. */
     private const CORE_BUTTON_ELEMENT_PROPERTIES = array(
