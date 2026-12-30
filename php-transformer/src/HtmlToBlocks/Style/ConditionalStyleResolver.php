@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
@@ -481,15 +482,19 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * control is replaced by a native control with different markup.
      * @param list<string> $properties
      * @param bool $typeRulesOnly Keep only what unlayered rules without a class or id decide.
+     * @param string $state Interaction state the element itself is in, such as `hover`.
+     * @param ?callable(string): bool $excludeSelector Rules whose selector it accepts do not apply.
+     * @param bool $complete Rank cascade layers, and state a base longhand again beside a conditional shorthand it outranks.
      * @return array<string, array<string, string>> Empty key is the base rule.
      */
-    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false): array
+    public function authoredControlPresentation(DOMElement $element, array $properties, bool $typeRulesOnly = false, string $state = '', ?callable $excludeSelector = null, bool $complete = false): array
     {
         $groups = array('' => array());
         $requested = array_flip($properties);
         $author = $this->session->authorStyleAnalysis();
         $order = 0;
         foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+            $layer = $rule['layer'] ?? ($complete ? $this->conditionLayer($rule['conditions'] ?? array()) : null);
             $key = self::conditionKey($rule['conditions'] ?? array());
             $declarations = array_intersect_key($rule['declarations'] ?? array(), $requested);
             // A matching rule can establish the order of a condition even
@@ -497,17 +502,22 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             if (array() === $declarations && isset($groups[$key])) continue;
             $specificity = null;
             foreach ($rule['selectors'] ?? array() as $record) {
-                $selector = (string) ($record['selector'] ?? '');
-                if ('' === $selector || StyleResolver::selectorCarriesPseudoState($selector)) continue;
-                $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array());
+                // The source's own spacing stays on a selector (`.button {`).
+                $selector = trim((string) ($record['selector'] ?? ''));
+                if ('' === $selector || (null !== $excludeSelector && $excludeSelector($selector))) continue;
+                $atRest = '' === $state ? $selector : (string) preg_replace('/:' . $state . '(?![\w-])(?=[^\s>+~]*$)/i', '', $selector);
+                if (StyleResolver::selectorCarriesPseudoState($atRest)) continue;
+                if (1 === preg_match('/(?:^|[\s>+~])$/D', $atRest)) $atRest .= '*';
+                $match = $author->selectorMatchCache()->matches($element, $atRest, $atRest === $selector ? $record['parsed'] ?? array() : $this->session->sourceStyleResolutionState()->parsedSelector($atRest));
                 if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
-                $candidate = $this->cascade->specificity($selector);
+                // The parser weighs every state but `:focus-visible`, which weighs the same.
+                $candidate = $this->cascade->specificity('' === $state ? $selector : str_ireplace(':focus-visible', ':focus', $selector));
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
             $groups[$key] ??= array();
             foreach ($declarations as $property => $value) {
-                CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $rule['layer'] ?? null, 'order' => $order++, 'inline' => false));
+                CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $layer, 'order' => $order++, 'inline' => false));
             }
         }
         foreach (SourceDeclarations::inline($element) as $property => $value) {
@@ -517,6 +527,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         foreach ($groups as $condition => $facts) {
             foreach ($facts as $property => $fact) {
                 if ('' !== $condition && isset($groups[''][$property]) && !CssCascade::wins($fact, $groups[''][$property])) unset($facts[$property]);
+            }
+            foreach ('' !== $condition && $complete ? self::BOX_LONGHANDS : array() as $shorthand => $longhands) {
+                foreach (isset($facts[$shorthand]) ? $longhands : array() as $longhand) {
+                    $stated = $groups[''][$longhand] ?? null;
+                    if (null !== $stated && !isset($facts[$longhand]) && !CssCascade::wins($facts[$shorthand], $stated)) $facts[$longhand] = $stated;
+                }
             }
             if ($typeRulesOnly) {
                 $facts = array_filter($facts, static fn(array $fact): bool => !$fact['inline'] && null === $fact['layer'] && 0 === $fact['specificity'][0] && 0 === $fact['specificity'][1]);
@@ -528,6 +544,28 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $result[$condition] = array_map(static fn(array $fact): string => $fact['value'], $facts);
         }
         return $result;
+    }
+
+    private const BOX_LONGHANDS = array(
+        'background' => array('background-color'),
+        'border-radius' => array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'),
+        'padding' => array('padding-top', 'padding-right', 'padding-bottom', 'padding-left'),
+    );
+
+    /** @var array<string, int>|null Position of each top-level cascade layer, in the order the page registers them. */
+    private ?array $layerPositions = null;
+
+    /** @param array<int, mixed> $conditions */
+    private function conditionLayer(array $conditions): ?int
+    {
+        foreach ($conditions as $condition) {
+            if (1 !== preg_match('/^@layer\b\s*([^.]*)/i', trim((string) $condition), $name)) continue;
+            $this->layerPositions ??= array_flip((new AuthorCascadeLayerOrder())->names($this->session->sourceStyleResolutionState()->formLayoutCss()));
+
+            return $this->layerPositions[trim($name[1])] ??= count($this->layerPositions);
+        }
+
+        return null;
     }
 
     /**
