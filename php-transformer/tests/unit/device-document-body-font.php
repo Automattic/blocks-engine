@@ -51,6 +51,10 @@ $assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family'), '
 $css = $standIn('body{font:400 18px/1.5 Lora,serif}' . $gate . '{font:400 18px/1.5 Lora,serif}');
 $assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family') && !str_contains($css, 'Lora'), 'A font shorthand yields its family too. Got: ' . $css);
 
+// A capture also copies the body's size and scroll rules onto the group.
+$css = $standIn('body{font-family:Lora,serif;height:100%}' . $gate . '{font-family:Lora,serif;height:100%}');
+$assert(str_contains($css, ':where([data-be-d="desktop"]){height:100%}'), 'A rule with a box size stays on the group and yields the font too. Got: ' . $css);
+
 // Negative: one page whose document has a font of its own keeps it. Karla is the theme's second font.
 $css = $standIn('body{font-family:Lora,serif}' . $gate . '{font-family:Lora,serif}', 'body{font-family:Lora,serif}' . $gate . '{font-family:Karla,sans-serif}');
 $assert(str_contains($css, 'font-family--heading'), 'A document font that differs from the site font stays. Got: ' . $css);

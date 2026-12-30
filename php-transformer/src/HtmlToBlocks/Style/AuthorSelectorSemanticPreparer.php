@@ -365,10 +365,16 @@ final class AuthorSelectorSemanticPreparer
     {
         for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) {
-                return $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE);
+                return self::isPublishedDeviceDocument($node);
             }
         }
         return false;
+    }
+
+    /** Whether an element is a device document whose gate stays on the output wrapper. */
+    private static function isPublishedDeviceDocument(DOMElement $element): bool
+    {
+        return $element->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) && $element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE);
     }
 
     /**
@@ -516,6 +522,12 @@ final class AuthorSelectorSemanticPreparer
             // A marker on some of them would drop their attribute from the
             // output while the rule still asks for it.
             $matches = $this->matchingSourceElements($authorStyles, $selector, $parsed);
+            // A captured document keeps its device gate in the output, so a
+            // rule on the document itself needs no marker either.
+            if ( '' === EngineMarker::withoutDeviceDocumentGate($selector)
+                && array() === array_filter($matches, static fn (DOMElement $element): bool => ! self::isPublishedDeviceDocument($element)) ) {
+                continue;
+            }
             if ( null === $pseudoHost && ! isset($markerSelectors[$authorSelector['selector']])
                 && array() === array_filter($matches, fn (DOMElement $element): bool => 'img' === strtolower($element->tagName) || $this->hasBoxGeometry($element)
                     || $this->inputHostDropsDataState($element, $rightmost, $authorStyles, $projections))
