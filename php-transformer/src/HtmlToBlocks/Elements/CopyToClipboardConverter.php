@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConv
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Closure;
 use DOMDocument;
@@ -24,8 +25,9 @@ use SplObjectStorage;
 /**
  * Keeps a copy-to-clipboard control's behavior. A control core/button can
  * express (a text label) stays that core button, and its metadata names the
- * payload the theme publishes as the copy contract; anything else (an icon, a
- * nested payload or label structure) uses the companion block.
+ * payload the theme publishes as the copy contract. An SVG-only media action
+ * can use the native button box around an editable image. Other controls use
+ * the companion block.
  */
 final class CopyToClipboardConverter implements ElementConverter
 {
@@ -60,7 +62,8 @@ final class CopyToClipboardConverter implements ElementConverter
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly ?PatternTreeConverter $tree = null,
-        private readonly ?Closure $withDeviceVisibility = null
+        private readonly ?Closure $withDeviceVisibility = null,
+        private readonly ?Closure $inlineSvgButton = null
     ) {
     }
 
@@ -134,7 +137,9 @@ final class CopyToClipboardConverter implements ElementConverter
 
         $action = $this->session->capturedButtonAction($element);
         if ( null !== $action ) {
-            return ConversionOutcome::handled($this->block($element, '', $action['action'], $action['mediaToken']));
+            $native = 'play-media' === $action['action'] ? $this->corePlayButton($element, $action['mediaToken']) : null;
+
+            return ConversionOutcome::handled($native ?? $this->block($element, '', $action['action'], $action['mediaToken']));
         }
 
         if ( ! $this->hasCopyAffordance($element) ) {
@@ -210,6 +215,34 @@ final class CopyToClipboardConverter implements ElementConverter
         ), static fn (string $value, string $key): bool => 'text' === $key || '' !== $value, ARRAY_FILTER_USE_BOTH);
         unset($button);
         $fallbacks = $candidateFallbacks;
+
+        return $block;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function corePlayButton(DOMElement $element, string $mediaToken): ?array
+    {
+        $icon = $element->firstElementChild;
+        if ( null === $this->inlineSvgButton || ! $icon instanceof DOMElement || 1 !== SourceDom::childElementCount($element)
+            || 'svg' !== strtolower($icon->tagName) || '' !== $this->visibleTextExcluding($element, $icon)
+            || '' === PassiveIcon::sanitize(SourceDom::outerHtml($icon)) ) {
+            return null;
+        }
+        $block = ($this->inlineSvgButton)($element, $icon);
+        if ( null === $block ) {
+            return null;
+        }
+        // The editable group publishes as the actual button around its icon.
+        // The action script binds to that button, not to an editor wrapper.
+        $box = &$block['attrs']['metadata']['blocksEngineControlBox'];
+        unset($box['disabled']);
+        $box['type'] = 'button';
+        $box['aria-label'] = $this->recordedActionName($element, '');
+        if ( '' === $box['aria-label'] ) {
+            $box['aria-label'] = 'Play';
+        }
+        $box['data-blocks-engine-button-action'] = 'play-media';
+        $box['data-blocks-engine-action-media'] = $mediaToken;
 
         return $block;
     }

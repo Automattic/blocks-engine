@@ -860,8 +860,9 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * @return array<string, mixed>|null
      */
-    public function controlArtworkImageBlock(DOMElement $element): ?array
+    public function controlArtworkImageBlock(DOMElement $element, bool $requireInline = false): ?array
     {
+        if ($requireInline && !self::inlineSvgImageRuntimeKeeps($element)) return null;
         $html = $this->sanitizeInlineSvgMarkup($element);
         if (!SourceDom::isSafeSvgContent($html)) return null;
         if (0 === $element->getElementsByTagName('use')->length) return $this->inPageSvgImageBlock($element, $html);
