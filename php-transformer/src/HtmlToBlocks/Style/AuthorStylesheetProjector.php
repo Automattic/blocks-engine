@@ -1382,7 +1382,11 @@ final class AuthorStylesheetProjector
     {
         $properties = NavigationContainerHostScope::tagHostProperties($declarations);
         $lifted = array_intersect_key($declarations, array('display' => true, 'align-items' => true));
-        if ( array() === $lifted && array() === $properties ) return '';
+        // Core's own `position:relative` outweighs a rule for bare tags. At
+        // Core's weight, printed after it, the rule still yields to a class.
+        $position = CssValueInspector::comparable(CssValueInspector::withoutImportant($declarations['position'] ?? ''));
+        $positions = in_array($position, array( 'absolute', 'fixed', 'sticky', '-webkit-sticky' ), true) ? array( 'position' => $declarations['position'] ) : array();
+        if ( array() === $lifted && array() === $properties && array() === $positions ) return '';
         $rules = '';
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $selector = trim($selector);
@@ -1407,6 +1411,9 @@ final class AuthorStylesheetProjector
             foreach ( CssStylesheetTransformer::splitSelectorList($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) ?? array() as $arm ) {
                 if ( ! str_contains($arm, '.' . $marker) || str_contains($arm, '.wp-block-') ) continue;
                 $target = trim($arm) . '.wp-block-navigation.wp-block-navigation';
+                if ( array() !== $positions && 1 !== preg_match('/[.#\[:]/', $selector) ) {
+                    $rules .= ':where(' . trim($arm) . ').wp-block-navigation{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($positions) . '}';
+                }
                 if ( array() !== $lifted ) {
                     $rules .= $target . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}';
                 }
