@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -629,6 +630,7 @@ final class StyleResolver implements ElementPresentationResolver
         $sources = array_merge(array($element), iterator_to_array($element->getElementsByTagName('*')));
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
         $paintsSpaces = new \SplObjectStorage();
+        $collapsesSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
             $collapse = '';
             for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
@@ -643,6 +645,7 @@ final class StyleResolver implements ElementPresentationResolver
                 }
                 continue;
             }
+            $collapsesSpaces[$targets[$index]] = $source;
             $endsWithSpace = false;
             foreach ($targets[$index]->childNodes as $child) {
                 if ($child instanceof \DOMText) {
@@ -655,10 +658,80 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
+        $this->dropLineEdgeSpaces($element, $clone, array_combine(array_map('spl_object_id', $targets), $sources), $collapsesSpaces);
         if ($paintsSpaces->count() > 0) {
             self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
             self::keepPaintedBlankLine($clone, $paintsSpaces);
         }
+    }
+
+    /**
+     * CSS removes a collapsible space at the start and the end of a line. An
+     * editable RichText is `white-space: pre-wrap` and paints it: the line
+     * after `<br> ` starts one space late, and a centred one is off by half of
+     * it. Drop the spaces a break or the edge of the text block makes
+     * invisible, wherever inline elements put them. A break that some viewport
+     * or device hides joins its two lines there, so its space stays.
+     *
+     * @param array<int, DOMElement> $sources Source elements by the object id of their clone.
+     * @param \SplObjectStorage<DOMElement, DOMElement> $collapsesSpaces Clones whose own text collapses.
+     */
+    private function dropLineEdgeSpaces(DOMElement $element, DOMElement $clone, array $sources, \SplObjectStorage $collapsesSpaces): void
+    {
+        if ('' === trim($clone->textContent, ' ') || (1 !== preg_match('/^ | $/', $clone->textContent) && 0 === $clone->getElementsByTagName('br')->length)) return;
+        $display = CssValueInspector::comparable($this->authorViewport->reference($element, array('display'))['display'] ?? '');
+        $textBlock = 1 === preg_match('/^(?:p|h[1-6])$/i', $element->tagName) && !str_starts_with($display, 'inline') && 'contents' !== $display;
+        $atLineStart = $textBlock;
+        // Text since the last painted glyph or box, whose spaces end a line if a break follows.
+        $tail = array();
+        $endLine = static function () use (&$tail): void {
+            foreach (array_reverse($tail) as $text) {
+                $text->data = rtrim($text->data, ' ');
+                if ('' !== $text->data) break;
+            }
+            $tail = array();
+        };
+        $leaves = iterator_to_array((new \DOMXPath($clone->ownerDocument))->query('.//text()|.//*[not(node())]', $clone) ?: array(), false);
+        foreach ($leaves as $index => $node) {
+            if ($node instanceof \DOMText) {
+                if (!$node->parentNode instanceof DOMElement || !isset($collapsesSpaces[$node->parentNode])) {
+                    $atLineStart = false;
+                    $tail = array();
+                    continue;
+                }
+                if ($atLineStart) $node->data = ltrim($node->data, ' ');
+                if ('' === $node->data) continue;
+                $atLineStart = false;
+                if ('' !== trim($node->data, ' ')) $tail = array();
+                $tail[] = $node;
+            } elseif ($node instanceof DOMElement) {
+                $source = $sources[spl_object_id($node)] ?? null;
+                $next = $leaves[$index + 1] ?? null;
+                $spaced = array() !== $tail && str_ends_with(end($tail)->data, ' ') || $next instanceof \DOMText && str_starts_with($next->data, ' ');
+                $atLineStart = $spaced && 'br' === strtolower($node->tagName) && null !== $source && $this->breaksLineEverywhere($source);
+                if ($atLineStart) $endLine();
+                $tail = array();
+            }
+        }
+        if ($textBlock) $endLine();
+    }
+
+    /** Whether no captured device and no viewport hides the line break. */
+    private function breaksLineEverywhere(DOMElement $break): bool
+    {
+        foreach (SourceDom::tokens($break->getAttribute('class')) as $class) {
+            if (1 !== preg_match('/^(?:' . preg_quote(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, '/') . '|' . preg_quote(EngineMarker::DEVICE_HIDE_CLASS_PREFIX, '/') . ')/', $class) && !CaptureEvidence::isDeviceIslandClass($class)) continue;
+            return false;
+        }
+        // Device copies folded into one block hide the breaks of one copy where the other showed.
+        for ($element = $break->parentNode; $element instanceof DOMElement; $element = $element->parentNode) {
+            if (str_contains($element->getAttribute('class'), EngineMarker::DEVICE_COPY_CLASS_PREFIX)) return false;
+        }
+        foreach ($this->authorViewport->sampleWidths() as $width) {
+            if ('none' === CssValueInspector::comparable($this->authorViewport->atViewport($break, array('display'), $width)['display'] ?? '')) return false;
+        }
+
+        return !$this->authorViewport->differsByCaptureDevice($break, 'display');
     }
 
     /**
