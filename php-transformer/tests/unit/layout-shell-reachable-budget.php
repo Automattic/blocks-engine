@@ -69,6 +69,14 @@ if (str_contains($result['serialized_blocks'], 'layout-shell') || 28 !== $depth(
     throw new RuntimeException('A run must stay native when a branch that keeps its Groups is deeper.');
 }
 
+// An ancestor fold saves the branching Group inside the shell, not as part of
+// it. Its level makes the budget unreachable, so keep the ancestors native.
+$branchingGroup = '<div id="display-shelves"><p>Today’s selection</p>' . $nest('shelf', 18, '<p>Fresh bread</p>') . '</div>';
+$result = $transform(str_replace('<p>Leaf</p>', $branchingGroup, $nest('case', 4)));
+if (str_contains($result['serialized_blocks'], '/layout-shell ') || 24 !== $depth($result['blocks'])) {
+    throw new RuntimeException('The reachability estimate must count the branching Group retained by an ancestor fold.');
+}
+
 // The document ratio: folding a run of two around branches of single-child
 // boxes no shell can take leaves the ratio exceeded, so it buys nothing.
 $stuck = '';
