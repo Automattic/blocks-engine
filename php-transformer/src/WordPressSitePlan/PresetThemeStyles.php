@@ -1409,8 +1409,9 @@ final class PresetThemeStyles
      * no preset of its own.
      *
      * @param array<string,true> $tokens The element's tokens (PresetCascade::tagTokens()).
+     * @param bool $contextual Whether the block states this font itself, which it does for one that a rule gives it by its place (`.brand h1`).
      */
-    public function inheritsFont(string $html, string $value, array $tokens): bool
+    public function inheritsFont(string $html, string $value, array $tokens, bool $contextual = false): bool
     {
         if (!preg_match('/^<(h[1-6]|p|div|ul|ol|li|blockquote)\b/i', $html, $match)) return false;
         $tag = strtolower($match[1]);
@@ -1421,20 +1422,23 @@ final class PresetThemeStyles
         // quotes): their font participates in the cascade of descendant blocks,
         // not just this text. Heading defaults have their own projection.
         if ('p' === $tag && array() !== $this->fontRules) return false;
-        return null !== $default && $this->values->sameFont($value, $default) && !$this->classKeepsFont($tag, $tokens);
+        return null !== $default && $this->values->sameFont($value, $default) && !$this->classKeepsFont($tag, $tokens, $contextual);
     }
 
     /**
      * Whether a rule on one of the element's classes still states its default
      * font in the published stylesheet, because yieldDefaults() cannot prove
      * that dropping it renders the same. It would hide a Global Styles edit
-     * from the element, so the block has to state the font to own it.
+     * from the element, so the block has to state the font to own it. A
+     * descendant rule on the heading level itself (`.brand h1`) names no class
+     * to match, so it counts for a font the block has by its place.
      *
      * @param array<string,true> $tokens
      */
-    private function classKeepsFont(string $tag, array $tokens): bool
+    private function classKeepsFont(string $tag, array $tokens, bool $contextual): bool
     {
         $target = isset($this->fontDefaults[$tag]) ? $tag : 'body';
+        $heading = 1 === preg_match('/^h[1-6]$/', $tag);
         foreach ($this->fontRules as $rule) {
             $unread = $this->statesUnreadFont($rule);
             if (!$unread && (null === $rule['value'] || $rule['inherits'] || !$this->rendersDefaultFont($target, $rule['value']))) continue;
@@ -1443,10 +1447,15 @@ final class PresetThemeStyles
                 $classes = self::requiredSubjectClasses($arm);
                 $matches = $matches || (array() !== $classes && array() === array_filter($classes, static fn(string $class): bool => !isset($tokens['class:' . $class])));
             }
+            if ($contextual && !$matches && $heading && $tag === strtolower(PresetCascade::subjectCompound($rule['selector'])) && $tag !== strtolower(trim($rule['selector']))) {
+                // bindStylesheet() yields it as it does the bare heading rule.
+                if (!$unread && $rule['unconditional'] && $this->rendersDefaultFont($tag, $rule['value']) && !$this->hasCompetingFont($tag)) continue;
+                $matches = true;
+            }
             if (!$matches) continue;
             if ($unread) return true;
             if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) {
-                if (1 === preg_match('/^h[1-6]$/', $tag) && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
+                if ($heading && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
                 continue;
             }
             $class = $this->soleClassArm(trim($rule['selector']));

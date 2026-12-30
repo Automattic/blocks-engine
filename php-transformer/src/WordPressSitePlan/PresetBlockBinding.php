@@ -569,7 +569,7 @@ final class PresetBlockBinding
             // Nor may a class outlive the inline style another device swaps
             // out, unless the block needs none and inherits the family.
             $perDevice = is_string($literal) && isset($deviceInline[$property])
-                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal), $tokens));
+                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal), $tokens, true));
             if ($important || $perDevice || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
@@ -580,7 +580,7 @@ final class PresetBlockBinding
             }
             // Element defaults own matching fonts; a preset class would pin
             // the block to the imported font after a Global Styles change.
-            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''), $tokens)) {
+            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''), $tokens, is_string($literal))) {
                 $attributes->{$attribute} = $slug;
                 $d->addClasses[] = sprintf($presetClass, $slug);
             }
