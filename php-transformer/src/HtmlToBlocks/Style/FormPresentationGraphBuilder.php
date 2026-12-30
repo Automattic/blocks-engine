@@ -53,11 +53,15 @@ final class FormPresentationGraphBuilder
     private const MAX_UNSUPPORTED_RULE_PROPERTIES = 64;
     /**
      * The inherited text properties a label or button caption reads from its
-     * text carrier when it declares none itself, including the caption's case.
+     * text carrier when it declares none itself, including the caption's case
+     * and font smoothing.
      */
     private const TYPOGRAPHY_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'text-transform',
+        ...self::SMOOTHING_PROPERTIES,
     );
+    /** How the browser smooths glyph edges, which sets how heavy the text looks. */
+    private const SMOOTHING_PROPERTIES = array('-webkit-font-smoothing', '-moz-osx-font-smoothing');
     /** The paint properties one control renders itself: its text colour and background fill. */
     private const PAINT_PROPERTIES = array(
         'color', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
@@ -108,7 +112,7 @@ final class FormPresentationGraphBuilder
     /** The text properties a visible group caption reports; a legend needs typography, not the wrapper's box. */
     private const GROUP_CAPTION_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight',
-        'letter-spacing', 'line-height', 'text-align', 'text-transform',
+        'letter-spacing', 'line-height', 'text-align', 'text-transform', ...self::SMOOTHING_PROPERTIES,
         // The distance the source keeps between the caption and what follows it.
         'margin', 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end',
     );
@@ -180,7 +184,9 @@ final class FormPresentationGraphBuilder
         'text-align', 'text-decoration', 'text-indent', 'text-transform', 'vertical-align', 'width',
         'align-self', 'bottom', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'inset', 'justify-self',
         'left', 'margin-block', 'margin-inline', 'order', 'position', 'right', 'top', 'transform', 'z-index',
-        'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'justify-content', 'gap'
+        'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'justify-content', 'gap',
+        // Whether a text area shows a resize handle.
+        'resize', ...self::SMOOTHING_PROPERTIES,
     );
     /** Side shorthands read from the source and reported as their longhands. */
     private const BORDER_SIDES = array('border-top', 'border-right', 'border-bottom', 'border-left');
