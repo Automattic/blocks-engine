@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact | Our Primary School</title>
+<meta name="description" content="How to call, email or visit the school, report an absence or book a tour.">
+<link rel="icon" href="images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="page-contact">
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <a class="brand" href="index.html"><img src="images/logo.svg" alt="" width="48" height="48"><span>Our Primary School</span></a>
+  <button class="menu-button" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+  <nav id="site-nav" class="site-nav" aria-label="Main"><ul><li><a href="about.html">About</a></li><li><a href="admissions.html">Admissions</a></li><li><a href="term-dates.html">Term dates</a></li><li><a href="news.html">News</a></li><li><a href="staff.html">Staff</a></li><li><a href="parents.html">Parents</a></li><li><a href="contact.html" aria-current="page">Contact</a></li></ul></nav>
+</header>
+<main id="main">
+<section class="board board-orange">
+  <div class="wrap board-text"><h1>Say hello, or tell us who’s got a cold</h1><p>The office is the best place to start. If they don’t know, they know who does.</p></div>
+  <img class="scene" src="images/paper-planes.webp" alt="Cut-paper picture of paper planes flying over a row of colourful houses with the school in the middle" width="2000" height="675">
+</section>
+<div class="wrap contact-grid">
+<div>
+<section id="absence" class="absence"><h2>Report an absence</h2><p>Please tell us before 8.50, every day your child is away.</p><p class="phone"><a href="tel:0000000000">000 000 0000</a></p><p>Leave your child’s name, their class and what’s wrong. You can also <a href="mailto:office@yourschool.example">email the office</a>.</p></section>
+<section><h2>School office</h2><dl><dt>Open</dt><dd>School days, 8.30 to 4.00</dd><dt>Phone</dt><dd><a href="tel:0000000000">000 000 0000</a></dd><dt>Email</dt><dd><a href="mailto:office@yourschool.example">office@yourschool.example</a></dd><dt>Address</dt><dd>Street address<br>Town and postcode</dd></dl><p class="draft-note">Phone, email, address and hours are placeholders.</p></section>
+<section><h2>Getting here</h2><p>Walk, scoot or cycle if you can. There are racks inside the gate. If you drive, please park a few streets away and keep the crossing clear.</p></section>
+</div>
+<form class="form" id="message" action="#message" method="post">
+<h2>Send a message</h2>
+<p><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required></p>
+<p><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required></p>
+<p><label for="topic">What is it about?</label><select id="topic" name="topic"><option>Booking a visit</option><option>Applying for a place</option><option>My child’s class</option><option>Something else</option></select></p>
+<p><label for="msg">Message</label><textarea id="msg" name="message" rows="6" required></textarea></p>
+<p class="hint">For anything urgent, or if your child is ill today, please call instead.</p>
+<button class="button" type="submit">Send message</button>
+<p class="form-status" role="status"></p>
+</form>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><p class="footer-name">Our Primary School</p><p>Street address<br>Town and postcode</p></div>
+    <div><p><a href="tel:0000000000">000 000 0000</a><br><a href="mailto:office@yourschool.example">office@yourschool.example</a></p><p><a href="contact.html#absence">Report an absence</a></p></div>
+    <nav aria-label="Footer"><ul><li><a href="about.html">About</a></li><li><a href="admissions.html">Admissions</a></li><li><a href="term-dates.html">Term dates</a></li><li><a href="news.html">News</a></li><li><a href="staff.html">Staff</a></li><li><a href="parents.html">Parents</a></li><li><a href="contact.html">Contact</a></li></ul></nav>
+  </div>
+</footer>
+<script src="js/site.js"></script>
+</body>
+</html>

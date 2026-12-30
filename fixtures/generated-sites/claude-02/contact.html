@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact: Church Name</title>
+<meta name="description" content="Address, phone, email and office hours for Church Name.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="name" href="index.html">Church Name</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="services.html">Service times</a></li>
+        <li><a href="about.html">About</a></li>
+        <li><a href="events.html">Events</a></li>
+        <li><a href="contact.html" aria-current="page">Contact</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="pagehead">
+  <div class="wrap">
+    <h1>Contact us</h1>
+    <p class="lead">Ask a question, request a prayer, or let us know you’re coming.</p>
+  </div>
+</div>
+<section>
+  <div class="wrap contact">
+    <div>
+      <h2 class="sr">Contact details</h2>
+      <dl>
+        <dt>Find us</dt><dd>123 Street Name<br>Town, Region, Postcode</dd>
+        <dt>Phone</dt><dd><a href="tel:+10000000000">(000) 000-0000</a></dd>
+        <dt>Email</dt><dd><a href="mailto:office@example.org">office@example.org</a></dd>
+        <dt>Office hours</dt><dd>Tuesday to Friday, 9:00 am to 1:00 pm</dd>
+        <dt>Parking</dt><dd>Add where visitors can park and the nearest bus stop.</dd>
+      </dl>
+    </div>
+    <div>
+      <h2>Send a message</h2>
+      <form id="message-form">
+        <div><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required></div>
+        <div><label for="email">Your email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+        <div><label for="message">Message</label><textarea id="message" name="message" required></textarea></div>
+        <button class="button" type="submit">Send message</button>
+        <p class="note" id="form-note" role="status"></p>
+      </form>
+    </div>
+  </div>
+</section>
+<div class="banner banner-top"><div class="wrap"><img src="images/church.jpg" width="1800" height="1125" alt="Illustration of a white church with a steeple, a bell and a red front door" loading="lazy"></div></div>
+<script>
+/* Design preview only: the form is connected when the site goes onto WordPress. */
+document.getElementById('message-form').addEventListener('submit', function (e) {
+  e.preventDefault();
+  document.getElementById('form-note').textContent = 'This is a design preview, so your message was not sent.';
+});
+</script>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <div><a class="name" href="index.html">Church Name</a><p>Sunday worship at 10:00 am</p></div>
+    <p>123 Street Name<br>Town, Region, Postcode</p>
+    <p><a href="tel:+10000000000">(000) 000-0000</a><br><a href="mailto:office@example.org">office@example.org</a></p>
+  </div>
+</footer>
+</body>
+</html>
