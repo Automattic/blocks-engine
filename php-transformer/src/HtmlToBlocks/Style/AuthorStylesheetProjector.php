@@ -1491,7 +1491,7 @@ final class AuthorStylesheetProjector
 
         $css .= $this->editorOverrideRules($css, $context);
 
-        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
+        return $this->withoutEditorEmptyGroupLayer($css, $context->emittedMarkup) . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
     }
 
     /**
@@ -1778,6 +1778,32 @@ final class AuthorStylesheetProjector
                 return array() === $selectors ? '' : implode(',', $selectors) . '{' . $body . '}';
             }
         );
+    }
+
+    /**
+     * That element is also one more step to count: a rule for a container's
+     * grandchildren (`.row > * > *`) would reach an empty Group that is its
+     * child. Keep such a step off it.
+     */
+    private function withoutEditorEmptyGroupLayer(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return $css;
+        }
+        $changed = false;
+        $guarded = ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup, &$changed): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $kept = EditorShellBoundary::withoutEmptyGroupLayer($selector, $markup);
+                    $changed = $changed || null !== $kept;
+                    $selectors[] = $kept ?? trim($selector);
+                }
+                return ( array() === $selectors ? $prelude : implode(',', $selectors) ) . '{' . $body . '}';
+            }
+        );
+        return $changed ? $guarded : $css;
     }
 
     /**
