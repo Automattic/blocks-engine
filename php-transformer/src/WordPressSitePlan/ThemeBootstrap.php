@@ -149,10 +149,13 @@ add_filter( 'render_block_core/image', static function ( string $content, array 
     $family = $picture || ! empty( $selection['srcset'] );
     $loading = in_array( $selection['loading'] ?? null, array( 'lazy', 'eager' ), true ) ? $selection['loading'] : null;
     $priority = in_array( $selection['fetchpriority'] ?? null, array( 'high', 'low', 'auto' ), true ) ? $selection['fetchpriority'] : null;
-    if ( ! $family && null === $loading && null === $priority ) return $content;
+    $devices = is_string( $selection['deviceInline'] ?? null ) ? $selection['deviceInline'] : null;
+    if ( ! $family && null === $loading && null === $priority && null === $devices ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'IMG' ) || $tag->get_attribute( 'src' ) !== $selection['src'] ) return $content;
     if ( null !== $priority ) $tag->set_attribute( 'fetchpriority', $priority );
+    // The capture overlay reads it from the element whose style it replaces.
+    if ( null !== $devices ) $tag->set_attribute( 'data-blocks-engine-capture-device-inline', $devices );
     if ( ! $family ) {
         if ( null !== $loading ) $tag->set_attribute( 'loading', $loading );
         return $tag->get_updated_html();
