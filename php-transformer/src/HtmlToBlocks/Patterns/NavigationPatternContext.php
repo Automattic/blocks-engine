@@ -1731,16 +1731,20 @@ final class NavigationPatternContext
         foreach ( array( '', 'hover', 'focus', 'focus-visible', 'active' ) as $state ) {
             $shown = $conditional->authoredControlPresentation($anchor, $properties, state: $state, complete: true);
             $reaches = $conditional->authoredControlPresentation($anchor, $properties, state: $state, excludeSelector: $namesOwnClass, complete: true);
+            $everywhere = array();
             foreach ( $shown as $condition => $declarations ) {
                 $carried = array();
-                foreach ( $families as $family ) {
+                foreach ( $families as $index => $family ) {
                     // The padding at rest travels with the item's reset ({@see self::currentItemBox()}).
                     if ( 'padding' === $family[0] && ( '' === $condition || '' !== $state ) ) continue;
                     $stated = array_intersect_key($declarations, array_flip($family));
                     $known = '' === $state ? ( $resting[$condition] ?? array() ) : ( $base[$condition] ?? array() ) + ( $base[''] ?? array() );
+                    // What this state carries at every width is what a condition changes.
+                    if ( '' !== $condition && isset($everywhere[$index]) ) $known = $shown[''];
                     // A rule that reaches the link is still outranked by the paint it overrides.
                     $overrides = $stated !== array_intersect_key($reaches[$condition] ?? array(), $stated) || ( ( '' !== $state || '' !== $condition ) && array() !== $paint );
                     if ( ! $overrides || $stated === array_intersect_key($known, $stated) ) continue;
+                    if ( '' === $condition ) $everywhere[$index] = true;
                     foreach ( $stated as $property => $value ) {
                         if ( $this->safeNavigationBoxValue('border-radius', CssValueInspector::withoutImportant($value)) ) $carried[$property] = $value;
                     }
@@ -1749,7 +1753,7 @@ final class NavigationPatternContext
                 $paint[] = array(
                     'condition' => $condition,
                     'state' => $state,
-                    'declarations' => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . trim(CssValueInspector::withoutImportant($value)), array_keys($carried), $carried)),
+                    'declarations' => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . trim(CssValueInspector::withoutImportant($value)) . ( CssValueInspector::isImportant($value) ? '!important' : '' ), array_keys($carried), $carried)),
                     'important' => array() !== array_filter($carried, CssValueInspector::isImportant(...)),
                 );
             }

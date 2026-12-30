@@ -21,6 +21,9 @@ $cases = array(
     'hover and phones' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@media (max-width:600px){.button{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '(max-width:600px)|' => 'background:#0a0', '|:hover' => 'background:#111' ) ),
     'phones only' => array( 'button', "@media (max-width:600px){.button{background:#0a0;$box}}", array( '(max-width:600px)|' => 'background:#0a0;border-radius:60px;padding:12px 24px' ) ),
     'hover on phones only' => array( 'button', ".button{background:#ffcf52;$box}@media (max-width:600px){a:hover{background:#111}}", array( '|' => 'background:#ffcf52;border-radius:60px', '(max-width:600px)|:hover' => 'background:#111' ) ),
+    'focus from the keyboard' => array( 'button', ".button{background:#ffcf52;$box}a:focus-visible{background:#111}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:focus-visible' => 'background:#111' ) ),
+    'phones restore the resting fill on hover' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@media (max-width:600px){a:hover{background:#ffcf52}}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:hover' => 'background:#111', '(max-width:600px)|:hover' => 'background:#ffcf52' ) ),
+    'important on phones' => array( 'button', '.button{background:#ffcf52!important;padding:10px!important}a{background:#00f!important}@media (max-width:600px){.button{padding:4px!important}}', array( '|' => 'background:#ffcf52!important', '(max-width:600px)|' => 'padding:4px!important' ) ),
     'hover in a layer' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@layer theme{a:hover{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:hover' => 'background:#111' ) ),
     'hover that loses' => array( 'button', "a:hover{background:#111}nav .button{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
     'a stronger longhand' => array( 'button', ".button{background:#ffcf52;$box}a[aria-current]{background-color:#0a0}", array( '|' => 'background:#ffcf52;background-color:#0a0;border-radius:60px' ) ),
@@ -36,7 +39,7 @@ foreach ( $cases as $name => $case ) {
     $html = '<!doctype html><html><head><style>nav{display:flex;gap:30px}' . $style . '</style></head><body>'
         . '<header><nav><a href="#visit">Visit</a><a' . ( '' === $class ? '' : ' class="' . $class . '"' ) . ' href="donate.html" aria-current="page">Donate</a></nav></header><main><p>Text</p></main></body></html>';
     $css = implode("\n", array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
-    preg_match_all('/(?:@media ([^{]*)\{)?[^{}]*>\.wp-block-navigation-item__content\[aria-current="page"\](:hover)?\{([^}]*(?:background|border-radius)[^}]*)\}/', $css, $rules, PREG_SET_ORDER);
+    preg_match_all('/(?:@media ([^{]*)\{)?[^{}]*>\.wp-block-navigation-item__content\[aria-current="page"\](:[\w-]+)?\{([^}]*(?:background|border-radius|padding)[^}]*)\}/', $css, $rules, PREG_SET_ORDER);
     $paint = array();
     foreach ( $rules as $rule ) $paint[ $rule[1] . '|' . $rule[2] ] = $rule[3];
     if ( $expected !== $paint ) {

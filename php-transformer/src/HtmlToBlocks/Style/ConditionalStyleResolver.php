@@ -506,9 +506,11 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 if ('' === $selector || (null !== $excludeSelector && $excludeSelector($selector))) continue;
                 $atRest = '' === $state ? $selector : (string) preg_replace('/:' . $state . '(?![\w-])(?=[^\s>+~]*$)/i', '', $selector);
                 if (StyleResolver::selectorCarriesPseudoState($atRest)) continue;
-                $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array(), $atRest !== $selector);
+                if (1 === preg_match('/(?:^|[\s>+~])$/D', $atRest)) $atRest .= '*';
+                $match = $author->selectorMatchCache()->matches($element, $atRest, $atRest === $selector ? $record['parsed'] ?? array() : $this->session->sourceStyleResolutionState()->parsedSelector($atRest));
                 if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
-                $candidate = $this->cascade->specificity($selector);
+                // The parser weighs every state but `:focus-visible`, which weighs the same.
+                $candidate = $this->cascade->specificity('' === $state ? $selector : str_ireplace(':focus-visible', ':focus', $selector));
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
