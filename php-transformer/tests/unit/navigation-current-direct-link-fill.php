@@ -16,14 +16,20 @@ $box = 'padding:12px 24px;border-radius:60px';
 $cases = array(
     'any class' => array( 'button', ".button{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
     'state class' => array( 'active', ".active{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
-    'gradient and shadow' => array( 'button', ".button{background:linear-gradient(#ffcf52,#f80);box-shadow:0 1px #000;$box}", array( '|' => 'background:linear-gradient(#ffcf52,#f80);box-shadow:0 1px #000;border-radius:60px' ) ),
+    'gradient and shadow' => array( 'button', ".button{background:linear-gradient(#ffcf52,#f80);box-shadow:0 1px #000;$box}", array( '|' => 'background:linear-gradient(#ffcf52,#f80);border-radius:60px;box-shadow:0 1px #000' ) ),
     'a corner of its own' => array( 'button', ".button{background:#ffcf52;$box;border-top-left-radius:0}", array( '|' => 'background:#ffcf52;border-radius:60px;border-top-left-radius:0' ) ),
     'hover and phones' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@media (max-width:600px){.button{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '(max-width:600px)|' => 'background:#0a0', '|:hover' => 'background:#111' ) ),
-    'phones only' => array( 'button', "@media (max-width:600px){.button{background:#0a0;$box}}", array( '(max-width:600px)|' => 'background:#0a0;padding:12px 24px;border-radius:60px' ) ),
+    'phones only' => array( 'button', "@media (max-width:600px){.button{background:#0a0;$box}}", array( '(max-width:600px)|' => 'background:#0a0;border-radius:60px;padding:12px 24px' ) ),
+    'hover on phones only' => array( 'button', ".button{background:#ffcf52;$box}@media (max-width:600px){a:hover{background:#111}}", array( '|' => 'background:#ffcf52;border-radius:60px', '(max-width:600px)|:hover' => 'background:#111' ) ),
+    'hover in a layer' => array( 'button', ".button{background:#ffcf52;$box}a:hover{background:#111}@layer theme{a:hover{background:#0a0}}", array( '|' => 'background:#ffcf52;border-radius:60px', '|:hover' => 'background:#111' ) ),
+    'hover that loses' => array( 'button', "a:hover{background:#111}nav .button{background:#ffcf52;$box}", array( '|' => 'background:#ffcf52;border-radius:60px' ) ),
+    'a stronger longhand' => array( 'button', ".button{background:#ffcf52;$box}a[aria-current]{background-color:#0a0}", array( '|' => 'background:#ffcf52;background-color:#0a0;border-radius:60px' ) ),
+    'important padding' => array( 'button', '.button{background:#ffcf52;padding-left:24px!important}', array( '|' => 'background:#ffcf52' ), 'padding-left:0!important' ),
     // These rules reach the link by themselves.
     'no class of its own' => array( '', 'a[aria-current]{background:red;border-radius:20px;border-top-left-radius:0}a:hover{background:blue}', array() ),
 );
-foreach ( $cases as $name => list($class, $style, $expected) ) {
+foreach ( $cases as $name => $case ) {
+    list($class, $style, $expected) = $case;
     $html = '<!doctype html><html><head><style>nav{display:flex;gap:30px}' . $style . '</style></head><body>'
         . '<header><nav><a href="#visit">Visit</a><a' . ( '' === $class ? '' : ' class="' . $class . '"' ) . ' href="donate.html" aria-current="page">Donate</a></nav></header><main><p>Text</p></main></body></html>';
     $css = implode("\n", array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
@@ -35,7 +41,7 @@ foreach ( $cases as $name => list($class, $style, $expected) ) {
     }
     preg_match_all('/:has\(>\.wp-block-navigation-item__content\[aria-current="page"\]\)\{([^}]*)\}/', $css, $item);
     $reset = implode(';', $item[1]);
-    if ( array() !== $expected && ( ! str_contains($reset, 'background:none') || ! preg_match('/padding(?:-left)?:0/', $reset) ) ) {
+    if ( array() !== $expected && ( ! str_contains($reset, 'background:none') || ! preg_match('/' . ( $case[3] ?? 'padding(?:-left)?:0' ) . '/', $reset) ) ) {
         throw new RuntimeException("$name: its item drops the fill and padding, got $reset");
     }
 }

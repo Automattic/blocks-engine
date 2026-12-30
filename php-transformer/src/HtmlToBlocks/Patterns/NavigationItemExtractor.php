@@ -1606,7 +1606,10 @@ final class NavigationItemExtractor
             if ( '' !== $currentBox['content'] ) $currentPresentation[] = $currentBox['content'];
             $currentReset = $currentBox['item_reset'];
             if ( null === $sourceItem && null === $submenuContainer ) $currentPaint = $navigationContext->currentItemPaint($anchor);
-            if ( array() !== $currentPaint ) $currentReset = trim('background:none;box-shadow:none;' . $currentReset, ';');
+            if ( array() !== $currentPaint ) {
+                $important = array() !== array_filter(array_column($currentPaint, 'important')) ? '!important' : '';
+                $currentReset = trim("background:none$important;box-shadow:none$important;$currentReset", ';');
+            }
             $currentDecoration = $navigationContext->defaultLinkPresentation()->currentDecoration($anchor, $item);
             if ( '' !== $currentDecoration ) $currentPresentation[] = $currentDecoration;
             $textColor = $restingColor;

@@ -491,13 +491,12 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $requested = array_flip($properties);
         $author = $this->session->authorStyleAnalysis();
         $order = 0;
-        $rules = $author->subjectRuleCandidates($element, attributeValues: true);
-        // Rules for an interaction state are kept apart from the resting ones.
-        if ('' !== $state) foreach ($this->session->sourceStyleResolutionState()->navigationStateRules() as $rule) {
-            if (1 === preg_match('/:' . $state . '(?![\w-])[^\s>+~]*$/i', (string) $rule['selector'])
-                && $this->session->sourceStyleResolutionState()->matches($element, (string) $rule['base_selector'])) $rules[] = array('state' => true, 'selectors' => array(array('selector' => $rule['selector']))) + $rule;
-        }
-        foreach ($rules as $rule) {
+        $layers = array();
+        foreach ($author->subjectRuleCandidates($element, attributeValues: true) as $rule) {
+            $layer = $rule['layer'] ?? null;
+            foreach (null === $layer ? ($rule['conditions'] ?? array()) : array() as $condition) {
+                if (1 === preg_match('/^@layer\b\s*(.*)$/is', trim((string) $condition), $name)) $layer = $layers[$name[1]] ??= count($layers);
+            }
             $key = self::conditionKey($rule['conditions'] ?? array());
             $declarations = array_intersect_key($rule['declarations'] ?? array(), $requested);
             // A matching rule can establish the order of a condition even
@@ -507,18 +506,17 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             foreach ($rule['selectors'] ?? array() as $record) {
                 $selector = (string) ($record['selector'] ?? '');
                 if ('' === $selector || (null !== $excludeSelector && $excludeSelector($selector))) continue;
-                if (true !== ($rule['state'] ?? null)) {
-                    if (StyleResolver::selectorCarriesPseudoState($selector)) continue;
-                    $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array());
-                    if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
-                }
+                $atRest = '' === $state ? $selector : (string) preg_replace('/:' . $state . '(?![\w-])(?=[^\s>+~]*$)/i', '', $selector);
+                if (StyleResolver::selectorCarriesPseudoState($atRest)) continue;
+                $match = $author->selectorMatchCache()->matches($element, $selector, $record['parsed'] ?? array(), $atRest !== $selector);
+                if (!($match['supported'] ?? false) || !($match['matches'] ?? false)) continue;
                 $candidate = $this->cascade->specificity($selector);
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
             $groups[$key] ??= array();
             foreach ($declarations as $property => $value) {
-                CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $rule['layer'] ?? null, 'order' => $order++, 'inline' => false));
+                CssCascade::apply($groups[$key], $property, array('value' => $value, 'important' => CssValueInspector::isImportant($value), 'specificity' => $specificity, 'layer' => $layer, 'order' => $order++, 'inline' => false));
             }
         }
         foreach (SourceDeclarations::inline($element) as $property => $value) {
