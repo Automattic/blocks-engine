@@ -524,8 +524,7 @@ final class SitePlanRun
             if (isset($part['content_hash'])) $part['content_hash'] = WordPressSitePlan::contentHash($bound);
         }
         unset($part);
-<<<<<<< HEAD
-        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme']] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme']);
+        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
         PostChrome::withoutCommentAreas($pages, $runtimeDeclarations, $runtimeEntityRecords, posts: false);
         $composer = PostChrome::sharedCommentArea($pages);
         // Detached template chrome still needs the source box's styles.
@@ -533,9 +532,6 @@ final class SitePlanRun
             'canonical_block_markup' => $composer['markup'],
             'placement' => array('kind' => 'shared_shell', 'source_paths' => array($composer['source_path'])),
         ));
-=======
-        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
->>>>>>> play10751
         $assetTargetCollisions = array();
         // Element markers some emitted markup still carries. A rule naming
         // any other marker names an element extraction replaced (one route's
