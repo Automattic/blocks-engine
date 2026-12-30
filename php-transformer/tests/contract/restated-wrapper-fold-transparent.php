@@ -11,7 +11,7 @@ declare(strict_types=1);
  * - Kept: a wrapper whose rules would size, place, pad or float the child, at
  *   any width; one laid out as a flex item, at any width; one that paints or
  *   is a formatting context; a child narrower than its margins explain; a
- *   span with text beside the block or that is not inline.
+ *   span with text beside the block or with an independent inline-block box.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -65,6 +65,15 @@ $inline = array('display' => 'inline');
 $same = array('c' => $at(array(100, 100, 1000, 500), array(24, 100, 342, 500), array('display' => 'flex')));
 $markup = $compile($span, '.shell .inner{color:blue}.inner{display:flex}', $nodes($inline, $same));
 rwft_assert($folded($markup, 'shell'), 'an inline span around a block should fold: ' . $markup);
+
+// A span explicitly laid out as a block can take the same fold as a div.
+$block = $nodes(array('display' => 'block'), array('c' => $at(array(100, 100, 1000, 500), array(24, 100, 342, 500))));
+$blockCss = '.shell,.inner{display:block}.shell .inner{color:blue}';
+$markup = $compile($span, $blockCss, $block);
+rwft_assert($folded($markup, 'shell'), 'a span with a redundant block box should fold: ' . $markup);
+rwft_assert(! $folded($compile($span, $blockCss . '@media(min-width:600px) and (max-width:700px){.shell{display:inline-block}}', $block), 'shell'), 'a block span that creates an inline-block box between captures must stay');
+$namedSpan = $page('<span class="shell" role="group" aria-label="Workshop details" data-blocks-engine-node-id="w">', '</span>');
+rwft_assert(! $folded($compile($namedSpan, $blockCss, $block), 'shell'), 'a separately named block span must not fold onto the child');
 
 $chain = $page('<div class="outer" data-blocks-engine-node-id="o"><span class="shell" data-blocks-engine-node-id="s"><div class="mid" data-blocks-engine-node-id="w">', '</div></span></div>');
 $chainNodes = $nodes(array(), array('o' => $nodes()['w'], 's' => $nodes($inline)['w']));

@@ -765,7 +765,7 @@ jobs:
           BODY_CONTEXT_PASSWORD: fixture-password
         run: |
           mkdir -p "$RUNNER_TEMP/document-context-http/site"
-          curl --fail --silent --show-error https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar -o "$RUNNER_TEMP/document-context-http/wp-cli.phar"
+          curl --fail --silent --show-error --retry 4 --retry-max-time 60 https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar -o "$RUNNER_TEMP/document-context-http/wp-cli.phar"
           WP_CLI="$RUNNER_TEMP/document-context-http/wp-cli.phar"
           SITE="$RUNNER_TEMP/document-context-http/site"
           php "$WP_CLI" --path="$SITE" core download --version=7.0.4

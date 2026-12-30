@@ -343,6 +343,7 @@ $containerNodes = static function (string $display) use ($inset, $box): array {
 $frameCss = '.col{padding:0 20px;max-width:1424px;margin:0 auto}.inner{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:center}';
 foreach (array(
     'grid child' => array($frameCss, 'grid', true),
+    'grid child with percentage tracks' => array($frameCss . '.inner{grid-template-columns:40% 50%}', 'grid', true),
     'flex child' => array('.col{padding:0 20px}.inner{display:flex;flex-direction:column;align-items:center}', 'flex', true),
     'child tracks and initial size change by width' => array($frameCss . '@media(max-width:991px){.inner{grid-template-columns:1fr;min-height:auto}}', 'grid', true),
     'child becomes a flex column on phones' => array($frameCss . '@media(max-width:767px){.inner{display:flex;flex-flow:column}}', 'grid', true),

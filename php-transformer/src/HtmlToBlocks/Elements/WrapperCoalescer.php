@@ -923,6 +923,11 @@ final class WrapperCoalescer
             $rigidClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-rigid-flex-item');
             $this->session->sourceTargetProjectionState()->record(SourceDom::elementSelector($sourceChild), '.' . $rigidClass, 'flex-shrink:0');
         }
+        $rowClass = '';
+        if ($evidence->isRowOfOneFixedItem($element, $sourceChild)) {
+            $rowClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fixed-row');
+            $this->session->sourceTargetProjectionState()->record(SourceDom::elementSelector($sourceChild), '.' . $rowClass . '.' . $rowClass, 'display:flow-root!important');
+        }
         // What moves lands on the source child too, so every later reader of
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
@@ -935,7 +940,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass, $rowClass)), ...$linkCarriers);
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];

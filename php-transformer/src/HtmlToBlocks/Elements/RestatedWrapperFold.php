@@ -110,8 +110,8 @@ final class RestatedWrapperFold
         'inline-size', 'block-size', 'min-inline-size', 'max-inline-size', 'min-block-size', 'max-block-size',
     );
 
-    /** Properties whose percentages read the element's own box, not its containing block. */
-    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius)$/';
+    /** Properties whose percentages read the element's own box, including grid tracks sized against its content box. */
+    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows))$/';
 
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
@@ -963,6 +963,10 @@ final class RestatedWrapperFold
             if (! $this->fillsItsParent($childRules, $child)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, 'background-color:child_size');
         }
         $dissolves = null;
+        $fixedRow = $evidence->isRowOfOneFixedItem($wrapper, $child);
+        if ($fixedRow && ! $this->fixedRowDissolves($wrapperRules, $childRules, $wrapper, $child, $evidence)) {
+            return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, 'display:fixed_row');
+        }
         foreach ($wrapperRules as $key => $entry) {
             $pseudo = self::withoutPseudoElement((string) $entry['selector'])[1];
             if ('' !== $pseudo && ! isset($childRules[$key])) {
@@ -1029,6 +1033,10 @@ final class RestatedWrapperFold
                 // A flex column of one block lays that block out as a block
                 // would: excluded from the child, its display leaves the
                 // child's own content in the block layout it had.
+                if ($fixedRow && in_array($property, array('display', 'align-items', 'vertical-align'), true)) {
+                    $this->exclusions[(string) $entry['selector']][$property] = true;
+                    continue;
+                }
                 if ('display' === $property && $this->isFlexDisplay($value) && self::INLINE_RULE !== $entry['key']) {
                     if (! ($dissolves ??= $this->columnDissolves($wrapperRules, $childRules, $wrapper, $child, $evidence))) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':' . self::plainValue($value));
                     $this->exclusions[(string) $entry['selector']][$property] = true;
@@ -1045,8 +1053,14 @@ final class RestatedWrapperFold
                 // A clip the child repeats, or a box below it on the same box,
                 // trims the same whichever box declares it.
                 $clip = in_array($property, array('overflow', 'overflow-x', 'overflow-y'), true) ? self::plainValue($value) : '';
+                // An image has no descendants for the outer clipping context
+                // to place. If it already declares the same clip on both axes,
+                // the selector-survival proof is enough; the broad neighbour
+                // heuristic is needed for clips that depend on boxes below it.
+                $imageAlreadyClips = 'img' === strtolower($child->tagName) && 'overflow' === $property
+                    && in_array(true, array_column($overlapping, 'always'), true);
                 if (in_array($clip, array('hidden', 'clip'), true) && (array() === $overlapping || self::declaresSameValue($property, $value, $overlapping))
-                    && ! $this->session->authorStyleAnalysis()->neighboursMayBeRead($child)
+                    && ($imageAlreadyClips || ! $this->session->authorStyleAnalysis()->neighboursMayBeRead($child))
                     && $evidence->clipRepeatsBelow($wrapper, $child, $clip)) continue;
                 // The child's own `static` would undo the position it takes over.
                 if ('position' === $property && 'relative' === self::plainValue($value) && array() !== $overlapping
@@ -1304,6 +1318,65 @@ final class RestatedWrapperFold
             if (str_starts_with($property, 'padding') && str_starts_with($value, '0') && ! $this->isUnconditional($order)) return false;
         }
         return ! $this->floatMayReach($wrapper) && ! $this->mayLeakFloat($child);
+    }
+
+    /**
+     * A fixed-size flex item with no external margins can occupy the same
+     * place as a flow-root. Like the original flex item, the flow-root keeps
+     * descendant floats and margins inside. Reject conditional sizing or
+     * alignment rather than treating equal rectangles as proof on their own.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     */
+    private function fixedRowDissolves(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    {
+        if (! $this->parentLaysOutBlocks($wrapper, $evidence) || $this->floatMayReach($wrapper)) return false;
+        foreach ($wrapperRules as $entry) {
+            if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) return false;
+        }
+        $display = false;
+        foreach (self::boxDeclarations($wrapperRules, $wrapper) as [$property, $value, $order]) {
+            if ($this->isInherited($property)) continue;
+            if ('display' === $property && 'flex' === $value && $order >= 0) {
+                $display = $display || $this->isUnconditional($order);
+                continue;
+            }
+            if ('align-items' === $property && 'center' === $value && $order >= 0) continue;
+            if (self::isNeutralRowDeclaration($property, $value)) continue;
+            return false;
+        }
+        $sizes = array();
+        $blockified = false;
+        foreach (self::boxDeclarations($childRules, $child) as [$property, $value, $order]) {
+            if ($this->isInherited($property)) continue;
+            if (in_array($property, array('width', 'height'), true) && 1 === preg_match('/^[1-9][0-9]*px$/', $value)) {
+                $sizes[$property][$value] = ($sizes[$property][$value] ?? false) || $this->isUnconditional($order);
+                continue;
+            }
+            if ('display' === $property && 'inline-block' === $value) {
+                $blockified = $blockified || $this->isUnconditional($order);
+                continue;
+            }
+            if (self::isNeutralRowDeclaration($property, $value) || ('position' === $property && in_array($value, array('relative', 'static'), true))) continue;
+            return false;
+        }
+        foreach (array('width', 'height') as $size) {
+            $values = $sizes[$size] ?? array();
+            if (1 !== count($values) || ! reset($values) || ! self::observedEverywhere($evidence, $child, $size, array_keys($values))) return false;
+        }
+        return $display && $blockified;
+    }
+
+    private static function isNeutralRowDeclaration(string $property, string $value): bool
+    {
+        return match ($property) {
+            'box-sizing' => in_array($value, array('inherit', 'border-box', 'content-box'), true),
+            'vertical-align' => 'baseline' === $value,
+            'background' => in_array($value, array('0 0', 'none', 'transparent'), true),
+            'border', 'outline', 'margin', 'padding' => '0' === $value,
+            default => false,
+        };
     }
 
     /** Whether the wrapper's parent is a block container at every width, so the wrapper is no flex or grid item. */

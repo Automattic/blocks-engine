@@ -35,8 +35,15 @@ clips both axes. It emits no block either, as long as no rule at any width lets
 it paint or catch a pointer and nothing names or refers to it. A `transition`
 moves when it names its properties and no rule of the child sets one; `all` and
 inherited properties stay. A `hidden` clip moves only when a box below repeats
-it on the same box. `redundant-image-clip-wrapper-fold.php` covers the three and
-the wrappers that stay.
+it on the same box. For a lone image that already declares the same clip on
+both axes, a potential neighbour selector is not by itself a refusal: the fold
+still has to preserve selector matching. `redundant-image-clip-wrapper-fold.php`
+covers these cases and the wrappers that stay.
+
+An otherwise neutral flex row around one fixed-size item can fold when the
+item fills its box at every captured viewport. The declaration proof rejects
+alternate sizes and layout modes. The surviving block uses `flow-root` to
+retain the formatting context the flex item had.
 
 Trailing pseudo-elements are matched on their originating element; declarations
 style the generated box, not the host. A generated box already styled separately
