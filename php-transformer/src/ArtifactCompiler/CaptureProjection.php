@@ -30,6 +30,7 @@ final class CaptureProjection
         $hrefConditions ??= RewrittenHrefSelectors::conditions($scrollStates['files'], $sourceUrl);
         $files = RewrittenHrefSelectors::project($scrollStates['files'], $hrefConditions);
         $files = CapturedFrameSources::project($files, $sourceUrl);
+        $files = HoverStateClassProjector::project($files);
         $files = (new RouteStateProjector())->project($files)['files'];
         $players = (new CapturedPlayerControlsProjector())->project($files, $sidecarReader);
         $files = $players['files'];

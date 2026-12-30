@@ -522,6 +522,9 @@ final class RouteStateProjector
 
     public const CURRENT_SECTION_ATTRIBUTE = 'data-blocks-engine-current-section';
 
+    /** The classes the same parent wears only on the pages its submenu names, not on its own page: a menu it opens there. */
+    public const OPEN_SECTION_ATTRIBUTE = 'data-blocks-engine-open-section';
+
     /**
      * How a navigation item rests, recorded without changing it: the class
      * tokens and attribute values only its current copies carry, across the
@@ -704,9 +707,12 @@ final class RouteStateProjector
             if (count($rows) > 1 && $first['section'] && ((('' === $first['href'] || '#' === $first['href'][0])
                 && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1)
                 || self::dressesAsCurrentSection($rows, $markedClasses[$first['navigation']] ?? array()))) {
-                $sectionClasses = implode(' ', self::sectionClasses($rows));
+                [$sectionClasses, $openClasses] = self::sectionClasses($rows);
                 foreach ($rows as $index => $row) {
-                    foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, $sectionClasses);
+                    foreach ($row['copies'] as $copy) {
+                        $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, implode(' ', $sectionClasses));
+                        if (array() !== $openClasses) $copy->setAttribute(self::OPEN_SECTION_ATTRIBUTE, implode(' ', $openClasses));
+                    }
                     $changed[$index] = true;
                 }
             }
@@ -767,20 +773,26 @@ final class RouteStateProjector
 
     /**
      * The classes a submenu parent wears on every capture of its section, its
-     * own page and the pages its submenu names, and on no other capture.
+     * own page and the pages its submenu names, and on no other capture; and
+     * those it wears on every page its submenu names but not on its own.
      *
      * @param array<int, array<string, mixed>> $rows The parent's copies by capture.
-     * @return list<string>
+     * @return array{list<string>, list<string>}
      */
     private static function sectionClasses(array $rows): array
     {
-        $worn = null; $resting = array();
+        $own = array(); $below = null; $resting = array();
         foreach ($rows as $row) {
             $classes = self::classes($row['node']);
-            if ($row['current'] || self::marksCurrent($row['node']) || self::holdsCurrent($row['node'])) $worn = null === $worn ? $classes : array_intersect($worn, $classes);
+            if ($row['current'] || self::marksCurrent($row['node'])) $own[] = $classes;
+            elseif (self::holdsCurrent($row['node'])) $below = null === $below ? $classes : array_intersect($below, $classes);
             else $resting = array_merge($resting, $classes);
         }
-        return array_values(array_unique(array_diff($worn ?? array(), $resting)));
+        $worn = array_unique(array_diff($below ?? (array() === $own ? array() : array_intersect(...array_merge($own, array($own[0])))), $resting));
+        $shared = array_filter($worn, static fn (string $class): bool => array() === array_filter($own, static fn (array $classes): bool => !in_array($class, $classes, true)));
+        $onOwn = array_merge(array(), ...$own);
+
+        return array(array_values($shared), array_values(array_diff($worn, $shared, $onOwn)));
     }
 
     /**

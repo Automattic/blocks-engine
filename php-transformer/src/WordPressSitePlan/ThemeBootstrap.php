@@ -1068,6 +1068,11 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = "}, 10, 1 );";
             self::serve($lines, $served, $units, 'navigation_ancestors');
         }
+        // Reads which items the filters above marked current.
+        if (self::markupContains($documentsWithMenus, RenderMetadataVocabulary::NAVIGATION_IN_FLOW_SUBMENU)) {
+            $lines[] = NavigationInFlowSubmenuRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_in_flow_submenus');
         if (self::markupContains($documents, CaptureEvidence::VIEWPORT_ENTRANCE)) {
             // Device-scoped entrances resolve through the site's live core
             // viewport queries, so they follow block visibility breakpoints.
