@@ -74,6 +74,14 @@ $assert('core/group' === ($runtimeTarget['blocks'][0]['blockName'] ?? null) && a
 $selectorOwned = $transform('<style>.image-carrier img{border:1px solid red}</style><div class="image-carrier"><img src="hero.jpg" alt="Hero"></div>');
 $assert('core/group' === ($selectorOwned['blocks'][0]['blockName'] ?? null), 'A selector whose descendant relationship would change retains its carrier.');
 
+// An inline SVG becomes an image whose generated class carries its size, not
+// the ring and padding a rule draws on it through the wrapper.
+$ringIcon = '<div class="frame"><svg class="face" viewBox="0 0 24 24"><path d="M2 2h20v20H2z"/></svg></div>';
+$ringed = $transform('<style>.face{width:90px;height:90px}.frame .face{padding:25px;border:1px solid gold;border-radius:50%}</style>' . $ringIcon);
+$assert('core/group' === ($ringed['blocks'][0]['blockName'] ?? null) && 'frame' === ($ringed['blocks'][0]['attrs']['className'] ?? null), 'A wrapper named by the rule that draws a ring on its icon keeps its Group.');
+$sized = $transform('<style>.frame .face{width:90px;height:90px;padding:0;border:0}</style>' . $ringIcon);
+$assert('core/image' === ($sized['blocks'][0]['blockName'] ?? null), 'A wrapper whose rules only size its icon folds into the image.');
+
 $slider = $transform('<div class="slider image-carrier"><img src="hero.jpg" alt="Hero"></div>');
 $assert('core/group' === ($slider['blocks'][0]['blockName'] ?? null), 'Runtime-shaped slider topology is never flattened around media.');
 

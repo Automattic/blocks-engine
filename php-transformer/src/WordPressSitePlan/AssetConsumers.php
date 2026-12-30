@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
 /** Inventories materialized references, never source selectors. */
@@ -77,6 +78,12 @@ final class AssetConsumers
     {
         // A withheld asset has no payload, so there is nothing to materialize.
         if (!CompiledAssets::hasPayload($asset)) return 'none';
+        if (EmbeddedDocument::ROLE === ($asset['role'] ?? null) && str_starts_with($asset['target_path'], EmbeddedDocument::TARGET_DIRECTORY)) {
+            foreach ($consumers as $consumer) {
+                if ('core/embed' === ($consumer['block_name'] ?? null) && 'url' === ($consumer['attribute_path'] ?? null)) return 'theme';
+            }
+            return 'none';
+        }
         if (isset($fontEmbeddingSvgs[$asset['source_path'] ?? ''])) return 'theme';
         foreach ($consumers as $consumer) if ('block' === $consumer['kind']) return 'media_library';
         if (null !== $unreferenced && isset($unreferenced[$asset['token'] ?? ''])) return 'none';
@@ -123,10 +130,11 @@ final class AssetConsumers
             if (isset($productImages[$asset['source_path']])) continue;
             if ('asset' === ($asset['kind'] ?? null) && str_starts_with((string) ($asset['mime_type'] ?? ''), 'image/')) $images[$asset['token']] = $asset['target_path'];
         }
+        if (array() === $images) return array();
         $imageTargets = array_flip($images);
         $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
         $base = json_encode(array_diff_key($plan, array('assets' => true, 'reference_tokens' => true, 'writes' => true, 'plan_identity' => true)), $flags)
-            . json_encode(array_values(array_filter($plan['writes'], static fn(array $write): bool => !isset($imageTargets[$write['target_path']]) && 'theme_bootstrap' !== ($write['kind'] ?? null))), $flags);
+            . json_encode(array_values(array_filter($plan['writes'], static fn(array $write): bool => !isset($imageTargets[$write['target_path']]) && 'theme_bootstrap' !== ($write['kind'] ?? null) && !str_starts_with($write['target_path'], EmbeddedDocument::TARGET_DIRECTORY))), $flags);
         $imagePayloads = array();
         foreach ($plan['writes'] as $write) if (isset($imageTargets[$write['target_path']]) && 'utf8' === ($write['payload']['encoding'] ?? null)) $imagePayloads[$write['target_path']] = (string) ($write['canonical_payload'] ?? $write['payload']['data'] ?? '');
         // Scan each text once for the references it makes rather than

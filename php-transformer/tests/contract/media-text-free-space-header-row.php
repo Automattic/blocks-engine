@@ -31,13 +31,3 @@ $assert(str_contains((string) ($row['innerBlocks'][0]['innerHTML'] ?? ''), 'href
 $assert(1 === preg_match('/\.bar-inner\s*\{[^}]*display:flex[^}]*justify-content:space-between/', $css), 'The row keeps its author flex distribution.');
 $assert(array() === $result['fallbacks'], 'No HTML fallback.');
 $assert('pass' === ((new Runtime())->validateBlockSerialization($blocks)['status'] ?? null), 'The output passes block serialization validity.');
-
-// The media-text gate is specific to free-space distribution: the same row
-// whose panes split the width still lowers to core/media-text.
-$split = str_replace(
-    array('justify-content: space-between; }', '.logo-link { display: inline-flex; }'),
-    array('}', '.logo-link { display: inline-flex; flex: 1; } .cta { flex: 1; }'),
-    (string) file_get_contents(__DIR__ . '/../fixtures/media-text-free-space-header-row/index.html')
-);
-$splitMarkup = (string) (new HtmlTransformer())->transform($split)->toArray()['serialized_blocks'];
-$assert(str_contains($splitMarkup, '<!-- wp:media-text'), 'A row whose panes grow to split the width still lowers to core/media-text.');

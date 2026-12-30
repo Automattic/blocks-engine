@@ -35,15 +35,10 @@ $assert($coverUrl === ($cover['attrs']['url'] ?? null) && str_contains($cover['i
 $transformer = new HtmlTransformer();
 $button = '<a class="btn" href="%s"%s>Open</a>';
 $source = static fn (string $html): string => '<style>.btn,.button-shell{display:inline-block;background:#346;padding:10px 20px;color:white;border-radius:5px}.row{display:flex;gap:8px}</style>' . $html;
-$mediaText = str_replace(
-    array('justify-content: space-between; }', '.logo-link { display: inline-flex; }', 'href="/index.html"'),
-    array('}', '.logo-link { display: inline-flex; flex: 1; } .cta { flex: 1; }', 'href="%s"'),
-    (string) file_get_contents(__DIR__ . '/../fixtures/media-text-free-space-header-row/index.html')
-);
 foreach ( array(
     'linked image' => '<a href="%s"><img src="photo.jpg" alt="Photo"></a>',
     'file' => '<a href="%s.pdf" download>Download</a>',
-    'media-text' => $mediaText,
+    'media-text' => '<div style="display:flex"><a href="%s"><img src="photo.jpg" alt="Photo"></a><div><h2>Title</h2><p>Text</p></div></div>',
     'single' => sprintf($button, '%s', ''),
     'wrapped' => '<div class="button-shell"><a href="%s">Open</a></div>',
     'row' => '<div class="row">' . sprintf($button, '%s', '') . sprintf($button, '/other', '') . '</div>',

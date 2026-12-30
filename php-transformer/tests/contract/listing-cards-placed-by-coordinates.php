@@ -41,4 +41,14 @@ $checks = array(
         && in_array('Walks', $published['notes/river/index.html']['metadata']['post_meta'] ?? array(), true),
 );
 foreach ($checks as $name => $passed) if (!$passed) throw new RuntimeException($name . "\n" . $template . "\n" . json_encode(array_column($plan['pages'], 'metadata', 'source_path')));
+
+// One wide card with its picture beside the text: the picture keeps its own shape, not the card's.
+$wide = '<div class="link-wrapper"><div class="item" style="position:absolute;inset:0px auto auto 0px;overflow:hidden;width:940px;height:340px">'
+    . '<div class="media" style="float:left;width:454px;height:340px"><a href="/notes/river/"><img src="/river.png" alt="River" style="width:454px;height:340px"></a></div>'
+    . '<div class="info" style="float:left;width:480px"><h2><a href="/notes/river/">River</a></h2><p class="snippet">Notes from the river, written on the bank after a long wet morning of counting birds, drying boots and drawing</p></div></div></div>';
+$files['tag/field-notes/index.html'] = '<head><style>.gallery .item{position:absolute}</style></head><main><h1>Field Notes</h1><section><div class="gallery" id="gallery" style="position:relative;width:940px;height:340px">' . $wide . '</div></section></main>';
+$files['notes/wood/index.html'] = str_replace('<a rel="tag" href="/tag/field-notes/">Field Notes</a>', '', $files['notes/wood/index.html']);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
+if (!str_contains($template, '"aspectRatio":"454/340"')) throw new RuntimeException('A picture beside the text keeps its own box shape: ' . $template);
 echo "listing-cards-placed-by-coordinates: passed\n";

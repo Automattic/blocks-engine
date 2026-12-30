@@ -463,6 +463,30 @@ final class ImageDimensionResolver
     }
 
     /**
+     * Whether the image's `100%` height is a share of its grid area rather
+     * than of its parent's box.
+     *
+     * The two differ when the row takes its size from the image: a portrait
+     * photo in a 48px grid box makes an `auto` or `fr` row taller than 48px,
+     * keeps its own ratio there and is clipped by the box, not by
+     * `object-fit`. The parent's fixed height is then not the image's size.
+     */
+    public function fillsGridArea(DOMElement $image): bool
+    {
+        $parent = $image->parentNode;
+        if ( ! $parent instanceof DOMElement || '100%' !== $this->parentSizedDimension($image, 'height') ) {
+            return false;
+        }
+        foreach ( array( $this->styles->authorViewport->reference($parent, array( 'display' )), $this->styles->authorViewport->collapsed($parent, array( 'display' )) ) as $declarations ) {
+            if ( in_array(CssValueInspector::declared($declarations, 'display'), array( 'grid', 'inline-grid' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The fixed length of the wrapper a `100%`-sized image fills on this axis.
      *
      * Walks up through wrappers the image (or the wrapper below) is the only

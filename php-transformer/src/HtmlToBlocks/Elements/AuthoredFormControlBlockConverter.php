@@ -452,6 +452,11 @@ final class AuthoredFormControlBlockConverter
             'labelClassName' => $label instanceof DOMElement ? $this->foldedLabelClassName($label) : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : (is_bool($value) ? $value : '' !== $value));
+        // The space between a box to tick and its caption is drawn, so it stays in the label.
+        if ( !empty($attrs['labelAfterControl']) && in_array($attrs['type'] ?? '', array('checkbox', 'radio'), true)
+            && $input->nextSibling instanceof \DOMText && 1 === preg_match('/^\s/', $input->nextSibling->data) ) {
+            $attrs['labelMarkup'] = ' ' . ($attrs['labelMarkup'] ?? $this->runtime->escapeHtml((string) ($attrs['label'] ?? '')));
+        }
         // A hidden token the server issued for the captured page view is spent.
         // The field stays; publishing its value would serve every visitor one
         // capture's token.

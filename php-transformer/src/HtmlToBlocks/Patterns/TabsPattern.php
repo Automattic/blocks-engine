@@ -8,6 +8,9 @@ use DOMElement;
 
 final class TabsPattern implements PatternRecognizerInterface
 {
+    /** Group showing the blocks after its core/tabs between the tab buttons and the panels. */
+    public const CONTENT_BETWEEN_CLASS = 'blocks-engine-tabs-content-between';
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
@@ -32,9 +35,11 @@ final class TabsPattern implements PatternRecognizerInterface
             : $this->radioControls($element);
         $panels = $this->panelElements($element);
         $panelHost = null;
+        $panelHosts = array();
         if ( $tabList instanceof DOMElement && array() === $panels ) {
-            $panelHost = $this->panelHostElement($element, $tabList);
-            $panels = $panelHost instanceof DOMElement ? $this->panelElements($panelHost) : array();
+            $panelHosts = $this->panelHostElements($element, $tabList);
+            $panelHost = $panelHosts[0] ?? null;
+            $panels = array() === $panelHosts ? array() : $this->panelElements($panelHosts[count($panelHosts) - 1]);
         }
         $allowPositionalPairing = $tabList instanceof DOMElement
             && ($this->hasTabIdentity($element) || $this->hasTabIdentity($tabList));
@@ -42,7 +47,7 @@ final class TabsPattern implements PatternRecognizerInterface
             return null;
         }
         $siblings = $this->unconsumedSiblings($element, $tabList, $panelHost instanceof DOMElement ? array( $panelHost ) : $panels);
-        if ( null === $siblings ) {
+        if ( null === $siblings || ( array() !== $siblings['between'] && $context->mayLayOutChildren($element) ) ) {
             return null;
         }
 
@@ -121,18 +126,26 @@ final class TabsPattern implements PatternRecognizerInterface
             $tabListAttributes['ariaLabel'] = $ariaLabel;
         }
 
-        $panelsAttributes = $panelHost instanceof DOMElement
-            ? array_diff_key($context->presentationAttributes($panelHost), array( 'layout' => true, 'anchor' => true ))
-            : array();
+        // Wrappers around nothing but the panels become one core/tab-panels,
+        // the innermost's own look winning where two of them set the same.
+        $panelsAttributes = array();
+        foreach ( $panelHosts as $host ) {
+            $hostAttributes = array_diff_key($context->presentationAttributes($host), array( 'layout' => true, 'anchor' => true ));
+            $classes = SourceDom::mergeClassNames((string) ( $panelsAttributes['className'] ?? '' ), (string) ( $hostAttributes['className'] ?? '' ));
+            $panelsAttributes = array_replace_recursive($panelsAttributes, $hostAttributes);
+            if ( '' !== $classes ) {
+                $panelsAttributes['className'] = $classes;
+            }
+        }
 
-        $wrapped = array() !== $siblings['leading'] || array() !== $siblings['trailing'];
+        $wrapped = array() !== array_merge(...array_values($siblings));
         $tabsAttributes = $wrapped ? array() : $context->presentationAttributes($element);
         if ( null !== $activeIndex && 0 !== $activeIndex ) {
             $tabsAttributes['activeTabIndex'] = $activeIndex;
         }
         $tabs = $this->createBlock->createBlock('core/tabs', $tabsAttributes, array(
             $this->createBlock->createBlock('core/tab-list', $tabListAttributes, array(), $tabListSource),
-            $this->createBlock->createBlock('core/tab-panels', $panelsAttributes, $panelBlocks, $panelHost),
+            $this->createBlock->createBlock('core/tab-panels', $panelsAttributes, $panelBlocks, array() === $panelHosts ? null : $panelHosts[count($panelHosts) - 1]),
         ), $wrapped ? null : $element);
         if ( ! $wrapped ) {
             return new PatternRecognitionResult($tabs, $fallbacks);
@@ -144,7 +157,17 @@ final class TabsPattern implements PatternRecognizerInterface
         foreach ( $siblings['leading'] as $sibling ) {
             $blocks[] = $converter->element($sibling, $fallbacks, true);
         }
-        $blocks[] = $tabs;
+        $between = array();
+        foreach ( $siblings['between'] as $sibling ) {
+            $between[] = $converter->element($sibling, $fallbacks, true);
+        }
+        $between = array_values(array_filter($between));
+        // The editor resets a core/tabs that holds anything but its list and
+        // panels, so what sits between them follows the block and is only
+        // shown between them.
+        $blocks[] = array() === $between
+            ? $tabs
+            : $this->createBlock->createBlock('core/group', array( 'className' => self::CONTENT_BETWEEN_CLASS ), array( $tabs, ...$between ));
         foreach ( $siblings['trailing'] as $sibling ) {
             $blocks[] = $converter->element($sibling, $fallbacks, true);
         }
@@ -157,64 +180,89 @@ final class TabsPattern implements PatternRecognizerInterface
 
     /**
      * Direct children the tabs do not consume. core/tabs renders its list
-     * before its panels, so only siblings before or after both keep their
-     * order; one between them declines the pattern.
+     * before its panels, so a sibling between the two can be shown there; one
+     * among the panels, or below them and above the list, declines the
+     * pattern, and so does another set of tabs between the two.
      *
      * @param list<DOMElement> $panels
-     * @return array{leading: list<DOMElement>, trailing: list<DOMElement>}|null
+     * @return array{leading: list<DOMElement>, between: list<DOMElement>, trailing: list<DOMElement>}|null
      */
     private function unconsumedSiblings(DOMElement $element, ?DOMElement $tabList, array $panels): ?array
     {
-        $siblings = array( 'leading' => array(), 'trailing' => array() );
+        $siblings = array( 'leading' => array(), 'between' => array(), 'trailing' => array() );
         if ( ! $tabList instanceof DOMElement ) {
             return $siblings;
         }
-        $consumed = false;
+        $previous = null;
         $pending = array();
         foreach ( $this->directChildElements($element) as $child ) {
-            if ( $child->isSameNode($tabList) || in_array($child, $panels, true) ) {
-                if ( $consumed && array() !== $pending ) {
-                    return null;
-                }
-                $consumed = true;
+            if ( ! $child->isSameNode($tabList) && ! in_array($child, $panels, true) ) {
+                $pending[] = $child;
                 continue;
             }
-            if ( $consumed ) {
-                $pending[] = $child;
-            } else {
-                $siblings['leading'][] = $child;
+            if ( null === $previous ) {
+                $siblings['leading'] = $pending;
+            } elseif ( array() !== $pending ) {
+                if ( ! $previous->isSameNode($tabList) || array() !== array_filter($pending, $this->holdsTabs(...)) ) {
+                    return null;
+                }
+                $siblings['between'] = $pending;
             }
+            $previous = $child;
+            $pending = array();
         }
         $siblings['trailing'] = $pending;
 
         return $siblings;
     }
 
+    private function holdsTabs(DOMElement $element): bool
+    {
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            if ( in_array(strtolower($this->trimmedAttribute($node, 'role')), array( 'tablist', 'tab', 'tabpanel' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The one box beside the tablist that holds the panels, when the source
-     * groups them: every child must be a declared panel, so nothing in it is
-     * lost when it becomes core/tab-panels.
+     * groups them, and the boxes inside it down to the one whose children they
+     * are. Every child of that one must be a declared panel, so nothing in it
+     * is lost when it becomes core/tab-panels.
+     *
+     * @return list<DOMElement> Outermost first; empty when there is no such box or more than one.
      */
-    private function panelHostElement(DOMElement $element, DOMElement $tabList): ?DOMElement
+    private function panelHostElements(DOMElement $element, DOMElement $tabList): array
     {
-        $host = null;
+        $found = array();
         foreach ( $this->directChildElements($element) as $child ) {
-            $children = $this->directChildElements($child);
-            if ( $child->isSameNode($tabList) || array() === $children ) {
+            if ( $child->isSameNode($tabList) ) {
                 continue;
+            }
+            $hosts = array( $child );
+            $children = $this->directChildElements($child);
+            while ( 1 === count($children) && 'tabpanel' !== strtolower($this->trimmedAttribute($children[0], 'role')) && ! SourceDom::hasDirectText($hosts[count($hosts) - 1]) ) {
+                $hosts[] = $children[0];
+                $children = $this->directChildElements($children[0]);
             }
             foreach ( $children as $candidate ) {
                 if ( 'tabpanel' !== strtolower($this->trimmedAttribute($candidate, 'role')) ) {
                     continue 2;
                 }
             }
-            if ( null !== $host ) {
-                return null;
+            if ( array() === $children ) {
+                continue;
             }
-            $host = $child;
+            if ( array() !== $found ) {
+                return array();
+            }
+            $found = $hosts;
         }
 
-        return $host;
+        return $found;
     }
 
     private function tabListElement(DOMElement $element): ?DOMElement
