@@ -621,7 +621,7 @@ final class NavigationToggleRecognizer
      * stripped. Empty means the control shows no text label; accessible
      * names remain separate semantics.
      */
-    private function visibleMenuToggleLabel(DOMElement $element): string
+    public function visibleMenuToggleLabel(DOMElement $element): string
     {
         if ( $this->hidesTextVisually($element, false) ) {
             return '';

@@ -480,8 +480,9 @@ final class AuthorStyleAnalysis
 
     /**
      * Whether the selector could match if its subject gained one class the
-     * document does not use (`.panel.active`), or if a captured panel had the
-     * classes it was observed to open with (`nav.open ul`).
+     * document does not use (`.panel.active`), if a captured panel had the
+     * classes it was observed to open with (`nav.open ul`), or if a control
+     * had toggled the one class no element has (`header.open nav`).
      *
      * @param array<string, mixed> $parsed
      */
@@ -496,6 +497,18 @@ final class AuthorStyleAnalysis
                 return true;
             }
         }
+        $written = $parsed;
+        $removed = array();
+        $named = false;
+        foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+            $toggled = array_filter($compound['classes'] ?? array(), $this->isToggledClass(...));
+            array_push($removed, ...$toggled);
+            $written['compounds'][$index]['classes'] = array_values(array_diff($compound['classes'] ?? array(), $toggled));
+            $named = $named || null !== ($compound['type'] ?? null) || array() !== ($compound['ids'] ?? array()) || array() !== $written['compounds'][$index]['classes'];
+        }
+        if ( $named && 1 === count(array_unique($removed)) && $this->selectorCanMatch($written) ) {
+            return true;
+        }
         $last = count($parsed['compounds'] ?? array()) - 1;
         $classes = $parsed['compounds'][$last]['classes'] ?? array();
         $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
@@ -505,6 +518,29 @@ final class AuthorStyleAnalysis
         $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
 
         return $this->selectorCanMatch($parsed);
+    }
+
+    private ?bool $hasDisclosureControl = null;
+
+    /**
+     * Whether a class can only come from a script that opens something: no
+     * element has it, and a control on the page says it opens and closes one.
+     * The scripts themselves need not be here; an import can drop them first.
+     */
+    public function isToggledClass(string $class): bool
+    {
+        if ( isset($this->sourceClasses[$class]) ) return false;
+        if ( null === $this->hasDisclosureControl ) {
+            $this->hasDisclosureControl = false;
+            foreach ( $this->sourceElements as $element ) {
+                if ( $element->hasAttribute('aria-expanded') ) {
+                    $this->hasDisclosureControl = true;
+                    break;
+                }
+            }
+        }
+
+        return $this->hasDisclosureControl;
     }
 
     /** @return list<string> Classes the document's captured panels gain by opening. */

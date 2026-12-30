@@ -43,10 +43,14 @@ $offer = $links[1]['attrs']['metadata']['blocksEngineNavigationAnchor']['classNa
 if ( ! str_contains($offer, $padding) || 2 !== substr_count($offer, BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
     throw new RuntimeException('The offer background must override the base background on the same link.');
 }
-$item = $links[2]['attrs']['className'] ?? '';
-if ( ! str_contains($item, $padding) || 2 !== substr_count($item, BoxTree::RULE_MATCH_CLASS_PREFIX)
-    || isset($links[2]['attrs']['metadata']['blocksEngineNavigationAnchor']) ) {
-    throw new RuntimeException('Keep both padding rules with the auto margin on the last flex item.');
+// The last link keeps both padding rules on itself; the margin that pushes it
+// to the end of the menu places its item.
+$last = $links[2]['attrs']['metadata']['blocksEngineNavigationAnchor']['className'] ?? '';
+$css = (string) json_encode($result['assets'] ?? array(), JSON_UNESCAPED_SLASHES);
+if ( ! str_contains($last, $padding) || 2 !== substr_count($last, BoxTree::RULE_MATCH_CLASS_PREFIX)
+    || str_contains($links[2]['attrs']['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX)
+    || 1 !== preg_match('/\.wp-block-navigation-item[^{} ]*\{margin-left:auto\}/', $css) ) {
+    throw new RuntimeException('Keep the padding on the last link and its auto margin on the item.');
 }
 
 // A link that centers its text in a tall box through its own utility classes:
@@ -60,6 +64,12 @@ $centered = static function (string $rule) use ($html, $tree): array {
     return (new HtmlTransformer())->transform($source, array('box_tree' => $tree))->toArray()['blocks'][0]['innerBlocks'][0]['attrs'] ?? array();
 };
 $tall = $centered('.menu a{padding:7px 12px;min-height:48px}');
+// A button lays out its own text: every declaration belongs to its box.
+$button = $centered('.menu a{padding:7px 12px;background:#344bd6;display:inline-flex;justify-content:center;text-align:center;line-height:1.25;border:1px solid transparent}');
+if ( ! str_starts_with($button['metadata']['blocksEngineNavigationAnchor']['className'] ?? '', 'inline-flex')
+    || str_contains($button['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
+    throw new RuntimeException('A filled button keeps its whole captured rule on the link.');
+}
 if ( isset($tall['metadata']['blocksEngineNavigationAnchor']['className'])
     || ! str_contains($tall['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX)
     || ! str_contains($tall['className'] ?? '', 'items-center') ) {

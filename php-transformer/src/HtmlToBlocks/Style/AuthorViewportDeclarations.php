@@ -98,6 +98,44 @@ final class AuthorViewportDeclarations
         return array();
     }
 
+    /**
+     * The state the page's script puts it in to show an element that is hidden
+     * at rest at the collapsed viewport: the class, and the element that takes
+     * it, which is the element itself or a box around it
+     * (`header.open nav{display:flex}`).
+     *
+     * @return array{0: DOMElement, 1: list<string>}|null
+     */
+    public function openingState(DOMElement $element): ?array
+    {
+        if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES)) ) {
+            return null;
+        }
+        $authorStyles = $this->session->authorStyleAnalysis();
+        $classes = array();
+        foreach ( $authorStyles->stateStyleRules() as $rule ) {
+            if ( array() === array_intersect_key(ArrayField::array($rule, 'declarations'), array_flip(self::HIDING_PROPERTIES)) ) {
+                continue;
+            }
+            foreach ( ArrayField::array($rule, 'selectors') as $record ) {
+                foreach ( $record['parsed']['compounds'] ?? array() as $compound ) {
+                    foreach ( $compound['classes'] ?? array() as $class ) {
+                        if ( $authorStyles->isToggledClass($class) ) $classes[$class] = true;
+                    }
+                }
+            }
+        }
+        for ( $box = $element; $box instanceof DOMElement && array() !== $classes; $box = $box->parentNode ) {
+            foreach ( array_map('strval', array_keys($classes)) as $class ) {
+                if ( ! self::hides($this->atViewport($element, self::HIDING_PROPERTIES, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: array( $class ), stateElement: $box)) ) {
+                    return array( $box, array( $class ) );
+                }
+            }
+        }
+
+        return null;
+    }
+
     private const HIDING_PROPERTIES = array( 'display', 'visibility', 'opacity', 'width', 'height', 'max-width', 'max-height' );
 
     /** @param array<string, string> $declarations */

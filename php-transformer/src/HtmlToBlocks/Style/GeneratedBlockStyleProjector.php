@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonStyleResolver;
@@ -1007,7 +1008,116 @@ final class GeneratedBlockStyleProjector
                 . $conditionalCarriers
                 . $stretchRule
                 . ($isFlex && ($hasWidth || isset(SourceDeclarations::inline($control)['width'])) ? $this->growingLinkRules($control, $parentRules, $button, $link) : '')
+                . $this->shrinkWeightRules($control, $wrapper, $button)
         );
+    }
+
+    /**
+     * A flex item shrinks in proportion to its content box: the source
+     * control's padding and border never shrink. In the import they sit on the
+     * link while the unpadded wrapper is the flex item, so the wrapper gives
+     * up more of the row than the control did. Pad the wrapper by the same
+     * amount, inside its authored or automatic outer size, and let the button
+     * box reach back over that padding. The two cancel, so only the shrink weight changes: a button that does not shrink
+     * keeps its box, whatever the parent's direction or wrapping.
+     */
+    private function shrinkWeightRules(DOMElement $control, string $wrapper, string $button): string
+    {
+        if ( ! $this->shrinksInFlexRow($control) ) {
+            return '';
+        }
+        $sides = array( 'padding', 'padding-right', 'padding-left' );
+        foreach ( array( 'border', 'border-right', 'border-left' ) as $border ) {
+            array_push($sides, $border, $border . '-width', $border . '-style');
+        }
+        $resting = $this->styleResolver->resolvedSourceStateDeclarations($control);
+        $rules = '';
+        $restingEdges = '0px';
+        foreach ( array_merge(array( '' => array() ), $this->styleResolver->conditionalStyle()->authoredControlPresentation($control, $sides)) as $conditions => $declarations ) {
+            $edges = $this->inlineEdges($control, '' === $conditions ? $resting : array_merge($resting, $declarations));
+            if ( null === $edges ) {
+                return '';
+            }
+            if ( '' === $conditions ) {
+                $restingEdges = $edges;
+            }
+            if ( $edges === $restingEdges && ('' !== $conditions ? ! str_contains($rules, '@') : '0px' === $edges) ) {
+                continue;
+            }
+            $rules .= self::conditionalRule($conditions, $wrapper . '{box-sizing:border-box;padding-right:' . $edges . '}'
+                . $button . '{width:auto!important;max-width:none!important;margin-right:calc(-1*' . $edges . ')!important}');
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Whether some author condition makes the control an item, beside other
+     * content, of a flex row that shrinks its items.
+     */
+    private function shrinksInFlexRow(DOMElement $control): bool
+    {
+        $parent = $control->parentNode;
+        if ( ! $parent instanceof DOMElement || trim($parent->textContent) === trim($control->textContent) ) {
+            return false;
+        }
+        $authored = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($control, array( 'flex', 'flex-shrink', 'white-space' ));
+        // A label that never wraps, or a zero shrink factor, holds its width.
+        foreach ( array( 'white-space' => array( 'nowrap', 'pre' ), 'flex-shrink' => array( '0' ), 'flex' => array( 'none' ) ) as $property => $rigid ) {
+            $values = array_map(CssValueInspector::comparable(...), $authored[$property] ?? array());
+            if ( array() !== $values && array() === array_diff($values, $rigid) ) {
+                return false;
+            }
+        }
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'flex-wrap', 'flex-flow' ));
+        foreach ( $groups as $declarations ) {
+            $flow = array_merge($groups[''] ?? array(), $declarations);
+            $direction = CssValueInspector::declared($flow, 'flex-direction') . ' ' . CssValueInspector::declared($flow, 'flex-flow');
+            $wrap = CssValueInspector::declared($flow, 'flex-wrap') . ' ' . CssValueInspector::declared($flow, 'flex-flow');
+            if ( in_array(CssValueInspector::comparable($this->styleResolver->customProperties->resolve($flow['display'] ?? '', $parent)), array( 'flex', 'inline-flex' ), true)
+                && ! str_contains($direction, 'column')
+                && 1 !== preg_match('/(?:^|\s)wrap/', $wrap) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The control's inline padding and border as one length that computes the
+     * same on every box around the link, or null when it cannot.
+     *
+     * @param array<string, string> $style
+     */
+    private function inlineEdges(DOMElement $control, array $style): ?string
+    {
+        $style = array_map(fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $control), $style);
+        $lengths = ButtonDeclarationRouting::paddingAndBorderLengths($style, array( 1, 3 ));
+        if ( null === $lengths ) {
+            return null;
+        }
+        $root = $this->styleResolver->typography()->documentRootFontSize($control) ?? 16.0;
+        $fontSize = CssLength::toPx($this->styleResolver->typography()->inheritedFontSize($control), $root);
+        $px = 0.0;
+        $fluid = array();
+        foreach ( $lengths as $length ) {
+            // A length that is the same at two viewport sizes is a fixed one.
+            $size = CssFluidLength::evaluate($length, 1000.0, 1000.0, null, $fontSize, $root);
+            if ( null !== $size && $size === CssFluidLength::evaluate($length, 500.0, 700.0, null, $fontSize, $root) ) {
+                $px += $size;
+            } elseif ( 1 === preg_match('/%|[0-9](?:em|ex|ch|lh|cap|ic)\b|var\(/i', $length) ) {
+                // Relative to the link's own font or to a different containing block.
+                return null;
+            } else {
+                $fluid[] = $length;
+            }
+        }
+        if ( array() === $fluid || 0.0 !== $px ) {
+            array_unshift($fluid, CssLength::format($px));
+        }
+
+        return 1 === count($fluid) ? $fluid[0] : 'calc(' . implode(' + ', $fluid) . ')';
     }
 
     /**
