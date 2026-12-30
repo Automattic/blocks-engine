@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CoreBlockCapabilityMatrix;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\NavigationInFlowSubmenuRuntime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -544,6 +545,15 @@ final class NavigationPatternContext
     /** Starts the class of a submenu the source keeps open on the pages of its section; `below-` follows where the parent's own page keeps it closed. */
     public const OPEN_SECTION_CLASS_PREFIX = 'blocks-engine-navigation-section-open-';
 
+    /** Marks a submenu that opens inside the menu, as the source's does, instead of over it. The generated theme reads it. */
+    public const IN_FLOW_SUBMENU_CLASS = NavigationInFlowSubmenuRuntime::MARKER;
+
+    /** Marks such a submenu that starts open on the pages of its section; `-below` leaves out the parent's own page. */
+    public const IN_FLOW_SECTION_CLASS = 'blocks-engine-navigation-in-flow-section';
+
+    /** @var array<string, true> Items whose submenu opens inside the menu, by path. */
+    private array $inFlowSubmenus = array();
+
     /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
@@ -1037,6 +1047,8 @@ final class NavigationPatternContext
 
         // Closed on the parent's own page, open on those its submenu names.
         $below = $section !== $classes && ( array() === $section || $hides($values($submenu, $visibility, $section)) );
+        // Inside the menu, core's own toggle state shows the panel.
+        if ( isset($this->inFlowSubmenus[$item->getNodePath() ?? '']) ) return self::IN_FLOW_SECTION_CLASS . ( $below ? '-below' : '' );
         $paint = '';
         $painted = $values($item, array( 'background', 'background-color' ), $classes);
         if ( $painted !== $values($item, array( 'background', 'background-color' ), array()) ) {
@@ -1046,6 +1058,51 @@ final class NavigationPatternContext
         $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint, $below);
 
         return $marker;
+    }
+
+    /**
+     * Carry a submenu that opens inside the menu, moving the entries below it
+     * down (`.sub{display:none}.item.open>.sub{display:block}`), behind a toggle
+     * of its own. Core would lay it over the menu as a flyout. Core's toggle
+     * says whether it is open; on the pages of its own section it starts open
+     * where the source's does.
+     */
+    public function inFlowSubmenuMarker(DOMElement $item, DOMElement $submenu, ?DOMElement $toggle): string
+    {
+        $width = StyleResolver::MOBILE_REFERENCE_WIDTH;
+        $read = fn (DOMElement $box, array $properties, array $classes = array()): array => array_map(
+            fn (string $value): string => trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $box, $width)),
+            array() === $classes ? $this->styleResolver->authorViewport->atViewport($box, $properties, $width)
+                : $this->styleResolver->authorViewport->atViewport($box, $properties, $width, stateClasses: $classes, stateElement: $item)
+        );
+        $list = $submenu->parentNode?->isSameNode($item) ? $item->parentNode : null;
+        if ( ! $toggle instanceof DOMElement || ! $list instanceof DOMElement || ! in_array(strtolower($submenu->tagName), array( 'ul', 'ol' ), true) || $this->revealsSubmenuOnItemState($item, $submenu) ) return '';
+        $panel = $read($submenu, array( 'display', 'position', 'float' ));
+        $menu = $read($list, array( 'display', 'flex-direction' ));
+        $entry = $read($item, array( 'display', 'float' ));
+        if ( 'none' !== ($panel['display'] ?? '') || ! in_array($panel['position'] ?? 'static', array( 'static', 'relative' ), true)
+            || ! in_array($menu['display'] ?? 'block', array( 'block', 'flow-root' ), true) && ! CssValueInspector::isFlexColumn($menu)
+            || ! in_array($entry['display'] ?? 'list-item', array( 'block', 'list-item', 'flow-root', 'flex', 'grid' ), true) || 'none' !== ($entry['float'] ?? 'none') ) return '';
+
+        $padding = $this->pxSides($read($submenu, array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' )), 'padding');
+        if ( null === $padding ) return '';
+        $declarations = 'padding:' . implode(' ', array_map(self::px(...), $padding)) . '!important;';
+        $paint = $read($submenu, array( 'background', 'background-color' ));
+        if ( array() === array_filter($paint, CssValueInspector::backgroundPaints(...)) ) $declarations .= 'background-color:transparent;';
+        // The glyph's turn, in the state the source writes on its open item.
+        $turn = '';
+        $classes = SourceDom::tokens($item->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE) . ' ' . $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE));
+        foreach ( array() === $classes ? array() : $toggle->getElementsByTagName('svg') as $svg ) {
+            for ( $box = $svg; $box instanceof DOMElement && ! $box->isSameNode($item) && '' === $turn; $box = $box->parentNode ) {
+                $value = $read($box, array( 'transform' ), $classes)['transform'] ?? '';
+                if ( 1 === preg_match('/^(?:(?:rotate|scale|scaleX|scaleY)\([-0-9.a-z, ]+\)\s*)+$/D', $value) && $value !== ($read($box, array( 'transform' ))['transform'] ?? '') ) $turn = $value;
+            }
+        }
+        $marker = self::IN_FLOW_SUBMENU_CLASS . '-' . substr(hash('sha256', $declarations . $turn), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationInFlowSubmenu($marker, $declarations, $turn);
+        $this->inFlowSubmenus[$item->getNodePath() ?? ''] = true;
+
+        return self::IN_FLOW_SUBMENU_CLASS . ' ' . $marker;
     }
 
     /**

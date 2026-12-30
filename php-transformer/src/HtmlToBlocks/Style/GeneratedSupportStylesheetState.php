@@ -564,6 +564,14 @@ final class GeneratedSupportStylesheetState
         $this->navigationOpenSections[$className] = array('paint' => $paint, 'below' => $below);
     }
 
+    /** @var array<string, array{panel: string, open_glyph: string}> */
+    private array $navigationInFlowSubmenus = array();
+
+    public function registerNavigationInFlowSubmenu(string $className, string $panel, string $openGlyph): void
+    {
+        $this->navigationInFlowSubmenus[$className] = array('panel' => $panel, 'open_glyph' => $openGlyph);
+    }
+
     /** @var array<string, array{place: string, menu: bool}> */
     private array $navigationPanelPlacements = array();
 
@@ -706,6 +714,15 @@ final class GeneratedSupportStylesheetState
                 // The item is named twice: a menu whose submenus leave a clipping
                 // landmark resets their insets to `auto` at one class less.
                 $parts[] = $menu . ' .wp-block-navigation-item.wp-block-navigation-item.' . $className . '>.wp-block-navigation__submenu-container{' . $placement['place'] . 'min-width:0!important}';
+            }
+        }
+        foreach ($this->navigationInFlowSubmenus as $className => $submenu) {
+            if (str_contains($serializedBlocks, $className)) {
+                $item = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)';
+                // The editor draws no toggle: there core's own flyout shows the panel.
+                $parts[] = $item . '>.wp-block-navigation-submenu__toggle[aria-expanded="true"]~.wp-block-navigation__submenu-container{position:static!important;width:auto!important;height:auto!important;min-width:0!important;margin:0!important;border-width:0!important;' . $submenu['panel'] . '}';
+                $parts[] = $item . '>.wp-block-navigation-submenu__toggle:not([aria-expanded="true"])~.wp-block-navigation__submenu-container{display:none!important}';
+                if ('' !== $submenu['open_glyph']) $parts[] = $item . '>.wp-block-navigation-submenu__toggle[aria-expanded="true"]>svg{transform:' . $submenu['open_glyph'] . '}';
             }
         }
         foreach ($this->navigationOpenSections as $className => ['paint' => $paint, 'below' => $below]) {

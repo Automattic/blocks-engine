@@ -1457,6 +1457,7 @@ final class NavigationItemExtractor
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '');
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->inFlowSubmenuMarker($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer)) ?? '');
             if ( true === $navigationContext?->clipsSubmenuAtRest($item, $submenuContainer) ) {
                 $itemAttrs = $this->responsive->withClassName($itemAttrs, NavigationPatternContext::CLIPPED_SUBMENU_CLASS);
             }
