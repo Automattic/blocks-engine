@@ -323,41 +323,38 @@ final class StylesheetAnalysisComposer
     private static function hasSafeBoundaries(string $payload): bool
     {
         $depth = 0;
-        $quote = '';
-        $comment = false;
-        for ( $index = 0, $length = strlen($payload); $index < $length; ++$index ) {
+        $length = strlen($payload);
+        for ( $index = 0; ($index += strcspn($payload, '/"\'{}', $index)) < $length; ++$index ) {
             $character = $payload[$index];
-            $next = $index + 1 < $length ? $payload[$index + 1] : '';
-            if ( $comment ) {
-                if ( '*' === $character && '/' === $next ) {
-                    $comment = false;
-                    ++$index;
+            if ( '/' === $character ) {
+                if ( '*' !== ($payload[$index + 1] ?? '') ) {
+                    continue;
                 }
-                continue;
-            }
-            if ( '' !== $quote ) {
-                if ( '\\' === $character ) {
-                    ++$index;
-                } elseif ( $quote === $character ) {
-                    $quote = '';
+                $end = strpos($payload, '*/', $index + 2);
+                if ( false === $end ) {
+                    return false;
                 }
-                continue;
-            }
-            if ( '/' === $character && '*' === $next ) {
-                $comment = true;
-                ++$index;
-            } elseif ( '"' === $character || "'" === $character ) {
-                $quote = $character;
+                $index = $end + 1;
             } elseif ( '{' === $character ) {
                 ++$depth;
             } elseif ( '}' === $character ) {
-                --$depth;
-                if ( $depth < 0 ) {
+                if ( --$depth < 0 ) {
+                    return false;
+                }
+            } else {
+                do {
+                    ++$index;
+                    $index += strcspn($payload, '\\' . $character, $index);
+                    // An escape takes the next byte with it.
+                    $escape = '\\' === ($payload[$index] ?? '');
+                    $index += $escape ? 1 : 0;
+                } while ( $escape );
+                if ( $index >= $length ) {
                     return false;
                 }
             }
         }
-        return ! $comment && '' === $quote && 0 === $depth;
+        return 0 === $depth;
     }
 
     /**

@@ -22,6 +22,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  *  - a captured device document group keeps its document gate
  *    ({@see DeviceDocumentGroups}) in the same runtime metadata, and every
  *    rule scoped to that document names the gate;
+ *  - a menu item that links to the served page renders `aria-current` on its
+ *    link. Core's editor marks no item, but it knows the page being edited, so
+ *    the item that links there gets the attribute. A template or a menu edited
+ *    on its own has no page, and marks none;
  *  - a core/button disabled at rest renders `disabled` on its control, but
  *    the editor's control is a rich-text box `:disabled` never matches, so it
  *    carries DISABLED_ATTRIBUTE and the stylesheets match either.
@@ -34,6 +38,9 @@ final class EditorRestingStateRuntime
 {
     /** Markers in saved markup that make the module apply. */
     public const MARKERS = array('blocksEngineRuntimeAttributes', 'blocksEngineDialog', '<!-- wp:image');
+
+    /** Markers of a menu item, which needs the module where a stylesheet paints the current one. */
+    public const MENU_ITEM_MARKERS = array('<!-- wp:navigation-link', '<!-- wp:navigation-submenu');
 
     /** On the editor's rich-text control of a button that renders disabled. */
     private const DISABLED_ATTRIBUTE = 'data-blocks-engine-disabled';
@@ -108,6 +115,19 @@ final class EditorRestingStateRuntime
         __DEVICE_GATE__.forEach( function( name ) { if ( 'string' === typeof runtime[ name ] ) gate[ name ] = runtime[ name ]; } );
         return gate;
     }
+    // A menu item names the page it links to by address, as the served page's
+    // own current state does.
+    function linksToPage( url, page ) {
+        if ( ! url || ! page || -1 !== url.indexOf( '#' ) ) return false;
+        try {
+            var target = new URL( url, page );
+            var own = new URL( page );
+            var path = function( value ) { return decodeURIComponent( value.pathname ).replace( /\/+$/, '' ); };
+            return target.origin === own.origin && ! target.search && ! own.search && path( target ) === path( own );
+        } catch ( error ) {
+            return false;
+        }
+    }
     function blockElement( clientId ) {
         var id = 'block-' + clientId;
         var found = document.getElementById( id );
@@ -157,13 +177,21 @@ final class EditorRestingStateRuntime
             // A link given to the button makes it usable, as on the front end.
             var runtime = attributes.metadata && attributes.metadata.blocksEngineRuntimeAttributes || {};
             var disabled = 'core/button' === props.name && 'string' === typeof runtime.disabled && ! attributes.url;
+            var menuUrl = 'core/navigation-link' === props.name || 'core/navigation-submenu' === props.name ? String( attributes.url || '' ) : '';
+            var current = data.useSelect( function( select ) {
+                var editor = menuUrl ? select( 'core/editor' ) : null;
+                if ( ! editor || ! editor.getCurrentPostAttribute || 0 === String( editor.getCurrentPostType() || 'wp_' ).indexOf( 'wp_' ) ) return false;
+                return linksToPage( menuUrl, editor.getCurrentPostAttribute( 'link' ) );
+            }, [ menuUrl ] );
             element.useEffect( function() {
-                if ( ! linkClasses.length && ! autoHeight && ! disabled ) return;
+                if ( ! linkClasses.length && ! autoHeight && ! disabled && ! current ) return;
                 var node = blockElement( props.clientId );
                 if ( ! node ) return;
                 var apply = function() {
                     var link = linkClasses.length ? node.querySelector( 'a[href]' ) : null;
                     if ( link ) linkClasses.forEach( function( name ) { if ( ! link.classList.contains( name ) ) link.classList.add( name ); } );
+                    var item = current ? node.querySelector( ':scope>.wp-block-navigation-item__content' ) : null;
+                    if ( item && ! item.hasAttribute( 'aria-current' ) ) item.setAttribute( 'aria-current', 'page' );
                     var img = autoHeight ? node.querySelector( 'img' ) : null;
                     if ( img && 'auto' === img.style.height ) img.style.removeProperty( 'height' );
                     var control = disabled ? node.querySelector( '.wp-block-button__link' ) : null;
@@ -176,6 +204,8 @@ final class EditorRestingStateRuntime
                 observer.observe( node, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'style' ] } );
                 return function() {
                     observer.disconnect();
+                    var item = current ? node.querySelector( ':scope>.wp-block-navigation-item__content[aria-current]' ) : null;
+                    if ( item ) item.removeAttribute( 'aria-current' );
                     var control = disabled ? node.querySelector( '[__DISABLED__]' ) : null;
                     if ( ! control ) return;
                     control.removeAttribute( '__DISABLED__' );

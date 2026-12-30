@@ -1304,6 +1304,33 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether a conditional rule, or another captured device's sheet, gives
+     * the element another font than its resting family. A breakpoint that
+     * scales a heading often restates the whole shorthand
+     * (`@media(min-width:700px){.brand h1{font:700 62px serif}}`), which
+     * leaves the family as it was.
+     */
+    public function variesFontFamily(DOMElement $element, ?string $family): bool
+    {
+        if ( array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'font-family' )) ) return true;
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            $families = array();
+            if ( isset($rule['declarations']['font-family']) ) {
+                $families[] = $this->customProperties->resolve((string) $rule['declarations']['font-family'], $element);
+            }
+            $shorthand = $rule['pendingFont'] ?? $rule['declarations']['font'] ?? null;
+            if ( null !== $shorthand ) {
+                $families[] = $this->viewportInvariantFontFamily($element, (string) $shorthand);
+            }
+            foreach ( $families as $restated ) {
+                if ( null === $family || null === $restated || CssValueInspector::comparable($restated) !== CssValueInspector::comparable($family) ) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a resting rule that sets one of the properties on the element
      * reads a custom property that a media-conditional rule redefines on the
      * element or an ancestor (`@media (prefers-color-scheme:dark){:root{
@@ -1661,12 +1688,53 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function mediaConditionedBoxDeclarations(DOMElement $element, array $properties): array
     {
+        return $this->boxDeclarationsByCondition($element, $this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape'), $properties, false);
+    }
+
+    /**
+     * Box declarations that another captured device's sheets give this element
+     * instead of the ones its static cascade is read from. The capture limits
+     * such a sheet to a device by attribute, so no condition states it.
+     *
+     * Entries have the shape of {@see mediaConditionedBoxDeclarations()}, with
+     * no conditions for a rule that holds at every width of the device.
+     *
+     * @return array<string, list<array{conditions: list<string>, property: string, value: string, customProperties: array<string, string>}>> Device to entries.
+     */
+    public function deviceBoxDeclarations(DOMElement $element, string $property): array
+    {
+        $devices = $this->session->authorStyleAnalysis()->captureDevices();
+        if ( array() === $devices ) {
+            return array();
+        }
+        $state = $this->session->sourceStyleResolutionState();
+        $reading = $state->deviceCopies()->devicesReading($element);
+        $resting = $this->boxDeclarationsByCondition($element, $state->matchingRules($element, 'image-shape'), array( $property ), true);
+        $differing = array();
+        foreach ( array_diff($state->deviceCopies()->showing($element, $devices), $reading) as $device ) {
+            $entries = $this->boxDeclarationsByCondition($element, $state->matchingRulesOnDevice($element, 'image-shape', $device), array( $property ), true);
+            if ( $entries !== $resting && array() !== $entries ) {
+                $differing[$device] = $entries;
+            }
+        }
+
+        return $differing;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<string> $properties
+     * @param bool $unconditioned Whether rules without a media query count too.
+     * @return list<array{conditions: list<string>, property: string, value: string, customProperties: array<string, string>}>
+     */
+    private function boxDeclarationsByCondition(DOMElement $element, array $rules, array $properties, bool $unconditioned): array
+    {
         $wanted = array_fill_keys($properties, true);
         $groups = array();
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape') as $rule ) {
+        foreach ( $rules as $rule ) {
             $property = (string) ($rule['property'] ?? '');
             $conditions = ArrayField::array($rule, 'conditions');
-            if ( ! isset($wanted[$property]) || array() === $conditions ) {
+            if ( ! isset($wanted[$property]) || ( array() === $conditions && ! $unconditioned ) ) {
                 continue;
             }
             $media = array();
@@ -1685,7 +1753,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 }
                 $media[] = $condition;
             }
-            if ( ! $hasMedia ) {
+            if ( ! $hasMedia && ! $unconditioned ) {
                 continue;
             }
             $key = implode("\n", $media);

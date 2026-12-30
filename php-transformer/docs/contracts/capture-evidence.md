@@ -100,6 +100,7 @@ Two audiences read this vocabulary:
 | Name | Where | Value | Meaning |
 | --- | --- | --- | --- |
 | `data-blocks-engine-capture-embedded-document` | attribute on `<iframe>` | presence | `src` names an opaque captured document, not a page route. |
+| `data-blocks-engine-capture-frame-html` | class | fixed | Root of a frame's document that the capture put in the frame's place. Its parent is the frame's box, whose capture classes scope the document's styles: those rules never reach an element outside, and the page's rule match table never covers one inside. |
 
 Capture stores the original response bytes, including scripts, at
 `website/embedded-documents/<sha256 of the bytes>.html` (lowercase hex, up to

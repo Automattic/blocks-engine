@@ -504,8 +504,63 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
+        // The capture saw the control change its own look while its panel was
+        // open (a menu icon that becomes a cross), and the panel holds no close
+        // control. Where the source stacks that control above the panel, it is
+        // the close control. The browser's modal layer would cover it, so the
+        // panel opens in the page's own layers and everything but the two is
+        // made inert, as it is behind a modal.
+        var offered = null;
+        var closesByTrigger = null;
+        var inert = [];
+        function isolate( node, kept ) {
+            Array.from( node.children ).forEach( function( child ) {
+                if ( kept.indexOf( child ) > -1 || child.inert ) return;
+                if ( kept.some( function( item ) { return child.contains( item ); } ) ) { isolate( child, kept ); return; }
+                child.inert = true;
+                inert.push( child );
+            } );
+        }
+        function staysAbove( trigger ) {
+            var at = control( trigger ).getBoundingClientRect();
+            var top = document.elementFromPoint( at.left + at.width / 2, at.top + at.height / 2 );
+            return !! top && control( trigger ).contains( top );
+        }
+        function closeOnEscape( event ) {
+            if ( 'Escape' !== event.key || event.defaultPrevented ) return;
+            event.preventDefault();
+            close();
+        }
+        function openBelowTrigger( trigger ) {
+            if ( ! dialog.show || ! boundTrigger( trigger ).length ) return false;
+            offered = dialog.querySelector( ':scope > [data-blocks-engine-dialog-close="added"]' );
+            if ( ! offered ) return false;
+            offered.style.setProperty( 'display', 'none', 'important' );
+            dialog.show();
+            if ( ! staysAbove( trigger ) ) {
+                dialog.removeAttribute( 'open' );
+                offered.style.removeProperty( 'display' );
+                return false;
+            }
+            closesByTrigger = trigger;
+            dialog.setAttribute( 'aria-modal', 'true' );
+            isolate( document.body, [ dialog, control( trigger ) ] );
+            document.addEventListener( 'keydown', closeOnEscape );
+            return true;
+        }
+        dialog.addEventListener( 'close', function() {
+            if ( ! closesByTrigger ) return;
+            var trigger = closesByTrigger;
+            closesByTrigger = null;
+            document.removeEventListener( 'keydown', closeOnEscape );
+            inert.splice( 0 ).forEach( function( node ) { node.inert = false; } );
+            dialog.removeAttribute( 'aria-modal' );
+            offered.style.removeProperty( 'display' );
+            control( trigger ).focus( { preventScroll: true } );
+        } );
         function openModal( trigger ) {
             if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( ! dialog.open && openBelowTrigger( trigger ) ) { expanded( true ); return; }
             if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
@@ -529,6 +584,7 @@ class CapturedDialogBlockContract
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
+            if ( closesByTrigger ) { close(); return; }
             openModal( trigger );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );

@@ -149,10 +149,15 @@ add_filter( 'render_block_core/image', static function ( string $content, array 
     $family = $picture || ! empty( $selection['srcset'] );
     $loading = in_array( $selection['loading'] ?? null, array( 'lazy', 'eager' ), true ) ? $selection['loading'] : null;
     $priority = in_array( $selection['fetchpriority'] ?? null, array( 'high', 'low', 'auto' ), true ) ? $selection['fetchpriority'] : null;
-    if ( ! $family && null === $loading && null === $priority ) return $content;
+    $devices = is_string( $selection['deviceInline'] ?? null ) ? $selection['deviceInline'] : null;
+    if ( ! $family && null === $loading && null === $priority && null === $devices ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'IMG' ) || $tag->get_attribute( 'src' ) !== $selection['src'] ) return $content;
     if ( null !== $priority ) $tag->set_attribute( 'fetchpriority', $priority );
+    // The capture overlay reads it from the element whose style it replaces.
+    if ( null !== $devices ) $tag->set_attribute( '
+PHP . CaptureEvidence::DEVICE_INLINE . <<<'PHP'
+', $devices );
     if ( ! $family ) {
         if ( null !== $loading ) $tag->set_attribute( 'loading', $loading );
         return $tag->get_updated_html();
@@ -1063,6 +1068,11 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = "}, 10, 1 );";
             self::serve($lines, $served, $units, 'navigation_ancestors');
         }
+        // Reads which items the filters above marked current.
+        if (self::markupContains($documentsWithMenus, RenderMetadataVocabulary::NAVIGATION_IN_FLOW_SUBMENU)) {
+            $lines[] = NavigationInFlowSubmenuRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_in_flow_submenus');
         if (self::markupContains($documents, CaptureEvidence::VIEWPORT_ENTRANCE)) {
             // Device-scoped entrances resolve through the site's live core
             // viewport queries, so they follow block visibility breakpoints.
@@ -1147,7 +1157,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = CommentAreaRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'comment_reply_title');
-        foreach (EditorRestingStateRuntime::MARKERS as $marker) {
+        foreach (array_merge(EditorRestingStateRuntime::MARKERS, self::stylesCurrentItem($css) ? EditorRestingStateRuntime::MENU_ITEM_MARKERS : array()) as $marker) {
             if (!self::markupContains($documentsWithForms, $marker)) continue;
             $lines[] = EditorRestingStateRuntime::source();
             break;
@@ -1292,6 +1302,18 @@ PHP;
     }
 
     /** @param list<array<string,mixed>> $documents */
+    /**
+     * Whether a stylesheet may paint a menu's current item. One whose content
+     * the plan does not hold may.
+     *
+     * @param array<int,array<string,mixed>> $css
+     */
+    private static function stylesCurrentItem(array $css): bool
+    {
+        foreach ($css as $asset) if (!is_string($asset['content'] ?? null) || str_contains($asset['content'], 'aria-current')) return true;
+        return false;
+    }
+
     private static function markupContains(array $documents, string $marker): bool
     {
         foreach ($documents as $document) if (str_contains((string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? ''), $marker)) return true;

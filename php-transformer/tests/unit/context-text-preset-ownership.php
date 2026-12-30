@@ -55,10 +55,10 @@ foreach (array('State paint', 'Responsive paint') as $text) {
 if (!preg_match('/<p\b([^>]*)>Classed paint<\/p>/', $markup, $match)) throw new RuntimeException('Classed paragraph stays native.');
 if (!preg_match('/has-[a-z0-9-]+-font-family/', $match[1]) || str_contains($match[1], 'font-family:')) throw new RuntimeException('A classed paragraph must own its contextual font as a preset.');
 // A classless heading's contextual colour reaches native colour support too;
-// its font stays with the Global Styles heading element.
+// its font stays with the Global Styles heading element, to which its rule yields.
 if (!preg_match('/<h2\b([^>]*)>Heading paint<\/h2>/', $markup, $match)) throw new RuntimeException('Context heading stays native.');
 if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Classless context heading colour must be owned by native block colour support.');
-if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
+if (str_contains($match[1], 'font-family') || preg_match('/\.banner h2\{[^}]*font-family/', implode("\n", array_column($plan['assets'], 'content')))) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
 // The source paint belongs to the intermediate group, not to each of its
 // paragraphs, including a rich-text wrapper whose only flow is a list of
 // paragraphs, a heading or a quotation of text. Ancestor controls can distinguish that explicit color boundary.
@@ -156,4 +156,22 @@ foreach (array('excerpt' => true, 'lively' => false) as $class => $ownsFont) {
     if (!preg_match('/<!-- wp:group (\{[^>]*"className":"[^"]*\bbody\b[^"]*\b' . $class . '\b[^>]*\}) -->/', $markup, $match)) throw new RuntimeException("The two wrappers fold into one group: {$class}. " . $markup);
     if ($ownsFont !== str_contains($match[1], '"fontFamily"')) throw new RuntimeException("A folded group's class font has the wrong owner: {$class}. " . $match[1]);
 }
+// A heading owns the font a contextual rule gives it, also when a breakpoint or
+// the heading's own class states the same one. Where the rule yields to the
+// Global Styles heading element instead, the heading keeps following that.
+$headings = static function (string $css, string $body): array {
+    $html = '<!doctype html><html><head><style>body{font:16px/1.5 Georgia,serif}' . $css . '</style></head><body><main><p>Body copy that is long enough to be the text of this page.</p>' . $body . '</main></body></html>';
+    $markup = implode("\n", array_column((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'], 'canonical_block_markup'));
+    preg_match_all('/<!-- wp:heading (\{.*?\}) -->\s*<h\d[^>]*>(?:<a [^>]*>)?([^<]+)/', $markup, $match);
+    return array_map(static fn (string $attributes): bool => isset(json_decode($attributes, true)['fontFamily']), array_combine($match[2], $match[1]));
+};
+$body = '<div class="brand"><h1><a href="/">Shop name</a></h1></div><div class="panel"><h2>Panel title</h2><p>Text.</p></div>';
+$css = 'h2{font-family:Georgia,serif}.brand h1{font:700 36px Georgia,serif}.panel h2{font-family:Georgia,serif}';
+$owned = $headings($css . 'h3{font-family:Caudex,serif}@media(min-width:700px){.brand h1{font:700 62px Georgia,serif}}'
+    . '.grid .title{font-family:Karla,sans-serif}.grid .lively{font-family:Karla,sans-serif}.grid .lively:hover{font-family:monospace}'
+    . '.grid .wide{font:20px Karla,sans-serif}@media(min-width:700px){.grid .wide{font:20px Verdana,sans-serif}}',
+    $body . '<h3>Plain title</h3><div class="grid"><h3 class="title">Mug</h3><p>Text.</p><h3 class="lively">Cup</h3><p>Text.</p><h3 class="wide">Bowl</h3><p>Text.</p></div>');
+if (array('Shop name' => true, 'Panel title' => true, 'Plain title' => false, 'Mug' => true, 'Cup' => false, 'Bowl' => false) !== $owned) throw new RuntimeException('A contextual heading font has the wrong owner: ' . json_encode($owned));
+$owned = $headings($css, $body);
+if (array('Shop name' => false, 'Panel title' => false) !== $owned) throw new RuntimeException('A heading whose rule yields must follow Global Styles: ' . json_encode($owned));
 echo "Context text preset ownership passed.\n";

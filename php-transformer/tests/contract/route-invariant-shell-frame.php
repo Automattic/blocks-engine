@@ -35,7 +35,7 @@ $cases = array(
         'wrappers' => array('site-frame'),
         'beside' => 'backdrop',
         'document' => $framed,
-        'own_header' => $framed('Members', '', '<li><a href="/join.html">Join</a></li><li><a href="/rules.html">Rules</a></li>'),
+        'own_header' => array_map(static fn(string $extra): string => $framed('Members', $extra, '<li><a href="/join.html">Join</a></li><li><a href="/rules.html">Rules</a></li>'), array('', ' different')),
     ),
 );
 foreach ($cases as $name => $case) {
@@ -59,16 +59,17 @@ foreach ($cases as $name => $case) {
         foreach ($case['wrappers'] as $wrapper) if (!str_contains($markup, $wrapper)) throw new RuntimeException($name . ': the template owns the wrapper chain: ' . $slug);
         if (!str_contains($markup, '"slug":"' . $case['slug'] . '"') || (in_array($slug, array('front-page', 'page'), true) && !str_contains($markup, WordPressSitePlan::FRAME_CONTENT_CLASS))) throw new RuntimeException($name . ': the template owns the shell part and neutral content slot: ' . $slug);
     }
-    if (isset($case['own_header'])) {
-        $mixed = $compile($files + array('members.html' => $case['own_header']));
+    // Its frame can be the shared one or another.
+    foreach ($case['own_header'] ?? array() as $ownHeader) {
+        $mixed = $compile($files + array('members.html' => $ownHeader));
         $pages = array_column($mixed['pages'], 'canonical_block_markup', 'source_path');
         foreach (array_keys($files) as $path) if (str_contains($pages[$path], 'wp:template-part') || str_contains($pages[$path], 'site-frame')) throw new RuntimeException($name . ': a route with its own header does not keep the shared frame in ' . $path . '.');
         $templates = array_column($mixed['templates'], 'canonical_block_markup', 'slug');
         if (!str_contains($templates['page'], '"slug":"header"')) throw new RuntimeException($name . ': a new page shows the shared header.');
-        // The route shows its own header, through a template of its own.
-        preg_match('/"slug":"(header-[^"]+)"/', $templates['page-members'], $own);
+        // The route shows its own header, in its template or its content.
+        $rendered = $templates['page-members'] . $pages['members.html'];
         $parts = array_column($mixed['template_parts'], 'canonical_block_markup', 'slug');
-        if (str_contains($pages['members.html'], 'Harbour Lights') || !str_contains($parts[$own[1] ?? ''] ?? '', 'Harbour Lights') || str_contains($templates['page-members'], '"slug":"header"')) throw new RuntimeException($name . ': the route with its own header shows only that header.');
+        if (1 !== preg_match_all('/"slug":"(header[^"]*)"/', $rendered, $own) || 'header' === $own[1][0] || str_contains($rendered, 'Harbour Lights') || !str_contains($parts[$own[1][0]], 'Harbour Lights')) throw new RuntimeException($name . ': the route with its own header shows only that header.');
     }
     // Route-varying chains cannot use cross-route structure as content evidence.
     $files['contact.html'] = $document('Contact', ' different');

@@ -53,6 +53,43 @@ foreach ( $cases as $name => $case ) {
     }
 }
 
+// A text colour change must not switch off the resting box (#10710).
+$failures = array();
+foreach ( array(
+    'class hover' => array( '.button:hover{color:#a00}', 'hover' ),
+    'tag hover' => array( 'a:hover{color:#a00}', 'hover' ),
+    'keyboard focus' => array( '.button:focus-visible{color:#a00}', 'focus-visible' ),
+    'fill hover' => array( '.button:hover{background:#fa0}', 'hover' ),
+    'no interaction rule' => array( '', '' ),
+    'non-current link' => array( '.button:hover{color:#a00}', 'hover', 'non-current' ),
+    'list menu' => array( '.button:hover{color:#a00}', 'hover', 'list' ),
+    'smaller padding on phones' => array( '.button:hover{color:#a00}@media (max-width:600px){.button{padding:6px 12px}}', 'hover' ),
+) as $name => $case ) {
+    list($style, $state) = $case;
+    $kind = $case[2] ?? 'current';
+    $visit = '<a href="/visit">Visit</a>';
+    $donate = '<a class="button" ' . ( 'non-current' === $kind ? 'href="donate.html"' : 'href="index.html" aria-current="page"' ) . '>Donate</a>';
+    $links = 'list' === $kind ? "<ul><li>$visit</li><li>$donate</li></ul>" : "$visit$donate";
+    $html = '<!doctype html><html><head><style>nav{display:flex;gap:24px}.button{padding:12px 24px;background:#fc5;color:#123}' . $style . '</style></head><body>'
+        . "<header><nav>$links</nav></header><main><h1>Donate</h1><p>Thank you.</p></main></body></html>";
+    $css = implode("\n", array_column(( new HtmlTransformer() )->transform($html)->toArray()['assets'], 'content'));
+    $target = match ($kind) {
+        'non-current' => '\\bwp-block-navigation-item__content\\):not\\(\\.be-c-\\d+\\)',
+        'list' => '\\.wp-block-navigation-item\\.button>\\.wp-block-navigation-item__content',
+        default => '\\.wp-block-navigation-item__content\\[aria-current="page"\\]',
+    };
+    $padding = 'current' === $kind ? 'padding-top:12px;padding-right:24px;padding-bottom:12px;padding-left:24px' : 'padding:12px 24px';
+    if ( ! preg_match('/' . $target . '\\{[^}]*' . $padding . '/', $css, $base, PREG_OFFSET_CAPTURE) ) $failures[] = "$name: resting padding must stay on the link through interaction";
+    if ( str_contains($style, 'padding:6px') && ( ! preg_match('/@media \\(max-width:600px\\)\\{[^{}]*' . $target . '\\{padding:6px 12px\\}/', $css, $phone, PREG_OFFSET_CAPTURE) || $phone[0][1] <= ( $base[0][1] ?? PHP_INT_MAX ) ) ) $failures[] = "$name: phone padding must follow the resting padding at equal specificity";
+    if ( str_contains($style, 'color:#a00') ) {
+        if ( ! preg_match('/\\.wp-block-navigation-item__content[^{}]*:' . $state . '\\{color:#a00\\}/', $css) ) $failures[] = "$name: the interaction colour must still reach the link";
+        if ( 'current' === $kind && ! preg_match('/' . $target . ':not\\(:' . $state . '\\)\\{color:#123\\}/', $css) ) $failures[] = "$name: only the resting colour should yield";
+    } elseif ( '' !== $state && ! preg_match('/' . $target . ':hover\\{background:#fa0\\}/', $css) ) {
+        $failures[] = "$name: the hover fill must still reach the link";
+    }
+}
+if ( array() !== $failures ) throw new RuntimeException(implode("\n", $failures));
+
 // Every page of a site loads these rules, and each page has a current link.
 // A button is painted there, not whichever link is current; a state class is
 // on every page's own.

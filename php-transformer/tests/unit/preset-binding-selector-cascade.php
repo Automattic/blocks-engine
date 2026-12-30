@@ -103,7 +103,17 @@ foreach (array(
     'structural fallback keeps original type guard' => array('span.lead:first-child' . $reader, '<p>', 'lead', array(), true, null),
     'structural fallback keeps original exclusions' => array('.lead:first-child:not(.excluded)' . $reader, '<p>', 'lead', array('excluded'), true, null),
     'unsupported exact attribute falls back' => array('p.lead[data-mode="wide"]' . $reader, '<p>', 'not-lead', array(), true, 'style_selector'),
-    'ancestor style reader remains universal' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    // The guard blocks the elements whose style text is read, wherever their compound stands.
+    'ancestor style reader leaves other elements' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, null),
+    'ancestor style reader guards its ancestor' => array('.lead' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    'unnamed ancestor style reader is universal' => array($reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    'nested ancestor style reader leaves other elements' => array(':root :is(.other:is(' . $reader . ',[style*="color: red"])>a,:where(.item)' . $reader . '>button.other)>svg', '<li>', 'lead', array(), true, null),
+    'nested ancestor style reader guards its ancestor' => array(':root :is(.other' . $reader . '>a,:where(.lead):is(' . $reader . ',[style*="color: red"])>button.other)>svg', '<li>', 'lead', array(), true, 'style_selector'),
+    'nested ancestor style reader without a start tag' => array(':root :is(.other>a,:where(.lead)' . $reader . '>button)>svg', '<li>', 'lead', array(), false, 'style_selector'),
+    'unnamed nested ancestor style reader is universal' => array(':root :is(.other' . $reader . '>a,' . $reader . '>button)>svg', '<p>', 'lead', array(), true, 'style_selector'),
+    'negated ancestor style reader guards its ancestor' => array('span:not(.lead' . $reader . ' *)', '<p>', 'lead', array(), true, 'style_selector'),
+    'relational style reader guards the related element' => array('.other:has(>.lead' . $reader . ')', '<p>', 'lead', array(), true, 'style_selector'),
+    'unreadable function around a style reader is universal' => array('.other:nth-child(1 of ' . $reader . ') span', '<p>', 'lead', array(), true, 'style_selector'),
     'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
     'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
 ) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {

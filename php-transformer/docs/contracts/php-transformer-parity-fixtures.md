@@ -20,7 +20,13 @@ Expectation paths are dot-separated. Use `\\.` for literal dots inside output ke
 
 Migration comparison is dev/local-only and opt-in. It is evidence for downstream migrations, not a package feature or long-term support promise. The harness never loads downstream repositories unless either `BLOCKS_ENGINE_PARITY_LEGACY=1` is set or the fixture declares `legacy_comparison.enabled: true`. These comparisons are temporary consumer checks for migration branches and should be removed or archived once consumers no longer need them.
 
-When enabled, the runner resolves the migration repo path from fixture metadata first, then from operation-specific environment variables. Downstream repository names, bootstrap files, and public callables are migration evidence; keep those details in `php-transformer/docs/consumer-prs/` rather than in canonical fixture docs.
+When enabled, the runner resolves the migration repo path from fixture metadata first, then from operation-specific environment variables. Downstream repository names, bootstrap files, and public callables are migration evidence, not part of the package contract. For `html-to-blocks-converter`:
+
+```sh
+BLOCKS_ENGINE_PARITY_LEGACY=1 \
+BLOCKS_ENGINE_PARITY_LEGACY_HTML_TO_BLOCKS_CONVERTER_PATH=/path/to/html-to-blocks-converter \
+composer test:migration:legacy-parity
+```
 
 Fixtures may override `repo`, `path`, `bootstrap`, `callable`, and `paths` inside `legacy_comparison`. `paths` lists normalized snapshot paths that are safe to compare across migration and current envelopes. Normalization sorts associative keys and converts CRLF line endings to LF so local snapshots are stable.
 

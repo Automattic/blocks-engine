@@ -662,6 +662,9 @@ final class SvgMaterializer implements SvgElementMaterializer
             foreach ( array() === $dimensions ? array_reverse($inheritedBox, true) : array() as $property => $inherited ) {
                 array_unshift($conditionedBox, ...$this->mediaConditionedBoxRules($inherited['holder'], '', array( $property )));
             }
+            if ( $richTextImage && array() === $dimensions ) {
+                $conditionedBox = array_merge($conditionedBox, $this->deviceBoxRules($element, $inheritedBox));
+            }
             $conditionedBox = array_merge($conditionedBox, $this->conditionedUnpaintedRules($element, $richTextImage ? '' : '>img'));
             $conditionedItemDisplay = $preserveInlineGeometry && ! $richTextImage && $parent instanceof DOMElement
                 ? $this->mediaConditionedItemDisplay($parent, $imageDisplay)
@@ -1743,11 +1746,46 @@ final class SvgMaterializer implements SvgElementMaterializer
      */
     private function mediaConditionedBoxRules(DOMElement $element, string $selectorSuffix, array $properties = array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' )): array
     {
+        return $this->boxRules($this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties), $selectorSuffix);
+    }
+
+    /**
+     * Restate the sizes another captured device's own sheets give an icon, or
+     * the box it inherits its size from. The carrier states the size of the
+     * device the page is read on, for every device.
+     *
+     * @param array<string, array{value: string, holder: DOMElement}> $inheritedBox
+     * @return list<string>
+     */
+    private function deviceBoxRules(DOMElement $element, array $inheritedBox): array
+    {
+        $rules = array();
+        foreach ( array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' ) as $property ) {
+            // The icon's own size follows the inherited one and overrides it.
+            $holders = isset($inheritedBox[$property]) ? array( $inheritedBox[$property]['holder'], $element ) : array( $element );
+            foreach ( $holders as $holder ) {
+                foreach ( $this->styleResolver->conditionalStyle()->deviceBoxDeclarations($holder, $property) as $device => $entries ) {
+                    // The holder's own rules already state an inherited size.
+                    $entries = array_filter($entries, static fn (array $entry): bool => 'inherit' !== CssValueInspector::comparable(CssValueInspector::withoutImportant($entry['value'])));
+                    array_push($rules, ...$this->boxRules($entries, ':where(html[' . CaptureEvidence::SELECTED_DOCUMENT . '="' . $device . '"] *)'));
+                }
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * @param array<array-key, array{conditions: list<string>, property: string, value: string, customProperties: array<string, string>}> $entries
+     * @return list<string>
+     */
+    private function boxRules(array $entries, string $selectorSuffix): array
+    {
         // Both resting sizes and unsized-axis defaults belong to this
         // carrier. Project their conditioned replacements at the same tier.
         $rules = array();
         $current = null;
-        foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
+        foreach ( $entries as $entry ) {
             if ( null === $current || $current['conditions'] !== $entry['conditions'] ) {
                 if ( null !== $current ) {
                     $rules[] = $current;

@@ -50,6 +50,11 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
         };
     }
 
+    public function isRightToLeft(DOMElement $element): bool
+    {
+        return false;
+    }
+
     public function conditionalStyle(): ConditionalPresentation
     {
         return new class implements ConditionalPresentation {

@@ -193,12 +193,13 @@ final class RouteShellVariants
                 if ($bindings['blocked']) continue;
                 // Navigation-only exclusions (which item is current) remain
                 // route-owned unless the copy (a menu with other items or
-                // another order), layout or the menu's own presentation
+                // another order), layout, menu styling or device visibility
                 // differs. A bound control, however, must move with its shell
                 // into an editable part, even when block layout is identical.
                 if (!$anchorVariant && ($copy === $partCopy || array() !== $bindings['refs']) && (!empty($attrs['anchor']) || (array() === $bindings['refs'] && str_contains($row['markup'], '<!-- wp:navigation '))) && $wrapper === $sharedWrapper
                     && self::navigationClasses($row['markup']) === $partNavigationClasses
-                    && self::descendantShellLayout($row['markup']) === self::descendantShellLayout($part['canonical_block_markup'])) continue;
+                    && self::descendantShellLayout($row['markup']) === self::descendantShellLayout($part['canonical_block_markup'])
+                    && self::deviceVisibility($row['markup']) === self::deviceVisibility($partLandmark)) continue;
                 $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $row + array('template_part_markup' => $row['markup']), $area);
                 if (array() !== $bindings['refs'] && null === $hoist) continue;
                 $edges = array($index => array($row + array('identity' => $row['identity_markup'], 'nested' => true, 'unlabeled' => $unlabeled)));
@@ -520,6 +521,27 @@ final class RouteShellVariants
         $shared = $this->links->withoutShellSelfReferences((string) ($member[1]['identity_markup'] ?? $member[1]['markup']), $member[0], $pages);
         [$left, $right] = self::canonicalizeRouteNumberedShellIds(array($shared, $stripped), $stylesheetIds, array((string) ($member[1]['markup'] ?? ''), (string) ($own[0]['markup'] ?? '')));
         return $left === $right;
+    }
+
+    /**
+     * Device gates by block position, independent of menu state and style classes.
+     *
+     * @return array<int,array{only:?string,hide:list<string>}>
+     */
+    private static function deviceVisibility(string $markup): array
+    {
+        $visibility = array(); $position = 0;
+        foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup))->tokens() as $token) {
+            if ($token['closing']) continue;
+            ++$position;
+            $attrs = json_decode($token['attributes'], true);
+            if (!is_array($attrs)) continue;
+            $gate = PostDeviceDocuments::deviceVisibility($attrs);
+            if (null === $gate['only'] && array() === $gate['hide']) continue;
+            sort($gate['hide'], SORT_STRING);
+            $visibility[$position] = $gate;
+        }
+        return $visibility;
     }
 
     /** Layout evidence below the landmark, excluding menu-item state and paint. */
