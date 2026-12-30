@@ -339,10 +339,10 @@ final class WrapperCoalescer
     }
 
     /**
-     * The fewest levels a block can occupy in the saved tree: every run of
-     * foldable wrappers that {@see self::collectWrapperChain()} could fold
-     * into one layout shell counts once. A branch deeper than the budget even
-     * at this height stays over budget however its chains are saved.
+     * Estimate the saved height with every depth fold applied. Match the
+     * ancestor-first order in {@see self::normalizeWrapperChain()}: a folded
+     * ancestor run costs one level, plus the height of its retained terminal.
+     * Only the projected-chain fallback can fold a branching Group itself.
      *
      * @param array<string,mixed> $block
      */
@@ -350,18 +350,23 @@ final class WrapperCoalescer
     {
         $run = 0;
         $cursor = $block;
-        $inner = array();
-        while (null !== $this->foldableWrapperDescriptor($cursor)) {
+        $inner = ArrayField::array($cursor, 'innerBlocks');
+        while (1 === count($inner) && null !== $this->foldableWrapperDescriptor($cursor)) {
             ++$run;
-            $inner = ArrayField::array($cursor, 'innerBlocks');
-            if (1 !== count($inner)) break;
             $cursor = $inner[0];
+            $inner = ArrayField::array($cursor, 'innerBlocks');
         }
-        if (2 > $run) {
+        // An ancestor fold keeps the terminal Group as a child, even if
+        // its own wrapper would be foldable as part of a projected chain.
+        if (2 <= $run) {
+            $inner = array($cursor);
+            $own = 1;
+        } elseif (1 === $run && null !== $this->foldableWrapperDescriptor($cursor)) {
+            // With one ancestor the projected-chain path folds both boxes.
+            $own = 1;
+        } else {
             $inner = ArrayField::array($block, 'innerBlocks');
             $own = $this->ownLevels($block);
-        } else {
-            $own = 1;
         }
         $height = 0;
         foreach ($inner as $child) {
