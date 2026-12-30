@@ -679,7 +679,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $padding = array( 'padding:0!important' );
                 foreach ( $this->navigationStyles->collapsedPanelChain($navigation) as $box ) {
                     if ( ! $box->isSameNode($offsetPanel->element) && SourceDom::elementContains($offsetPanel->element, $box) ) {
-                        $padding = NavigationListPadding::within($padding, $this->session, $this->styleResolver, $box, $this->isRightToLeft($box), false);
+                        $padding = NavigationListPadding::within($padding, $this->session, $this->styleResolver, $box, $this->styleResolver->isRightToLeft($box), false);
                     }
                 }
                 $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;' . implode(';', $padding) . ';visibility:visible!important;opacity:1!important;overflow:visible!important}';
