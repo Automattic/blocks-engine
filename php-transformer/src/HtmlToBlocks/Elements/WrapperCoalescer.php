@@ -2302,7 +2302,7 @@ final class WrapperCoalescer
 
     private function sourceDigest(DOMElement $element): string
     {
-        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+        return SourceDom::fallbackSummary($element, $this->session->authorSelectorProjectionState()->tagMarkers())['digest'];
     }
 
     /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
