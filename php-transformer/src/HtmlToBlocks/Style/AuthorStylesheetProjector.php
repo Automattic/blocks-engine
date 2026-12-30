@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
@@ -1514,7 +1515,7 @@ final class AuthorStylesheetProjector
 
         $css .= $this->editorOverrideRules($css, $context);
 
-        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
+        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
     }
 
     /**
@@ -1775,6 +1776,30 @@ final class AuthorStylesheetProjector
                     $rules .= EditorShellBoundary::css(EditorShellBoundary::rule($selector, $body, markup: $markup));
                 }
                 return $rules;
+            }
+        );
+    }
+
+    /**
+     * The editor puts an element of its own between a container and an empty
+     * Group in it, so a rule that reaches the Group as a child (its place in a
+     * grid, its margins) misses it. Restate that last step through the
+     * element, at the authored specificity.
+     */
+    private function editorEmptyGroupVariants(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return '';
+        }
+        return ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $variant = EditorShellBoundary::emptyGroupSelector($selector, $markup);
+                    if ( null !== $variant ) $selectors[] = $variant;
+                }
+                return array() === $selectors ? '' : implode(',', $selectors) . '{' . $body . '}';
             }
         );
     }
