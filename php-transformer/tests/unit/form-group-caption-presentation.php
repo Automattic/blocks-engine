@@ -75,6 +75,15 @@ $labelledCaption = $graph($compile('<!doctype html><html><head><style>.titled { 
 $labelledRow = $rowFor($labelledCaption, 1);
 $assert(null !== $labelledRow && '600' === ($labelledRow['styles']['font_weight'] ?? null), 'an aria-labelledby title resolves the caption row from its referenced element', json_encode($labelledRow ?? null));
 
+// A legend's text can sit in elements of its own, which carry its type.
+$legend = $graph($compile('<!doctype html><html><head><style>legend { color: #123456; } .title { font: 600 17px/24px Georgia, serif; }</style></head><body><main>'
+    . '<form method="post" action="/rate"><fieldset><legend><div><p class="title"><span style="letter-spacing:1px">How was it?</span></p></div></legend><label><input type="radio" name="rating" value="1">Bad</label><label><input type="radio" name="rating" value="2">Good</label></fieldset>'
+    . '<fieldset><legend>Address</legend><input type="text" name="street"><label><input type="checkbox" name="home">Home</label></fieldset>'
+    . '<button type="submit">Send</button></form></main></body></html>'));
+$legendRow = $rowFor($legend, 0);
+$assert('#123456' === ($legendRow['styles']['color'] ?? null) && '600 17px/24px Georgia, serif' === ($legendRow['styles']['font'] ?? null) && '1px' === ($legendRow['styles']['letter_spacing'] ?? null), 'the legend of a choice group owns its caption row, with the type of the elements inside it', json_encode($legendRow ?? null));
+$assert(1 === count($legend['group_captions'] ?? array()), 'the legend of a fieldset with other fields captions no choice group', json_encode($legend['group_captions'] ?? null));
+
 $missingReferenceCaption = $graph($compile('<!doctype html><body><main>'
     . '<form method="post" action="/rsvp"><div class="titled" id="one">Number of guests</div>'
     . '<span id="two" style="color:rgb(1,2,3)">Number of guests</span>'
