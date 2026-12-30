@@ -1506,6 +1506,44 @@ final class SourceDom
         return self::safeFallbackHtmlString(self::outerHtml($element) . self::outsideImageMapsHtml($element));
     }
 
+    /** @var \WeakMap<DOMElement, array{0: string, 1: array{digest: string, bytes: int, excerpt: string}}>|null */
+    private static ?\WeakMap $fallbackSummaries = null;
+
+    /** Elements whose {@see safeFallbackHtml()} was built for {@see fallbackSummary()}, not counting remembered ones. */
+    public static int $fallbackSummariesBuilt = 0;
+
+    /**
+     * What identifies an element's {@see safeFallbackHtml()}: its digest, its
+     * length and a safe excerpt. Every wrapper around an element asks for the
+     * element's again, so it is kept until the element's own markup changes.
+     *
+     * @param array<string, string> $tagMarkers
+     * @return array{digest: string, bytes: int, excerpt: string}
+     */
+    public static function fallbackSummary(DOMElement $element, array $tagMarkers): array
+    {
+        self::$fallbackSummaries ??= new \WeakMap();
+        $source = hash_init('xxh128');
+        hash_update($source, $element->ownerDocument->saveHTML($element) ?: '');
+        hash_update($source, "\0" . self::outsideImageMapsHtml($element) . "\0" . serialize($tagMarkers));
+        $source = hash_final($source, true);
+        $known = self::$fallbackSummaries[$element] ?? null;
+        if ( null !== $known && $source === $known[0] ) {
+            return $known[1];
+        }
+        ++self::$fallbackSummariesBuilt;
+        $html = self::safeFallbackHtml($element, $tagMarkers);
+        $excerpt = preg_replace('/\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
+        $excerpt = preg_replace('/\s+(href|src)\s*=\s*("\s*javascript:[^"]*"|\'\s*javascript:[^\']*\'|javascript:[^\s>]+)/i', '', $excerpt) ?? '';
+        $summary = array(
+            'digest' => hash('sha256', $html),
+            'bytes' => strlen($html),
+            'excerpt' => strlen($excerpt) > 500 ? Utf8Text::prefix($excerpt, 500) . '...' : $excerpt,
+        );
+        self::$fallbackSummaries[$element] = array( $source, $summary );
+        return $summary;
+    }
+
     /**
      * Raw markup keeps an image's `usemap`, but the `<map>` it names often
      * sits outside the element, after it. The map follows the markup so its
