@@ -50,7 +50,6 @@ $requiredPaths = array(
 $excludedPrefixes = array(
     'dev/',
     'tests/',
-    'docs/consumer-prs/',
     'tools/benchmarks/',
     'tools/content-round-trip/',
     'tools/corpus-diagnostics/',
