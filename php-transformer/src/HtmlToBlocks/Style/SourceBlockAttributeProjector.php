@@ -213,6 +213,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_TEXT_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
             UserAgentMarginBox::PARAGRAPH_IMAGE_CLASS,
+            UserAgentMarginBox::FIGURE_CLASS,
             self::LINE_WIDTH_IMAGE_FIGURE_CLASS,
         ),
     );
