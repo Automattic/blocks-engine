@@ -180,6 +180,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $navigationLinkLeadingIcons = array();
 
+    /** @var array<string, true> Icons whose margin already holds their link's gap. */
+    private array $navigationLinkIconsWithGap = array();
+
     /** @var array<string, string> */
     private array $navigationSubmenuBackgrounds = array();
 
@@ -518,9 +521,15 @@ final class GeneratedSupportStylesheetState
      * projected as a leading `::before` mark beside the kept label, unlike
      * {@see self::registerNavigationLinkIcon()}'s icon-only replacement.
      */
-    public function registerNavigationLinkLeadingIcon(string $className, string $declarations): void
+    public function registerNavigationLinkLeadingIcon(string $className, string $declarations, bool $holdsGap = false): void
     {
         $this->navigationLinkLeadingIcons[$className] = $declarations;
+        if ( $holdsGap ) $this->navigationLinkIconsWithGap[$className] = true;
+    }
+
+    public function navigationLinkIconHoldsGap(string $className): bool
+    {
+        return isset($this->navigationLinkIconsWithGap[$className]);
     }
 
     public function navigationLinkLeadingIcon(string $className): string

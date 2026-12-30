@@ -21,6 +21,8 @@ $cases = array(
     'a gap that is not between the icon and the words' => array( '.cta{display:flex;gap:12px}.cta svg{margin-right:4px}', '<b>' . $icon . '<i>Visit</i></b>', '__content::before', 'margin-inline-end:4px;' ),
     'a margin and a gap, right to left' => array( 'nav{direction:rtl}.cta{display:flex;gap:12px}.cta svg{margin-left:4px}', $icon . ' Visit', '__content::before', 'margin-inline-end:calc(12px + 4px);' ),
     'a margin away from the words, right to left' => array( 'nav{direction:rtl}.cta{display:flex;gap:12px}.cta svg{margin-right:4px}', $icon . ' Visit', '__content::before', 'margin-inline-end:12px;' ),
+    'a gap the link itself can keep' => array( '.cta{display:flex;gap:.75rem}', $icon . ' Visit', '__content', 'column-gap:0!important' ),
+    'the link has a mark that needs its gap' => array( '.cta{display:flex;gap:12px}.cta::after{content:">"}', $icon . ' Visit', '__label::before', 'margin-inline-end:12px;' ),
     'the link already has a mark there' => array( '.cta::after{content:"";background:red}', 'Visit ' . $icon, '__label::after', 'background-color:currentColor' ),
 );
 foreach ( $cases as $name => [ $css, $link, $place, $paint ] ) {

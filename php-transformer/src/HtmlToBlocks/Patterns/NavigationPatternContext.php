@@ -3128,10 +3128,13 @@ final class NavigationPatternContext
             $background = ';background-color:currentColor;-webkit-mask:' . $image . ';mask:' . $image;
         }
         $trailing = self::followsLinkText($svg, $element);
-        // The author's own mark on that side of the link keeps its place; the
-        // icon then goes inside the label.
-        $side = $trailing ? 'after' : 'before';
-        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
+        // The author's own mark on that side of the link keeps its place, and one
+        // on the other side keeps the link's gap; the icon then goes inside the label.
+        $gapped = '' !== $this->declaredColumnGap($element);
+        $mark = $this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'before' : 'after');
+        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'after' : 'before')['content'])
+            || ( $gapped && isset($mark['content']) && ! in_array($mark['position'] ?? '', array( 'absolute', 'fixed' ), true) );
+        $holdsGap = $gapped && ! $inLabel;
         // In a line of text an icon stands where its own alignment puts it.
         $align = 'middle';
         if ( $this->sitsInLinkLine($svg, $element) ) {
@@ -3139,8 +3142,8 @@ final class NavigationPatternContext
             $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
         }
         $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
-        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
-        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
+        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes) . ( $holdsGap ? 'gap' : '' )), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations, $holdsGap);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
@@ -3210,8 +3213,10 @@ final class NavigationPatternContext
             while ( $box !== $anchor && $box instanceof DOMElement && trim($box->textContent) === trim($svg->textContent) ) {
                 $box = $box->parentNode;
             }
-            $display = $box instanceof DOMElement ? trim((string) ($this->styleResolver->resolvedPresentationDeclarations($box)['display'] ?? '')) : '';
-            $gap = 1 === preg_match('/(?:flex|grid)$/i', $display) ? $this->declaredColumnGap($box) : '';
+            $layout = $box instanceof DOMElement ? $this->styleResolver->resolvedPresentationDeclarations($box) : array();
+            $gap = 1 === preg_match('/(?:flex|grid)$/i', trim((string) ($layout['display'] ?? '')))
+                && ! str_starts_with(strtolower(trim((string) ($layout['flex-direction'] ?? ''))), 'column')
+                ? $this->declaredColumnGap($box) : '';
             return 1 === preg_match($length, $gap) ? 'calc(' . $gap . ' + ' . $margin . ')' : $margin;
         }
         $node  = $svg->parentNode;
@@ -3242,7 +3247,7 @@ final class NavigationPatternContext
             }
             $parts = preg_split('/\s+/', $value) ?: array( $value );
             $columnGap = trim((string) end($parts));
-            if ( '' !== $columnGap && 1 === preg_match('/^\d/', $columnGap) ) {
+            if ( '' !== $columnGap && 1 === preg_match('/^\.?\d/', $columnGap) ) {
                 return $columnGap;
             }
         }
