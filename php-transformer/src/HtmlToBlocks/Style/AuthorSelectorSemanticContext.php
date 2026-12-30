@@ -47,7 +47,9 @@ final class AuthorSelectorSemanticContext
     {
         if ( ! in_array(strtolower($element->tagName), array( 'span', 'i', 'b', 'em', 'strong', 'small', 'mark', 's', 'u' ), true)
             || 0 !== SourceDom::childElementCount($element)
-            || '' !== trim($element->textContent ?? '') ) {
+            || '' !== trim($element->textContent ?? '')
+            // An icon font's letter is text: it stays a run in a paragraph.
+            || $this->styleResolver->typography()->hasBeforeFontGlyph($element) ) {
             return false;
         }
         // A list item kept as a group holds blocks, not one RichText value.
