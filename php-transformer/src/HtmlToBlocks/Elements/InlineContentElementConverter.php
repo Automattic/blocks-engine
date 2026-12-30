@@ -270,7 +270,10 @@ final class InlineContentElementConverter implements ElementConverter
                 }
             }
             $children = $this->context->convertChildren($element, $fallbacks);
-            if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($element) ) {
+            // A wrapper that hides its content is not redundant. An inline box
+            // shows its content with `until-found`.
+            $hides = $element->hasAttribute('hidden') && 'until-found' !== strtolower(SourceDom::attr($element, 'hidden'));
+            if ( 1 === count($children) && ! $hides && array() === $this->styleResolver->presentationAttributes($element) ) {
                 return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {

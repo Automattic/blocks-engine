@@ -58,4 +58,16 @@ foreach ( $holders as $css => $kept ) {
     if ( $kept !== str_contains($markup, 'src="bag.png"') ) $fail(( $kept ? 'the photo must survive in ' : 'the icon stays a label part in ' ) . $css);
 }
 
+// #10722: a wrapper that hides a picture, such as a loading spinner, is kept.
+$convert = static fn (string $button, string $css = ''): string => (string) ( new HtmlTransformer() )->transform('<style>img{width:100%;height:auto}' . $css . '</style><main><h1>Shop</h1><button>' . $button . '</button></main>')->toArray()['serialized_blocks'];
+$hidden = '/<!-- wp:group \{"metadata":\{"blocksEngineRuntimeAttributes":\{"hidden":""\}\}\} --><div class="wp-block-group"><!-- wp:image [^>]*--><figure[^>]*><img src="spinner\.png"/';
+foreach ( array( '%sSave', 'Save%s', '<span><img src="bag.png" alt=""></span>%s', '%s' ) as $label ) {
+    $markup = $convert(sprintf($label, '<span hidden><img src="spinner.png" alt="Loading"></span>'));
+    if ( 1 !== preg_match($hidden, $markup) || 1 !== substr_count($markup, '"blocksEngineControlTagName":"button"') ) $fail('the spinner stays hidden in one button: ' . $label);
+}
+$markup = $convert('<span class="spin"><img src="spinner.png" alt=""></span>Save', '.spin{display:none}.loading .spin{display:inline-block}');
+if ( str_contains($markup, 'display:none') || ! str_contains($markup, '<!-- wp:group {"className":"spin') ) $fail('a class can still show the spinner');
+$markup = $convert('<span hidden="until-found"><img src="spinner.png" alt=""></span>Save');
+if ( str_contains($markup, '"hidden"') ) $fail('an inline box shows its picture with until-found');
+
 echo "Control-filling image button passed\n";
