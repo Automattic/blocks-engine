@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CopyToClipboardScript;
 
 /**
- * Builds an editable companion block that copies authored text to the clipboard.
+ * Builds an editable companion block for clipboard and print actions.
  */
 final class CopyToClipboardBlockGenerator
 {
@@ -34,6 +34,7 @@ final class CopyToClipboardBlockGenerator
                 'style' => array( 'type' => 'string', 'default' => '' ),
                 'label' => array( 'type' => 'string', 'default' => '' ),
                 'copyText' => array( 'type' => 'string', 'default' => '' ),
+                'action' => array( 'type' => 'string', 'enum' => array( '', 'copy-page-address', 'print' ), 'default' => '' ),
                 'iconHtml' => array( 'type' => 'string', 'default' => '' ),
                 'copiedAnnouncement' => array( 'type' => 'string', 'default' => 'Copied' ),
             ),
@@ -59,8 +60,9 @@ final class CopyToClipboardBlockGenerator
         $markup = '<button type="button"';
         $ariaLabel = (string) ($attrs['ariaLabel'] ?? '');
         $label = (string) ($attrs['label'] ?? '');
+        $action = $attrs['action'] ?? '';
         if ( '' === $ariaLabel ) {
-            $ariaLabel = '' !== $label ? $label : 'Copy';
+            $ariaLabel = '' !== $label ? $label : ( 'print' === $action ? 'Print' : 'Copy' );
         }
         foreach ( array( 'id' => (string) ($attrs['id'] ?? ''), 'ariaLabel' => $ariaLabel, 'className' => (string) ($attrs['className'] ?? ''), 'style' => (string) ($attrs['style'] ?? '') ) as $key => $value ) {
             if ( '' !== $value ) {
@@ -74,14 +76,24 @@ final class CopyToClipboardBlockGenerator
         $icon = $this->safeIcon((string) ($attrs['iconHtml'] ?? ''));
         $escapedLabel = $escape($label);
 
-        return $markup
-            . ' data-blocks-engine-copy="true"'
-            . ' data-blocks-engine-copy-text="' . $escape($attrs['copyText'] ?? '') . '"'
-            . ' data-blocks-engine-copy-announcement="' . $escape($announcement) . '">'
-            . $icon
-            . ( '' !== $icon && '' !== $escapedLabel ? ' ' : '' )
-            . $escapedLabel
-            . '<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"></span></button>';
+        if ( in_array($action, array( 'copy-page-address', 'print' ), true) ) {
+            $markup .= ' data-blocks-engine-button-action="' . $action . '"';
+            if ( '' !== $icon && '' === $label ) {
+                $markup .= ' data-blocks-engine-action-icon-only="true"';
+            }
+        }
+        if ( 'print' !== $action ) {
+            $markup .= ' data-blocks-engine-copy="true"';
+            if ( 'copy-page-address' !== $action ) {
+                $markup .= ' data-blocks-engine-copy-text="' . $escape($attrs['copyText'] ?? '') . '"';
+            }
+            $markup .= ' data-blocks-engine-copy-announcement="' . $escape($announcement) . '"';
+        }
+
+        return $markup . '>' . $icon
+            . ( '' !== $icon && '' !== $escapedLabel ? ' ' : '' ) . $escapedLabel
+            . ( 'print' === $action ? '' : '<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"></span>' )
+            . '</button>';
     }
 
     public function safeIcon(string $html): string
