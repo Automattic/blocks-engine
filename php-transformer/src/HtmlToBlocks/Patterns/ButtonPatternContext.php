@@ -363,6 +363,20 @@ final class ButtonPatternContext
         return false;
     }
 
+    /** Whether author CSS sizes a box that is a block only because its element is one by default. */
+    public function sizesDefaultBlock(DOMElement $element): bool
+    {
+        $sized = false;
+        $declarationSets = array_column($this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array(), 'declarations');
+        foreach ( array( SourceDeclarations::inline($element), ...$declarationSets ) as $declarations ) {
+            if ( '' !== CssValueInspector::declared($declarations, 'display') ) return false;
+            foreach ( array( 'width', 'height' ) as $property ) {
+                $sized = $sized || ! in_array(CssValueInspector::declared($declarations, $property), array( '', 'auto' ), true);
+            }
+        }
+        return $sized;
+    }
+
     private function hasLabelPaint(DOMElement $element): bool
     {
         if ( $this->isRuntimeDomTarget($element) ) {

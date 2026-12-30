@@ -721,14 +721,17 @@ final class ButtonsPattern
         }
         $owed = array();
         foreach ( $wrappers as $index => $node ) {
+            $box = $this->labelBoxSource($node, $body, $control);
+            // An inline span ignores the size the icon's box had as a block.
+            $display = null !== $box && '' === trim($node->textContent ?? '') && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
             $folded = array();
             for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
                 if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
                     $folded = array_merge($folded, SourceDom::classNames($ancestor));
                 }
             }
-            $source = array() === $folded ? null : $this->labelBoxSource($node, $body, $control);
-            $owed[$index] = null === $source ? '' : $buttons->declarationsOwedToAncestorClasses($source, $folded);
+            $inherited = array() === $folded || null === $box ? '' : $buttons->declarationsOwedToAncestorClasses($box, $folded);
+            $owed[$index] = implode(';', array_filter(array( $display, $inherited )));
         }
         foreach ( $wrappers as $index => $node ) {
             $span = $document->createElement('span');

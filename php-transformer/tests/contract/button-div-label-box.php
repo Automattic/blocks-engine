@@ -65,4 +65,14 @@ foreach ( array(
     $assert($matched, "$case: no delivered author rule matches the label");
 }
 
+// The icon's box keeps its author size: a span is inline, a div was a block.
+foreach ( array( 'width:100%;height:100%' => true, 'width:100%;display:inline-flex' => false, 'color:red' => false ) as $box => $stated ) {
+    $html = '<!doctype html><html><head><style>.it{position:relative;display:block;width:44px;height:44px}.disc{position:relative;' . $box . '}.disc svg{position:absolute;left:50%}</style></head><body>'
+        . '<a role="button" tabindex="0" class="it cta-button"><div class="disc"><svg width="12" height="8" viewBox="0 0 12 8"><path d="M0 0h12v8H0z"/></svg></div><div>Open</div></a></body></html>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+    $assert('pass' === (new BlockValidityValidator())->validateBlocks($result['blocks'])['status'], "icon box $box: invalid blocks");
+    $disc = (new DOMXPath(HtmlSerialization::parseDocument($result['serialized_blocks'])))->query('//span[contains(@class,"disc")]')->item(0);
+    $assert($disc instanceof DOMElement && $stated === str_contains($disc->getAttribute('style'), 'display:block'), "icon box $box: " . $result['serialized_blocks']);
+}
+
 echo "Button div label box contract passed\n";
