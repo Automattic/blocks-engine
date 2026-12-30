@@ -54,7 +54,7 @@ final class AuthorProjection
             $names = array();
             foreach ($found as $name) {
                 // A stray space before punctuation ("Ada , Engineer") is the same name.
-                $name = trim(preg_replace(array('/\s+/u', '/ (?=[,;.])/'), array(' ', ''), str_replace("\xc2\xa0", ' ', $name)) ?? '');
+                $name = self::normalizeName($name);
                 if ('' !== $name) $names[$name] = true;
             }
             if (1 !== count($names)) continue;
@@ -67,6 +67,11 @@ final class AuthorProjection
             $authors[$slug]['membership_source_paths'][] = $document['source_path'];
         }
         return array_filter($authors, static fn(array $author): bool => empty($author['conflict']) && count($author['membership_source_paths']) <= 10000);
+    }
+
+    public static function normalizeName(string $name): string
+    {
+        return trim(preg_replace(array('/\s+/u', '/ (?=[,;.])/'), array(' ', ''), str_replace("\xc2\xa0", ' ', $name)) ?? '');
     }
 
     /** @param array<string,mixed> $document @return list<string> Names from the article's JSON-LD, the author meta tag and the share card. */

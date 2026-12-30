@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
@@ -1219,6 +1220,7 @@ final class AuthorStylesheetProjector
             . $this->navigationListBoxRule($prelude, $declarations, $context)
             . $this->directNavigationHostRule($prelude, $declarations, $context)
             . $this->tagNavigationHostRule($prelude, $declarations, $context)
+            . $this->navigationHostPositionRule($prelude, $declarations['position'] ?? '', $context)
             . $this->navigationItemFlexItemRule($prelude, $declarations, $context)
             . $this->syntheticParagraphItemRule($prelude, $declarations, $context)
             . $this->navigationToggleRowRule($prelude, $declarations, $context);
@@ -1375,7 +1377,7 @@ final class AuthorStylesheetProjector
             if (!$parsed['supported']) continue;
             foreach ($this->selectors->matchingSourceElements($selector, $parsed, $context) as $element) {
                 // A current-page link run lowers to core/navigation whatever its tag.
-                if (\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)) {
+                if (MenuVocabulary::isDirectNavigationHost($element)) {
                     $targets[] = $compound
                         ? ':root .wp-block-navigation' . $match[0]
                         : substr($selector, 0, (int) $subject) . '.wp-block-navigation.wp-block-navigation' . substr($selector, (int) $subject);
@@ -1402,11 +1404,7 @@ final class AuthorStylesheetProjector
     {
         $properties = NavigationContainerHostScope::tagHostProperties($declarations);
         $lifted = array_intersect_key($declarations, array('display' => true, 'align-items' => true));
-        // Core's own `position:relative` outweighs a rule for bare tags. At
-        // Core's weight, printed after it, the rule still yields to a class.
-        $position = CssValueInspector::comparable(CssValueInspector::withoutImportant($declarations['position'] ?? ''));
-        $positions = in_array($position, array( 'absolute', 'fixed', 'sticky', '-webkit-sticky' ), true) ? array( 'position' => $declarations['position'] ) : array();
-        if ( array() === $lifted && array() === $properties && array() === $positions ) return '';
+        if ( array() === $lifted && array() === $properties ) return '';
         $rules = '';
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $selector = trim($selector);
@@ -1425,15 +1423,12 @@ final class AuthorStylesheetProjector
                 && in_array(end($parsed['combinators']), array( false, ' ' ), true);
             $hosts = array_values(array_filter(
                 $this->selectors->matchingSourceElements($selector, $parsed, $context),
-                static fn (\DOMElement $element): bool => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)
+                static fn (DOMElement $element): bool => MenuVocabulary::isDirectNavigationHost($element)
             ));
             if ( array() === $hosts ) continue;
             foreach ( CssStylesheetTransformer::splitSelectorList($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) ?? array() as $arm ) {
                 if ( ! str_contains($arm, '.' . $marker) || str_contains($arm, '.wp-block-') ) continue;
                 $target = trim($arm) . '.wp-block-navigation.wp-block-navigation';
-                if ( array() !== $positions && 1 !== preg_match('/[.#\[:]/', $selector) ) {
-                    $rules .= ':where(' . trim($arm) . ').wp-block-navigation{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($positions) . '}';
-                }
                 if ( array() !== $lifted ) {
                     $rules .= $target . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}';
                 }
@@ -1447,6 +1442,35 @@ final class AuthorStylesheetProjector
             }
         }
         return $rules;
+    }
+
+    /**
+     * Core positions the menu by class. Add that same class to every author
+     * position on a tag-marked host, including resets and class rules. The
+     * projected selectors keep their relative specificity and source order.
+     */
+    private function navigationHostPositionRule(string $prelude, string $position, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( '' === $position || array() === $context->selectorProjections->tagMarkers() ) return '';
+        $targets = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || null !== CssSelectorMatcher::pseudoElementHost($selector) ) continue;
+            $markers = array();
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                $marker = $context->selectorProjections->tagMarker($element->tagName);
+                if ( '' !== $marker && $context->emits($marker) && MenuVocabulary::isDirectNavigationHost($element) ) {
+                    $markers[$marker] = '.' . $marker;
+                }
+            }
+            if ( array() === $markers ) continue;
+            // The inner list can repeat the root's classes, including the tag marker.
+            $guard = ':where(:is(' . implode(',', $markers) . '):not(.wp-block-navigation__container))';
+            foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($selector, $context)) ?? array() as $arm ) {
+                $targets[] = rtrim($arm) . $guard . '.wp-block-navigation';
+            }
+        }
+        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{position:' . $position . '}';
     }
 
     /**

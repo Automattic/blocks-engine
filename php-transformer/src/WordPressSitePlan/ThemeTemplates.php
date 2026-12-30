@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -22,6 +23,73 @@ final class ThemeTemplates
      * while captured pages share page.html and keep their content-owned layout.
      */
     public const AUTHORED_PAGE = 'authored-page';
+
+    /**
+     * Give a single template without a comments area one after each device
+     * copy of its content slot, behind the heading and divider that follow it.
+     * Run after article factoring so it cannot become post content.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     */
+    public static function insertCommentArea(array &$templates, array $parts, string $area, array &$declarations, array &$records): void
+    {
+        $partMarkup = array_column($parts, 'canonical_block_markup', 'slug');
+        $holdsForm = static function (string $markup, array $seen = array()) use (&$holdsForm, $partMarkup): bool {
+            if (str_contains($markup, '<!-- wp:post-comments-form')) return true;
+            preg_match_all('/<!-- wp:template-part \{[^\n]*?"slug":"([^"]+)"/', $markup, $slugs);
+            foreach ($slugs[1] as $slug) {
+                if (!isset($seen[$slug]) && isset($partMarkup[$slug]) && $holdsForm($partMarkup[$slug], $seen + array($slug => true))) return true;
+            }
+            return false;
+        };
+        $edits = array();
+        foreach ($templates as $key => $template) {
+            $slug = $template['slug'];
+            $markup = $template['canonical_block_markup'];
+            if ('single' !== $slug && !str_starts_with($slug, 'single-')) continue;
+            $index = new BlockMarkupIndex($markup);
+            $places = array_filter($index->ranges(), static fn (array $range): bool => array() === $index->children($range) && $holdsForm(substr($markup, $range['offset'], $range['length'])));
+            foreach ($index->ranges() as $range) {
+                if (0 !== substr_compare($markup, '<!-- wp:post-content ', $range['offset'], strlen('<!-- wp:post-content '))) continue;
+                foreach ($places as $place) if (self::shownBeside($index, $place, $range)) continue 2;
+                $after = $range;
+                $parent = $index->parent($after);
+                foreach (null === $parent ? $index->topLevel() : $index->children($parent) as $sibling) {
+                    if ($sibling['offset'] <= $after['offset']) continue;
+                    if (1 !== preg_match('~\G<!-- wp:(?:heading|separator)(?:\s|-->)~', $markup, $match, 0, $sibling['offset'])) break;
+                    $after = $sibling;
+                }
+                $edits[$key][$after['offset'] + $after['length']] = array("\n" . $area, 0);
+            }
+        }
+        BindingAnchors::rewriteDocuments($templates, $edits, $declarations, $records);
+    }
+
+    /**
+     * Whether a block shows wherever another does: no box around it, up to the
+     * one that holds both, belongs to a device copy.
+     *
+     * @param array{offset:int,length:int} $block
+     * @param array{offset:int,length:int} $other
+     */
+    private static function shownBeside(BlockMarkupIndex $index, array $block, array $other): bool
+    {
+        for ($box = $block; null !== $box; $box = $index->parent($box)) {
+            if ($box['offset'] <= $other['offset'] && $box['offset'] + $box['length'] >= $other['offset'] + $other['length']) return true;
+            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $box['offset'], $box['length']));
+            $wrappers = array_column($attrs['wrappers'] ?? array(), 'attributes');
+            $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+            foreach ($wrappers as $wrapper) $runtime += $wrapper;
+            $visibility = PostDeviceDocuments::deviceVisibility($attrs);
+            if (isset($runtime[CaptureEvidence::DEVICE_DOCUMENT]) || null !== $visibility['only'] || array() !== $visibility['hide']) return false;
+            $classes = preg_split('/\s+/', ($attrs['className'] ?? '') . ' ' . implode(' ', array_column($wrappers, 'class'))) ?: array();
+            foreach ($classes as $class) if (CaptureEvidence::isDeviceDocumentClass($class) || CaptureEvidence::isDeviceIslandClass($class) || str_starts_with($class, 'site-document-variant-')) return false;
+        }
+        return true;
+    }
 
     /** The main captured pages share, around nothing but the content slot. */
     private const CAPTURED_MAIN = '~<!-- wp:group [^\n]*"tagName":"main"[^\n]* -->\s*<main[^\n]*>\s*<!-- wp:post-content \{"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"\} /-->\s*</main>\s*<!-- /wp:group -->~';
@@ -450,7 +518,7 @@ final class ThemeTemplates
      * @param bool $themeSizesContent Whether theme.json states a content width, which an entry without a measured column takes.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null, bool $themeSizesContent = true): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null, bool $themeSizesContent = true, bool $authorProfiles = false): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -484,7 +552,8 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+         $authorQuery = $authorProfiles ? AuthorProfileLinks::archiveQuery($pages) : null;
+         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
             // A captured main holds sections that bring their own space. An
             // entry written later has none, so it keeps the page's own column.
             $pageMain = $frames[$templateSlug]['main'] ?? null;
@@ -528,7 +597,7 @@ final class ThemeTemplates
                   // Each title renders only in its own context, so one listing
                   // serves the home, archive and search lifecycles alike.
                   $query = '<!-- wp:query-title {"type":"archive"} /-->' . "\n" . '<!-- wp:query-title {"type":"search"} /-->' . "\n"
-                      . PostBlocks::defaultQueryLoop(true, $preserveParagraphMargin);
+                      . (($author ? ($authorQuery['markup'] ?? null) : null) ?? PostBlocks::defaultQueryLoop(true, $preserveParagraphMargin));
                   $content = $main . "\n" . $mainElement . "\n" . $query . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
               } elseif ('404' === $templateSlug) {
                   $content = $main . "\n" . $mainElement . "\n" . $notFoundTitle . "\n" . '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
@@ -708,6 +777,14 @@ final class ThemeTemplates
                  $templates[] = $template;
                  break;
              }
+         }
+         if ($authorProfiles && !in_array('author', array_column($templates, 'slug'), true)) {
+             // Use the archive frame and its shell bindings, with a listing query
+             // that inherits WordPress's author constraint.
+             $template = $make('author', 'templates/author.html', $markup('archive', author: true));
+             $template['presentation_source_path'] = $authorQuery['source_path'] ?? null;
+             $template['shell_frame'] = array_merge($frames['archive']['shells'] ?? array(), $fallbackBindings['archive'] ?? array());
+             $templates[] = $template;
          }
          return $templates;
     }
@@ -1142,6 +1219,7 @@ final class ThemeTemplates
         if ('shared_template_content' !== ($part['placement']['kind'] ?? null) && in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         foreach ( $plan['templates'] as $template ) {
             $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
+            $bindingSlug = 'author' === $template['slug'] && array_key_exists('presentation_source_path', $template) ? 'archive' : $template['slug'];
             // An inline shell is bound where it sits, so a template that
             // keeps every captured document copy binds it once per copy.
             // Shared footer content is also referenced once per footer its
@@ -1155,8 +1233,9 @@ final class ThemeTemplates
             $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
-            if (in_array($template['slug'], $boundTemplates, true) && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
-            if (!in_array($template['slug'], $boundTemplates, true) && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
+            $boundHere = in_array($template['slug'], $boundTemplates, true) || in_array($bindingSlug, $boundTemplates, true);
+            if ($boundHere && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
+            if (!$boundHere && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
         }
     }
 

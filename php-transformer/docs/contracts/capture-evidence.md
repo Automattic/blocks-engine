@@ -202,6 +202,12 @@ See [Verified editable collection filters](../collection-filters.md).
 | `data-blocks-engine-capture-no-match` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 | `data-blocks-engine-capture-finite-probe` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 
+### Comment composers
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | An open source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. On other pages, the marked box is omitted. The marker is not emitted. |
+
 ### Choice groups and native controls
 
 See [Native control state](../native-control-state.md).
@@ -224,6 +230,12 @@ See [Native control state](../native-control-state.md).
 Published choice bindings replay `class`, `style`, `hidden`, `aria-*`,
 non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 `selected`, and `tabindex`. Values are strings to set or `null` to remove.
+
+### Author profiles
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-author-profile` | attribute on `<a>` | `true` | The link targets a generated author profile that is not imported. A name link in a byline also carries `rel="author"` to prove authorship. Links use the proven WordPress author archive, following the displayed post in templates and query cards. Without proof only the link's contents remain navigable as ordinary text or media, not as a link. The marker is never emitted. |
 
 ### Presentation and diagnostics
 

@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -80,6 +81,12 @@ final class PostChrome
 
     /** @var array<int,array<string,mixed>> The plan's taxonomy entities. */
     private array $taxonomyEntities = array();
+    private ?AuthorProfileLinks $authorProfiles = null;
+
+    public function useAuthorProfiles(AuthorProfileLinks $profiles): void
+    {
+        $this->authorProfiles = $profiles;
+    }
 
     private PostBylineDates $bylineDates;
     private PostLabelRows $labelRows;
@@ -144,6 +151,78 @@ final class PostChrome
             $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
         }
         return $pages;
+    }
+
+    /**
+     * The captured composer's box and what stands in for it: every range is a
+     * comments area with the native box that holds only it.
+     *
+     * @return list<array{offset:int,length:int,default:bool}>
+     */
+    private static function commentAreas(string $markup): array
+    {
+        if (!str_contains($markup, RenderMetadataVocabulary::COMMENT_AREA)) return array();
+        $areas = array();
+        $index = new BlockMarkupIndex($markup);
+        foreach ($index->ranges() as $range) {
+            if (0 !== substr_compare($markup, '<!-- wp:comments ', $range['offset'], strlen('<!-- wp:comments '))) continue;
+            $default = PostBlocks::sourceAttributes(substr($markup, $range['offset'], $range['length']))['metadata'][RenderMetadataVocabulary::COMMENT_AREA] ?? null;
+            if (!is_bool($default)) continue;
+            $box = $index->parent($range);
+            if (null === $box || 1 !== count($index->children($box))) $box = $range;
+            $areas[] = array('offset' => $box['offset'], 'length' => $box['length'], 'default' => $default);
+        }
+        return $areas;
+    }
+
+    /**
+     * Take the areas out of the given pages. A post keeps its areas while its
+     * chrome is factored, so they reach the single template in the place each
+     * device copy gives them; what is left in a post's content is not chrome.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     */
+    public static function withoutCommentAreas(array &$pages, array &$declarations, array &$records, bool $posts): void
+    {
+        $edits = array();
+        foreach ($pages as $key => $page) {
+            if (!$posts && 'post' === ($page['post_type'] ?? null)) continue;
+            foreach (self::commentAreas((string) ($page['canonical_block_markup'] ?? '')) as $area) $edits[$key][$area['offset']] = array('', $area['length']);
+        }
+        BindingAnchors::rewriteDocuments($pages, $edits, $declarations, $records);
+    }
+
+    /**
+     * The area a single template takes when factoring left none in it: the
+     * default device's, without the gate of that copy.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{markup:string,source_path:string}|null
+     */
+    public static function sharedCommentArea(array $pages): ?array
+    {
+        $shared = null;
+        foreach ($pages as $page) {
+            if ('post' !== ($page['post_type'] ?? null)) continue;
+            foreach (self::commentAreas((string) $page['canonical_block_markup']) as $area) {
+                if (null !== $shared && !$area['default']) continue;
+                $box = substr($page['canonical_block_markup'], $area['offset'], $area['length']);
+                $end = (int) strpos($box, '-->') + 3;
+                $attrs = PostBlocks::sourceAttributes($box);
+                unset($attrs['metadata']['blockVisibility']['viewport']);
+                if (empty($attrs['metadata']['blockVisibility'])) unset($attrs['metadata']['blockVisibility']);
+                if (empty($attrs['metadata'])) unset($attrs['metadata']);
+                $name = PostBlocks::sourceBlockName($box);
+                $box = '<!-- wp:' . $name . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' -->' . substr($box, $end);
+                $deviceClasses = array_filter(preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), static fn (string $class): bool => CaptureEvidence::isDeviceIslandClass($class)
+                    || str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX) || str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX));
+                $shared = array('markup' => UnreferencedEngineClasses::without($box, array_fill_keys($deviceClasses, true)), 'source_path' => $page['source_path']);
+                if ($area['default']) return $shared;
+            }
+        }
+        return $shared;
     }
 
     /**
@@ -2814,7 +2893,13 @@ final class PostChrome
             if (preg_match('/\brel="[^"]*\bauthor\b/i', $index->markup)) foreach ($index->ranges() as $range) {
                 $slice = substr($index->markup, $range['offset'], $range['length']);
                 if (array() !== $index->children($range) || !preg_match('/\brel="[^"]*\bauthor\b/i', $slice) || !str_contains(ListingExcerptProjection::text($slice), $name)) continue;
-                if ($slice !== ($author = PostBlocks::author($slice))) $bylines[$range['offset']] = $author;
+                $candidate = $this->authorProfiles?->dynamic($slice, $entity['slug']) ?? $slice;
+                if ($candidate !== ($author = PostBlocks::author($candidate))) $bylines[$range['offset']] = $author;
+            }
+            if (null !== $this->authorProfiles && AuthorProfileLinks::hasSourceReference($index->markup)) foreach ($index->ranges() as $range) {
+                if (isset($bylines[$range['offset']]) || array() !== $index->children($range)) continue;
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                if (AuthorProfileLinks::hasSourceReference($slice) && '' === ListingExcerptProjection::text($slice) && $slice !== ($linked = $this->authorProfiles->dynamic($slice, $entity['slug']))) $bylines[$range['offset']] = $linked;
             }
             $bylines += self::unlinkedBylines($index, $post, $name);
             break;
