@@ -627,14 +627,15 @@ final class PresetThemeStyles
      * the font it states there is the body's. The group carrying that gate
      * stands for the captured `<body>`, so a capture copies the body rule
      * onto it. It keeps the font where another rule states a different one
-     * there, which the yield would expose.
+     * there, which the yield would expose. Its fallbacks may differ from the
+     * theme's, as they may on `body`, whose rule yields the same way.
      */
     private function restatesBodyFontOnStandIn(string $selector, string $value): bool
     {
-        if ('' === trim($selector) || '' !== EngineMarker::withoutDeviceDocumentGate($selector) || !$this->rendersDefaultFont('body', $value)) return false;
+        if ('' === trim($selector) || '' !== EngineMarker::withoutDeviceDocumentGate($selector) || !$this->rendersDefaultTypeface('body', $value)) return false;
         foreach ($this->fontRules as $rule) {
             if ($rule['inherits'] || '' !== EngineMarker::withoutDeviceDocumentGate($rule['selector'])) continue;
-            if (null === $rule['value'] || !$this->rendersDefaultFont('body', $rule['value'])) return false;
+            if (null === $rule['value'] || !$this->rendersDefaultTypeface('body', $rule['value'])) return false;
         }
         return true;
     }

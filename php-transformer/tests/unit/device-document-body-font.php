@@ -55,6 +55,11 @@ $assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family') &&
 $css = $standIn('body{font-family:Lora,serif;height:100%}' . $gate . '{font-family:Lora,serif;height:100%}');
 $assert(str_contains($css, ':where([data-be-d="desktop"]){height:100%}'), 'A rule with a box size stays on the group and yields the font too. Got: ' . $css);
 
+// The theme states the stack most text uses. It can name other fallbacks than the body rule.
+$css = $standIn('body{font-family:Lora,serif;font-size:18px}' . $gate . '{font-family:Lora,serif;font-size:18px}' . $gate . ' p{font-family:Lora,Georgia,serif}' . $gate . ' .plain.plain{font-family:Lora,Georgia,serif}');
+$css = (string) preg_replace('/^.*source-p-.*$/m', '', $css);
+$assert(str_contains($css, 'font-size') && !str_contains($css, 'font-family'), 'A body font with other fallbacks yields too. Got: ' . $css);
+
 // Negative: one page whose document has a font of its own keeps it. Karla is the theme's second font.
 $css = $standIn('body{font-family:Lora,serif}' . $gate . '{font-family:Lora,serif}', 'body{font-family:Lora,serif}' . $gate . '{font-family:Karla,sans-serif}');
 $assert(str_contains($css, 'font-family--heading'), 'A document font that differs from the site font stays. Got: ' . $css);
