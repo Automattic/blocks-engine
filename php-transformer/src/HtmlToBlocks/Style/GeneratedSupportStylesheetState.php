@@ -129,10 +129,45 @@ final class GeneratedSupportStylesheetState
         $this->navigationEditorItemStyles[$marker] = compact('marker', 'declarations');
     }
 
+    /** @var array<string, true> Markers of submenu parents whose link fills its item. */
+    private array $navigationEditorFilledSubmenus = array();
+
+    /**
+     * The editor renders a submenu parent's link as a button, which shrinks to
+     * its text where the published link fills the item.
+     */
+    public function registerNavigationEditorFilledSubmenu(string $marker): void
+    {
+        if ('' !== $marker) $this->navigationEditorFilledSubmenus[$marker] = true;
+    }
+
+    /** @var array<string, array<string, list<string>>> Classes of the text elements inside a link, by the link's marker. */
+    private array $navigationEditorLabels = array();
+
+    /** Remember which source element the editor's plain label of a link stands for. */
+    public function registerNavigationEditorLabel(string $marker, string $classes): void
+    {
+        if ('' !== $marker) $this->navigationEditorLabels[$marker][$classes] = preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+    }
+
+    /**
+     * Markers of the links whose text element has all these classes.
+     *
+     * @param list<string> $classes
+     * @return list<string>
+     */
+    public function navigationEditorLabelMarkers(array $classes): array
+    {
+        return array_map(strval(...), array_keys(array_filter($this->navigationEditorLabels, static fn (array $labels): bool => array() !== array_filter($labels, static fn (array $own): bool => array() === array_diff($classes, $own)))));
+    }
+
     /** @return list<string> */
     public function navigationEditorItemStyleRules(): array
     {
         $rules = array();
+        if (array() !== $this->navigationEditorFilledSubmenus) {
+            $rules[] = ':root .wp-block-navigation .wp-block-navigation-item:is(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, array_keys($this->navigationEditorFilledSubmenus))) . ')>button.wp-block-navigation-item__content{width:-webkit-fill-available;width:stretch}';
+        }
         foreach ($this->navigationEditorItemStyles as $entry) {
             if ('' !== $entry['declarations']) {
                 $rules[] = ':root .wp-block-navigation .wp-block-navigation-item.' . $entry['marker'] . '{' . $entry['declarations'] . '}';

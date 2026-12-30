@@ -15,7 +15,9 @@ $plan = (new ArtifactCompiler())->compile(array(
 ))->toWordPressSitePlanView()['wordpress_site_plan'];
 
 $serialized = json_encode($plan, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-if (!str_contains($serialized, 'First<br> <br> Second') || !str_contains($serialized, 'third fourth')) {
+// The spaces a source line ending leaves beside a break start or end a line, so no
+// browser paints them; the editable RichText would.
+if (!str_contains($serialized, 'First<br><br>Second') || !str_contains($serialized, 'third fourth')) {
     throw new RuntimeException('Collapsed line endings must match the editable RichText value, including inline text.');
 }
 if (!str_contains(strip_tags($serialized), 'Before after')) {

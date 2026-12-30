@@ -47,6 +47,9 @@ $assert(str_contains($css, $editorEmpty . '>[data-rich-text-placeholder]{display
 $assert(1 === preg_match('/@media \(min-width:600px\)\{[^@]*:where\(:root \.editor-styles-wrapper\) \.card [^{]*\[data-empty="true"\]\{min-height:1em\}/', $css), 'an authored :empty rule reaches the empty paragraph in the editor, inside its media query', $css);
 $assert(! str_contains($css, ':not([data-empty="true"])'), 'a negated :empty rule gets no editor variant', $css);
 
+list( $hiddenMarkup ) = $transform('<main><p>One</p><p><span style="display:none">&nbsp;</span></p><p>&nbsp;</p><p><span style="display:none">Kept</span></p></main>');
+$assert(1 === preg_match_all('/' . $marker . '[^"]*"><\/p>/', $hiddenMarkup) && str_contains($hiddenMarkup, 'Kept'), 'a paragraph whose only text is a hidden space is empty; a painted blank line and hidden words are not', $hiddenMarkup);
+
 list( $plainMarkup, $plainCss ) = $transform('<main><p>Only text</p></main>');
 $assert(! str_contains($plainMarkup, $marker) && ! str_contains($plainCss, $marker), 'documents without empty paragraphs get no marker or editor rule', $plainCss);
 

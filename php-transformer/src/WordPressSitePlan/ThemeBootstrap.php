@@ -1147,7 +1147,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             $lines[] = CommentAreaRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'comment_reply_title');
-        foreach (EditorRestingStateRuntime::MARKERS as $marker) {
+        foreach (array_merge(EditorRestingStateRuntime::MARKERS, self::stylesCurrentItem($css) ? EditorRestingStateRuntime::MENU_ITEM_MARKERS : array()) as $marker) {
             if (!self::markupContains($documentsWithForms, $marker)) continue;
             $lines[] = EditorRestingStateRuntime::source();
             break;
@@ -1292,6 +1292,18 @@ PHP;
     }
 
     /** @param list<array<string,mixed>> $documents */
+    /**
+     * Whether a stylesheet may paint a menu's current item. One whose content
+     * the plan does not hold may.
+     *
+     * @param array<int,array<string,mixed>> $css
+     */
+    private static function stylesCurrentItem(array $css): bool
+    {
+        foreach ($css as $asset) if (!is_string($asset['content'] ?? null) || str_contains($asset['content'], 'aria-current')) return true;
+        return false;
+    }
+
     private static function markupContains(array $documents, string $marker): bool
     {
         foreach ($documents as $document) if (str_contains((string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? ''), $marker)) return true;
