@@ -753,7 +753,9 @@ final class SitePlanRun
         // A runtime entity one document owns renders on that route only.
         $documentsBySource = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $deliveredDeclarations = RouteStylesheetDeliveries::documentOwnedEntities($runtimeDeclarations, $documentsBySource);
-        $sharedRecords = (string) json_encode(array($deliveredDeclarations['shared'], $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        // An archive's root classes are on that archive only: $documentsBySource
+        // holds them as its own.
+        $sharedRecords = (string) json_encode(array($deliveredDeclarations['shared'], $runtimeEntityRecords, $themeProjection['theme']), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         // A template part only some documents' templates render is theirs.
         $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
         $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
