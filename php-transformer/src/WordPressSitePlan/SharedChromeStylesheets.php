@@ -241,7 +241,7 @@ final class SharedChromeStylesheets
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
         // The editor canvas renders the part without the root's id; the root
         // keeps it as its editor anchor class, so a wrapper names both.
-        $wrappers = array_values(array_unique(array_map(static fn (string $hook): string => ':has(> ' . $hook . ')', array_merge(...array_map(self::wrapperRoots(...), $roots)))));
+        $wrappers = array_values(array_unique(array_map(static fn (string $hook): string => self::partWrapper(array($hook)), array_merge(...array_map(self::wrapperRoots(...), $roots)))));
         if (array() !== $scope) {
             // The variant group is the part's own child wrapper (`.data-blocks-engine-capture-mobile-document > #footer`),
             // or an ancestor of the wrapper that holds the chrome.
@@ -299,6 +299,20 @@ final class SharedChromeStylesheets
         $hook = '#' === $root[0] ? $root : '#' . CssIdent::escape($root);
         $id = substr($hook, 1);
         return preg_match('/^[_a-zA-Z][\w-]*$/', $id) ? array($hook, '.' . EngineMarker::editorAnchorClass($id)) : array($hook);
+    }
+
+    /**
+     * The element holding a part whose root has one of these hooks. An id is
+     * the root's own; a class can sit on page content too (`.bar` and `footer`
+     * share one lowered rule), so only a template part's wrapper answers it.
+     *
+     * @param list<string> $hooks
+     */
+    private static function partWrapper(array $hooks): string
+    {
+        $anchor = '.' . EngineMarker::editorAnchorClass('');
+        $shared = array_filter($hooks, static fn (string $hook): bool => '.' === $hook[0] && !str_starts_with($hook, $anchor));
+        return (array() === $shared ? '' : '.wp-block-template-part') . ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
     }
 
     /** The variant scope a compound names, as a compound the wrapper arm can require. */
@@ -2533,7 +2547,7 @@ final class SharedChromeStylesheets
             $arms = array();
             foreach ($group['wrappers'] as $wrapper) {
                 $hooks = array_keys($wrapper['hooks']);
-                $has = ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
+                $has = self::partWrapper($hooks);
                 // The scope element itself or anything inside it, naming the
                 // hook list once: `:is(S,S *)` is `S` or `S *`.
                 $item = ('' === $wrapper['scope'] ? '' : ':is(' . $wrapper['scope'] . ',' . $wrapper['scope'] . ' *)') . $has;
