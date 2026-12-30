@@ -311,24 +311,19 @@ trait StagedTransport
             $documentFiles = $files;
             $stageCompiler->assets->glyphPayloadReader = $payloadReader;
             $stageCompiler->assets->indexFiles($documentFiles);
-            try {
-                $compiledDocuments[$path] = $stageCompiler->pages->compileHtmlDocumentBlocks(
-                    (string) ($file['content'] ?? ''),
-                    $path,
-                    $documentFiles,
-                    $path === $entryPath ? 'artifact-entry' : 'artifact-document',
-                    (string) ($sharedPlan['analysis']['block_namespace'] ?? ''),
-                    true,
-                    is_array($pagePlan['artifact']['runtime_declarations'] ?? null) ? $pagePlan['artifact']['runtime_declarations'] : array()
-                );
-                // Keep ordered observations out of digest-bound document payloads.
-                array_push($stepTimings, ...($compiledDocuments[$path]['step_timings'] ?? array()));
-                unset($compiledDocuments[$path]['step_timings']);
-            } catch (\InvalidArgumentException $error) {
-                // The entrypoint is the page the whole site hangs off; losing it fails the compile.
-                if ($path === $entryPath) throw $error;
-                $omittedPages[$path] = ArtifactPageCompiler::omittedPageOrRethrow($path, $error);
-            }
+            $document = $stageCompiler->pages->compilePageDocument(
+                $file,
+                $entryPath,
+                $documentFiles,
+                (string) ($sharedPlan['analysis']['block_namespace'] ?? ''),
+                ArrayField::array($pagePlan['artifact'], 'runtime_declarations'),
+                $omittedPages
+            );
+            if (null === $document) continue;
+            // Keep ordered observations out of digest-bound document payloads.
+            array_push($stepTimings, ...($document['step_timings'] ?? array()));
+            unset($document['step_timings']);
+            $compiledDocuments[$path] = $document;
         }
         ksort($compiledDocuments, SORT_STRING);
         if (array() !== $omittedPages) {

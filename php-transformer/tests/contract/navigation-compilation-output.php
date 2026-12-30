@@ -50,7 +50,8 @@ $hash   = hash('sha256', serialize($output));
 // Rules for the saved parts of native blocks fold in the support stylesheet.
 // Delivery factors equal-specificity selector arms; blocks are unchanged.
 // Navigation selectors no emitted menu can match are not delivered; blocks are unchanged.
-if ('f2f7a043c15974a71f62b2c073f86b88b29238304b720d170d2f122b6998a35f' !== $hash) {
+// A style repeated across blocks is a named block style, stated once in theme.json (#10735).
+if ('ce8af40d6e055113128ce0d9154463cbdeae89bff8da77f6847961772a8e77f5' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

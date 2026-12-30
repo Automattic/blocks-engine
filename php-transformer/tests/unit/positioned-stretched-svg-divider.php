@@ -44,7 +44,7 @@ $transform = static function (string $html): array {
 $fixture = $transform((string) file_get_contents(dirname(__DIR__) . '/fixtures/positioned-stretched-svg-divider.html'));
 $assert(1 === preg_match('/<figure class="wp-block-image divider-stroke[^"]*"><img src="assets\/materialized-svg\/inline-svg-/', $fixture['blocks']), '1a: the divider is a materialized-SVG core/image', $fixture['blocks']);
 $assert(
-    str_contains($fixture['css'], '.divider-layer :where(figure):not(be-t-0).wp-block-image:where(:has( > img[src*="/inline-svg-"]),:has( > a > img[src*="/inline-svg-"])){position:absolute;left:0;bottom:0;width:100%;height:77.5%}'),
+    str_contains($fixture['css'], '.divider-layer :where(figure):not(be-t-0):where(.wp-block-image):where(:has( > img[src*="/inline-svg-"]),:has( > a > img[src*="/inline-svg-"])){position:absolute;left:0;bottom:0;width:100%;height:77.5%}'),
     '1b: the figure is the out-of-flow box with the authored size',
     $fixture['css']
 );

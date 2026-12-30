@@ -1399,7 +1399,8 @@
         },
         "86-fitness-studio": {
             "added div [blocks-engine-control]": 6,
-            "added div [wp-block-group]": 2,
+            "added div [blocks-engine-cover-layout]": 1,
+            "added div [wp-block-group]": 1,
             "added figure [blocks-engine-synthetic-image-figure]": 4,
             "added figure [blocks-engine-table]": 1,
             "added img": 5,

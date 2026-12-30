@@ -64,6 +64,27 @@ final class NativeImageLeafPresentation
         return self::isFigure($tokens['compounds'][$figure]) ? $tokens['compound_spans'][$last]['start'] : null;
     }
 
+    /**
+     * The core/image figure of a selector whose subject is its leaf. A state
+     * or weight written after `img` stays, and a link that is more than a bare
+     * `a` becomes a condition on the figure.
+     */
+    public static function figureSelector(string $leaf): ?string
+    {
+        $offset = self::leafOffset($leaf);
+        if ( null === $offset ) {
+            return null;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($leaf);
+        $figure = count($tokens['compounds']) - 2;
+        $link = '';
+        if ( ! self::isFigure($tokens['compounds'][$figure]) ) {
+            $link = 'a' === $tokens['compounds'][$figure] ? '' : ':has(> ' . $tokens['compounds'][$figure] . ')';
+            --$figure;
+        }
+        return substr($leaf, 0, $tokens['compound_spans'][$figure]['end']) . $link . substr($leaf, $offset + strlen('img'));
+    }
+
     private static function isFigure(string $compound): bool
     {
         return 1 === preg_match('/\.wp-block-image(?![\w-])/', $compound);

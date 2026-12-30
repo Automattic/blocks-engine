@@ -459,11 +459,14 @@ PHP;
         if (!$runtimeEmoji) $lines[] = self::SOURCE_NATIVE_EMOJI;
         self::serve($lines, $served, $units, 'native_emoji');
         // Core only retains theme.json variations registered for the block.
+        // Styles stated in a block's `css` (RepeatedBlockStyles) are registered
+        // so that the editor offers them by name.
         $lines[] = <<<'PHP'
 add_action( 'init', static function (): void {
     $theme = wp_json_file_decode( get_theme_file_path( 'theme.json' ), array( 'associative' => true ) );
     foreach ( $theme['styles']['blocks'] ?? array() as $block => $styles ) {
-        foreach ( $styles['variations'] ?? array() as $slug => $look ) {
+        preg_match_all( '/&\.is-style-([a-z0-9-]+)\{/', $styles['css'] ?? '', $named );
+        foreach ( array_merge( array_keys( $styles['variations'] ?? array() ), $named[1] ) as $slug ) {
             register_block_style( $block, array( 'name' => $slug, 'label' => ucwords( str_replace( '-', ' ', $slug ) ) ) );
         }
     }
@@ -533,31 +536,6 @@ PHP;
         // Enqueued after Global Styles, it leaves them where every other view
         // prints them.
         $lines[] = "if ( remove_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 1 ) ) add_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 11 );";
-        // Core prints a variation's rules again for every block that uses it. A
-        // repeated look prints once and later blocks share that instance. A
-        // variation that styles inner blocks or elements must stay ahead of the
-        // variations inside it, so those start new instances after it.
-        if (self::markupContains($documents, 'is-style-')) {
-            $lines[] = <<<'PHP'
-if ( remove_filter( 'render_block_data', 'wp_render_block_style_variation_support_styles' ) ) add_filter( 'render_block_data', static function ( array $block ): array {
-    static $instances = array();
-    $class = $block['attrs']['className'] ?? '';
-    if ( ! is_string( $class ) || ! preg_match_all( '/\bis-style-(?!default)(\S+)/', $class, $names ) ) return $block;
-    $key = $block['blockName'] . ' ' . implode( ' ', $names[1] );
-    if ( isset( $instances[ $key ] ) ) {
-        $block['attrs']['className'] .= ' ' . $instances[ $key ];
-        return $block;
-    }
-    $block = wp_render_block_style_variation_support_styles( $block );
-    $instance = substr( $block['attrs']['className'], strlen( $class ) + 1 );
-    if ( '' === $instance ) return $block;
-    $look = WP_Theme_JSON_Resolver::get_merged_data()->get_raw_data()['styles']['blocks'][ $block['blockName'] ]['variations'][ preg_replace( '/^is-style-|--\d+$/', '', $instance ) ] ?? array();
-    if ( isset( $look['blocks'] ) || isset( $look['elements'] ) ) $instances = array();
-    else $instances[ $key ] = $instance;
-    return $block;
-} );
-PHP;
-        }
         $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
         $unownedViews = UnownedViewStylesheets::runtime($stylesheetEnqueues);
         if (null !== $unownedViews) $lines[] = $unownedViews;
