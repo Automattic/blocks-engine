@@ -20,9 +20,10 @@ final class WordPressLoginForm
     /**
      * Source part => the paragraph WordPress prints around its counterpart.
      * No emitted markup carries these classes, so a class selector naming one
-     * would be dropped from the stylesheets as dead.
+     * would be dropped from the stylesheets as dead. The tag tells a state
+     * rule's subject from the page's other blocks, which keep their presets.
      */
-    private const PARAGRAPHS = array( 'identity' => '[class~=login-username]', 'password' => '[class~=login-password]', 'remember' => '[class~=login-remember]', 'submit' => '[class~=login-submit]' );
+    private const PARAGRAPHS = array( 'identity' => 'p[class~=login-username]', 'password' => 'p[class~=login-password]', 'remember' => 'p[class~=login-remember]', 'submit' => 'p[class~=login-submit]' );
 
     /** Theme button properties a source submit may leave to the browser. */
     private const BUTTON_TEXT = array( 'letter-spacing', 'text-transform', 'text-decoration', 'box-shadow' );
@@ -64,7 +65,7 @@ final class WordPressLoginForm
                 $css .= $scope . $paragraph . '{margin:0}';
                 continue;
             }
-            $bind($control, $paragraph . '>' . match ( $name ) { 'remember' => 'label>input', 'submit' => '[type=submit]', default => 'input' });
+            $bind($control, $paragraph . '>' . match ( $name ) { 'remember' => 'label>input', 'submit' => 'input[type=submit]', default => 'input' });
             $label = 'submit' === $name ? null : FormControlLabel::element($control);
             $wrapper = self::ownWrapper($control, $fields, $label);
             if ( null !== $wrapper ) {
@@ -83,7 +84,7 @@ final class WordPressLoginForm
             };
         }
         $css .= $scope . ':where(' . implode(',', $boxless) . '){display:contents}';
-        $css .= self::browserSubmitRules($parts['submit'], $scope . ':where(' . self::PARAGRAPHS['submit'] . '>[type=submit])', $resolver);
+        $css .= self::browserSubmitRules($parts['submit'], $scope . ':where(' . self::PARAGRAPHS['submit'] . '>input[type=submit])', $resolver);
         $session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
 
         return $marker;

@@ -32,9 +32,9 @@ $forms = array(
     'tag selectors' => array(
         $reset . '.panel{width:320px;padding:24px;border:1px solid #ccd;border-radius:16px;background:#fff;box-shadow:0 2px 9px #0003}'
         . '.panel label{display:block;margin-top:12px;font-size:14px;font-weight:700}.panel input{width:100%;min-height:45px;margin-top:7px;padding:10px 12px;border:1px solid #d9dce3;border-radius:9px;background:#fff}'
-        . '.panel input:focus{border-color:#8291ed}.panel button{width:100%;min-height:44px;margin-top:16px;border:0;border-radius:99px;background:#24c;color:#fff;font-weight:700}@media(max-width:5000px){.panel button{background:#137}}'
-        . '.panel .quiet{width:auto;margin-top:0;background:#fff;color:#456;font-size:14px}',
-        '<form class="panel"><div><button type="button" class="quiet">Create an account</button></div><label data-part="identity-label">Email<input data-part="identity" type="email" name="email"></label>'
+        . '.panel input:focus{border-color:#8291ed}.panel button:hover{background:#139}.panel button{width:100%;min-height:44px;margin-top:16px;border:0;border-radius:99px;background:#24c;color:#fff;font-weight:700}@media(max-width:5000px){.panel button{background:#137}}'
+        . '.modes{display:flex}.panel .quiet{width:auto;margin-top:0;background:#fff;color:#456;font-size:14px}',
+        '<form class="panel"><div class="modes"><button type="button" class="quiet">Create an account</button></div><label data-part="identity-label">Email<input data-part="identity" type="email" name="email"></label>'
         . '<label data-part="password-label">Password<input data-part="password" type="password" name="password"></label><button data-part="submit">Log in</button></form>',
         array( 'link' => '.quiet' ),
     ),
@@ -73,7 +73,7 @@ $properties = array(
     // The label a submit carries, and so its automatic width, is WordPress's.
     'submit' => array_diff($control, array( 'width' )),
     // Letter spacing and case the author left unset are the theme's on every converted button.
-    'link' => array_diff($control, array( 'width', 'height', 'letter-spacing', 'text-transform' )),
+    'link' => array_diff($control, array( 'width', 'letter-spacing', 'text-transform' )),
     // The distance between the two fields.
     'rhythm' => array( 'gap' ),
 );
@@ -106,9 +106,9 @@ foreach ( $forms as $name => [ $css, $form, $extra ] ) {
     $link = '<link rel="stylesheet" href="style.css">';
     // A page without the form shares its stylesheet, and must not send it rules of its own.
     $plan = ( new WordPressSitePlan() )->fromCompilerResult(( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array(
-        'index.html' => $page($link, '<p>Welcome to the members area.</p>'),
+        'index.html' => $page($link, '<div class="notice"><p>Welcome to the members area.</p><p>Bring a friend.</p></div>'),
         'login.html' => $page($link, str_replace(' data-part', ' data-unused', $form)),
-        'style.css' => $css,
+        'style.css' => $css . '.notice{padding:20px;background:#fff}',
     ) ))->toArray());
     $login = array_column($plan['pages'], null, 'source_path')['login.html'];
     // The presets WordPress prints from the theme's theme.json.
@@ -148,6 +148,11 @@ foreach ( $forms as $name => [ $css, $form, $extra ] ) {
         'submit' => '#wp-submit',
         'link' => '.wp-block-button a[href*="action=register"]',
     ));
+    // A page's other blocks keep their native colour next to the form's state rules.
+    if ( ! str_contains(array_column($plan['pages'], null, 'source_path')['index.html']['canonical_block_markup'], '"backgroundColor":"') ) {
+        ++$failures;
+        fwrite(STDERR, "FAIL: {$name}: another page's block lost its background preset\n");
+    }
     if ( ! isset($expected['remember']) && ( '13px' !== $actual['remember']['width'] ) ) {
         ++$failures;
         fwrite(STDERR, "FAIL: {$name}: a rule for other controls reached WordPress's checkbox: " . json_encode($actual['remember']) . "\n");
