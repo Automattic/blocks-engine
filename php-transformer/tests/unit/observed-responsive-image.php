@@ -80,7 +80,7 @@ if (str_contains($markup, 'wp:custom/responsive-media') || !str_contains($markup
     throw new RuntimeException('Complete width observations must lower the thumbnail to core/image: ' . $markup);
 }
 if (!str_contains($markup, 'src="x.svg"') || str_contains($markup, 'srcset') || str_contains($markup, 'x-w128-h128.svg')
-    || !str_contains($markup, '"blocksEngineImageSelection":{"src":"x.svg"}')) {
+    || !str_contains($markup, '"blocksEngineImageSelection":{"src":"x.svg","generatedCandidates":true}')) {
     throw new RuntimeException('The native block must use src and leave candidate generation to WordPress: ' . $markup);
 }
 if (!preg_match('/(be-inline-geometry-[a-f0-9]{16})/', $markup, $carrier)
@@ -100,7 +100,7 @@ foreach (array(
 ) as [$candidateMarkup, $expectedSrc]) {
     if (!str_contains($candidateMarkup, '<!-- wp:image ')
         || !str_contains($candidateMarkup, 'src="' . $expectedSrc . '"')
-        || !str_contains($candidateMarkup, '"blocksEngineImageSelection":{"src":"' . $expectedSrc . '"}')
+        || !str_contains($candidateMarkup, '"blocksEngineImageSelection":{"src":"' . $expectedSrc . '","generatedCandidates":true}')
         || str_contains($candidateMarkup, 'srcset') || str_contains($candidateMarkup, 'wp:custom/responsive-media')) {
         throw new RuntimeException('Expected editable crop attachment ' . $expectedSrc . ': ' . $candidateMarkup);
     }
