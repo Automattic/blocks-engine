@@ -1364,8 +1364,9 @@ final class PostChrome
         $authored = array_merge($edits, $omissions);
         if (null !== $numbers) {
             $names = self::ownNameEdits($copy, $post, $numbers);
+            usort($names, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
             foreach (array(&$authored, &$edits) as &$replacements) {
-                $replacements = array_merge($replacements, self::outsideEdits($names, $replacements), self::triggerNameEdits($copy, $local, $post, $numbers, $replacements));
+                $replacements = array_merge($replacements, self::outsideEdits($names, $replacements), self::triggerNameEdits($copy, $local, $names, $replacements));
             }
             unset($replacements);
         }
@@ -1484,28 +1485,29 @@ final class PostChrome
      * source ids, so it still differs per post once their number is gone. A
      * name used inside a taken edit is bound there and stays.
      *
-     * @param list<string> $numbers
+     * @param list<array{offset:int,length:int,markup:string}> $names The template's ownNameEdits().
      * @param list<array{offset:int,length:int,markup:string}> $taken
      * @return list<array{offset:int,length:int,markup:string}>
      */
-    private static function triggerNameEdits(string $copy, BlockMarkupIndex $index, array $post, array $numbers, array $taken): array
+    private static function triggerNameEdits(string $copy, BlockMarkupIndex $index, array $names, array $taken): array
     {
         if (!preg_match_all('/\bblocks-engine-dialog-trigger-\K[0-9a-f]{16}(?=-\d+\b)/', $copy, $found, PREG_OFFSET_CAPTURE)) return array();
         $edits = $dialogs = $named = array();
         foreach ($found[0] as [$hash, $offset]) $edits[$hash][] = array('offset' => $offset, 'length' => strlen($hash), 'markup' => $hash);
         foreach ($index->ranges() as $range) {
             $opening = substr($copy, $range['offset'], (int) strpos($copy, '-->', $range['offset']) - $range['offset']);
-            if (preg_match('/"data-blocks-engine-triggers":"[^"]*\bblocks-engine-dialog-trigger-([0-9a-f]{16})-/', $opening, $match)) $dialogs[$match[1]][] = substr($copy, $range['offset'], $range['length']);
+            if (preg_match('/"data-blocks-engine-triggers":"[^"]*\bblocks-engine-dialog-trigger-([0-9a-f]{16})-/', $opening, $match)) $dialogs[$match[1]][] = $range;
         }
         $result = array();
         foreach ($edits as $hash => $uses) {
             $hash = (string) $hash;
             // The dialog and its buttons must both be here to be renamed together.
             if (1 !== count($dialogs[$hash] ?? array()) || !preg_match('/"(?:id|anchor)":"blocks-engine-dialog-trigger-' . $hash . '-/', $copy) || count($uses) !== count(self::outsideEdits($uses, $taken))) continue;
-            $dialog = str_replace($hash, '', $dialogs[$hash][0]);
-            $names = self::ownNameEdits($dialog, $post, $numbers);
-            usort($names, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
-            foreach ($names as $edit) $dialog = substr_replace($dialog, $edit['markup'], $edit['offset'], $edit['length']);
+            // A dialog also names buttons outside it, so the names are the document's.
+            ['offset' => $start, 'length' => $length] = $dialogs[$hash][0];
+            $dialog = substr($copy, $start, $length);
+            foreach ($names as $edit) if ($edit['offset'] >= $start && $edit['offset'] + $edit['length'] <= $start + $length) $dialog = substr_replace($dialog, $edit['markup'], $edit['offset'] - $start, $edit['length']);
+            $dialog = str_replace($hash, '', $dialog);
             $name = substr(hash('sha256', $dialog . "\0" . ($named[$dialog] = ($named[$dialog] ?? 0) + 1)), 0, 16);
             foreach ($uses as $use) $result[] = array('markup' => $name) + $use;
         }

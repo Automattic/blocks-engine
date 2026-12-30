@@ -23,7 +23,7 @@ $post = static function (string $slug, string $number, string $aside, string $ma
         . '<div class="sharing">' . $button . ' data-blocks-engine-capture-dialog-trigger="share-menu-' . $number . '">Share</button>'
         . '<ul id="share-menu-' . $number . '" class="menu data-blocks-engine-capture-dropdown" hidden data-blocks-engine-capture-dialog-panel="share-menu-' . $number . '" data-blocks-engine-capture-existing-panel="' . $states . '">' . $links . '</ul></div>'
         . '<div class="entry-content" id="post-body-' . $number . '"><p>' . $title . ' in the morning.</p><p>The path ends at the gate.</p></div>'
-        . '<div class="after">' . $button . '>Share</button></div></article></main>' . $aside . '<footer><p>Written outdoors.</p></footer></body></html>',
+        . '<div class="after">' . $button . ' data-blocks-engine-capture-dialog-trigger="share-menu-' . $number . '">Share</button></div></article></main>' . $aside . '<footer><p>Written outdoors.</p></footer></body></html>',
         'metadata' => array('route_path' => '/' . $slug, 'post_type' => 'post', 'declared_content' => array('title' => $title, 'slug' => $slug, 'published' => '2026-04-10T08:00:00Z')));
 };
 $other = '<p>Other</p>';
