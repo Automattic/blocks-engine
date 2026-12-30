@@ -999,40 +999,6 @@ final class NavigationPatternContext
     }
 
     /**
-     * Carry a dropdown the source keeps open on the pages of its own section
-     * through a class it writes there (`.dropdown.open .panel{display:block}`).
-     * Core renders the item current on those pages, so that is the state that
-     * shows the panel, with the colour the class gives the item.
-     */
-    public function openSectionMarker(DOMElement $item, DOMElement $submenu): string
-    {
-        $classes = array_values(array_filter(explode(' ', $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE))));
-        if ( array() === $classes ) return '';
-        $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
-            return array_map(
-                static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
-                $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH, stateClasses: $classes, stateElement: $item)
-            );
-        };
-        $hides = static function (array $style): bool {
-            return 'none' === ($style['display'] ?? '') || in_array($style['visibility'] ?? '', array( 'hidden', 'collapse' ), true)
-                || CssValueInspector::isZeroLength($style['opacity'] ?? '') || CssValueInspector::isZeroLength($style['height'] ?? '') || CssValueInspector::isZeroLength($style['max-height'] ?? '');
-        };
-        $visibility = array( 'display', 'visibility', 'opacity', 'height', 'max-height' );
-        if ( ! $hides($values($submenu, $visibility, array())) || $hides($values($submenu, $visibility, $classes)) ) return '';
-
-        $paint = '';
-        $painted = $values($item, array( 'background', 'background-color' ), $classes);
-        if ( $painted !== $values($item, array( 'background', 'background-color' ), array()) ) {
-            foreach ( $painted as $property => $value ) if ( ! str_contains($value, 'url(') ) $paint .= $property . ':' . $value . ';';
-        }
-        $marker = 'blocks-engine-navigation-section-open-' . substr(hash('sha256', $paint), 0, 16);
-        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint);
-
-        return $marker;
-    }
-
-    /**
      * The colour a box between the item and its glyph paints the glyph with.
      * Core's toggle is a child of the item, beside that box, so it inherits
      * only the item's own colour. A colour that changes with the viewport stays
