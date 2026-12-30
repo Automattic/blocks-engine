@@ -664,8 +664,9 @@ final class RouteStateProjector
             if (count($rows) > 1 && $first['section'] && ((('' === $first['href'] || '#' === $first['href'][0])
                 && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1)
                 || self::dressesAsCurrentSection($rows, $markedClasses[$first['navigation']] ?? array()))) {
+                $sectionClasses = implode(' ', self::sectionClasses($rows));
                 foreach ($rows as $index => $row) {
-                    foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, 'true');
+                    foreach ($row['copies'] as $copy) $copy->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, $sectionClasses);
                     $changed[$index] = true;
                 }
             }
@@ -709,14 +710,37 @@ final class RouteStateProjector
         $dress = null; $resting = array();
         foreach ($rows as $row) {
             if ($row['current'] || self::marksCurrent($row['node'])) continue;
-            $holds = false;
-            foreach ($row['node']->getElementsByTagName('*') as $descendant) {
-                if (in_array(strtolower($descendant->tagName), array('li', 'a'), true) && self::marksCurrent($descendant)) { $holds = true; break; }
-            }
+            $holds = self::holdsCurrent($row['node']);
             $classes = array_fill_keys(self::classes($row['node']), true);
             if ($holds) $dress = null === $dress ? $classes : array_intersect_key($dress, $classes); else $resting += $classes;
         }
         return null !== $dress && array() !== $resting && array() !== array_diff_key(array_intersect_key($dress, $markedClasses), $resting);
+    }
+
+    private static function holdsCurrent(DOMElement $item): bool
+    {
+        foreach ($item->getElementsByTagName('*') as $descendant) {
+            if (in_array(strtolower($descendant->tagName), array('li', 'a'), true) && self::marksCurrent($descendant)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The classes a submenu parent wears on every capture of its section, its
+     * own page and the pages its submenu names, and on no other capture.
+     *
+     * @param array<int, array<string, mixed>> $rows The parent's copies by capture.
+     * @return list<string>
+     */
+    private static function sectionClasses(array $rows): array
+    {
+        $worn = null; $resting = array();
+        foreach ($rows as $row) {
+            $classes = self::classes($row['node']);
+            if ($row['current'] || self::marksCurrent($row['node']) || self::holdsCurrent($row['node'])) $worn = null === $worn ? $classes : array_intersect($worn, $classes);
+            else $resting = array_merge($resting, $classes);
+        }
+        return array_values(array_unique(array_diff($worn ?? array(), $resting)));
     }
 
     /**

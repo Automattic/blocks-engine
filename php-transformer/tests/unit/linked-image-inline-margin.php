@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 // Reduced public-compile fixture from #6311. Adjacent links have no whitespace.
@@ -39,6 +40,13 @@ foreach ($links as $link) {
             throw new RuntimeException('Anchor must retain ' . $property . ':' . $value . '; got ' . $rule[1]);
         }
     }
+}
+
+// An `em` margin is measured with the link's own font size.
+$sized = (new HtmlTransformer())->transform('<p style="font-size:10px"><a href="b.html" style="font-size:20px;margin-left:1em"><img src="a.png" alt="" width="40" height="20"></a></p>')->toArray();
+if (!preg_match('/<a [^>]*class="(be-inline-geometry-[a-f0-9-]+)"/', $sized['serialized_blocks'], $class)
+    || !preg_match('/\.' . $class[1] . '\{(?=[^}]*font-size:20px)(?=[^}]*margin-left:1em)/', implode("\n", array_column($sized['assets'], 'content')))) {
+    throw new RuntimeException('An em margin on an image link must keep the link font size.');
 }
 
 $chrome = getenv('CHROME_BIN') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium || command -v chromium-browser'));

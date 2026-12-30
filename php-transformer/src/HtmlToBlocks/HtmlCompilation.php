@@ -977,7 +977,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session, $this),
+            new CopyToClipboardConverter($this->session, $this, $this->blockMaterializer->withDeviceVisibility(...)),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
@@ -1634,7 +1634,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // classes; the after-author content-box restatements follow the
         // author rules there as they do on the front end.
         $this->navigationStyleProjector->materializeEditorStaticStateStylesheet(
-            implode("\n\n", array_column($authorStylesheetProjections, 'content'))
+            $authorStylesheets->canvasCss()
             . ( '' === $authorStylesheets->contentBoxCss() ? '' : "\n\n" . $authorStylesheets->contentBoxCss() ),
             $serializedBlocks
         );
@@ -1999,7 +1999,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $formSuccessPanelMetadataBuilder,
             $pseudoFormAnalyzer
         );
-        $loginBlockConverter = new LoginBlockConverter($this);
+        $loginBlockConverter = new LoginBlockConverter(
+            $this,
+            $this->session,
+            $this->styleResolver,
+            fn (DOMElement $form): array => $this->authorLayoutOwnership->isAuthorOwnedLayout($form)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($form, topologyChanged: true)
+                : $this->styleResolver->presentationAttributes($form),
+            function (DOMElement $control): ?array {
+                $fallbacks = array();
+                return $this->patterns($control, $fallbacks, array( Patterns\ButtonPattern::class ));
+            }
+        );
         return new FormDispatcher(new FormDispatchContext(
             $loginBlockConverter->loginBlockFromForm(...),
             $searchBlockConverter->searchBlockFromForm(...),

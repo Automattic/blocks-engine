@@ -113,6 +113,12 @@ final class AuthorStylesheetMaterialization
         return $this->projections = $projections;
     }
 
+    /** The projected sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return AuthorStyleAnalysis::canvasCssOf($this->session->authorStyleAnalysis()->stylesheetAssets(), array_column($this->projections(), 'content'));
+    }
+
     /**
      * @param array<int, array<string, mixed>> $sourceProvenance
      * @param list<array{path: string, content: string, bytes: int, hash: string, source_hash: string}> $authorStylesheetProjections

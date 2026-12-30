@@ -194,6 +194,7 @@ final class SourceBlockAttributeProjector
         ),
         'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS, self::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS, self::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS),
+        'core/gallery'   => array(UserAgentMarginBox::PLAIN_GALLERY_CLASS),
         'core/image'     => array(
             self::SYNTHETIC_IMAGE_FIGURE_CLASS,
             self::GENERATED_CONTENT_IMAGE_HOST_CLASS,

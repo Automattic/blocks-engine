@@ -193,17 +193,20 @@ PHP;
      * at every source width. Core's content filter would offer the materialized
      * attachment's generated renditions as srcset candidates, so a narrow
      * viewport decodes resized bytes the source never served. Such an image
-     * keeps its single `src`; images the importer did not lower (no
-     * `blocks-engine-image` figure) and authored families keep core behavior.
+     * keeps its single `src`, also when metadata records its loading hints;
+     * images the importer did not lower (no `blocks-engine-image` figure),
+     * replaced images and authored families keep core behavior.
      */
     public const SINGLE_SOURCE_IMAGE_RUNTIME = <<<'PHP'
 $blocks_engine_single_source_images = new ArrayObject();
 add_filter( 'render_block_core/image', static function ( string $content, array $block ) use ( $blocks_engine_single_source_images ): string {
-    if ( isset( $block['attrs']['metadata']['blocksEngineImageSelection'] ) ) return $content;
+    $selection = $block['attrs']['metadata']['blocksEngineImageSelection'] ?? null;
+    if ( is_array( $selection ) && ( ! isset( $selection['src'] ) || array_intersect_key( $selection, array( 'srcset' => 1, 'picture' => 1, 'sources' => 1, 'generatedCandidates' => 1 ) ) ) ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'FIGURE' ) || ! $tag->has_class( 'blocks-engine-image' ) ) return $content;
     if ( ! $tag->next_tag( 'IMG' ) || null !== $tag->get_attribute( 'srcset' ) ) return $content;
     $src = $tag->get_attribute( 'src' );
+    if ( is_array( $selection ) && $src !== $selection['src'] ) return $content;
     if ( is_string( $src ) && '' !== $src ) $blocks_engine_single_source_images[ $src ] = true;
     return $content;
 }, 10, 2 );
@@ -1048,6 +1051,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         if (self::markupContains($documents, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER)) {
             $toggleScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\TransformToggleRuntime::script();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-transform-toggles', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-transform-toggles' ); wp_add_inline_script( 'blocks-engine-transform-toggles', " . var_export($toggleScript, true) . " ); } );";
+        }
+        if (self::markupContains($documents, CaptureEvidence::FIELD_REVEAL_TRIGGER)) {
+            $lines[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\FieldRevealRuntime::bootstrap();
         }
         if (self::markupContains($documents, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector::ATTRIBUTE)) {
             $lines[] = PanelClassToggleRuntime::bootstrap();

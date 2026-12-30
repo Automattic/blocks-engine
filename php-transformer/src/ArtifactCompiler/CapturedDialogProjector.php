@@ -1405,13 +1405,13 @@ final class CapturedDialogProjector
 
     /**
      * A script the capture itself adds to select a device document, resolve
-     * fragments, replay entrances, turn cards or pick from a list. It is not author code and does not drive
+     * fragments, replay entrances, turn cards, show a field or pick from a list. It is not author code and does not drive
      * panels. The marker alone does not prove that, so a body that names the
      * disclosure wiring still counts as a possible driver.
      */
     private static function isUninvolvedCaptureScript(DOMElement $script): bool
     {
-        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR, CaptureEvidence::TRANSFORM_TOGGLE_RUNTIME);
+        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR, CaptureEvidence::TRANSFORM_TOGGLE_RUNTIME, CaptureEvidence::FIELD_REVEAL_RUNTIME);
         $body = $script->textContent ?? '';
         // The capture's list picker opens and closes the lists it marked, and
         // finds them only by their own key.

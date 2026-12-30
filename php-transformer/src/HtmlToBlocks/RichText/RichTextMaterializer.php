@@ -372,7 +372,7 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
-            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
+            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->isSpaceInOwnFont($sourceInline, $element) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
                 // Drop the empty wrapper, not its text: a whitespace-only span still separates words.
                 $text = $targetInline->textContent;
                 if ( '' === $text ) {
@@ -533,6 +533,31 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $this->preservesInlineSpaces($element)
             ? SourceDom::innerHtmlPreservingWhitespace($serialized, $inlineStyleFor)
             : SourceDom::innerHtml($serialized, $inlineStyleFor);
+    }
+
+    /** A space between words is as wide as its own font makes it. */
+    private function isSpaceInOwnFont(DOMElement $inline, DOMElement $block): bool
+    {
+        if ( '' === $inline->textContent || array() === array_intersect_key(
+            $this->styleResolver->resolvedPresentationDeclarations($inline),
+            array( 'font' => true, 'font-family' => true, 'font-size' => true, 'font-weight' => true, 'font-style' => true, 'letter-spacing' => true, 'word-spacing' => true )
+        ) ) {
+            return false;
+        }
+        return self::hasTextBeside($inline, $block, 'previousSibling') && self::hasTextBeside($inline, $block, 'nextSibling');
+    }
+
+    /** Whether a block holds words on one side of an inline element. */
+    private static function hasTextBeside(DOMElement $inline, DOMElement $block, string $side): bool
+    {
+        for ( $node = $inline; $node instanceof DOMElement && ! $node->isSameNode($block); $node = $node->parentNode ) {
+            for ( $sibling = $node->$side; null !== $sibling; $sibling = $sibling->$side ) {
+                if ( XML_COMMENT_NODE !== $sibling->nodeType && '' !== trim($sibling->textContent ?? '') ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */

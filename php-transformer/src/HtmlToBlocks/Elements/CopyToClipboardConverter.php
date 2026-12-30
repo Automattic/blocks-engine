@@ -12,7 +12,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
+use Closure;
 use DOMDocument;
 use DOMElement;
 use DOMText;
@@ -57,28 +59,66 @@ final class CopyToClipboardConverter implements ElementConverter
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
-        private readonly ?PatternTreeConverter $tree = null
+        private readonly ?PatternTreeConverter $tree = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
     }
 
     /**
      * Strip capture-only markup before even fallback islands can serialize it.
      *
-     * @return SplObjectStorage<DOMElement, string>
+     * @return SplObjectStorage<DOMElement, array{action: string, mediaToken: string}>
      */
     public static function detachActions(DOMElement $root): SplObjectStorage
     {
-        /** @var SplObjectStorage<DOMElement, string> $actions */
+        /** @var SplObjectStorage<DOMElement, array{action: string, mediaToken: string}> $actions */
         $actions = new SplObjectStorage();
-        $root->removeAttribute(CaptureEvidence::ACTION);
+        $targets = $buttons = $covers = array();
+        $attributes = CaptureEvidence::buttonActionAttributes();
+        foreach ( $attributes as $attribute ) {
+            $root->removeAttribute($attribute);
+        }
         foreach ( $root->getElementsByTagName('*') as $element ) {
-            if ( ! $element->hasAttribute(CaptureEvidence::ACTION) ) {
+            $tag = strtolower($element->tagName);
+            $action = $element->getAttribute(CaptureEvidence::ACTION);
+            $key = $element->getAttribute(CaptureEvidence::MEDIA_KEY);
+            $reference = $element->getAttribute(CaptureEvidence::ACTION_MEDIA);
+            $cover = $element->getAttribute(CaptureEvidence::MEDIA_COVER);
+            foreach ( $attributes as $attribute ) {
+                $element->removeAttribute($attribute);
+            }
+            if ( 'button' === $tag ) {
+                if ( in_array($action, array( 'copy-page-address', 'print' ), true) ) {
+                    $actions[$element] = array( 'action' => $action, 'mediaToken' => '' );
+                } elseif ( 'play-media' === $action && '' !== $reference ) {
+                    $buttons[$reference][] = $element;
+                }
+            }
+            if ( '' !== $key && in_array($tag, array( 'video', 'audio' ), true) && '' !== MediaLowering::sourceUrl($element) ) {
+                $targets[$key][] = $element;
+            }
+            if ( '' !== $cover ) {
+                $covers[$cover][] = $element;
+            }
+        }
+        foreach ( $buttons as $key => $controls ) {
+            if ( ! isset($targets[$key]) ) {
                 continue;
             }
-            $action = $element->getAttribute(CaptureEvidence::ACTION);
-            $element->removeAttribute(CaptureEvidence::ACTION);
-            if ( 'button' === strtolower($element->tagName) && in_array($action, array( 'copy-page-address', 'print' ), true) ) {
-                $actions[$element] = $action;
+            // An opaque capture key need not be a CSS identifier. Encode it
+            // losslessly so it is safe as a class token and in a selector.
+            $token = bin2hex((string) $key);
+            foreach ( $controls as $control ) {
+                $actions[$control] = array( 'action' => 'play-media', 'mediaToken' => $token );
+            }
+            foreach ( array( 'target' => $targets[$key], 'cover' => $covers[$key] ?? array() ) as $role => $elements ) {
+                foreach ( $elements as $element ) {
+                    $className = EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX . $role . '-' . $token;
+                    if ( 'target' === $role && 'audio' === strtolower($element->tagName) && ! $element->hasAttribute('controls') ) {
+                        $className .= ' ' . MediaLowering::DORMANT_AUDIO_CLASS;
+                    }
+                    $element->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($element, 'class'), $className));
+                }
             }
         }
 
@@ -93,8 +133,8 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         $action = $this->session->capturedButtonAction($element);
-        if ( '' !== $action ) {
-            return ConversionOutcome::handled($this->block($element, '', $action));
+        if ( null !== $action ) {
+            return ConversionOutcome::handled($this->block($element, '', $action['action'], $action['mediaToken']));
         }
 
         if ( ! $this->hasCopyAffordance($element) ) {
@@ -186,7 +226,7 @@ final class CopyToClipboardConverter implements ElementConverter
     }
 
     /** @return array<string, mixed> */
-    private function block(DOMElement $element, string $copyText, string $action = ''): array
+    private function block(DOMElement $element, string $copyText, string $action = '', string $mediaToken = ''): array
     {
         $generator = new CopyToClipboardBlockGenerator();
         $registry = $this->session->generatedBlockRegistry()
@@ -222,9 +262,13 @@ final class CopyToClipboardConverter implements ElementConverter
             'label' => $label,
             'copyText' => $copyText,
             'action' => $action,
+            'mediaToken' => $mediaToken,
             'iconHtml' => $generator->safeIcon($iconHtml),
-            'copiedAnnouncement' => 'print' === $action ? '' : 'Copied',
+            'copiedAnnouncement' => in_array($action, array( 'print', 'play-media' ), true) ? '' : 'Copied',
         ), static fn (mixed $value): bool => '' !== $value);
+        if ( 'play-media' === $action && null !== $this->withDeviceVisibility ) {
+            $attrs = ($this->withDeviceVisibility)($attrs, $element);
+        }
         $markup = $generator->markup($attrs);
 
         return BlockFactory::leaf($registry->blockName(CopyToClipboardBlockGenerator::LOCAL_NAME), $attrs, $markup);

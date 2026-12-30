@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -16,8 +17,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
 
@@ -183,6 +186,35 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+    /** The authored sheets as the editor canvas applies them. */
+    public function canvasCss(): string
+    {
+        return array() === $this->stylesheetAssets
+            ? $this->combinedCss
+            : self::canvasCssOf($this->stylesheetAssets, array_column($this->stylesheetAssets, 'content'));
+    }
+
+    /**
+     * Joins the sheets the editor canvas loads, each under its own media. The
+     * canvas shows the default device, so a sheet captured only for other
+     * devices never applies there.
+     *
+     * @param list<array<string, mixed>> $stylesheetAssets
+     * @param list<string> $contents One text per asset, in the same order.
+     */
+    public static function canvasCssOf(array $stylesheetAssets, array $contents): string
+    {
+        $sheets = array();
+        foreach ( $stylesheetAssets as $index => $asset ) {
+            $devices = $asset['capture_devices'] ?? array();
+            if ( ! StylesheetActivation::active($asset) || ( array() !== $devices && ! in_array('desktop', $devices, true) ) ) {
+                continue;
+            }
+            $sheets[] = MediaCondition::wrap(CssSyntaxScanner::closedAtEnd($contents[$index]), array( (string) ( $asset['media'] ?? '' ) ));
+        }
+        return implode("\n\n", $sheets);
+    }
+
     public function sourceBody(): DOMElement { return $this->sourceBody; }
 
     /** Whole-site subject evidence, never stylesheet inventory. */
@@ -547,12 +579,13 @@ final class AuthorStyleAnalysis
         return $this->hasDisclosureControl;
     }
 
-    /** @return list<string> Classes the document's captured panels gain by opening. */
+    /** @return list<string> Classes the document's captured panels gain by opening, and its menu items on the pages of their section. */
     private function openedPanelClasses(): array
     {
         if ( null === $this->openedPanelClasses ) {
             $this->openedPanelClasses = array();
             foreach ( $this->sourceElements as $element ) {
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
                 if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
                 $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
                 array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));

@@ -228,6 +228,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-class-disclosure-browser.mjs
 
+      - name: Verify a captured button shows and focuses a field already in the page
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/field-reveal-browser.mjs
+
       - name: Verify a captured menu button shows its open label and keeps its name
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-menu-trigger-label-browser.mjs

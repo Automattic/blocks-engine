@@ -111,6 +111,7 @@ final class EngineSupportCss
         FormFieldFrame::PARAGRAPH_CLASS,
         UserAgentMarginBox::FIGURE_CLASS,
         UserAgentMarginBox::DESCRIPTION_LIST_CLASS,
+        UserAgentMarginBox::PLAIN_GALLERY_CLASS,
     );
 
     /**

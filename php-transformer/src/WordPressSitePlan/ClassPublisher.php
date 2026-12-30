@@ -39,7 +39,7 @@ use InvalidArgumentException;
  * Hooks carried by exactly the same elements share a name when doing so
  * preserves selector specificity ordering.
  * A class runtime declarations or document roots
- * name is part of a contract this pass cannot see into, so it keeps its
+ * name, or one a runtime completes from a token (captured media), is part of a contract this pass cannot see into, so it keeps its
  * internal name. When the published plan would not validate, the plan ships
  * unpublished with a finding instead.
  *
@@ -71,7 +71,8 @@ final class ClassPublisher
     private const LANDMARKS = array('header', 'footer', 'main', 'nav', 'aside', 'section', 'article', 'form');
 
     private const SEMANTIC_MAX = 40;
-    private const NAMESPACE_MAX = 16;
+    /** Selectors and class lists repeat the prefix hundreds of times per page. */
+    private const NAMESPACE_MAX = 8;
 
     /** The key of the plan metric that counts the classes kept internal, by reason. */
     public const PIN_METRIC = 'class_publish_pins';
@@ -96,11 +97,11 @@ final class ClassPublisher
         return 1 !== preg_match('/^[a-z]/', $slug) || 1 === preg_match(self::ENGINE_CLASS, $slug . '-x') ? 'theme-' . $slug : $slug;
     }
 
-    /** Keep a readable stem, but distinguish theme slugs sharing that stem. */
+    /** Keep the start of the slug, but distinguish theme slugs sharing it. */
     private static function classNamespace(string $slug): string
     {
         if (strlen($slug) <= self::NAMESPACE_MAX) return $slug;
-        return rtrim(substr($slug, 0, 8), '-') . '-' . substr(hash('sha256', $slug), 0, 7);
+        return rtrim(substr($slug, 0, 3), '-') . substr(hash('sha256', $slug), 0, 4);
     }
 
     /**
@@ -217,6 +218,7 @@ final class ClassPublisher
             if (1 === preg_match(self::ENGINE_CLASS, $class)) $order[$class] ??= count($order);
             else $taken[$class] = true;
         }
+        foreach ($order as $token => $_) if (str_starts_with((string) $token, EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX)) $pinned[$token] = true;
         $pins = array('runtime_contract' => count(array_intersect_key($pinned, $order)), 'class_predicate' => 0, 'engine_free_guard' => 0);
         foreach ($order as $token => $_) {
             if (!isset($pinned[$token]) && self::predicateNames($token, $predicates)) {
