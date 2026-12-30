@@ -95,16 +95,17 @@ final class AuthoredPostColumn
      *
      * @param array<int,array<string,mixed>> $templates
      * @param array{width:float,gutters:array{float,float}}|null $column
+     * @param array{width:float,columns:list<list<array<string,mixed>>>}|null $measured The width, and the columns of the posts that have it, one box per viewport.
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $templates, ?array $column, ?float $measured = null, array &$declarations = array(), array &$records = array()): array
+    public static function project(array $templates, ?array $column, ?array $measured = null, array &$declarations = array(), array &$records = array()): array
     {
         $edits = array();
         foreach ($templates as $index => $template) {
             if ('single' !== $template['slug']) continue;
             $markup = $template['canonical_block_markup'];
             if (null !== $measured) {
-                $nested = self::nestedEdits($markup, $measured);
+                $nested = self::nestedEdits($markup, $measured['width'], $measured['columns']);
                 if (array() !== $nested) $edits[$index] = $nested;
             }
             if (null === $column) continue;
@@ -123,16 +124,54 @@ final class AuthoredPostColumn
         return $templates;
     }
 
-    /** @return array<int,array{string,int}> Slot edits by original byte offset. */
-    private static function nestedEdits(string $markup, float $width): array
+    /**
+     * The space the bodies keep between their text and the box around the
+     * slot. That is their own, so a bare body lacks it. Only the least of it,
+     * over every post and viewport, is safe: a wide box's inset would narrow
+     * the text on a phone, and a box as wide as the column has none to give.
+     *
+     * @param list<list<array<string,mixed>>> $columns
+     * @return array{float,float}
+     */
+    private static function insetInSlotBox(string $markup, int $offset, array $columns): array
+    {
+        $around = array();
+        foreach ((new BlockMarkupIndex($markup))->ranges() as $range) {
+            if ($range['offset'] >= $offset || $range['offset'] + $range['length'] <= $offset) continue;
+            $attrs = PostBlocks::sourceAttributes(substr($markup, $range['offset'], $range['length']));
+            $classes = array((string) ($attrs['className'] ?? ''));
+            foreach (ArrayField::array($attrs, 'wrappers') as $wrapper) $classes[] = (string) ($wrapper['attributes']['class'] ?? '');
+            foreach ($classes as $value) $around[] = array_fill_keys(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+        }
+        $left = $right = array();
+        foreach ($columns as $boxes) foreach ($boxes as $box) {
+            $slot = null;
+            foreach (ArrayField::array($box, 'wrappers') as $wrapper) {
+                $names = array_fill_keys(ArrayField::array($wrapper, 'classes'), true);
+                if (array() !== $names && array() !== array_filter($around, static fn(array $classes): bool => array() === array_diff_key($names, $classes))) $slot = $wrapper;
+            }
+            if (null === $slot) return array(0.0, 0.0);
+            $left[] = (float) $box['left'] - $slot['left'];
+            $right[] = (float) $slot['left'] + $slot['width'] - $box['left'] - $box['width'];
+        }
+        return array() === $left ? array(0.0, 0.0) : array(max(0.0, min($left)), max(0.0, min($right)));
+    }
+
+    /**
+     * @param list<list<array<string,mixed>>> $columns
+     * @return array<int,array{string,int}> Slot edits by original byte offset.
+     */
+    private static function nestedEdits(string $markup, float $width, array $columns): array
     {
         $edits = array();
         preg_match_all('/<!-- wp:post-content(?:\s[^\n]*?)?\/-->/', $markup, $slots, PREG_OFFSET_CAPTURE);
         foreach ($slots[0] as [$source, $offset]) {
             $attrs = PostBlocks::sourceAttributes($source);
             if (isset($attrs['layout']) || !self::isNested($markup, $offset)) continue;
-            // The box around the slot keeps the gutters.
-            $attrs['metadata'][self::MARKER] = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($width)));
+            $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($width)));
+            [$left, $right] = self::insetInSlotBox($markup, $offset, $columns);
+            if ($left > 0 || $right > 0) $layout['style'] = array('spacing' => array('padding' => array('left' => self::px($left), 'right' => self::px($right))));
+            $attrs['metadata'][self::MARKER] = $layout;
             $edits[$offset] = array('<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', strlen($source));
         }
         return $edits;
