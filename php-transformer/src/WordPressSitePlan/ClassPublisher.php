@@ -39,7 +39,7 @@ use InvalidArgumentException;
  * Hooks carried by exactly the same elements share a name when doing so
  * preserves selector specificity ordering.
  * A class runtime declarations or document roots
- * name is part of a contract this pass cannot see into, so it keeps its
+ * name, or one a runtime completes from a token (captured media), is part of a contract this pass cannot see into, so it keeps its
  * internal name. When the published plan would not validate, the plan ships
  * unpublished with a finding instead.
  *
@@ -217,6 +217,7 @@ final class ClassPublisher
             if (1 === preg_match(self::ENGINE_CLASS, $class)) $order[$class] ??= count($order);
             else $taken[$class] = true;
         }
+        foreach ($order as $token => $_) if (str_starts_with((string) $token, EngineMarker::CAPTURED_MEDIA_CLASS_PREFIX)) $pinned[$token] = true;
         $pins = array('runtime_contract' => count(array_intersect_key($pinned, $order)), 'class_predicate' => 0, 'engine_free_guard' => 0);
         foreach ($order as $token => $_) {
             if (!isset($pinned[$token]) && self::predicateNames($token, $predicates)) {

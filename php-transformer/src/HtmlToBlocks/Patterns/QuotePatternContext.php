@@ -129,6 +129,15 @@ final class QuotePatternContext
         return in_array($display, array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
     }
 
+    /**
+     * Whether the author styles the attribution itself. Core's cite is another
+     * element: it is italic and no footer rule reaches it.
+     */
+    public function attributionOwnsPresentation(DOMElement $attribution): bool
+    {
+        return array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($attribution, null);
+    }
+
     public function citationFromElement(DOMElement $element): string
     {
         foreach ( $element->childNodes as $child ) {

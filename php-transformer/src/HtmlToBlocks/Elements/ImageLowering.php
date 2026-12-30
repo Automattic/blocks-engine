@@ -1131,6 +1131,9 @@ final class ImageLowering
                     $captionCarrier
                 );
             }
+            if ( UserAgentMarginBox::figureKeepsBrowserMargin($figure, $this->styleResolver) ) {
+                $attrs = UserAgentMarginBox::withClass($attrs, $figure);
+            }
         }
 
         $linkAnchor = '';
@@ -1331,7 +1334,7 @@ final class ImageLowering
         // candidates, but retain their authored loading hints.
         $rendered = null !== $picture && '' !== SourceDom::capturedPictureRendition($image);
         if ( ! $replayCandidates || $rendered || (null === $picture && array() === SrcsetParser::parse(SourceDom::attr($image, 'srcset'))) ) {
-            // Keep src-only selection metadata for observed families even
+            // A family that replays no candidates of its own says so, even
             // without loading hints: the single-source runtime otherwise
             // suppresses WordPress's generated candidates.
             if ( $replayCandidates && '' === $loading && '' === $fetchpriority ) {
@@ -1341,7 +1344,7 @@ final class ImageLowering
                 'src'           => $src,
                 'loading'       => $loading,
                 'fetchpriority' => $fetchpriority,
-            ), static fn (string $value): bool => '' !== $value);
+            ), static fn (string $value): bool => '' !== $value) + ( $replayCandidates ? array() : array( 'generatedCandidates' => true ) );
         }
         if ( $this->hasUnsafeResponsiveImageSources($picture ?? $image) ) {
             return array();

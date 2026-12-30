@@ -560,13 +560,18 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
      * rule onto the tag marker carried by whichever block represents this
      * element. Eliding the wrapper leaves the marker without a carrier, so
      * the rule's box (ratio, clip, padding, paint) silently disappears.
+     * A group keeps a section, header or other semantic tag as its own
+     * element, so `section{padding:var(--gap) 0}` needs no marker and reaches
+     * nothing once that element is gone (#10532).
      * Zero lengths, `display:block` and a bare `position:relative` are
      * resets, not an owned box (a containing block is owned by the
      * positioned-descendant policies).
      */
     public function tagMarkerOwnsWrapperBox(DOMElement $element): bool
     {
-        if ( '' === $this->session->authorSelectorProjectionState()->tagMarker(strtolower($element->tagName)) ) {
+        $tagName = strtolower($element->tagName);
+        if ( '' === $this->session->authorSelectorProjectionState()->tagMarker($tagName)
+            && ! ShellLandmarkPolicy::isSemanticGroupTag($tagName) ) {
             return false;
         }
         foreach ( $this->emptyVisualTopologyEvidence($element) as $evidence ) {

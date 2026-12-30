@@ -638,6 +638,8 @@ final class WordPressCompatCss
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:first-child\b/', '$1.wp-block-navigation-item:first-child > .wp-block-navigation-item__content', $selector);
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:last-child\b/', '$1.wp-block-navigation-item:last-child > .wp-block-navigation-item__content', (string) $mapped);
         $mapped = preg_replace('/(\s*[>+~]?\s*)a:nth-child\(([^)]*)\)/', '$1.wp-block-navigation-item:nth-child($2) > .wp-block-navigation-item__content', (string) $mapped);
+        // Core renders a link's classes on its item, so a negated one has to ask both.
+        $mapped = preg_replace('/(^|\s*[>+~]\s*|\s+)a((?::not\(\s*[.#][\w-]+\s*\))+)/', '$1.wp-block-navigation-item$2 > .wp-block-navigation-item__content$2', (string) $mapped);
         $mapped = preg_replace('/(^|\s*[>+~]\s*|\s+)a(?![A-Za-z0-9_-])/', '$1.wp-block-navigation-item__content', (string) $mapped);
         $mapped = $this->withoutNavigationLabelSpan((string) $mapped);
 

@@ -1639,7 +1639,8 @@ final class PostChrome
                 $part = $copies === $whole ? $index : new BlockMarkupIndex(substr($index->markup, $copy['offset'], $copy['length']));
                 $body = $this->articleBodyRange($part, $post, $route, $shared);
                 if (null === $body) continue 2;
-                $children = $part->children($body);
+                // A body of one paragraph is that paragraph.
+                $children = $part->children($body) ?: array($body);
                 $last = $children[count($children) - 1];
                 $bodies[] = $copy + array('start' => $copy['offset'] + $children[0]['offset'], 'end' => $copy['offset'] + $last['offset'] + $last['length']);
             }
@@ -1686,8 +1687,9 @@ final class PostChrome
     {
         $bodies = array();
         foreach ($index->ranges() as $range) {
-            if (array() === $index->children($range)) continue;
-            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length']));
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (array() === $index->children($range) && '' === ListingExcerptProjection::text($slice)) continue;
+            $attrs = PostBlocks::sourceAttributes($slice);
             if (!in_array('entry-content', explode(' ', (string) ($attrs['className'] ?? '')), true)) continue;
             for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
                 $attrs = PostBlocks::sourceAttributes(substr($index->markup, $parent['offset'], $parent['length']));

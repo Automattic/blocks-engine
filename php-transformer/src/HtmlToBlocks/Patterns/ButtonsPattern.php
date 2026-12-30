@@ -50,6 +50,28 @@ final class ButtonsPattern
         $this->sourceElements = new SourceElementClassifier();
     }
 
+    /**
+     * Whether the link shows a name beside a block of its own that holds only
+     * an image. One line of rich text has a single box for both.
+     */
+    private function boxesImageBesideName(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( '' === trim($anchor->textContent) ) {
+            return false;
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || '' !== trim($child->textContent) || 0 === $child->getElementsByTagName('img')->length ) {
+                continue;
+            }
+            $display = CssValueInspector::declared($buttons->resolvedDeclarations($child), 'display');
+            if ( in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true) || ('' === $display && 'div' === strtolower($child->tagName)) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function matchAnchor(DOMElement $anchor, PatternContext $context, ButtonPatternContext $buttons): ?PatternRecognitionResult
     {
         // Entrance replay swaps attributes on the source link itself. Core/button
@@ -69,8 +91,9 @@ final class ButtonsPattern
         //
         // Nor can core/file hold a card: its file name is one RichText line,
         // which would run the card's headings and paragraphs together. A link
-        // around flow content lowers like any other card link.
-        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->hasButtonSignal($anchor, $buttons) ) {
+        // around flow content lowers like any other card link, and so does one
+        // whose image has a block of its own beside the name.
+        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->boxesImageBesideName($anchor, $buttons) && ! $this->hasButtonSignal($anchor, $buttons) ) {
             $fileBlock = $buttons->fileBlockFromAnchor($anchor);
             if ( null !== $fileBlock ) {
                 return new PatternRecognitionResult($fileBlock);
@@ -685,8 +708,9 @@ final class ButtonsPattern
      * subject: a text-free box that holds an icon, and a styled text box
      * that lays out part of the label (a wordmark row beside an icon) or
      * arranges several label runs (a name stacked over a tagline, a caption
-     * beside its icon). A box around the whole label alone still folds: the
-     * control absorbs it. A box kept inside a folded one states what rules
+     * beside its icon). A box around the whole label alone still folds unless
+     * it sits beside another item and positions or paints itself.
+     * A box kept inside a folded one states what rules
      * through the folded one gave it, as those no longer match.
      */
     private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
@@ -708,21 +732,29 @@ final class ButtonsPattern
             if ( 1 !== preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ) continue;
             $text = trim($node->textContent ?? '');
             $styled = $node->hasAttribute('class') || $node->hasAttribute('style');
-            if ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
+            if ( 'div' === $node->tagName && '' !== $text
+                && $node->parentNode instanceof DOMElement && SourceDom::childElementCount($node->parentNode) > 1
+                && null !== ( $source = $this->labelBoxSource($node, $body, $control) ) && $buttons->labelOwnsBox($source) ) {
+                $buttons->carryLabelBox($source, $node);
+                $wrappers[] = $node;
+            } elseif ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
                 || ( '' !== $text && $styled && ( $text !== $label || $runs($node) > 1 ) ) ) {
                 $wrappers[] = $node;
             }
         }
         $owed = array();
         foreach ( $wrappers as $index => $node ) {
+            $box = $this->labelBoxSource($node, $body, $control);
+            // An inline span ignores the size the icon's box had as a block.
+            $display = null !== $box && '' === trim($node->textContent ?? '') && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
             $folded = array();
             for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
                 if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
                     $folded = array_merge($folded, SourceDom::classNames($ancestor));
                 }
             }
-            $source = array() === $folded ? null : $this->labelBoxSource($node, $body, $control);
-            $owed[$index] = null === $source ? '' : $buttons->declarationsOwedToAncestorClasses($source, $folded);
+            $inherited = array() === $folded || null === $box ? '' : $buttons->declarationsOwedToAncestorClasses($box, $folded);
+            $owed[$index] = implode(';', array_filter(array( $display, $inherited )));
         }
         foreach ( $wrappers as $index => $node ) {
             $span = $document->createElement('span');
