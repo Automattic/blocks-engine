@@ -123,23 +123,21 @@ final class WrapperCoalescer
     public function compressProjectedGroupChains(array $blocks): array
     {
         $this->documentFloor = $this->foldedDepth($blocks, 1);
+        $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
+        $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+        // Folding for the ratio is worth its shells only when folding every
+        // run it may fold brings the document within that budget. The
+        // policy counts a shell with content as content, not as a wrapper.
+        $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+        $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+        $this->wrapperBudgetExceeded = array() !== $runs
+            && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         return $this->compressGroupChains($blocks, 1);
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
     private function compressGroupChains(array $blocks, int $depth, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
-        if (1 === $depth) {
-            $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
-            // Folding for the ratio is worth its shells only when folding every
-            // run it may fold brings the document within that budget. The
-            // policy counts a shell with content as content, not as a wrapper.
-            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
-            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
-            $this->wrapperBudgetExceeded = array() !== $runs
-                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
-        }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
         // height of the tallest of them at its most compressed.
