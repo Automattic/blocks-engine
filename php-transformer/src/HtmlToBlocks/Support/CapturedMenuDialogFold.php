@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use DOMDocument;
@@ -97,7 +98,24 @@ final class CapturedMenuDialogFold
             $folds[] = new self($row, $triggers, $dialog, $suppressed, $signatures, $links, $group, $group instanceof DOMElement && self::followsControls($group, $triggers[0]));
         }
 
+        // A plain row of links holds everything its captured panel lists.
+        foreach ( $root->getElementsByTagName('*') as $trigger ) {
+            foreach ( $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) ? $trigger->parentNode->childNodes : array() as $row ) {
+                $panel = $row instanceof DOMElement ? NavigationDiscovery::capturedMenuRowPanel($row, $trigger) : null;
+                if ( $panel instanceof DOMElement ) {
+                    $folds[] = new self($row, array( $trigger ), $panel, array( $panel, $trigger ), array(), array(), null, false);
+                    break;
+                }
+            }
+        }
+
         return $folds;
+    }
+
+    /** The panel of a plain row. Everything it lists is in the row, so what it adds is how the open menu looks. */
+    public function plainRowPanel(): ?DOMElement
+    {
+        return array() === $this->entrySignatures ? $this->dialog : null;
     }
 
     /** Whether the dialog lists this control: a link by label and href, or every link and button inside it. */

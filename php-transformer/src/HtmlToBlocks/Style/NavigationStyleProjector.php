@@ -60,8 +60,10 @@ final class NavigationStyleProjector
         $result = array();
         // A replaced menu panel often paints its sheet with a filled layer
         // behind the links rather than on a box around them.
-        if ( $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
-            foreach ( NavigationDiscovery::menuPanelBoxes($navigation) as $drawn ) {
+        $state = $this->session->navigationProjectionState();
+        $panel = $state->foldForRow($navigation)?->plainRowPanel() ?? ( $state->isInsideReplacedMenuPanel($navigation) ? $navigation : null );
+        if ( null !== $panel ) {
+            foreach ( NavigationDiscovery::menuPanelBoxes($panel) as $drawn ) {
                 $boxes[] = $drawn['box'];
                 foreach ( $drawn['layers'] as $layer ) {
                     if ( $this->fillsItsBox($layer) ) {
