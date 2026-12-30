@@ -37,6 +37,13 @@ final class ListingQueryLoops
     private array $foldedExcerpts = array();
     /** @var array<string,string> Proven author names by post source path. */
     private array $authors = array();
+    private array $authorSlugs = array();
+    private ?AuthorProfileLinks $authorProfiles = null;
+
+    public function useAuthorProfiles(AuthorProfileLinks $profiles): void
+    {
+        $this->authorProfiles = $profiles;
+    }
     /** @var array<string,array<string,true>> Card texts each post shows on several listings, by post source path. */
     private array $listedSummaries = array();
     /** @var array<string,bool|string> What a listing's cards prove about each unlinked picture block, see learnCardPictures(). */
@@ -129,10 +136,13 @@ final class ListingQueryLoops
         // Native archives inherit their own query or stay as captured; they
         // are never a section's fixed listing.
         $archiveSources = array();
-        $this->authors = $this->archiveMembers = $this->fullArchives = array();
+        $this->authors = $this->authorSlugs = $this->archiveMembers = $this->fullArchives = array();
         $this->cardDepths = null;
         foreach ($taxonomyEntities as $entity) {
-            if ('author' === $entity['kind']) $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
+            if ('author' === $entity['kind']) {
+                $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
+                $this->authorSlugs += array_fill_keys($entity['membership_source_paths'], (string) $entity['slug']);
+            }
             $source = $entity['archive']['source_path'] ?? null;
             if (null === $source) continue;
             $archiveSources[$source] = true;
@@ -1651,8 +1661,10 @@ final class ListingQueryLoops
         if ('' === $name || !str_contains(ListingExcerptProjection::text($slice), $name)) return null;
         $format = $this->cardDates?->format($slice);
         if (in_array($name, array_map(ListingExcerptProjection::text(...), array_column($this->anchors($slice), 'text')), true)) {
-            $author = PostBlocks::author($slice, $post, true, $format);
-            return $slice === $author ? null : $author;
+            $slug = $this->authorSlugs[$post['source_path'] ?? ''] ?? null;
+            $candidate = null !== $slug && AuthorProfileLinks::hasSourceReference($slice) ? ($this->authorProfiles?->dynamic($slice, $slug) ?? $slice) : $slice;
+            $author = PostBlocks::author($candidate, $post, true, $format);
+            return $candidate === $author ? null : $author;
         }
         return PostBlocks::unlinkedAuthor($slice, $name, $post, true, $format);
     }
@@ -1892,6 +1904,12 @@ final class ListingQueryLoops
         // link to this post makes the whole card the link, as a wrapper does.
         if (self::isStretchedLinkCard($className) && array() !== array_filter($this->anchors($slice), static fn(array $anchor): bool => self::hrefMatchesRoute($anchor['href'], $route))) $linkedContainer = true;
         if (array() === $children) {
+            $slug = $this->authorSlugs[$post['source_path'] ?? ''] ?? null;
+            if (null !== $slug && null !== $this->authorProfiles && AuthorProfileLinks::hasSourceReference($slice)) {
+                $author = $this->cardAuthor($slice, $post);
+                $bound = $this->authorProfiles->dynamic($slice, $slug);
+                if (null !== $author || $bound !== $slice) return array('markup' => $author ?? $bound, 'title' => false, 'content' => false);
+            }
             if ('paragraph' === PostBlocks::sourceBlockName($slice) && '' === ListingExcerptProjection::text($slice)) {
                 foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
                     $identity = $node['attributes'] ?? array();

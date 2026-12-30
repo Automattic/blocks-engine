@@ -42,33 +42,37 @@ $assert(1 === count($plan['menus']), 'All routes share one menu.');
 preg_match('/blocks-engine-navigation-instance-[0-9a-f]{12}-\d+/', $shared[0]['canonical_block_markup'], $scope);
 $assert(isset($scope[0]), 'The shared navigation carries its instance scope.');
 
-// The current item's presentation is one rule per item level, keyed on what
-// core renders for the runtime current item under that navigation's scope.
+// The current item's presentation is keyed on what core renders at runtime
+// under that navigation's scope. Colour and box can live in separate rules.
 $css = '';
 foreach ($plan['assets'] as $asset) if ('css' === ($asset['kind'] ?? '')) $css .= $asset['content'];
 $rules = array();
 foreach (preg_split('/(?<=\})/', $css) as $rule) if (preg_match('/^\s*([^{}@]+)\{([^{}]*)\}$/', $rule, $match)) $rules[] = array(trim($match[1]), $match[2]);
 $specificity = static fn(string $selector): int => preg_match_all('/\.[\w-]+|\[[^\]]+\]|:(?!not\()[\w-]+/', $selector);
-$rule = static function (string $level) use ($rules, $scope): array {
+$rule = static function (string $level, string $property) use ($rules, $scope): array {
     foreach ($rules as [$selector, $declarations]) {
         if (str_contains($selector, '.' . $scope[0] . ' .wp-block-navigation__' . $level . '>.wp-block-navigation-item>.wp-block-navigation-item__content[aria-current="page"]')
-            && str_contains($selector, '.wp-block-navigation__' . $level . '>.wp-block-navigation-item.current-menu-item>.wp-block-navigation-item__content')) return array($selector, $declarations);
+            && str_contains($selector, '.wp-block-navigation__' . $level . '>.wp-block-navigation-item.current-menu-item>.wp-block-navigation-item__content')
+            && preg_match('/(?:^|;)' . $property . ':/', $declarations)) return array($selector, $declarations);
     }
     return array('', '');
 };
-[$top, $topDeclarations] = $rule('container');
-[$sub, $subDeclarations] = $rule('submenu-container');
-$assert(str_contains($topDeclarations, '#cc0000'), 'A current top-level item renders the source active colour: ' . $topDeclarations);
-$assert(str_contains($subDeclarations, '#cc0000') && str_contains($subDeclarations, 'background-color:') && str_contains($subDeclarations, '#ffeecc'), 'A current dropdown item renders the source active colour and background: ' . $subDeclarations);
-$assert(str_contains($subDeclarations, 'padding-top:8px') && str_contains($subDeclarations, 'padding-right:16px'), 'Every box declaration of the source active rule moves to the runtime-keyed rule: ' . $subDeclarations);
+[, $topColor] = $rule('container', 'color');
+[$subColorSelector, $subColor] = $rule('submenu-container', 'color');
+[, $subBackground] = $rule('submenu-container', 'background-color');
+[$subPaddingSelector, $subPadding] = $rule('submenu-container', 'padding-top');
+$assert(str_contains($topColor, '#cc0000'), 'A current top-level item renders the source active colour: ' . $topColor);
+$assert(str_contains($subColor, '#cc0000'), 'A current dropdown item renders the source active colour: ' . $subColor);
+$assert(str_contains($subBackground, '#ffeecc'), 'A current dropdown item renders the source active background: ' . $subBackground);
+$assert(str_contains($subPadding, 'padding-top:8px;padding-right:16px;padding-bottom:8px;padding-left:16px'), 'The source active padding moves to the runtime-keyed rule: ' . $subPadding);
+$assert(!str_contains($subPaddingSelector, ':not('), 'The current dropdown padding still applies during interaction: ' . $subPaddingSelector);
 
-// The current dropdown rule outranks the resting per-item rules on its
-// anchor in the states they apply to, as the source's `.active` rule
-// outranks its resting rule.
+// Compare competing declarations: the current colour and box each outrank
+// their own resting per-item rules where those declarations apply.
 foreach ($rules as [$selector, $declarations]) {
-    if (!str_contains($selector, '.wp-block-navigation-item__content') || !preg_match('/blocks-engine-navigation-link-(?:color|box)-/', $selector)) continue;
+    if (!str_contains($selector, '.wp-block-navigation-item__content') || !preg_match('/blocks-engine-navigation-link-(color|box)-/', $selector, $kind)) continue;
     foreach (explode(',', $selector) as $resting) {
-        foreach (explode(',', $sub) as $alternative) {
+        foreach (explode(',', 'color' === $kind[1] ? $subColorSelector : $subPaddingSelector) as $alternative) {
             $assert($specificity($alternative) > $specificity($resting), 'Current dropdown rule ' . $alternative . ' outranks resting rule ' . $resting);
         }
     }

@@ -110,6 +110,17 @@ final class PostBlocks
         foreach ($document->getElementsByTagName('a') as $link) if (in_array('author', preg_split('/\s+/', strtolower($link->getAttribute('rel'))) ?: array(), true) && '' !== trim($link->textContent)) $links[] = $link;
         $block = static fn(\DOMElement $link): string => '<!-- wp:post-author-name ' . BlockAttributes::encode(array_filter(array('isLink' => true, 'className' => trim($link->getAttribute('class')) ?: null), static fn($value): bool => null !== $value)) . ' /-->';
         if (1 !== count($links)) return $slice;
+        $link = $links[0];
+        $href = $link->getAttribute('href');
+        $profilePrefix = \Automattic\BlocksEngine\PhpTransformer\Support\AuthorProfileReference::PREFIX;
+        if (str_starts_with($href, $profilePrefix)) {
+            if ($profilePrefix . 'current' !== $href) return $slice;
+            $date = self::ownDateTarget($slice, $document, $post, $listingCard, $format);
+            $target = null === $date && 'paragraph' === self::sourceBlockName($slice) ? $document->documentElement : $link;
+            if ($target instanceof \DOMElement && null !== ($author = AuthorProfileLinks::nameBlock($slice, $document, $link, $target))) {
+                return $target === $link ? self::splitAround($slice, $document, array_values(array_filter(array(array($link, $author), $date)))) : $author;
+            }
+        }
         if (ListingExcerptProjection::text($slice) === trim($links[0]->textContent)) return $block($links[0]);
         return self::splitAround($slice, $document, array_values(array_filter(array(array($links[0], $block($links[0])), self::ownDateTarget($slice, $document, $post, $listingCard, $format)))));
     }
@@ -422,9 +433,7 @@ final class PostBlocks
             $attrs['className'] = WordPressSitePlan::UNCAPTURED_LISTING_CLASS;
         }
         $encoded = BlockAttributes::encode($attrs);
-        $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
-            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
-            : '');
+        $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit ? self::archivePagination() : '');
         // An inherited archive query can match no posts; core renders this
         // block only then, whichever pagination the loop carries.
         if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
@@ -433,6 +442,11 @@ final class PostBlocks
             'layout' => array('type' => 'grid', 'columnCount' => $grid['columns']),
         )) . ' ';
         return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . $attrs['className'] . '"><!-- wp:post-template ' . $layout . '-->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
+    }
+
+    public static function archivePagination(): string
+    {
+        return '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
     }
 
     public static function defaultQueryLoop(bool $inherit, bool $preserveParagraphMargin = false): string

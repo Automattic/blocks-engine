@@ -391,8 +391,10 @@ final class EngineSupportCss
             // the containment so the box grows around the image. A scroll effect
             // can pull its box up by a negative margin its layer clips: in flow
             // and unclipped, that lifts the image over the section before it.
+            // The image can carry one too, which lays the images a section
+            // holds for each device over one another.
             $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;margin-block:0!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
-                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
+                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;margin-block:0!important;height:auto!important;width:100%!important;max-width:100%!important}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
