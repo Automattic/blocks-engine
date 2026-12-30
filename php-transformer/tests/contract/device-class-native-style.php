@@ -50,4 +50,20 @@ $devices = '{"desktop":"text title","mobile":"text title title--sm"}';
 $assert($cascade->devicesShareFamily($devices), 'Grouped rules that state one family share it.');
 $cascade->indexRule('.text.title--sm:not(.plain)', 'font-family:var(--other)');
 $assert(!$cascade->devicesShareFamily($devices), 'Another family on the phone is not shared.');
+$varied = new PresetCascade(array());
+$varied->indexRule('.text.title', '--face:Lora;font-family:var(--face)');
+$varied->indexRule('.text.title.title--sm', '--face:Inter;font-family:var(--face)');
+$assert(!$varied->devicesShareFamily($devices), 'Equal text that reads another value on the phone is not shared.');
+// A link kept as a paragraph takes the link's font: only the published page puts the link's classes on it.
+$crumb = static function (string $phoneFace): string {
+    $classes = htmlspecialchars('{"desktop":"crumb","mobile":"crumb crumb--sm"}', ENT_QUOTES);
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cakes</title><link rel="stylesheet" href="site.css"></head><body><main><ol><li><a type="button" href="/shop" class="crumb" data-blocks-engine-capture-device-class="' . $classes . '"><span class="label">Shop</span></a><img src="/arrow.png" alt=""></li><li>Cakes</li></ol><h1>Cakes</h1></main></body></html>',
+        'site.css' => 'body{font-family:Arial,sans-serif}.crumb{--face:Lora,serif;font-family:var(--face);font-size:16px}.crumb.crumb--sm{--face:' . $phoneFace . ';font-family:var(--face);font-size:14px}',
+    )))->toWordPressSitePlanView()['wordpress_site_plan'];
+    preg_match('/<p[^>]*><a[^>]*class="crumb"/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match);
+    return $match[0] ?? '';
+};
+$assert(str_contains($crumb('Lora,serif'), 'font-family:'), 'A phone class that restates the font leaves it on the paragraph: ' . $crumb('Lora,serif'));
+$assert('' !== $crumb('Inter,sans-serif') && !str_contains($crumb('Inter,sans-serif'), 'font-family:'), 'A font that differs on the phone stays in the stylesheet.');
 echo "Device class native style: values of swapped classes stay in the stylesheet.\n";

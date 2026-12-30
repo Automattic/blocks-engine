@@ -72,8 +72,8 @@ final class PresetCascade
 
     /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
     private array $deviceClassColors = array();
-    /** @var list<array{plain:list<string>,functional:string,value:string}> Rules that give an element with these classes a font family. */
-    private array $classFamilyRules = array();
+    /** @var array<string,list<array{plain:list<string>,functional:string,value:string}>> Rules that give an element with these classes a font family or a custom property, by property. */
+    private array $classValueRules = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -248,10 +248,12 @@ final class PresetCascade
     }
 
     /**
-     * Record the family a rule gives an element with certain classes. Rules
+     * Record the values a rule gives an element with certain classes. Rules
      * grouped as `:is(.a.b,.c)` are one rule per alternative.
+     *
+     * @param array<string,string> $values
      */
-    private function indexClassFamily(string $selector, string $value): void
+    private function indexClassValues(string $selector, array $values): void
     {
         $compound = self::subjectCompound($selector);
         $classes = '(?:\.(?:\\\\.|[\w-])+)+';
@@ -266,7 +268,8 @@ final class PresetCascade
                 return '';
             }, $compound);
             preg_match_all('/\.((?:\\\\.|[\w-])+)/', $plain, $names);
-            if (array() !== $names[1] || '' !== $functional) $this->classFamilyRules[] = array('plain' => array_map(stripslashes(...), $names[1]), 'functional' => $functional, 'value' => trim($value));
+            if (array() === $names[1] && '' === $functional) continue;
+            foreach ($values as $property => $value) $this->classValueRules[$property][] = array('plain' => array_map(stripslashes(...), $names[1]), 'functional' => $functional, 'value' => trim($value));
         }
     }
 
@@ -283,19 +286,42 @@ final class PresetCascade
         if (!is_array($record) || array() === $record || $record !== array_filter($record, is_string(...))) return false;
         $devices = array_values(array_map(static fn(string $classes): array => preg_split('/\s+/', trim($classes)) ?: array(), $record));
         $common = 1 < count($devices) ? array_intersect(...$devices) : $devices[0];
-        $swapped = array_diff(array_merge(...$devices), $common);
+
+        return $this->devicesShareValue('font-family', $devices, $common, array_diff(array_merge(...$devices), $common), array());
+    }
+
+    /**
+     * @param non-empty-list<list<string>> $devices Classes by device.
+     * @param array<int,string> $common Classes every device has.
+     * @param array<int,string> $swapped Classes only some devices have.
+     * @param array<string,true> $reading Properties being compared, to end a cycle.
+     */
+    private function devicesShareValue(string $property, array $devices, array $common, array $swapped, array $reading): bool
+    {
+        if (isset($reading[$property])) return false;
+        $reading[$property] = true;
         $values = array();
-        $isShared = false;
-        foreach ($this->classFamilyRules as $rule) {
+        $isShared = $isPartial = false;
+        foreach ($this->classValueRules[$property] ?? array() as $rule) {
             foreach ($swapped as $class) {
                 // Alternatives and exclusions are not read, only noticed.
                 if (1 === preg_match('/\.' . preg_quote($class, '/') . '(?![\w-])/', $rule['functional'])) return false;
             }
             if (array() === $rule['plain'] || array() === array_filter($devices, static fn(array $classes): bool => array() === array_diff($rule['plain'], $classes))) continue;
             $values[$rule['value']] = true;
-            $isShared = $isShared || array() === array_diff($rule['plain'], $common);
+            if (array() === array_diff($rule['plain'], $common)) $isShared = true;
+            else $isPartial = true;
         }
-        return $isShared && 1 === count($values);
+        // A custom property no per-device class sets is the same everywhere.
+        if (!$isPartial && 'font-family' !== $property) return true;
+        if (!$isShared || 1 !== count($values)) return false;
+        // Equal text still differs where a custom property it reads does.
+        preg_match_all('/var\(\s*(--[\w-]+)/', (string) array_key_first($values), $variables);
+        foreach (array_unique($variables[1]) as $variable) {
+            if (!$this->devicesShareValue($variable, $devices, $common, $swapped, $reading)) return false;
+        }
+
+        return true;
     }
 
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
@@ -439,11 +465,13 @@ final class PresetCascade
         $nested = str_contains($body, '{') ? (new CssStylesheetTransformer())->splitStyleRuleBody($body) : array(array('declarations' => $body));
         $important = array();
         $declared = array();
+        $variables = array();
         foreach ($nested as $part) {
             if (isset($part['declarations'])) {
                 foreach (CssValueSplitter::splitTopLevel((string) $part['declarations'], array(';')) as $declaration) {
                     $parts = explode(':', $declaration, 2);
                     if (2 !== count($parts)) continue;
+                    if (str_starts_with(ltrim($parts[0]), '--')) $variables[trim($parts[0])] = PresetValues::withoutImportant($parts[1]);
                     foreach (self::families(strtolower(trim($parts[0]))) as $family) {
                         $declared[$family][] = PresetValues::withoutImportant($parts[1]);
                         if (PresetValues::isImportant($parts[1])) $important[$family][] = PresetValues::withoutImportant($parts[1]);
@@ -466,7 +494,8 @@ final class PresetCascade
             if (preg_match_all('/\[\s*style\s*[*^$~|]?=\s*["\']?([^"\'\]]*)/i', $selector, $matches)) {
                 $this->indexStyleReader($selector, $matches[1]);
             }
-            if (isset($declared['font-family'])) $this->indexClassFamily($selector, (string) end($declared['font-family']));
+            if (isset($declared['font-family'])) $variables['font-family'] = (string) end($declared['font-family']);
+            if (array() !== $variables) $this->indexClassValues($selector, $variables);
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
             if ($paintsBackground) {
                 $subject = self::subjectTokens($selector);
