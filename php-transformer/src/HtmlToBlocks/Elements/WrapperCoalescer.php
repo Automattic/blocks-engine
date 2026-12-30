@@ -181,7 +181,7 @@ final class WrapperCoalescer
         if (WrapperDecision::ancestorChainCompression($nativeNavigationChain || $semanticRegion, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
                 && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
-            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
+            return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1), $depth);
         }
 
         $candidate = $this->collectWrapperChain($block, $depth);
@@ -227,7 +227,7 @@ final class WrapperCoalescer
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
             $folded = ($insideDialog && !$withinDepthBudget && 'core/freeform' === $terminalName ? $this->foldCapturedDialogState($chain) : null)
-                ?? $this->foldWrapperChain($chain, $terminal);
+                ?? $this->foldWrapperChain($chain, $terminal, !$withinDepthBudget ? $depth : null);
             $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
@@ -474,7 +474,7 @@ final class WrapperCoalescer
      * @param array<string,mixed> $terminal
      * @return array<string,mixed>
      */
-    public function foldWrapperChain(array $chain, array $terminal): array
+    public function foldWrapperChain(array $chain, array $terminal, ?int $foldedAtDepth = null): array
     {
         $terminalIsShell = $this->sourceElementClassifier->isLayoutShellBlock($terminal);
         $terminalBlocks = $terminalIsShell ? $terminal['innerBlocks'] : (is_array($terminal['innerBlocks'] ?? null) && 'core/freeform' === ($terminal['blockName'] ?? null) ? $terminal['innerBlocks'] : array($terminal));
@@ -486,9 +486,19 @@ final class WrapperCoalescer
         if ($terminalIsShell) $provenanceIds = array_merge($provenanceIds, ArrayField::array($terminal, '_source_provenance_ids'));
         $blockName = $this->generatedBlocks()->blockName('layout-shell');
         $this->generatedBlocks()->register(LayoutShellBlockGenerator::class, (new LayoutShellBlockGenerator())->definition($blockName));
+        $attrs = array('wrappers' => array_map(static fn (array $wrapper): array => array('tagName' => $wrapper['tagName'], 'attributes' => $wrapper['attributes']), $wrappers));
+        // Site composition can restore these Groups if extracting template
+        // chrome removes the depth that made the fold necessary.
+        if ($this->session->preservesShellLandmarks() && null !== $foldedAtDepth && !$this->wrapperBudgetExceeded
+            && !$terminalIsShell && 2 <= count($chain)
+            && array() === array_filter($chain, static fn (array $entry): bool => 'div' !== $entry['descriptor']['tagName']
+                || array_diff_key($entry['descriptor']['attributes'], array('id' => true, 'class' => true))
+                || array_diff_key(ArrayField::array($entry['block'], 'attrs'), array('anchor' => true, 'className' => true)))) {
+            $attrs['metadata'][RenderMetadataVocabulary::DEPTH_FOLD] = $foldedAtDepth;
+        }
         return array_filter(array(
             'blockName' => $blockName,
-            'attrs' => array('wrappers' => array_map(static fn (array $wrapper): array => array('tagName' => $wrapper['tagName'], 'attributes' => $wrapper['attributes']), $wrappers)),
+            'attrs' => $attrs,
             'innerBlocks' => $terminalBlocks,
             'innerHTML' => $opening . $closing,
             'innerContent' => array_merge(array($opening), array_fill(0, count($terminalBlocks), null), array($closing)),

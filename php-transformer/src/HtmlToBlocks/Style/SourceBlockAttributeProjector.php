@@ -213,6 +213,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_TEXT_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
             UserAgentMarginBox::PARAGRAPH_IMAGE_CLASS,
+            UserAgentMarginBox::FIGURE_CLASS,
             self::LINE_WIDTH_IMAGE_FIGURE_CLASS,
         ),
     );
@@ -680,6 +681,12 @@ final class SourceBlockAttributeProjector
             $attrs['className'] = 'core/paragraph' === $name && 'a' === $sourceTagName && $facts->isInlineSourceElement
                 ? self::withoutContentAnchorClasses($projectionClassName, $baseClassName, (string) ($attrs['content'] ?? ''))
                 : $projectionClassName;
+        }
+        // A section of plain text lowers to a paragraph, which its tag's own
+        // rules no longer match.
+        if ( 'core/paragraph' === $name && in_array($sourceTagName, AuthorSelectorProjector::RETAGGED_SECTION_TAGS, true)
+            && $context->authorStyles->namesType($sourceTagName) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::subjectTagClass($sourceTagName));
         }
         return $attrs;
     }

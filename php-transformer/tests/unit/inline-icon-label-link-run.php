@@ -56,6 +56,15 @@ foreach ( array(
         }
     }
 }
+// A line of an icon and a linked count keeps the line height a rule gives it
+// through an ancestor, over the one its own `font` shorthand resets.
+$result = (new HtmlTransformer())->transform(
+    '<style>.meta{font:italic 400 12px Georgia,serif;color:#333}.list .meta{line-height:12px}</style>'
+    . '<main class="list"><h2>Leeks</h2><div><span class="meta"><a href="/leeks">' . $icon . ' 3 replies</a></span></div></main>'
+)->toArray();
+if ( ! preg_match('/<mark\b[^>]*class="meta[^>]*line-height:12px[^>]*>/', (string) $result['serialized_blocks']) ) {
+    $failures[] = 'An icon and text line must keep the line height an ancestor-scoped rule sets: ' . $result['serialized_blocks'];
+}
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

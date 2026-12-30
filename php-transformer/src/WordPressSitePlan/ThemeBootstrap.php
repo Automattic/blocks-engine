@@ -80,7 +80,11 @@ final class ThemeBootstrap
      * default but not an unlayered author class, and `revert-layer` rolls
      * the wrapper back to the author's layered value.
      */
-    public const LISTING_QUERY_CSS = '.wp-block-query.blocks-engine-listing-query,.wp-block-query.blocks-engine-listing-query .wp-block-post-template:not(.is-layout-grid),.wp-block-query.blocks-engine-listing-query :not(.is-layout-grid)>.wp-block-post,.wp-block-query.blocks-engine-listing-query .wp-block-post-content{display:contents;list-style:none;margin:0;padding:0}div:where(.blocks-engine-authored-excerpt){margin-top:revert-layer;margin-bottom:revert-layer}.blocks-engine-listing-query .blocks-engine-authored-excerpt>p{margin:0}.blocks-engine-listing-overlay{width:auto}.blocks-engine-listing-card{position:relative}.blocks-engine-listing-card>.blocks-engine-listing-overlay{position:absolute;inset:0;z-index:2}.blocks-engine-listing-card>.blocks-engine-listing-background{position:absolute;inset:0;margin:0;pointer-events:none;z-index:0}.blocks-engine-listing-background img{width:100%;height:100%;object-fit:cover}.blocks-engine-listing-card>:not(.blocks-engine-listing-background):not(.blocks-engine-listing-overlay){position:relative;z-index:1}.blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){height:auto!important}.blocks-engine-listing-query .is-layout-grid .blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){position:relative!important;inset:auto!important;width:auto!important}';
+    public const LISTING_QUERY_CSS = '.wp-block-query.blocks-engine-listing-query,.wp-block-query.blocks-engine-listing-query .wp-block-post-template:not(.is-layout-grid),.wp-block-query.blocks-engine-listing-query :not(.is-layout-grid)>.wp-block-post,.wp-block-query.blocks-engine-listing-query .wp-block-post-content{display:contents;list-style:none;margin:0;padding:0}div:where(.blocks-engine-authored-excerpt){margin-top:revert-layer;margin-bottom:revert-layer}.blocks-engine-listing-query .blocks-engine-authored-excerpt>p{margin:0}.blocks-engine-listing-overlay{width:auto}.blocks-engine-listing-card{position:relative}.blocks-engine-listing-card>.blocks-engine-listing-overlay{position:absolute;inset:0;z-index:2}.blocks-engine-listing-card>.blocks-engine-listing-background{position:absolute;inset:0;margin:0;pointer-events:none;z-index:0}.blocks-engine-listing-background img{width:100%;height:100%;object-fit:cover}.blocks-engine-listing-card>:not(.blocks-engine-listing-background):not(.blocks-engine-listing-overlay){position:relative;z-index:1}.blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){height:auto!important}'
+        // Only an actual featured image takes over sizing the row. Otherwise a
+        // float with positioned text inside can collapse and clip its title.
+        . '.blocks-engine-listing-query .is-layout-grid>.wp-block-post:has(.wp-block-post-featured-image.blocks-engine-listing-flow img) .blocks-engine-listing-flow-height:not(#be-i-0):not(#be-i-0){height:auto!important}'
+        . '.blocks-engine-listing-query .is-layout-grid .blocks-engine-listing-flow:not(#be-i-0):not(#be-i-0){position:relative!important;inset:auto!important;width:auto!important}';
 
     /**
      * A generated theme reproduces captured text, so WordPress typographic
@@ -189,17 +193,20 @@ PHP;
      * at every source width. Core's content filter would offer the materialized
      * attachment's generated renditions as srcset candidates, so a narrow
      * viewport decodes resized bytes the source never served. Such an image
-     * keeps its single `src`; images the importer did not lower (no
-     * `blocks-engine-image` figure) and authored families keep core behavior.
+     * keeps its single `src`, also when metadata records its loading hints;
+     * images the importer did not lower (no `blocks-engine-image` figure),
+     * replaced images and authored families keep core behavior.
      */
     public const SINGLE_SOURCE_IMAGE_RUNTIME = <<<'PHP'
 $blocks_engine_single_source_images = new ArrayObject();
 add_filter( 'render_block_core/image', static function ( string $content, array $block ) use ( $blocks_engine_single_source_images ): string {
-    if ( isset( $block['attrs']['metadata']['blocksEngineImageSelection'] ) ) return $content;
+    $selection = $block['attrs']['metadata']['blocksEngineImageSelection'] ?? null;
+    if ( is_array( $selection ) && ( ! isset( $selection['src'] ) || array_intersect_key( $selection, array( 'srcset' => 1, 'picture' => 1, 'sources' => 1, 'generatedCandidates' => 1 ) ) ) ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'FIGURE' ) || ! $tag->has_class( 'blocks-engine-image' ) ) return $content;
     if ( ! $tag->next_tag( 'IMG' ) || null !== $tag->get_attribute( 'srcset' ) ) return $content;
     $src = $tag->get_attribute( 'src' );
+    if ( is_array( $selection ) && $src !== $selection['src'] ) return $content;
     if ( is_string( $src ) && '' !== $src ) $blocks_engine_single_source_images[ $src ] = true;
     return $content;
 }, 10, 2 );

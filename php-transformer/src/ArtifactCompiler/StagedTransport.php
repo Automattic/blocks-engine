@@ -734,6 +734,11 @@ trait StagedTransport
             unset($siteFiles);
         }
         $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)), null === $sharedPlan ? null : ArrayField::array($sharedPlan['analysis'] ?? array(), 'href_conditions'), $payloadReader);
+        // The evidence is read before `[href]` conditions become classes, and a
+        // rule whose class nothing names would be dropped as unused.
+        if ('shared' === $scope && array() !== $projection['href_conditions']) {
+            $selectorEvidence[] = '<a class="' . implode(' ', array_keys($projection['href_conditions'])) . '"></a>';
+        }
         $capturedDialogs = $projection['captured_dialogs'];
         $rawFiles = $projection['files'];
         // A later partition-envelope normalization must not lose the implicit

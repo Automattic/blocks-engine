@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\HostBlockGapEncoder;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -50,5 +51,25 @@ final class UserAgentMarginBox
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $class);
         }
         return $attrs;
+    }
+
+    /**
+     * Whether the author leaves any side of a figure's margin to the browser.
+     * Core sets its own margins on the figure of an image block. A figure a
+     * block saved gets its margins from that block's stylesheet.
+     */
+    public static function figureKeepsBrowserMargin(DOMElement $figure, StyleResolver $styles): bool
+    {
+        if ( 'figure' !== strtolower($figure->tagName) || 1 === preg_match('/(?:^|\s)wp-block-/', SourceDom::attr($figure, 'class')) ) {
+            return false;
+        }
+        $declarations = $styles->resolvedPresentationDeclarations($figure);
+        foreach ( array( 'top' => 'block-start', 'right' => 'inline-end', 'bottom' => 'block-end', 'left' => 'inline-start' ) as $side => $logical ) {
+            if ( ! isset($declarations['margin']) && ! isset($declarations["margin-$side"]) && ! isset($declarations["margin-$logical"])
+                && ! isset($declarations['margin-' . strtok($logical, '-')]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 }
