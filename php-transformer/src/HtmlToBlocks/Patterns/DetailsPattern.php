@@ -46,7 +46,7 @@ final class DetailsPattern implements PatternRecognizerInterface
                 },
                 $context->presentationAttributes(...),
                 // The toggle's markup becomes the summary; its icons keep their sprite symbols.
-                static fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($toggle->cloneNode(true))),
+                fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($this->copyWithImages($toggle, $context->replacedIconImages($toggle)))),
                 $this->createBlock->createBlock(...),
                 $context->disclosureSummaryMarker(...),
                 static function (\DOMNode $sibling) use ($converter, &$fallbacks): array {
@@ -310,71 +310,6 @@ final class DetailsPattern implements PatternRecognizerInterface
         return $hasSiblings
             ? $createBlock('core/group', $presentationAttributes($element), array( ...$before, $details, ...$after ), $element)
             : $details;
-    }
-
-    /** Whether a node beside the disclosure is content rather than the toggle's own icon or an empty box. */
-    private function isSiblingContent(\DOMNode $node): bool
-    {
-        if ( ! $node instanceof DOMElement ) {
-            return XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent ?? '');
-        }
-        if ( $this->isDecorativeDisclosureIcon($node) || in_array(strtolower($node->tagName), array( 'script', 'style', 'template', 'noscript' ), true) ) {
-            return false;
-        }
-        if ( '' !== trim($node->textContent ?? '') || 'img' === strtolower($node->tagName) ) {
-            return true;
-        }
-        foreach ( array( 'img', 'video', 'audio', 'picture', 'input', 'select', 'textarea' ) as $tag ) {
-            if ( 0 < $node->getElementsByTagName($tag)->length ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Takes the closed state's inline `display:none` off the wrappers that hold
-     * all of a collapsed panel's content. The closed details hides the panel
-     * itself; kept, the declaration would hide the content once it opens.
-     *
-     * @return list<array{DOMElement, string}> The changed wrappers and their source styles.
-     */
-    private function revealPanelContent(DOMElement $panel): array
-    {
-        $changed = array();
-        for ( $wrapper = $this->soleContentElement($panel); null !== $wrapper; $wrapper = $this->soleContentElement($wrapper) ) {
-            $style = $wrapper->getAttribute('style');
-            $shown = trim(preg_replace('/(?<![^;\s])display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)/i', '', $style) ?? $style);
-            if ( $shown === trim($style) ) {
-                continue;
-            }
-            $changed[] = array( $wrapper, $style );
-            if ( '' === $shown ) {
-                $wrapper->removeAttribute('style');
-            } else {
-                $wrapper->setAttribute('style', $shown);
-            }
-        }
-
-        return $changed;
-    }
-
-    /** The one element holding all of an element's content, if there is one. */
-    private function soleContentElement(DOMElement $element): ?DOMElement
-    {
-        $sole = null;
-        foreach ( $element->childNodes as $child ) {
-            if ( ! $this->isSiblingContent($child) ) {
-                continue;
-            }
-            if ( null !== $sole || ! $child instanceof DOMElement ) {
-                return null;
-            }
-            $sole = $child;
-        }
-
-        return $sole;
     }
 
     /** Whether a wrapper around the panel also holds content the panel does not. */

@@ -168,6 +168,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\OwnSaveShapeInverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedDisclosureIcon;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\QuirksModeSource;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\RuntimeScriptProjections;
@@ -978,7 +979,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session, $this, $this->blockMaterializer->withDeviceVisibility(...)),
+            new CopyToClipboardConverter(
+                $this->session,
+                $this,
+                $this->blockMaterializer->withDeviceVisibility(...),
+                $this->authoredFormControlBlockConverter->inlineSvgButton(...)
+            ),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
@@ -1401,6 +1407,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         CapturedNavigationPanels::restoreRestingStates($body);
         // Capture evidence, not content: read before anything serializes the source.
         $this->session->installCapturedGlyphColors(CapturedGlyphColor::detach($body));
+        $this->session->installCapturedDisclosureIcons(CapturedDisclosureIcon::detach($body));
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {

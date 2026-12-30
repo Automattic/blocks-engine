@@ -60,7 +60,7 @@ carry it, and graphs omitting it remain valid.
 
 The count includes siblings omitted from the control topology and is independent
 of emitted-node `order` and the fallback HTML excerpt limit. Existing graph
-limits (128 nodes, depth 16, 16 rules per node) still apply to CSS evidence;
+limits (512 nodes, depth 16, 96 rules per node) still apply to CSS evidence;
 `truncated` continues to signal exceeded analysis limits. The child count itself
 is not capped by the graph node limit or the roughly 2,000-byte HTML excerpt.
 

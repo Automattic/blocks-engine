@@ -1454,6 +1454,7 @@ final class NavigationItemExtractor
         if ( $submenuContainer instanceof DOMElement ) {
             $itemAttrs = $navigationContext?->withSubmenuItemInlineBox($itemAttrs, $item) ?? $itemAttrs;
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
+            if ( '' === ( $baseAttrs['url'] ?? '' ) ) $navigationContext?->recordLinklessSubmenuParent($item);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '');
