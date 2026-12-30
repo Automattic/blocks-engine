@@ -469,32 +469,35 @@ final class ThemeJsonProjection
         $rules = $this->fontFaceRules($assets);
         $conditional = self::conditionalFontFamilies($rules, $assets);
         $rules = array_values(array_filter($rules, static fn(array $rule): bool => !isset($conditional[strtolower($rule['face']['family'])])));
-        // Resource inventory order is not cascade order (notably A,B,A).
-        // Global registration follows the first document's source sequence;
-        // assets without instances retain their inventory slots.
-        foreach ($documentPaths as $source) {
-            $positions = array();
-            foreach ($assets as $index => $asset) foreach ($asset['stylesheet_instances'] ?? array() as $instance) {
-                if ($source === $instance['source_path']) $positions[$index] = max($positions[$index] ?? -1, $instance['order']);
-            }
-            if (array() === $positions) continue;
-            $slots = array();
-            $ordered = array();
-            foreach ($rules as $index => $rule) if (isset($positions[$rule['asset']])) {
-                $slots[] = $index;
-                $ordered[] = $rule;
-            }
-            usort($ordered, static fn(array $left, array $right): int => $positions[$left['asset']] <=> $positions[$right['asset']] ?: $left['start'] <=> $right['start']);
-            foreach ($slots as $index => $slot) $rules[$slot] = $ordered[$index];
-            break;
-        }
         $faces = array();
+        $rulesByAsset = array();
         foreach ($rules as $rule) {
             $key = self::fontFaceKey($rule['face']);
             // An exact repeated face must keep its last, not first, position.
             unset($faces[$key]);
             $faces[$key] = $rule['face'];
+            $rulesByAsset[$rule['asset']][] = $key;
         }
+        // Resource inventory order is not cascade order (notably A,B,A), and
+        // documents can state one face in different stylesheets. So replay each
+        // document's own source sequence, the first document last: documents
+        // that agree on a winner keep it, and the first one that states a face
+        // decides when they do not. Faces without instances keep their slots.
+        $sheets = array();
+        foreach (array_keys($rulesByAsset) as $asset) foreach ($assets[$asset]['stylesheet_instances'] ?? array() as $instance) {
+            $sheets[$instance['source_path']][$asset] = max($sheets[$instance['source_path']][$asset] ?? -1, $instance['order']);
+        }
+        $ordered = array();
+        foreach (array_reverse($documentPaths) as $source) {
+            $positions = $sheets[$source] ?? array();
+            asort($positions);
+            foreach (array_keys($positions) as $asset) foreach ($rulesByAsset[$asset] as $key) {
+                unset($ordered[$key]);
+                $ordered[$key] = $faces[$key];
+            }
+        }
+        $replayed = array_values($ordered);
+        foreach ($faces as $key => $face) if (isset($ordered[$key])) $faces[$key] = array_shift($replayed);
         return array_values($faces);
     }
 
