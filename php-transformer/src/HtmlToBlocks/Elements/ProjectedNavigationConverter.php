@@ -955,13 +955,13 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( ! isset($attrs['customOverlayTextColor']) && isset($attrs['customOverlayBackgroundColor']) ) {
             // Core paints an opened menu's text black when the block states no
             // colour, and links that inherit theirs would turn black with it.
-            $color = $this->inheritedLabelColor($navigation, $attrs['customOverlayBackgroundColor']);
+            $color = $this->inheritedLabelColor($navigation, $attrs['customOverlayBackgroundColor'], $state);
             if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
         }
         if ( isset($attrs['customOverlayTextColor']) && ! isset($attrs['customOverlayBackgroundColor']) ) {
             // The source text was painted for the surface behind the menu,
             // not for Core's white overlay: open the panel on that surface.
-            $surface = $this->opaqueSurfaceBehind($navigation);
+            $surface = $this->opaqueSurfaceBehind($navigation, $state);
             if ( '' !== $surface ) $attrs['customOverlayBackgroundColor'] = $surface;
         }
 
@@ -997,40 +997,47 @@ final class ProjectedNavigationConverter implements ElementConverter
      * or empty. A link that states its own keeps that; when all of them do, the
      * menu's surroundings colour its Close button if it shows better in that
      * than in Core's black.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
      */
-    private function inheritedLabelColor(DOMElement $navigation, string $background): string
+    private function inheritedLabelColor(DOMElement $navigation, string $background, ?array $state): string
     {
         $shared = '';
         foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
-            $value = $this->collapsedColor($anchor);
+            $value = $this->openColor($anchor, $state);
             // Without a colour of its own a link has the browser's, not its parent's.
             if ( '' === $value ) return '';
             if ( ! self::takesParentColor($value) ) continue;
-            $color = $this->surroundingColor($anchor);
+            $color = $this->surroundingColor($anchor, $state);
             if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) return '';
             $shared = $color;
         }
 
         if ( '' !== $shared ) return $shared;
-        $color = $this->surroundingColor($navigation);
+        $color = $this->surroundingColor($navigation, $state);
 
         return '' !== $color && CssColor::contrastRatio($color, $background) > CssColor::contrastRatio('#000', $background) ? $color : '';
     }
 
-    /** The colour an element without one of its own has, or empty. */
-    private function surroundingColor(DOMElement $element): string
+    /**
+     * The colour an element without one of its own has while the menu is open, or empty.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function surroundingColor(DOMElement $element, ?array $state): string
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $value = $this->collapsedColor($node);
+            $value = $this->openColor($node, $state);
             if ( '' !== $value && ! self::takesParentColor($value) ) return $this->portableCollapsedPaint($node, $value);
         }
 
         return '';
     }
 
-    private function collapsedColor(DOMElement $element): string
+    /** @param array{0: DOMElement, 1: list<string>}|null $state */
+    private function openColor(DOMElement $element, ?array $state): string
     {
-        return (string) ($this->styleResolver->authorViewport->collapsed($element, array('color'))['color'] ?? '');
+        return $this->openPanelDeclarations($element, array('color'), $state)['color'] ?? '';
     }
 
     private static function takesParentColor(string $value): bool
@@ -1038,11 +1045,15 @@ final class ProjectedNavigationConverter implements ElementConverter
         return in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true);
     }
 
-    /** The nearest opaque background colour painted by an ancestor of the menu. */
-    private function opaqueSurfaceBehind(DOMElement $navigation): string
+    /**
+     * The nearest opaque background colour an ancestor paints behind the open menu.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function opaqueSurfaceBehind(DOMElement $navigation, ?array $state = null): string
     {
         for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $values = $this->styleResolver->authorViewport->collapsed($node, array('background', 'background-color'));
+            $values = $this->openPanelDeclarations($node, array('background', 'background-color'), $state);
             $paint = $this->portableCollapsedPaint($node, $this->backgroundColorLayer($node, (string) ($values['background-color'] ?? $values['background'] ?? '')));
             if ( '' !== $paint && CssColor::opaque($paint) ) return $paint;
         }
