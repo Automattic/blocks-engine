@@ -243,8 +243,11 @@ final class RichTextMaterializer implements RichTextMaterialization
         $target->parentNode?->insertBefore($held, $target);
     }
 
-    /** @param array<int, string> $excludedTags */
-    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string
+    /**
+     * @param array<int, string> $excludedTags
+     * @param \SplObjectStorage<DOMElement, true>|null $paintedInlines Empty elements to keep, when `$element` is a copy that author rules no longer match.
+     */
+    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null, ?\SplObjectStorage $paintedInlines = null): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
         $this->carryKeptTagColors($element, $serialized, $includeElement);
@@ -305,7 +308,7 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
 
-            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
+            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! isset($paintedInlines[$sourceInline]) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
                 // Drop the empty wrapper, not its text: a whitespace-only span still separates words.
                 $text = $targetInline->textContent;
                 if ( '' === $text ) {

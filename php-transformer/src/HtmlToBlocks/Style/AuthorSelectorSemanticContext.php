@@ -37,6 +37,31 @@ final class AuthorSelectorSemanticContext
         return $this->listStructure->isStructuralListItem($element);
     }
 
+    /**
+     * An empty painted inline element outside RichText (`<i></i>` drawn as a
+     * dot) lowers to a spacer or group of its own, never to a RichText run.
+     * Author selectors that name its tag must address that block, so it needs
+     * a semantic marker rather than a rich-text marker no block carries.
+     */
+    public function lowersToEmptyBlock(DOMElement $element): bool
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'span', 'i', 'b', 'em', 'strong', 'small', 'mark', 's', 'u' ), true)
+            || 0 !== SourceDom::childElementCount($element)
+            || '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        // A list item kept as a group holds blocks, not one RichText value.
+        $item = SourceDom::ancestorElement($element, 'li');
+        $host = $item instanceof DOMElement && $this->isStructuralListItem($item) ? $item : $element;
+        for ( $parent = $element->parentNode; $parent instanceof DOMElement && ! $parent->isSameNode($host); $parent = $parent->parentNode ) {
+            if ( in_array(strtolower($parent->tagName), array( 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li' ), true) ) {
+                return false;
+            }
+        }
+
+        return ($this->preservesEmptyVisualElement)($element);
+    }
+
     public function requiresIndependentSemanticWrapper(DOMElement $element): bool
     {
         if ( 'span' !== strtolower($element->tagName) || $this->authorLayoutOwnership->isRichTextInlineContext($element) ) {
@@ -47,14 +72,7 @@ final class AuthorSelectorSemanticContext
             return true;
         }
 
-        // An empty painted span outside RichText lowers to its own spacer
-        // block (InlineContentElementConverter), never to a `<mark>` carrier.
-        // Author selectors that name it must address that block, so it needs
-        // a semantic marker rather than a rich-text marker no block carries.
-        if ( 0 === SourceDom::childElementCount($element)
-            && '' === trim($element->textContent ?? '')
-            && ($this->preservesEmptyVisualElement)($element)
-        ) {
+        if ( $this->lowersToEmptyBlock($element) ) {
             return true;
         }
 
