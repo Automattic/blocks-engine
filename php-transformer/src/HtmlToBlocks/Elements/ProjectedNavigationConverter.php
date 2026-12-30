@@ -444,7 +444,10 @@ final class ProjectedNavigationConverter implements ElementConverter
         $fontGlyph = $isJumpMenu || null !== $source ? array() : $this->sourceFontGlyph($toggle);
         // A toggle carried by its own padding, border and an icon child keeps
         // that intrinsic box; the touch-target floor is for boxes with none.
-        $hasIntrinsicBox = ! $isJumpMenu && $this->nativeNavigationToggleHasIntrinsicBox($toggle);
+        // So does a word inside its own padding.
+        $isWord = ! $isJumpMenu && null === $source && $this->navigationToggleSuppressor->showsWord($toggle);
+        $hasIntrinsicBox = ! $isJumpMenu && ( $this->nativeNavigationToggleHasIntrinsicBox($toggle)
+            || ( $isWord && array() !== array_filter(array_intersect_key($sourceDeclarations, array( 'padding' => true, 'padding-top' => true, 'padding-bottom' => true )), CssValueInspector::isNonZero(...)) ) );
         if ($hasIntrinsicBox && null === $source) {
             foreach ($toggle->getElementsByTagName('*') as $child) {
                 $box = $this->nativeNavigationToggleChildBox($child);
@@ -552,7 +555,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'order:')));
         }
         $buttonPresentation = 'button' === strtolower($toggle->tagName)
-            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color'))
+            ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color',
+                // Core's word takes the menu's type, not the button's.
+                ...( $isWord ? array('font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform') : array() )))
             : array();
         $offsetPanel = $this->offsetPanel($navigation);
         $offsetPanelPaint = $offsetClose = '';
@@ -928,8 +933,11 @@ final class ProjectedNavigationConverter implements ElementConverter
     {
         $attrs = array();
         $panels = $this->navigationStyles->overlayPanelBoxes($navigation);
+        $state = $this->openMenuState($navigation);
+        $sheet = $this->openMenuSheet($navigation, $state);
+        if ( null !== $sheet ) array_unshift($panels, $sheet);
         foreach ( $panels as $panel ) {
-            $values = $this->styleResolver->authorViewport->collapsed($panel, array('background', 'background-color', 'color', 'text-align', 'align-items', 'flex-direction'), self::openStateClasses($panel));
+            $values = $this->openPanelDeclarations($panel, array('background', 'background-color', 'color', 'text-align', 'align-items', 'flex-direction'), $state);
             $background = '';
             foreach ( $values as $property => $value ) {
                 if ( in_array($property, array('background', 'background-color'), true) ) {
@@ -1044,6 +1052,79 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $classes;
     }
 
+    /**
+     * The state script puts the source in to open this menu, or null when the
+     * menu shows without a class or no class is known to show it.
+     *
+     * @return array{0: DOMElement, 1: list<string>}|null
+     */
+    private function openMenuState(DOMElement $navigation): ?array
+    {
+        foreach ( $this->navigationStyles->collapsedPanelChain($navigation) as $box ) {
+            $state = $this->styleResolver->authorViewport->openingState($box);
+            if ( null !== $state ) return $state;
+        }
+
+        return null;
+    }
+
+    /**
+     * The header that becomes the opened menu's sheet: script opens it, and it
+     * then covers the screen (`header.open{position:fixed;inset:0}`).
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     */
+    private function openMenuSheet(DOMElement $navigation, ?array $state): ?DOMElement
+    {
+        if ( null === $state || 'body' === strtolower($state[0]->tagName) || ! SourceDom::elementContains($state[0], $navigation) ) return null;
+        $position = $this->openPanelDeclarations($state[0], array('position'), $state)['position'] ?? '';
+
+        return 'fixed' === strtolower(CssValueInspector::withoutImportant($position)) ? $state[0] : null;
+    }
+
+    /**
+     * What a box of the menu states on phones once the menu is open.
+     *
+     * @param list<string> $properties
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     * @return array<string, string>
+     */
+    private function openPanelDeclarations(DOMElement $box, array $properties, ?array $state): array
+    {
+        $own = self::openStateClasses($box);
+        if ( array() !== $own || null === $state ) return $this->styleResolver->authorViewport->collapsed($box, $properties, $own);
+
+        return $this->styleResolver->authorViewport->atViewport($box, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $state[1], stateElement: $state[0]);
+    }
+
+    /**
+     * The type and colour every link takes on only once the menu is open.
+     *
+     * @param array{0: DOMElement, 1: list<string>}|null $state
+     * @return list<string>
+     */
+    private function openLinkDeclarations(DOMElement $navigation, ?array $state): array
+    {
+        if ( null === $state ) return array();
+        $properties = array('color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'text-decoration');
+        $shared = null;
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $opened = array_diff_assoc($this->openPanelDeclarations($anchor, $properties, $state), $this->styleResolver->authorViewport->collapsed($anchor, $properties));
+            foreach ( $opened as $property => $value ) {
+                $opened[$property] = $this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $anchor, StyleResolver::MOBILE_REFERENCE_WIDTH);
+            }
+            $shared = null === $shared ? $opened : array_intersect_assoc($shared, $opened);
+        }
+        $declarations = array();
+        foreach ( $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($shared ?? array()) as $property => $value ) {
+            if ( '' !== trim($value) && ! preg_match('/[{}<>;]|var\(|url\(/i', $value) ) $declarations[] = $property . ':' . $value . '!important';
+        }
+
+        return $declarations;
+    }
+
+    private const PADDING = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+
     /** Carry panel paint and content-box repairs onto Core's default open overlay. */
     public function responsiveNavigationOverlayMarker(DOMElement $navigation): string
     {
@@ -1051,9 +1132,11 @@ final class ProjectedNavigationConverter implements ElementConverter
         $background = $attrs['customOverlayBackgroundColor'] ?? '';
         $color = $attrs['customOverlayTextColor'] ?? '';
         $listPadding = array();
+        $state = $this->openMenuState($navigation);
+        $linkDeclarations = $this->openLinkDeclarations($navigation, $state);
         $chain = $this->navigationStyles->collapsedPanelChain($navigation);
         // An offset panel insets the whole list itself.
-        foreach ($chain[0]->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || true === $this->offsetPanel($navigation)?->element->isSameNode($chain[0]) ? array() : $this->styleResolver->cascade->collapsedViewportDeclarations($chain[0], array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left')) as $property => $value) {
+        foreach ($chain[0]->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) || true === $this->offsetPanel($navigation)?->element->isSameNode($chain[0]) ? array() : ( null === $state ? $this->styleResolver->cascade->collapsedViewportDeclarations($chain[0], self::PADDING) : $this->openPanelDeclarations($chain[0], self::PADDING, $state) ) as $property => $value) {
             $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $chain[0]);
             if ('' !== trim($value) && !preg_match('/[{}<>;]|var\(|url\(/i', $value)) {
                 $listPadding[] = $property . ':' . $value . '!important';
@@ -1066,7 +1149,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $listPadding = NavigationListPadding::within($listPadding, $this->session, $this->styleResolver, $list, $this->isRightToLeft($list), 'always' === $this->session->navigationProjectionState()->currentOverlayMode($navigation));
         }
         $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
-        if ( '' === $background && '' === $color && array() === $listPadding ) {
+        if ( '' === $background && '' === $color && array() === $listPadding && array() === $linkDeclarations ) {
             return $alignmentMarker;
         }
 
@@ -1077,7 +1160,12 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( '' !== $color ) {
             $declarations[] = 'color:' . $color . '!important';
         }
-        $marker = 'blocks-engine-navigation-overlay-' . substr(hash('sha256', implode(';', $declarations) . "\0" . implode(';', $listPadding)), 0, 12);
+        $sheet = $this->openMenuSheet($navigation, $state);
+        foreach ( null === $sheet ? array() : $this->openPanelDeclarations($sheet, self::PADDING, $state) as $property => $value ) {
+            $value = $this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $sheet, StyleResolver::MOBILE_REFERENCE_WIDTH);
+            if ( '' !== trim($value) && ! preg_match('/[{}<>;]|var\(|url\(/i', $value) ) $declarations[] = $property . ':' . $value . '!important';
+        }
+        $marker = 'blocks-engine-navigation-overlay-' . substr(hash('sha256', implode(';', $declarations) . "\0" . implode(';', $listPadding) . ( array() === $linkDeclarations ? '' : "\0" . implode(';', $linkDeclarations) )), 0, 12);
         // A custom overlay template part styles itself; Core marks that
         // container `disable-default-overlay`, and this must not reach it.
         $open = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
@@ -1093,6 +1181,9 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // gutter, rather than adding a second inset around the list.
                 $rule .= $open . '{padding-inline:0!important}';
             }
+        }
+        if ( array() !== $linkDeclarations ) {
+            $rule .= $open . ' .wp-block-navigation-item__content{' . implode(';', $linkDeclarations) . '}';
         }
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 

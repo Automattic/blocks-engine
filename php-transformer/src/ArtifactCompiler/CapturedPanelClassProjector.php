@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMDocument;
 use DOMElement;
@@ -16,13 +17,19 @@ use DOMXPath;
  * same content, where a press only changes the panel's class tokens: author CSS
  * reveals some of its children by that class. The panel and its children lower
  * to native blocks as usual; the button records the observed change, which the
- * theme's panel class runtime replays.
+ * theme's panel class runtime replays. A press can also open the panel through
+ * a class on the element around both (`container`): the panel then rests
+ * concealed, and the button records the container's change and the panel's
+ * observed open display.
  */
 final class CapturedPanelClassProjector
 {
     use CapturedDocumentScopes;
 
-    /** JSON `{panel, closed, open, labels?}`: the panel id and the class tokens (and labels) only that state has. */
+    /**
+     * JSON `{panel, closed, open, labels?, display?}`: the panel id and the class tokens (and labels) only that state has.
+     * With `display`, the tokens belong to the nearest element around both, and the panel shows with that display while open.
+     */
     public const ATTRIBUTE = 'data-blocks-engine-panel-class-toggle';
 
     /** Start of the capture's {@see CaptureEvidence::COMPONENT_DISCLOSURE} value on every copy of a control that expands a clipped panel. */
@@ -47,7 +54,11 @@ final class CapturedPanelClassProjector
             foreach ($page['components'] ?? array() as $component) {
                 if (! is_array($component) || 'disclosure' !== ($component['kind'] ?? null) || 'captured' !== ($component['status'] ?? null)) continue;
                 $document ??= HtmlSerialization::parseDocument((string) $files[$index]['content']);
-                $count += true === ($component['clipped'] ?? null) ? $this->bindCopies($document, $component) : $this->bind($document, $component);
+                $count += match (true) {
+                    true === ($component['clipped'] ?? null) => $this->bindCopies($document, $component),
+                    is_array($component['container'] ?? null) => $this->bindContainer($document, $component),
+                    default => $this->bind($document, $component),
+                };
             }
             if (0 === $count || null === $document) continue;
             $html = HtmlSerialization::documentHtml($document);
@@ -68,6 +79,18 @@ final class CapturedPanelClassProjector
     {
         $toggle = json_decode($trigger->getAttribute(self::ATTRIBUTE), true);
         return is_array($toggle) ? array_values(array_filter(array_merge((array) ($toggle['closed'] ?? array()), (array) ($toggle['open'] ?? array())), 'is_string')) : array();
+    }
+
+    /** @return list<string> The classes only the resting state of the scope's bound buttons has. */
+    public static function restingClasses(DOMElement $scope): array
+    {
+        $classes = array();
+        foreach ($scope->getElementsByTagName('button') as $button) {
+            if (! $button->hasAttribute(self::ATTRIBUTE)) continue;
+            $toggle = json_decode($button->getAttribute(self::ATTRIBUTE), true);
+            array_push($classes, ...array_filter((array) (is_array($toggle) ? $toggle['closed'] ?? array() : array()), 'is_string'));
+        }
+        return array_values(array_unique($classes));
     }
 
     /** @param array<string, mixed> $component */
@@ -122,6 +145,45 @@ final class CapturedPanelClassProjector
         return $count;
     }
 
+    /**
+     * The captured addresses belong to the live page, so the button is found by
+     * what it is: the one wired button with the observed name and panel content.
+     *
+     * @param array<string, mixed> $component
+     */
+    private function bindContainer(DOMDocument $document, array $component): int
+    {
+        $tokens = static fn (mixed $value): array => array_values(array_unique(array_filter(is_array($value) ? $value : array(), static fn (mixed $token): bool => is_string($token) && 1 === preg_match('/^\S+$/', $token))));
+        $toggle = array('closed' => $tokens($component['container']['remove'] ?? null), 'open' => $tokens($component['container']['add'] ?? null));
+        if (array() === $toggle['closed'] && array() === $toggle['open']) return 0;
+        $observed = array();
+        foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
+            if (! is_array($state) || ! in_array($state['id'] ?? null, array('closed', 'open'), true) || ! is_string($state['html'] ?? null)) continue;
+            $body = HtmlSerialization::parseDocument($state['html'])->getElementsByTagName('body')->item(0);
+            $pair = $body instanceof DOMElement ? array_values(array_filter(iterator_to_array($body->childNodes), static fn (mixed $node): bool => $node instanceof DOMElement)) : array();
+            if (2 !== count($pair) || 'button' !== strtolower($pair[0]->tagName)) return 0;
+            $observed[$state['id']] = $pair;
+        }
+        // The panel's own attributes hold its resting concealment; what it contains must not change.
+        if (! isset($observed['closed'], $observed['open']) || self::content($observed['closed'][1])[2] !== self::content($observed['open'][1])[2]) return 0;
+        $display = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', SourceDeclarations::inline($observed['open'][1])['display'] ?? '')));
+        if (1 !== preg_match('/^[a-z-]+$/', $display) || 'none' === $display) return 0;
+        $matches = $this->uniqueScopeMatches($document, fn (DOMElement $scope): array => array_values(array_filter(
+            iterator_to_array($scope->getElementsByTagName('button')),
+            function (DOMElement $button) use ($observed): bool {
+                if (! $button->hasAttribute(CaptureEvidence::COMPONENT_DISCLOSURE) || self::isCopy($button) || $button->hasAttribute(self::ATTRIBUTE)) return false;
+                if ($button->getAttribute('aria-label') !== $observed['closed'][0]->getAttribute('aria-label') || self::text($button) !== self::text($observed['closed'][0])) return false;
+                $panel = $this->nearestPanel($button);
+                return null !== $panel && self::content($panel)[2] === self::content($observed['closed'][1])[2];
+            }
+        )));
+        foreach ($matches['elements'] as $button) {
+            $button->setAttribute(self::ATTRIBUTE, self::encode(array('panel' => trim($button->getAttribute('aria-controls'))) + $toggle + array('display' => $display)));
+        }
+
+        return count($matches['elements']);
+    }
+
     /** The only element with the controlled id in the nearest ancestor that holds one. */
     private function nearestPanel(DOMElement $button): ?DOMElement
     {
@@ -138,7 +200,7 @@ final class CapturedPanelClassProjector
         return null;
     }
 
-    /** Whether a press leaves the button's panel in place, so no closed state may hide it. */
+    /** Whether the theme replays the button's press on its panel, so no native disclosure may own it. */
     public static function keepsPanelVisible(DOMElement $button): bool
     {
         return $button->hasAttribute(self::ATTRIBUTE) || self::isCopy($button);
