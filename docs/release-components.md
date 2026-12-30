@@ -1,8 +1,10 @@
 # Component Releases
 
-The `release.yml` workflow runs the three package components in dependency
-order on `trunk`. Jobs are serialized because Homeboy may commit version and
-changelog updates; each later job resolves the refreshed trunk tip.
+The `release.yml` workflow takes the current `trunk` tip, runs the tests of
+each package that changed since its last release, and releases exactly that
+commit. A package whose tests fail is not released. Commits that land meanwhile
+ship in the next run; Homeboy merges the release commit back into `trunk`. The
+release jobs are serialized because each one pushes to `trunk`.
 
 ## Native Publication
 
@@ -15,7 +17,7 @@ changelog updates; each later job resolves the refreshed trunk tip.
   publication remains disabled until standalone Packagist provisioning in
   #1364 exists.
 
-The `php-transformer-dev-trunk.yml` workflow mirrors the package's `trunk`
+The last job of `release.yml` mirrors the package's `trunk`
 branch with one supported `homeboy-action` invocation. Credentials and host
 verification are owned by the action; the consumer does not configure an
 ssh-agent, write keys or known hosts, or run `git push`.
@@ -53,7 +55,7 @@ in Homeboy `v0.383.0` is fixed in `v0.383.4`.
 The historical `backfill.sh` remains only as disaster recovery after loss of
 the mirror repository. It calls the same native Homeboy subtree command for
 each historical `php-transformer-v*` source tag and for `origin/trunk`; routine
-trunk mirroring uses the workflow above.
+trunk mirroring uses the job above.
 
 ## Registry Credentials
 

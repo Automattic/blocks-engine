@@ -1,0 +1,99 @@
+@font-face{font-family:"Sansita";src:url(fonts/sansita-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
+@font-face{font-family:"Sansita";src:url(fonts/sansita-latin-800-normal.woff2) format("woff2");font-weight:800;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url(fonts/atkinson-hyperlegible-next.woff2) format("woff2");font-weight:200 800;font-display:swap}
+
+:root{
+  --sky:#cfe6ee;
+  --soil:#3b1f33;
+  --soil-light:#5d3a51;
+  --root:#f0d9df;
+  --chard:#b8124b;
+  --marigold:#f3b63a;
+  --edge:clamp(1.25rem,5vw,5rem);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--sky);color:var(--soil);font:400 1.125rem/1.55 "Atkinson Hyperlegible Next",Verdana,sans-serif}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3,p,ol,dl,dd{margin:0}
+h1,h2,h3{font-family:"Sansita",Georgia,serif;font-weight:800;line-height:1.05;text-wrap:balance}
+h2{font-size:clamp(2.1rem,4.4vw,3.5rem)}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--chard);outline-offset:3px}
+
+.button{display:inline-block;padding:.7rem 1.35rem;border-radius:.4rem;background:var(--chard);color:#fff;font-weight:700;text-decoration:none}
+.button:hover{background:#8f0b38}
+
+/* Top */
+.site-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.5rem 2rem;padding:1.25rem var(--edge)}
+.site-name{font:800 1.4rem/1.1 "Sansita",Georgia,serif;text-decoration:none}
+.site-header nav{display:flex;flex-wrap:wrap;gap:.25rem 1.6rem}
+.site-header nav a{padding:.35rem 0}
+
+.intro{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:1.5rem 3rem;align-items:end;padding:clamp(1.5rem,3.5vw,3rem) var(--edge) 0}
+.intro h1{font-size:clamp(2.7rem,5.6vw,5.4rem);line-height:.98;letter-spacing:-.015em}
+.intro p{margin-bottom:1.25rem;max-width:34ch;font-size:1.2rem}
+
+/* The bed: one plant for each workshop */
+.bed{display:grid;grid-template-columns:repeat(6,1fr);margin:0;padding:0;list-style:none;overflow:hidden}
+.bed li{display:flex}
+.bed a{display:flex;flex-direction:column;width:100%;color:#fff;text-decoration:none}
+.bed img{width:calc(100% + 1px);max-width:none}
+.bed span{flex:1;margin-top:-1px;padding:.25rem .75rem 2.5rem;background:var(--soil);text-align:center;line-height:1.3;box-shadow:1px 0 0 var(--soil)}
+.bed strong{display:block;margin-bottom:.3rem;font:800 clamp(1.5rem,2.3vw,2.1rem)/1 "Sansita",Georgia,serif;color:var(--marigold)}
+.bed a:hover span,.bed a:focus-visible span{text-decoration:underline;text-underline-offset:.2em}
+.bed a:focus-visible{outline-color:var(--marigold);outline-offset:-4px}
+
+/* Dates */
+.dates{background:var(--soil);color:#fff;padding:clamp(2.5rem,6vw,5rem) var(--edge) clamp(3.5rem,8vw,7rem)}
+.dates h2{margin-bottom:2.5rem}
+.dates ol{padding:0;list-style:none}
+.workshop{display:grid;grid-template-columns:11rem minmax(0,1fr) auto;gap:.75rem 3rem;align-items:center;padding:1.9rem 0;border-top:2px solid var(--soil-light);scroll-margin-top:1rem}
+.workshop:last-child{border-bottom:2px solid var(--soil-light)}
+.workshop time{font:800 2.5rem/1 "Sansita",Georgia,serif;color:var(--marigold);white-space:nowrap}
+.workshop h3{margin-bottom:.45rem;font-size:1.65rem}
+.workshop p{max-width:58ch;color:var(--root)}
+.workshop .button{background:var(--marigold);color:var(--soil)}
+.workshop .button:hover{background:#ffd06b}
+.workshop :focus-visible{outline-color:#fff}
+.workshop:target{border-top-color:var(--marigold)}
+.workshop:target h3{color:var(--marigold)}
+
+/* Take home */
+.take-home{display:grid;grid-template-columns:1.15fr 1fr;background:var(--marigold)}
+.take-home img{width:100%;height:100%;min-height:24rem;object-fit:cover;object-position:50% 100%}
+.take-home div{align-self:center;padding:clamp(2.5rem,6vw,5rem) var(--edge)}
+.take-home p{margin-top:1.25rem;max-width:44ch}
+
+/* Good to know */
+.details{padding:clamp(3.5rem,8vw,7rem) var(--edge)}
+.details h2{margin-bottom:2.5rem}
+.details dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.5rem 3.5rem}
+.details dt{margin-bottom:.35rem;font:700 1.45rem/1.15 "Sansita",Georgia,serif}
+.details dd{max-width:38ch}
+
+/* Book */
+.book{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2rem 4rem;padding:clamp(3rem,6vw,5rem) var(--edge);background:var(--chard);color:#fff}
+.book p{margin-top:.9rem;max-width:48ch}
+.book .button{background:#fff;color:var(--soil);font-size:1.25rem;overflow-wrap:anywhere}
+.book .button:hover{background:var(--root)}
+.book .button:focus-visible{outline-color:#fff}
+.site-footer{padding:1.5rem var(--edge);background:var(--soil);color:var(--root)}
+
+@media (max-width:60rem){
+  .intro{grid-template-columns:1fr}
+  .workshop{grid-template-columns:8.5rem minmax(0,1fr);gap:1rem 2rem}
+  .workshop .button{grid-column:2;justify-self:start}
+  .take-home{grid-template-columns:1fr}
+  .take-home img{min-height:0}
+  .details dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:44rem){
+  .bed{grid-template-columns:repeat(3,1fr)}
+  .bed li:nth-child(n+4) a{padding-top:1.5rem}
+  .bed span{padding:.25rem .4rem 1.5rem;font-size:1rem}
+  .workshop{grid-template-columns:1fr;gap:.8rem}
+  .workshop .button{grid-column:1}
+  .details dl{grid-template-columns:1fr;gap:1.75rem}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

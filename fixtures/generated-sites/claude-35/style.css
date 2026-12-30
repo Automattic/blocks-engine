@@ -1,0 +1,88 @@
+@font-face{font-family:"Londrina Solid";src:url(fonts/londrina-solid-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Londrina Solid";src:url(fonts/londrina-solid-latin-900-normal.woff2) format("woff2");font-weight:900;font-display:swap}
+@font-face{font-family:"Karla";src:url(fonts/karla-latin-wght-normal.woff2) format("woff2");font-weight:200 800;font-display:swap}
+
+/* The seven inks. Each project page is printed on one of them. */
+:root{
+  --navy:#17264f;--tomato:#ee4b35;--marigold:#ffb627;--pink:#f6a9bd;
+  --green:#1f7a57;--sky:#9fd0ea;--teal:#0d4a5c;--mint:#cfe6cf;--paper:#fff;
+  --ground:var(--paper);--text:var(--navy);
+  --edge:clamp(1.25rem,3.2vw,3rem);--gap:clamp(1rem,2vw,2rem);
+  --display:"Londrina Solid","Arial Narrow",sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ground);color:var(--text);font:400 1.125rem/1.55 Karla,Arial,sans-serif}
+.on-sky{--ground:var(--sky)}.on-navy{--ground:var(--navy);--text:#fff}.on-marigold{--ground:var(--marigold)}
+.on-pink{--ground:var(--pink)}.on-teal{--ground:var(--teal);--text:#fff}.on-mint{--ground:var(--mint)}
+.on-green{--ground:var(--green);--text:#fff}
+img{display:block;width:100%;height:auto}
+figure,p,h1,h2,dl,dd,ol,ul{margin:0;padding:0}
+a{color:inherit;text-underline-offset:.18em;text-decoration-thickness:.09em}
+a:hover{text-decoration-thickness:.18em}
+:focus-visible{outline:4px solid var(--text);outline-offset:4px}
+h1,h2,.name,.statement{font-family:var(--display);font-weight:900;line-height:.98;text-wrap:balance}
+.skip{position:absolute;left:-999px}.skip:focus{left:var(--edge);top:.5rem;background:var(--ground);padding:.5rem;z-index:5}
+
+/* Header and footer */
+.top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.25rem 2rem;padding:1.4rem var(--edge)}
+.name{font-size:2.1rem;text-decoration:none}
+.top nav{display:flex;gap:1.6rem}
+.top nav a{text-decoration:none;font-weight:600;padding:.4rem 0}
+.top nav a:hover,.top nav a[aria-current]{text-decoration:underline;text-decoration-thickness:.16em}
+.foot{padding:clamp(3.5rem,8vw,7rem) var(--edge) 2.5rem}
+.foot .statement{font-size:clamp(2.4rem,5.4vw,4.75rem);max-width:17ch;margin-bottom:.45em}
+.foot .mail{font-size:clamp(1.2rem,2vw,1.6rem);font-weight:600;overflow-wrap:anywhere}
+.foot small{display:block;margin-top:clamp(3rem,6vw,5rem);font-size:1rem}
+
+/* Home: the picture is the menu */
+.scene{overflow-x:auto}
+.scene div{position:relative;min-width:47rem}
+.scene a{position:absolute}
+.scene span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;color:var(--navy);font:900 1.6rem/1 var(--display);padding:.45rem .8rem .5rem;white-space:nowrap;opacity:0}
+.scene a:hover span,.scene a:focus-visible span{opacity:1}
+.scene a:focus-visible{outline-color:#fff;outline-offset:-4px}
+.intro{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(0,1fr);gap:var(--gap) clamp(2rem,6vw,6rem);align-items:end;padding:clamp(2.25rem,4.5vw,4.5rem) var(--edge) clamp(3rem,6vw,6rem)}
+.intro h1{font-size:clamp(2.6rem,5.6vw,5.4rem)}
+.index{padding:0 var(--edge);display:grid;gap:clamp(2.5rem,4.5vw,4.5rem)}
+.pair{display:grid;gap:var(--gap)}
+.ferry-swim{grid-template-columns:1.818fr .706fr}.soup-moths{grid-template-columns:.769fr 1.818fr}.weather-seeds{grid-template-columns:1.333fr 1.818fr}
+.piece{text-decoration:none;display:block}
+.piece h2{font-size:clamp(1.7rem,2.4vw,2.3rem);margin-top:.9rem}
+.piece:hover h2{text-decoration:underline;text-decoration-thickness:.09em}
+
+/* Project pages */
+.head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1.5rem clamp(2rem,6vw,6rem);align-items:end;padding:clamp(1.5rem,4vw,4rem) var(--edge) clamp(2.25rem,4vw,4rem)}
+.head h1{font-size:clamp(3.6rem,10.5vw,10rem);line-height:.86}
+.head p{max-width:34rem}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:.1rem 1.25rem;margin-top:1.25rem}
+.facts dt{font-weight:700}
+.plates{display:grid;gap:clamp(2rem,4vw,4rem);padding:0 var(--edge)}
+.bleed{margin:0 calc(var(--edge)*-1)}
+figcaption{margin-top:.7rem;max-width:42rem}
+.bleed figcaption{padding:0 var(--edge)}
+.row{display:grid;gap:var(--gap)}
+.two{grid-template-columns:1fr 1fr}.three{grid-template-columns:repeat(3,1fr)}.four{grid-template-columns:repeat(4,1fr)}
+.flush{gap:0}
+.cover-side{grid-template-columns:.769fr 1fr;align-items:center}
+.poster-side{grid-template-columns:1.15fr 1fr;align-items:end}
+.poster-side>div{display:grid;gap:clamp(2rem,4vw,4rem)}
+.next{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);align-items:center;margin:clamp(4rem,8vw,8rem) var(--edge) 0;padding-top:var(--gap);border-top:4px solid var(--text);text-decoration:none}
+.next strong{display:block;text-wrap:balance;font:900 clamp(2.4rem,5.5vw,5rem)/.95 var(--display)}
+.next:hover strong{text-decoration:underline;text-decoration-thickness:.07em}
+.next img{aspect-ratio:2/1;object-fit:cover}
+
+/* About */
+.about{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(2rem,6vw,6rem);padding:clamp(1rem,2vw,2rem) var(--edge) 0;align-items:start}
+.about h1{font-size:clamp(2.8rem,5.6vw,5.2rem);margin-bottom:.4em}
+.about h2{font-size:2.1rem;margin:1.6em 0 .4em}
+.about p,.about li{max-width:37rem}.about p+p{margin-top:1em}
+.about ol{padding-left:1.4em}.about li{margin-bottom:.6em;padding-left:.3em}
+
+@media (max-width:760px){
+  .intro,.head,.pair,.cover-side,.poster-side,.about,.next{grid-template-columns:1fr}
+  .two:not(.keep),.three:not(.keep){grid-template-columns:1fr}
+  .four,.three.keep{grid-template-columns:1fr 1fr}
+  .next img{order:-1}
+  .pair{gap:2.5rem}
+}
