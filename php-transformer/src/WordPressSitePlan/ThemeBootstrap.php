@@ -155,7 +155,9 @@ add_filter( 'render_block_core/image', static function ( string $content, array 
     if ( ! $tag->next_tag( 'IMG' ) || $tag->get_attribute( 'src' ) !== $selection['src'] ) return $content;
     if ( null !== $priority ) $tag->set_attribute( 'fetchpriority', $priority );
     // The capture overlay reads it from the element whose style it replaces.
-    if ( null !== $devices ) $tag->set_attribute( 'data-blocks-engine-capture-device-inline', $devices );
+    if ( null !== $devices ) $tag->set_attribute( '
+PHP . CaptureEvidence::DEVICE_INLINE . <<<'PHP'
+', $devices );
     if ( ! $family ) {
         if ( null !== $loading ) $tag->set_attribute( 'loading', $loading );
         return $tag->get_updated_html();
