@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LinkedResponsiveContentBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -799,9 +800,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 && ! str_contains(SourceDom::attr($descendant, 'class'), 'blocks-engine-synthetic-paragraph') ) {
                 $hasSummary = true;
             }
-            // Beside a heading, a text-only div is the card's summary line.
-            if ( $hasHeading && 'div' === strtolower($descendant->tagName)
-                && 0 === $descendant->childElementCount && '' !== trim($descendant->textContent) ) {
+            // Beside a heading, a text-only div is the card's summary line,
+            // its text plain or in inline elements (a price and its label).
+            if ( $hasHeading && 'div' === strtolower($descendant->tagName) && $this->holdsOnlyInlineText($descendant) ) {
                 $hasSummary = true;
             }
         }
@@ -919,6 +920,49 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
             $placed = $this->authoredValues($descendant, array('position', 'transform'));
             if ( array() !== array_diff($placed['position'] ?? array(), array('static')) || array() !== array_diff($placed['transform'] ?? array(), array('none')) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function holdsOnlyInlineText(DOMElement $element): bool
+    {
+        foreach ( SourceDom::descendantElements($element) as $descendant ) {
+            if ( ! in_array(strtolower($descendant->tagName), array('span', 'b', 'strong', 'i', 'em', 'small', 'mark', 's', 'del', 'ins', 'sub', 'sup', 'br'), true) ) {
+                return false;
+            }
+        }
+
+        return '' !== trim($element->textContent);
+    }
+
+    /**
+     * Whether a button inside a link is a product card's add-to-cart button
+     * with no action of its own, so pressing it only opens the product. Any
+     * other button, or one with a script, a popover, a dialog, a menu, a form
+     * or a state of its own, keeps its own hitbox.
+     */
+    private function cartButtonOnlyFollowsLink(DOMElement $button): bool
+    {
+        if ( ! CommerceStructureRecognizer::namesAddToCart(trim($button->textContent))
+            || 'true' === strtolower(trim($button->getAttribute('aria-disabled')))
+            // A button takes focus with or without a tabindex.
+            || array() !== array_diff_key($this->sourceElementDescription->interactiveAttributes($button), array('tabindex' => true))
+            || array() !== SourceDom::eventMetadata($button)
+            || $this->runtimeIslands->isRuntimeDomTarget($button)
+            || SourceDom::isBoundCapturedDialogTrigger($button)
+            || SourceDom::isBoundCapturedDialogCloser($button) ) {
+            return false;
+        }
+        foreach ( array('disabled', 'form', 'formaction', 'popovertarget', 'commandfor', 'aria-haspopup', 'aria-pressed') as $attribute ) {
+            if ( $button->hasAttribute($attribute) ) {
+                return false;
+            }
+        }
+        for ( $parent = $button->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+            if ( 'form' === strtolower($parent->tagName) ) {
                 return false;
             }
         }
@@ -1080,7 +1124,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
         $mediaTitle = null;
         $eligible = WrapperDecision::linkWrapper($anchor, function () use ($anchor, &$mediaTitle): bool {
             return $this->isStretchedLinkCard($anchor, $mediaTitle);
-        })->isFold();
+        }, $this->cartButtonOnlyFollowsLink(...))->isFold();
         $preserveContainers = ! $eligible;
         $children = $this->tree->children($anchor, $fallbacks, true, $preserveContainers && $isFlowContent);
         if ( array() === $children && $isFlowContent ) {
@@ -1109,6 +1153,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
             $matchesTitle = null === $mediaTitle ? null : static fn (array $block): bool =>
                 $mediaTitle === $provenance->sourceElement((int) ($block['_source_provenance_id'] ?? 0));
             $stretched = $eligible && array() !== $linkAttrs
+                && $this->linkWrapperPropagator->propagateButtonLinks($children, $linkAttrs, $anchor->getElementsByTagName('button')->length)
                 && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs, $matchesTitle);
         }
         if ( $isFlowContent && ! $stretched ) {

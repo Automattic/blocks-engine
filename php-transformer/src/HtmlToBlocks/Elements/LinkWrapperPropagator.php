@@ -69,6 +69,9 @@ final class LinkWrapperPropagator
     public const OVERLAID_LINK_GROUP_CLASS = 'blocks-engine-overlaid-link';
     public const STRETCHED_LINK_CARRIER_CLASS = 'blocks-engine-stretched-link-carrier';
 
+    /** A button inside the card, which repeats the card's destination above its hitbox. */
+    public const STRETCHED_LINK_BUTTON_CLASS = 'blocks-engine-stretched-link-button';
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly BlockFactory $blockFactory
@@ -321,6 +324,56 @@ final class LinkWrapperPropagator
             }
         }
         return false;
+    }
+
+    /**
+     * Give the card's destination to the buttons that only followed its link.
+     * False, with nothing changed, unless every one of the `$expected` source
+     * buttons became a native button.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @param array<string, string> $linkAttrs
+     */
+    public function propagateButtonLinks(array &$blocks, array $linkAttrs, int $expected): bool
+    {
+        if ( 0 === $expected ) {
+            return true;
+        }
+        $linked = $blocks;
+        if ( $expected !== $this->linkButtons($linked, $linkAttrs) ) {
+            return false;
+        }
+        $blocks = $linked;
+        return true;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $blocks
+     * @param array<string, string> $linkAttrs
+     */
+    private function linkButtons(array &$blocks, array $linkAttrs): int
+    {
+        $count = 0;
+        foreach ( $blocks as &$block ) {
+            $attrs = ArrayField::array($block, 'attrs');
+            if ( 'core/button' === ($block['blockName'] ?? '') && 'button' === ($attrs['tagName'] ?? '') ) {
+                unset($attrs['tagName'], $attrs['type']);
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::STRETCHED_LINK_BUTTON_CLASS);
+                $block = $this->blockFactory->rebuild($block, array_merge($attrs, array_filter(array(
+                    'url'        => (string) ($linkAttrs['href'] ?? ''),
+                    'linkTarget' => (string) ($linkAttrs['target'] ?? ''),
+                    'rel'        => (string) ($linkAttrs['rel'] ?? ''),
+                ), static fn (string $value): bool => '' !== $value)));
+                ++$count;
+            } elseif ( is_array($block['innerBlocks'] ?? null) && array() !== $block['innerBlocks'] ) {
+                $inner = $this->linkButtons($block['innerBlocks'], $linkAttrs);
+                $count += $inner;
+                if ( 0 < $inner ) {
+                    $block = $this->blockFactory->rebuild($block, ArrayField::array($block, 'attrs'));
+                }
+            }
+        }
+        return $count;
     }
 
     /**

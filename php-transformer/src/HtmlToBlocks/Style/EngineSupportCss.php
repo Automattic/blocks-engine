@@ -1225,6 +1225,10 @@ final class EngineSupportCss
                 . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS) ) {
+            // Above the hitbox, so the button still answers to the pointer.
+            $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_BUTTON_CLASS . '){position:relative;z-index:1}';
+        }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS) ) {
             // The overlay was part of the source link; now it covers it.
             $group = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) .' . LinkWrapperPropagator::OVERLAID_LINK_GROUP_CLASS;
