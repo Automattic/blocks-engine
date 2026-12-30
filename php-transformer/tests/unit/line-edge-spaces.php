@@ -36,6 +36,10 @@ $same('One <i>two </i>three', $content('<h2>One <em>two </em>three</h2>'), 'a sp
 $same('First&nbsp;<br>&nbsp;Second', str_replace("\u{00A0}", '&nbsp;', $content('<h2>First&nbsp;<br>&nbsp;Second</h2>')), 'a no-break space is painted and stays');
 $same('First <br> Second', $content('<style>@media (max-width:600px){.wide{display:none}}</style><h2>First <br class="wide"> Second</h2>'), 'a break one viewport hides keeps the space between the words it joins');
 $same('First <br> Second', $content('<style>h2{white-space:pre-wrap}</style><h2>First <br> Second</h2>'), 'a painted space stays');
+$same('Name <i>x</i> <i>Label </i>', $content('<style>.req::after{content:"*"}</style><p>Name <em>x</em> <span class="req">Label </span></p>', 'p'), 'a space before a generated word stays');
+$same('<i> Label</i>', $content('<style>h2::before{content:"1."}</style><h2><em> Label</em></h2>'), 'a space after a generated word stays');
+$same('First<br><i>Second </i>', $content('<style>h2::after{content:"*"}</style><h2>First <br> <em>Second </em></h2>'), 'a generated word keeps the space of its own line only');
+$same('<i>Label </i>', $content('<style>@media (max-width:600px){p{display:inline}}</style><div><p><em>Label </em></p><p>Value</p></div>', 'p'), 'a paragraph one viewport lays out inline keeps the space before the next one');
 
 if ( 0 < $failures ) {
     fwrite(STDERR, $failures . ' failed, ' . $passes . ' passed' . PHP_EOL);

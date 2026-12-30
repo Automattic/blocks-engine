@@ -671,7 +671,9 @@ final class StyleResolver implements ElementPresentationResolver
      * after `<br> ` starts one space late, and a centred one is off by half of
      * it. Drop the spaces a break or the edge of the text block makes
      * invisible, wherever inline elements put them. A break that some viewport
-     * or device hides joins its two lines there, so its space stays.
+     * or device hides joins its two lines there, so its space stays. So does
+     * the space beside a word that `::before` or `::after` generates, and the
+     * one in a paragraph that some viewport or device lays out inline.
      *
      * @param array<int, DOMElement> $sources Source elements by the object id of their clone.
      * @param \SplObjectStorage<DOMElement, DOMElement> $collapsesSpaces Clones whose own text collapses.
@@ -679,13 +681,13 @@ final class StyleResolver implements ElementPresentationResolver
     private function dropLineEdgeSpaces(DOMElement $element, DOMElement $clone, array $sources, \SplObjectStorage $collapsesSpaces): void
     {
         if ('' === trim($clone->textContent, ' ') || (1 !== preg_match('/^ | $/', $clone->textContent) && 0 === $clone->getElementsByTagName('br')->length)) return;
-        $display = CssValueInspector::comparable($this->authorViewport->reference($element, array('display'))['display'] ?? '');
-        $textBlock = 1 === preg_match('/^(?:p|h[1-6])$/i', $element->tagName) && !str_starts_with($display, 'inline') && 'contents' !== $display;
+        $textBlock = 1 === preg_match('/^(?:p|h[1-6])$/i', $element->tagName) && $this->ownsItsLinesEverywhere($element);
         $atLineStart = $textBlock;
         // Text since the last painted glyph or box, whose spaces end a line if a break follows.
         $tail = array();
-        $endLine = static function () use (&$tail): void {
+        $endLine = function () use (&$tail, $clone, $sources): void {
             foreach (array_reverse($tail) as $text) {
+                if ($this->meetsGeneratedBox($text, 'after', $clone, $sources)) break;
                 $text->data = rtrim($text->data, ' ');
                 if ('' !== $text->data) break;
             }
@@ -699,7 +701,7 @@ final class StyleResolver implements ElementPresentationResolver
                     $tail = array();
                     continue;
                 }
-                if ($atLineStart) $node->data = ltrim($node->data, ' ');
+                if ($atLineStart && str_starts_with($node->data, ' ') && !$this->meetsGeneratedBox($node, 'before', $clone, $sources)) $node->data = ltrim($node->data, ' ');
                 if ('' === $node->data) continue;
                 $atLineStart = false;
                 if ('' !== trim($node->data, ' ')) $tail = array();
@@ -714,6 +716,41 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         if ($textBlock) $endLine();
+    }
+
+    /** Whether the element is a box of its own lines, not part of a line around it, on every viewport and device. */
+    private function ownsItsLinesEverywhere(DOMElement $element): bool
+    {
+        $displays = array($this->authorViewport->reference($element, array('display'))['display'] ?? '');
+        foreach ($this->authorViewport->sampleWidths() as $width) {
+            $displays[] = $this->authorViewport->atViewport($element, array('display'), $width)['display'] ?? '';
+        }
+        foreach ($displays as $display) {
+            if (1 === preg_match('/^(?:inline|contents)/', CssValueInspector::comparable($display))) return false;
+        }
+
+        return !$this->authorViewport->differsByCaptureDevice($element, 'display');
+    }
+
+    /**
+     * Whether a `::before` box precedes the text on its line, or an `::after`
+     * box follows it: one of an element the text starts, or ends.
+     *
+     * @param array<int, DOMElement> $sources Source elements by the object id of their clone.
+     */
+    private function meetsGeneratedBox(\DOMText $text, string $pseudo, DOMElement $root, array $sources): bool
+    {
+        for ($node = $text; !$node->isSameNode($root); $node = $parent) {
+            for ($sibling = $node; $sibling = 'before' === $pseudo ? $sibling->previousSibling : $sibling->nextSibling;) {
+                if ($sibling instanceof DOMElement || ($sibling instanceof \DOMText && '' !== $sibling->data)) return false;
+            }
+            $parent = $node->parentNode;
+            if (!$parent instanceof DOMElement) return false;
+            $source = $sources[spl_object_id($parent)] ?? null;
+            if (null !== $source && $this->mayGeneratePseudoElementBox($source, array($pseudo))) return true;
+        }
+
+        return false;
     }
 
     /** Whether no captured device and no viewport hides the line break. */
@@ -3387,13 +3424,15 @@ final class StyleResolver implements ElementPresentationResolver
     /**
      * Whether any author rule, under any condition, gives this element a
      * `::before` or `::after` box, even one another rule removes elsewhere.
+     *
+     * @param list<string> $pseudos
      */
-    public function mayGeneratePseudoElementBox(DOMElement $element): bool
+    public function mayGeneratePseudoElementBox(DOMElement $element, array $pseudos = array('before', 'after')): bool
     {
         $state = $this->session->sourceStyleResolutionState();
         foreach ($state->pseudoElementRules() as $rule) {
             $content = $rule['declarations']['content'] ?? null;
-            if (is_string($content) && in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+            if (is_string($content) && in_array((string) ($rule['pseudo'] ?? ''), $pseudos, true)
                 && self::contentGeneratesBox($content) && $state->matches($element, (string) $rule['selector'])) return true;
         }
         return false;
