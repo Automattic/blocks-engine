@@ -784,7 +784,8 @@ final class SourceBlockAttributeProjector
 
     /**
      * A group whose links one rule paints through it, a paragraph made from a
-     * link, or a text block with links owns that colour as its link control
+     * link or a list item holding only one, or a text block with links owns
+     * that colour as its link control
      * ({@see ContainerLinkColorOwnership}).
      *
      * @param array<string, mixed> $attrs
@@ -793,19 +794,27 @@ final class SourceBlockAttributeProjector
     private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, string $sourceTagName, SourceBlockAttributeProjectionFacts $facts, SourceBlockAttributeProjectionContext $context): array
     {
         $carriedLink = 'core/paragraph' === $name && $facts->isInlineSourceElement && 'a' === $sourceTagName;
-        if ( ! in_array($name, array( 'core/group', 'core/heading', 'core/paragraph' ), true) || isset($attrs['style']['elements']['link']['color']['text']) ) {
+        if ( ! in_array($name, array( 'core/group', 'core/heading', 'core/paragraph', 'core/list-item' ), true) || isset($attrs['style']['elements']['link']['color']['text']) ) {
             return $attrs;
         }
         $ownership = new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections);
-        if ( 'core/group' !== $name && ! $carriedLink ) {
-            $control = $ownership->claimTextLinks($sourceElement);
+        if ( 'core/list-item' === $name ) {
+            $color = $ownership->claimItemLink($sourceElement);
+            if ( '' !== $color ) {
+                $attrs['style']['elements']['link']['color']['text'] = $color;
+            }
+
+            return $attrs;
+        }
+        if ( 'core/group' !== $name ) {
+            $control = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claimTextLinks($sourceElement);
             if ( array() !== $control ) {
                 $attrs['style']['elements']['link'] = $control;
             }
 
             return $attrs;
         }
-        $color = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claim($sourceElement);
+        $color = $ownership->claim($sourceElement);
         if ( '' !== $color ) {
             $attrs['style']['elements']['link']['color']['text'] = $color;
         }
@@ -1122,11 +1131,19 @@ final class SourceBlockAttributeProjector
     private function overlaysEarlierImage(DOMElement $layer): bool
     {
         $parent = $layer->parentNode;
+        $overlay = new SiblingOverlay($this->styleResolver);
+        $covers = null;
         for ( $sibling = $layer->previousSibling; $parent instanceof DOMElement && null !== $sibling; $sibling = $sibling->previousSibling ) {
-            if ( $sibling instanceof DOMElement
-                && ( 'img' === strtolower($sibling->tagName) || ( '' === trim($sibling->textContent) && 0 < $sibling->getElementsByTagName('img')->length ) )
-                && ( $this->styleResolver->positionedLayerCoversContainingBlock($layer)
-                    || ( new SiblingOverlay($this->styleResolver) )->shareGridAreaAt($parent, $sibling, $layer, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) ) {
+            if ( ! $sibling instanceof DOMElement
+                || ( 'img' !== strtolower($sibling->tagName) && ( '' !== trim($sibling->textContent) || 0 === $sibling->getElementsByTagName('img')->length ) ) ) {
+                continue;
+            }
+            // Neither depends on the sibling, and a gallery item can have hundreds before it.
+            $covers ??= $this->styleResolver->positionedLayerCoversContainingBlock($layer);
+            if ( ! $covers && ! $overlay->isGridAt($parent, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) {
+                return false;
+            }
+            if ( $covers || $overlay->shareGridAreaAt($parent, $sibling, $layer, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) {
                 // A layer hidden at rest takes no clicks.
                 return 'none' !== $this->declaredStructuralValue($layer, 'display');
             }
@@ -2246,10 +2263,18 @@ final class SourceBlockAttributeProjector
         }
         $direct = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($anchor));
         $declarations = array();
+        $paragraphInherits = false;
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
             $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
             $ownedColor = '' === $inheritedColor ? '' : $this->nativeCarrierTextColor($attrs, $inheritedColor);
-            if ( '' !== $ownedColor ) {
+            if ( '' !== $ownedColor && ! $this->declaresColorBelowHeader($anchor) ) {
+                // The colour comes from the header or the page, and another
+                // page can give the same header another one. The paragraph
+                // passes it on, against author rules for `p` it did not have
+                // in the source, until the editor sets a colour on it.
+                $paragraphInherits = true;
+                $declarations['color'] = 'inherit';
+            } elseif ( '' !== $ownedColor ) {
                 // The paragraph stands in for the anchor's parent, so it owns
                 // the colour the anchor inherits as its native text colour and
                 // the anchor keeps inheriting: an editor's colour on the
@@ -2281,10 +2306,26 @@ final class SourceBlockAttributeProjector
             return $attrs;
         }
         $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
+        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
-        $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');
+        $generatedStyles->registerSyntheticHeaderAnchor(
+            $className,
+            'p.' . $className . '>a{' . $css . '}'
+                . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '')
+        );
         return $attrs;
+    }
+
+    /** Whether a box between the anchor and its header declares a text colour. */
+    private function declaresColorBelowHeader(DOMElement $anchor): bool
+    {
+        for ( $box = $anchor->parentNode; $box instanceof DOMElement && 'header' !== strtolower($box->tagName); $box = $box->parentNode ) {
+            if ( array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'color' ))
+                || isset(SourceDeclarations::parse($box->getAttribute('style'))['color']) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

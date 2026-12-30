@@ -1,6 +1,12 @@
 name: PHP Transformer
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test, when a release calls this workflow
+        type: string
+        required: true
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -35,6 +41,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
@@ -75,6 +83,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
@@ -112,6 +122,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
@@ -147,6 +159,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -275,6 +289,10 @@ jobs:
       - name: Verify size-contained image backdrops stay selectable under foreground content
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/size-contained-image-backdrop-editor-browser.mjs
+
+      - name: Verify an image backdrop pulled up by a scroll effect leaves the section before it selectable
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-backdrop-parallax-margin-editor-browser.mjs
 
       - name: Verify authored :empty rules never hide the paragraph being edited
         working-directory: php-transformer
@@ -709,6 +727,8 @@ jobs:
           --health-retries=10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
         with:
           php-version: ${{ matrix.php-version }}
@@ -815,6 +835,8 @@ jobs:
         working-directory: php-transformer
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
         with:
           php-version: "8.3"

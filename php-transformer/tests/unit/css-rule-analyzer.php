@@ -44,6 +44,25 @@ $assert('all' === ($conditional['condition']['kind'] ?? null) && 'media' === ($c
 $assert('[data-label="a,b"]' === ($quotedSelector['selector'] ?? null) && 'var(--gap, "a;b")' === ($quotedSelector['declarations'][1]['value'] ?? null), 'quoted commas and semicolons remain inside selector and declaration values');
 $assert(2 === count($base['declarations'] ?? array()), 'preserves duplicate declaration order for cascade resolution');
 
+// `\9` and `\0` at the end of a value were read by old Internet Explorer only.
+// Other browsers drop the declaration, unless any identifier or var() is valid there.
+$legacy = array(
+    'width:auto\9' => false,
+    'width:auto\9 !important' => false,
+    'margin:0 0 5px\0/' => false,
+    'color:#fff\9 /* old */' => false,
+    'width:auto' => true,
+    'content:"\9"' => true,
+    'font-family:Icons\9' => true,
+    'animation-name:fade\0' => true,
+    '--size:auto\9' => true,
+    'width:var(--size)\9' => true,
+);
+foreach ( $legacy as $declaration => $kept ) {
+    $names = array_column(CssRuleAnalyzer::declarationList('height:1px;' . $declaration), 'name');
+    $assert(($kept ? 2 : 1) === count($names), $declaration . ($kept ? ' is kept' : ' is dropped'));
+}
+
 $dom = new DOMDocument();
 libxml_use_internal_errors(true);
 $dom->loadHTML('<!doctype html><div class="field" data-label="a,b"></div>');

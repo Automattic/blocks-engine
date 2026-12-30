@@ -42,7 +42,7 @@ final class SiblingOverlay
         foreach ( $this->styleResolver->authorViewport->widthBreakpoints() as $breakpoint ) {
             array_push($viewports, max(1.0, $breakpoint - 1.0), $breakpoint, $breakpoint + 1.0);
         }
-        foreach ( array_unique($viewports) as $viewport ) {
+        foreach ( $this->styleResolver->authorViewport->distinctWidths($viewports) as $viewport ) {
             $items = array(
                 $this->styleResolver->authorViewport->atViewport($first, $properties, $viewport),
                 $this->styleResolver->authorViewport->atViewport($second, $properties, $viewport),
@@ -67,15 +67,20 @@ final class SiblingOverlay
     /** Whether the author places both siblings in intersecting areas of their parent grid at one viewport. */
     public function shareGridAreaAt(DOMElement $parent, DOMElement $first, DOMElement $second, float $viewport): bool
     {
-        $style = $this->styleResolver->authorViewport;
-        if ( ! in_array(CssValueInspector::declared($style->atViewport($parent, array( 'display' ), $viewport), 'display'), array( 'grid', 'inline-grid' ), true) ) {
+        if ( ! $this->isGridAt($parent, $viewport) ) {
             return false;
         }
+        $style = $this->styleResolver->authorViewport;
         $placement = array_keys(self::PLACEMENT);
         $one = $this->gridLines($first, $style->atViewport($first, $placement, $viewport), $viewport);
         $two = $this->gridLines($second, $style->atViewport($second, $placement, $viewport), $viewport);
 
         return self::intersects($one, $two, 'row') && self::intersects($one, $two, 'column');
+    }
+
+    public function isGridAt(DOMElement $element, float $viewport): bool
+    {
+        return in_array(CssValueInspector::declared($this->styleResolver->authorViewport->atViewport($element, array( 'display' ), $viewport), 'display'), array( 'grid', 'inline-grid' ), true);
     }
 
     /**

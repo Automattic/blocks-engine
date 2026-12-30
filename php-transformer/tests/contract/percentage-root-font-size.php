@@ -78,4 +78,12 @@ foreach (array('bare fixture' => $fixture, 'full document' => '<!doctype html><h
 [$pxRoot] = $compile('<style>html{font-size:10px}body{font-size:1.5rem}</style><body><p>Body copy</p></body>');
 $assert(10.0 === (float) $pxRoot, 'a px root is derived as the document root (got ' . json_encode($pxRoot) . ')');
 
+// A body without a size of its own inherits the root's: the percentage has
+// been applied once already.
+foreach (array('62.5%' => 10.0, '0.625em' => 10.0, '1.25rem' => 20.0, '10px' => 10.0) as $size => $expected) {
+    [, , , $plan] = $compile('<!doctype html><html><head><title>Root</title><style>html{font-size:' . $size . '}.copy{font-size:1.6rem}</style></head><body><p class="copy">Body copy</p></body></html>');
+    $css = implode("\n", array_column($plan['assets'], 'content'));
+    $assert(1 === preg_match('/body:not\([^)]*\)\{font-size:([^;}]+)/', $css, $base) && $near($computed($base[1], $expected), $expected), "html{font-size:$size}: the captured body computes " . $expected . 'px (' . json_encode($base[1] ?? null) . ')');
+}
+
 fwrite(STDOUT, "Percentage root font size contract passed ({$assertions} assertions)\n");

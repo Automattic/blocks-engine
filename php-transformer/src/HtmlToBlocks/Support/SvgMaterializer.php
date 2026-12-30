@@ -459,6 +459,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             $html = preg_replace_callback('/<svg\b[^>]*>/i', static fn (array $match): string => preg_replace('/\s(?:viewBox|width|height)\s*=\s*(["\']).*?\1/i', '', $match[0]) ?? $match[0], $html, 1) ?? $html;
             $html = preg_replace('/<svg\b/i', '<svg viewBox="' . $overflow['viewBox'] . '" width="' . $overflow['width'] . '" height="' . $overflow['height'] . '"', $html, 1) ?? $html;
         }
+        $presentation = $this->styleResolver->presentationDeclarations($element);
+        $fillsSizedParent = ! $richTextImage && $this->fillsSizedParent($element, $presentation);
+        $paintsPastEdge = $fillsSizedParent && null === $overflow && ! $animatedInPage && $this->paintsUnscaledPastEdge($element);
+        if ( $paintsPastEdge ) {
+            $html = preg_replace('~^(\s*<svg\b[^>]*>)(.*)(</svg>\s*)$~is', '$1<g transform="translate(1 1)">$2</g>$3', $html) ?? $html;
+        }
         $assetHtml = SvgSanitizer::markup(StandaloneSvgAsset::withoutHostBoxPresentation($html), true);
         if ( '' === $assetHtml ) {
             return null;
@@ -514,7 +520,6 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         $dimensions = $this->cssOwnsMediaBox($element) ? array() : $this->svgImageDimensions($element, $html);
-        $presentation = $this->styleResolver->presentationDeclarations($element);
         // The label keeps none of the boxes around the SVG, so an inherited
         // size would come from the link or paragraph that holds the image.
         $inheritedBox = $richTextImage ? $this->inheritedMediaBox($element, $presentation) : array();
@@ -529,14 +534,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true) ) {
             $sourceDisplay = 'block';
         }
-        $parent = $element->parentNode;
-        $parentPresentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
-        // display:contents is not a percentage containing block. The effective
-        // parent is the nearest ancestor that actually establishes a box.
-        while ( $parent instanceof DOMElement && 'contents' === CssValueInspector::declared($parentPresentation, 'display') ) {
-            $parent = $parent->parentNode;
-            $parentPresentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
-        }
+        [$parent, $parentPresentation] = $this->boxParent($element);
         $parentDisplay = CssValueInspector::declared($parentPresentation, 'display');
         $isFlexOrGridItem = in_array($parentDisplay, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
         $sourceObjectFit = strtolower(trim((string) ($presentation['object-fit'] ?? '')));
@@ -547,18 +545,6 @@ final class SvgMaterializer implements SvgElementMaterializer
         // or a positioned media wrapper when object-fit makes that intent explicit.
         // Make the generated core/image figure fill that wrapper and drop its
         // default margin instead of collapsing to intrinsic viewBox geometry.
-        $sourceWidth = trim((string) ($presentation['width'] ?? SourceDom::attr($element, 'width')));
-        $sourceHeight = trim((string) ($presentation['height'] ?? SourceDom::attr($element, 'height')));
-        $fillsSizedParent = ! $richTextImage
-            && $parent instanceof DOMElement
-            && (
-                (
-                    CssValueInspector::hasDefiniteWidth($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation))
-                    && CssValueInspector::hasDefiniteHeight($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation))
-                    && '100%' === $sourceWidth && '100%' === $sourceHeight
-                )
-                || $this->fillsInsetPinnedParent($element, $sourceWidth, $sourceHeight, $parentPresentation)
-            );
         $containerSize = $this->containerResolvedSvgSize($element, $html, $presentation, $parentPresentation);
         $isResponsiveFillSvg = (! $richTextImage && '100%' === ($containerSize['height'] ?? '')) || $fillsSizedParent || (
             (
@@ -592,6 +578,12 @@ final class SvgMaterializer implements SvgElementMaterializer
                         $conditionedSizes .= $this->wrapInConditions('.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img{' . implode(';', $stack['declarations']) . '}', $stack['conditions']);
                     }
                 }
+            }
+            if ( $paintsPastEdge ) {
+                // Repeat the carrier to outrank the author image bridge, which
+                // comes later and restates the SVG's own 100% size.
+                $paintSelector = '.wp-block-image.{carrier}.{carrier}';
+                $conditionedSizes .= $paintSelector . '>img,' . $paintSelector . '>a>img{width:calc(100% + 2px);height:calc(100% + 2px);max-width:none;max-height:none;margin:-1px}';
             }
             $fillClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $figureRule . $imgRule . $conditionedSizes);
             $this->session->layoutGeometryState()->registerRule($fillClass, $this->parentFillCss($fillClass, $figureRule, $imgRule) . str_replace('.{carrier}', '.' . $fillClass, $conditionedSizes));
@@ -860,8 +852,9 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * @return array<string, mixed>|null
      */
-    public function controlArtworkImageBlock(DOMElement $element): ?array
+    public function controlArtworkImageBlock(DOMElement $element, bool $requireInline = false): ?array
     {
+        if ($requireInline && !self::inlineSvgImageRuntimeKeeps($element)) return null;
         $html = $this->sanitizeInlineSvgMarkup($element);
         if (!SourceDom::isSafeSvgContent($html)) return null;
         if (0 === $element->getElementsByTagName('use')->length) return $this->inPageSvgImageBlock($element, $html);
@@ -1302,6 +1295,70 @@ final class SvgMaterializer implements SvgElementMaterializer
         $format = static fn (float $v): string => rtrim(rtrim(sprintf('%.4F', $v), '0'), '.');
         return array('viewBox' => implode(' ', array_map($format, array(($left - $tx) / $sx, ($top - $ty) / $sy, ($right - $left) / $sx, ($bottom - $top) / $sy))),
             'boxWidth' => $format($w), 'boxHeight' => $format($h), 'width' => $format($right - $left), 'height' => $format($bottom - $top), 'left' => $format($left), 'top' => $format($top));
+    }
+
+    /**
+     * Whether the SVG shows its overflow and draws in CSS pixels (no viewBox).
+     *
+     * An image clips at its box, so a line on the edge of the SVG loses its
+     * anti-aliased part when the box sits between two device pixels, as a
+     * fractional transform places it. One transparent pixel around the drawing
+     * keeps it. Percentage coordinates would resolve against that wider image.
+     */
+    private function paintsUnscaledPastEdge(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->authorViewport->reference($element, array( 'overflow' ));
+        if ( 'visible' !== $this->plainDeclarationValue($declarations['overflow'] ?? SourceDom::attr($element, 'overflow'))
+            || '' !== SourceDom::attr($element, 'viewBox') . SourceDom::attr($element, 'viewbox')
+            || array() !== $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, array( 'width', 'height' ))
+        ) {
+            return false;
+        }
+        foreach ( $element->getElementsByTagName('*') as $shape ) {
+            foreach ( $shape->attributes as $attribute ) {
+                if ( str_contains((string) $attribute->value, '%') ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The nearest ancestor that establishes a box, and its declarations.
+     * display:contents is not a percentage containing block.
+     *
+     * @return array{\DOMNode|null, array<string, string>}
+     */
+    private function boxParent(DOMElement $element): array
+    {
+        $parent = $element;
+        do {
+            $parent = $parent->parentNode;
+            $presentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
+        } while ( $parent instanceof DOMElement && 'contents' === CssValueInspector::declared($presentation, 'display') );
+
+        return array( $parent, $presentation );
+    }
+
+    /**
+     * Whether the SVG is 100% of a parent that has a definite box.
+     *
+     * @param array<string, string> $presentation
+     */
+    private function fillsSizedParent(DOMElement $element, array $presentation): bool
+    {
+        [$parent, $parentPresentation] = $this->boxParent($element);
+        if ( ! $parent instanceof DOMElement ) {
+            return false;
+        }
+        $width = trim((string) ($presentation['width'] ?? SourceDom::attr($element, 'width')));
+        $height = trim((string) ($presentation['height'] ?? SourceDom::attr($element, 'height')));
+        $parentStyle = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation);
+
+        return ( CssValueInspector::hasDefiniteWidth($parentStyle) && CssValueInspector::hasDefiniteHeight($parentStyle) && '100%' === $width && '100%' === $height )
+            || $this->fillsInsetPinnedParent($element, $width, $height, $parentPresentation);
     }
 
     /** Plain wrapper divs pass the percentage SVG's containing box through. */

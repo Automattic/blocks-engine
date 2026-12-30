@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 // A one-colour raster icon keeps its own drawing: its sharpest `srcset` file
-// masks core's glyph. A photo-sized file does not travel in the stylesheet.
+// masks core's glyph, and an ordinary screen gets the file the source shows
+// there, in its own colours until the owner picks another. A photo-sized file does not travel in the stylesheet.
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
@@ -40,7 +41,11 @@ $assert = static function (bool $ok, string $message): void {
 $assert(2 === substr_count($blocks, '<!-- wp:social-link '), 'Both icons must be native social links: ' . $blocks);
 $assert(! str_contains($blocks, 'data:image'), 'The drawing must stay out of the block markup: ' . $blocks);
 $assert(str_contains($css, 'mask:url("' . $uri('double') . '") center/contain no-repeat'), 'The 2x file must mask the glyph: ' . $css);
-$assert(! str_contains($css, $uri('single')), 'The 1x file must not travel beside the 2x one: ' . $css);
+$assert(str_contains($css, 'mask-image:image-set(url("' . $uri('single') . '") 1x,url("' . $uri('double') . '") 2x)'), 'An ordinary screen must draw the 1x file, as the source does: ' . $css);
+$assert(2 === substr_count($css, 'image-set('), 'An icon with one file needs no image set: ' . $css);
+$set = 'image-set(url("' . $uri('single') . '") 1x,url("' . $uri('double') . '") 2x)';
+$assert(str_contains($css, '[style*="color:#0c2d5a" i]') && str_contains($css, 'background:' . $set . ' center/contain no-repeat;-webkit-mask:none;mask:none'), 'The file itself must show while the icon keeps the source colour: ' . $css);
+$assert(str_contains($css, 'background:url("' . $uri('facebook') . '") center/contain no-repeat;-webkit-mask:none;mask:none'), 'An icon with one file must show that file: ' . $css);
 $assert(str_contains($css, $uri('facebook')), 'An icon without srcset must use its own file: ' . $css);
 
 [ , $css ] = $compile('single', 'double', true);
@@ -49,6 +54,7 @@ $assert(str_contains($css, 'mask:url("' . $uri('double') . '") center/contain no
 $large = str_repeat('x', 20000);
 [ , $css ] = $compile('single', $large);
 $assert(str_contains($css, $uri('single')), 'A 2x file over the limit must fall back to the 1x file: ' . $css);
+$assert(! str_contains($css, 'image-set('), 'The 1x file alone needs no image set: ' . $css);
 [ , $css ] = $compile($large, $large);
 $assert(! str_contains($css, base64_encode($large)), 'A large file must not travel in the stylesheet');
 

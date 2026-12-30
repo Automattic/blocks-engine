@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fbf1dc">
+  <title>Bar Lune — Wine Bar · Opening Soon</title>
+  <meta name="description" content="Bar Lune, a little wine bar for long evenings. Opening soon.">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="images/moon.webp">
+</head>
+<body>
+  <main>
+    <section class="invitation" aria-labelledby="name">
+      <p class="rule announcement"><span>Opening soon</span></p>
+      <div class="identity">
+        <img class="moon" src="images/moon.webp" alt="A smiling crescent moon savouring a glass of wine">
+        <h1 id="name">Bar <em>Lune</em></h1>
+        <p class="tagline">A little wine bar for long evenings.</p>
+        <a class="button" id="updates" href="mailto:hello@barlune.example?subject=Opening%20news&amp;body=Please%20let%20me%20know%20when%20Bar%20Lune%20opens.">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">
+            <rect x="2" y="4.5" width="20" height="15" rx="2"/>
+            <path d="m3 6 9 7 9-7"/>
+          </svg>
+          Get opening updates
+        </a>
+      </div>
+      <div class="rule ornament" aria-hidden="true">
+        <svg width="78" height="34" viewBox="0 0 78 34" fill="currentColor">
+          <path d="M39 0Q40 16 52 17Q40 18 39 34Q38 18 26 17Q38 16 39 0M10 8Q11 16 17 17Q11 18 10 26Q9 18 3 17Q9 16 10 8M68 8Q69 16 75 17Q69 18 68 26Q67 18 61 17Q67 16 68 8"/>
+        </svg>
+      </div>
+    </section>
+    <div class="photo">
+      <img src="images/pour.webp" alt="A stream of red wine catches the afternoon light beside a dish of green olives.">
+    </div>
+  </main>
+  <dialog aria-labelledby="news-title" aria-describedby="instructions">
+    <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+    <h2 id="news-title">Opening <em>news</em></h2>
+    <p id="instructions">Send us a quick email and we’ll write back when we have an opening date.</p>
+    <a class="button" id="draft" href="mailto:hello@barlune.example">Open email draft</a>
+    <p class="address">hello@barlune.example</p>
+    <small id="demo">Preview only. This sample address can’t receive emails.</small>
+  </dialog>
+  <script>
+    const dialog = document.querySelector('dialog');
+    const updates = document.querySelector('#updates');
+    if (dialog.showModal) {
+      updates.setAttribute('aria-haspopup', 'dialog');
+      document.querySelector('#draft').href = updates.href;
+      document.querySelector('#demo').hidden = !updates.href.includes('.example?');
+      updates.addEventListener('click', event => {
+        event.preventDefault();
+        dialog.showModal();
+      });
+      dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const box = dialog.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right ||
+            event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+      });
+    }
+  </script>
+</body>
+</html>

@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\DetailsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\LogoPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MediaTextPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SpacerPattern;
@@ -506,6 +507,7 @@ final class FlowContainerElementConverter implements ElementConverter
         }
         if ( $this->isRepeatedLinkItemCluster($element)
             || MenuVocabulary::isHeaderLinkRun($element)
+            || NavigationDiscovery::isCapturedMenuRow($element)
             || $this->navigationPattern->discovery->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
             return false;
         }

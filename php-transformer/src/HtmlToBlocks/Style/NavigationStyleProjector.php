@@ -60,8 +60,10 @@ final class NavigationStyleProjector
         $result = array();
         // A replaced menu panel often paints its sheet with a filled layer
         // behind the links rather than on a box around them.
-        if ( $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
-            foreach ( NavigationDiscovery::menuPanelBoxes($navigation) as $drawn ) {
+        $state = $this->session->navigationProjectionState();
+        $panel = $state->foldForRow($navigation)?->plainRowPanel() ?? ( $state->isInsideReplacedMenuPanel($navigation) ? $navigation : null );
+        if ( null !== $panel ) {
+            foreach ( NavigationDiscovery::menuPanelBoxes($panel) as $drawn ) {
                 $boxes[] = $drawn['box'];
                 foreach ( $drawn['layers'] as $layer ) {
                     if ( $this->fillsItsBox($layer) ) {
@@ -2094,10 +2096,10 @@ final class NavigationStyleProjector
     }
 
     /**
-     * Restore the source padding core resets on a submenu's parent link in the
-     * open overlay. The rule names the open container, so the closed row keeps
-     * the author's own cascade, and the item's direct content, so the links in
-     * its submenu are not reached.
+     * Restore the source padding core replaces on a submenu's parent link: in
+     * the open overlay, and on one inside another dropdown. The closed row
+     * keeps the author's own cascade, and the rule names the item's direct
+     * content, so the links in its submenu are not reached.
      *
      * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
      *
@@ -2111,7 +2113,8 @@ final class NavigationStyleProjector
 
         $rules = array();
         foreach ( array_unique($matches[0]) as $class ) {
-            $selector = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $label = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $selector = '.wp-block-navigation__responsive-container.is-menu-open ' . $label . ',.wp-block-navigation .has-child .wp-block-navigation__submenu-container>' . $label;
             $css = '';
             foreach ( $this->session->generatedSupportStylesheetState()->navigationParentLinkPadding($class) as $padding ) {
                 $declarations = array();

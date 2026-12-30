@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\AuthoredFormCon
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormControlMetadataBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\NativeGetFormBlockBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\NativeGetFormControlConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeDomTargets;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolutionContext;
@@ -91,7 +92,12 @@ $styleResolver = new StyleResolver($session,
     ),
     new HtmlTransformerAnalysisCache()
 );
-$converter = new NativeGetFormControlConverter($builder, $authored, $metadataBuilder, $styleResolver, $createBlock);
+$converter = new NativeGetFormControlConverter($builder, $authored, $metadataBuilder, $styleResolver, $createBlock, new class implements RuntimeDomTargets {
+    public function isRuntimeDomTarget(DOMElement $element): bool
+    {
+        return false;
+    }
+});
 $outside = $converter->convert($elementFrom('<input name="q">'), 'input', $fallbacks);
 $assert(! $outside->handled, 'form-control-converter-unhandled-outside-native-get-form');
 

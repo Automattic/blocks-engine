@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alhelí — Fotografía de bodas en Guadalajara</title>
+<meta name="description" content="Fotografía documental de bodas y sesiones de pareja en Guadalajara, Jalisco. Conoce el portafolio y el trabajo de Alhelí.">
+<meta name="theme-color" content="#251e16">
+<link rel="stylesheet" href="estilos.css">
+<script defer src="sitio.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+ <symbol id="flecha" viewBox="0 0 32 24"><path d="M2 12h27m-9-9 9 9-9 9"/></symbol>
+ <symbol id="flor" viewBox="0 0 46 64">
+  <g stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 62Q23 45 24 21M18 49Q19 31 7 23M21 40Q33 34 37 21M23 32Q17 27 17 16M22 36Q21 23 32 17"/>
+  <path d="M17 52Q2 49 2 34Q15 40 17 52ZM18 50Q25 39 40 38Q35 49 18 50ZM21 41Q16 39 12 30Q20 33 21 41ZM25 31Q29 20 34 21Q33 28 25 31Z"/>
+  <path d="M24 21C20 20 19 15 20 12Q23 12 24 15Q28 9 30 14Q30 20 24 21ZM24 11Q17 5 24 1Q29 4 24 11ZM17 17Q10 14 12 9Q18 10 17 17ZM32 17Q30 9 37 9Q38 15 32 17ZM7 24Q1 22 2 16Q8 16 7 24ZM37 23Q34 18 40 15Q46 19 37 23Z"/>
+  </g>
+ </symbol>
+</svg>
+<a href="#portafolio" class="skip">Saltar al portafolio</a>
+<main>
+<section id="inicio" class="hero" aria-label="Portada con fotografías destacadas" aria-roledescription="carrusel">
+ <div class="slides">
+  <img src="imagenes/portada.webp" fetchpriority="high" class="active" alt="Una pareja se abraza bajo un arco de cantera a la luz de la tarde.">
+  <img src="imagenes/baile.webp" aria-hidden="true" alt="Los novios sonríen durante su primer baile, en blanco y negro.">
+  <img src="imagenes/agaves.webp" aria-hidden="true" alt="Una pareja camina entre agaves mientras cae el sol.">
+ </div>
+ <header>
+  <a class="logo" href="#inicio" aria-label="Alhelí, inicio"><svg aria-hidden="true"><use href="#flor"/></svg>Alhelí</a>
+  <nav id="menu" aria-label="Navegación principal">
+   <a href="#inicio">Inicio</a><a href="#portafolio">Portafolio</a><a href="#estudio">El estudio</a><a href="#servicios">Servicios</a><a class="mobile" href="#contacto">Contacto</a>
+  </nav>
+  <a href="#contacto" class="contact-link">Consultar fecha <svg class="diag" aria-hidden="true"><use href="#flecha"/></svg></a>
+  <button id="toggle" class="mobile" type="button" aria-label="Abrir menú" aria-controls="menu" aria-expanded="false"><span></span><span></span></button>
+ </header>
+ <div class="intro">
+  <p class="eyebrow">Fotografía de bodas en Guadalajara</p>
+  <h1>El arte de<br><em>recordar.</em></h1>
+  <a class="text-link" href="#portafolio">Ver portafolio <svg class="down" aria-hidden="true"><use href="#flecha"/></svg></a>
+ </div>
+ <div class="controls">
+  <div class="counter" aria-live="polite" aria-atomic="true"><span id="number">01</span><span class="track"></span><span>03</span><span class="sr" id="description"></span></div>
+  <div class="arrows">
+   <button type="button" class="round" aria-label="Foto anterior"><svg class="back" aria-hidden="true"><use href="#flecha"/></svg></button>
+   <button type="button" class="round" aria-label="Foto siguiente"><svg aria-hidden="true"><use href="#flecha"/></svg></button>
+  </div>
+ </div>
+</section>
+<section id="portafolio" class="portfolio pad">
+ <div class="section-head">
+  <p class="eyebrow">Portafolio</p>
+  <h2>Un día, <em>mil recuerdos</em></h2>
+ </div>
+ <div class="gallery">
+  <button type="button"><img loading="lazy" src="imagenes/salida.webp" alt="Los recién casados salen de la iglesia entre risas y confeti."></button>
+  <button type="button"><img loading="lazy" src="imagenes/velo.webp" alt="Retrato de la novia bajo el velo a contraluz."></button>
+  <button type="button"><img loading="lazy" src="imagenes/ramo.webp" alt="Ramo de alcatraces blancos junto al vestido de satén."></button>
+  <button type="button"><img loading="lazy" src="imagenes/atardecer.webp" alt="Los novios corren de la mano entre los agaves."></button>
+  <button type="button"><img loading="lazy" src="imagenes/anillos.webp" alt="Detalle de las manos de la pareja con sus argollas."></button>
+  <button type="button"><img loading="lazy" src="imagenes/banquete.webp" alt="Mesa larga con flores y velas en el patio de una hacienda."></button>
+  <button type="button"><img loading="lazy" src="imagenes/fiesta.webp" alt="Los novios bailan entre sus invitados."></button>
+ </div>
+ <button class="text-link" id="open-all" type="button">Ver las 10 fotografías <svg class="diag" aria-hidden="true"><use href="#flecha"/></svg></button>
+</section>
+<section id="estudio" class="studio pad">
+ <img loading="lazy" src="imagenes/estudio.webp" alt="Fotógrafo del estudio con una cámara de formato medio entre las manos.">
+ <div>
+  <p class="eyebrow">El estudio</p>
+  <h2>Detrás de <em>Alhelí</em></h2>
+  <p>Somos un estudio de fotografía de bodas en Guadalajara, Jalisco. Antes de sacar la cámara, nos sentamos a platicar con ustedes. Queremos saber quién les va a ayudar a vestirse, quién va a llorar en los votos y quién va a abrir la pista.</p>
+  <p>El día de la boda los guiamos en los retratos y después nos hacemos a un lado. Así también podemos fotografiar lo que ocurre mientras ustedes están en otra parte.</p>
+  <a class="text-link" href="#contacto">Platiquemos <svg class="diag" aria-hidden="true"><use href="#flecha"/></svg></a>
+ </div>
+</section>
+<section id="servicios" class="services pad">
+ <div><p class="eyebrow">Servicios</p><h2>Cómo los<br><em>acompañamos</em></h2></div>
+ <div class="options">
+  <details open>
+   <summary><small>01</small>Fotografía de boda</summary>
+   <p>Desde los preparativos hasta la fiesta. Planeamos juntos un momento para los retratos de familia y documentamos el resto del día tal como sucede. Reciben las fotos editadas en una galería privada.</p>
+  </details>
+  <details>
+   <summary><small>02</small>Sesión de pareja</summary>
+   <p>Una tarde para caminar por su barrio, volver al café de la primera cita o salir al campo. Elegimos un lugar que tenga sentido para ustedes y nos tomamos el tiempo de conocernos antes de la boda.</p>
+  </details>
+  <details>
+   <summary><small>03</small>Boda civil</summary>
+   <p>Para celebraciones más pequeñas, desde la firma y los abrazos de sus testigos hasta el brindis. Reservamos un rato para fotos con sus invitados y una sesión breve a solas.</p>
+  </details>
+  <details>
+   <summary><small>04</small>Álbum impreso</summary>
+   <p>Elijan sus fotos favoritas de la galería. Diseñamos el álbum página por página y les enviamos una prueba digital para que puedan revisarlo antes de imprimirlo.</p>
+  </details>
+ </div>
+</section>
+<section id="contacto" class="contact pad">
+ <div><p class="eyebrow">Contacto</p>
+ <h2>Cuéntenos<br><em>de su boda</em></h2>
+ <p>Compartan la fecha y el lugar que tienen en mente para consultar disponibilidad y pedir una cotización.</p>
+ <p class="note" id="demo">Vista previa · Pueden preparar y copiar su mensaje. El envío todavía no está habilitado.</p></div>
+ <form id="consulta">
+  <label>Sus nombres<input name="nombres" placeholder="Ana y Luis" required maxlength="90" pattern=".*\S.*" autocomplete="name"></label>
+  <label>Correo electrónico<input name="correo" type="email" autocomplete="email" required placeholder="nombre@ejemplo.com" maxlength="120"></label>
+  <label>Fecha de la boda<input name="fecha" type="date"></label>
+  <label>Lugar<input name="lugar" placeholder="Ciudad o recinto" maxlength="100"></label>
+  <label class="full">¿Qué están planeando?<textarea name="mensaje" rows="2" placeholder="Nos gustaría…" maxlength="1000"></textarea></label>
+  <button type="submit" class="text-link full">Preparar consulta <svg aria-hidden="true"><use href="#flecha"/></svg></button>
+ </form>
+</section>
+</main>
+<footer><a class="logo" href="#inicio"><svg aria-hidden="true"><use href="#flor"/></svg>Alhelí</a><span>Guadalajara, Jalisco · México</span><a href="#inicio">Volver arriba <svg class="up" aria-hidden="true"><use href="#flecha"/></svg></a></footer>
+<dialog id="viewer" aria-label="Galería de bodas">
+ <button class="round close" aria-label="Cerrar galería" autofocus>×</button>
+ <img id="photo" alt="">
+ <div class="arrows">
+  <button class="round" aria-label="Anterior"><svg class="back" aria-hidden="true"><use href="#flecha"/></svg></button>
+  <span id="position" aria-live="polite"></span>
+  <button class="round" aria-label="Siguiente"><svg aria-hidden="true"><use href="#flecha"/></svg></button>
+ </div>
+</dialog>
+<dialog id="draft" aria-labelledby="draft-title">
+ <button class="round close" aria-label="Cerrar consulta">×</button>
+ <h2 id="draft-title">Su consulta</h2>
+ <textarea aria-label="Mensaje preparado" rows="9" readonly></textarea>
+ <div class="actions"><button type="button" class="text-link" id="copy">Copiar mensaje</button><a id="email" hidden>Abrir correo ↗</a></div>
+ <p id="notice" role="status"></p>
+</dialog>
+</body>
+</html>
