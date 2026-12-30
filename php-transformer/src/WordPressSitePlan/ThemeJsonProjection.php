@@ -984,6 +984,10 @@ final class ThemeJsonProjection
             // Preserve the shorthand when no side has a matching spacing preset.
             return array() === array_filter($padding, static fn(string $side): bool => str_starts_with($side, 'var:preset|spacing|')) ? $value : $padding;
         });
+        $paths['border'] = array(array('border'), static function (string $value) use ($color): array {
+            [$width, $style, $paint] = explode(' ', $value, 3);
+            return array('width' => $width, 'style' => $style, 'color' => $color($paint));
+        });
         $properties = array('color' => array('color'), 'background' => array('background', 'background-color'), 'font_family' => array('font-family', 'font'), 'font_size' => array('font-size', 'font'), 'font_weight' => array('font-weight', 'font'), 'line_height' => array('line-height', 'font'), 'letter_spacing' => array('letter-spacing'), 'text_transform' => array('text-transform'));
         $elements = $system->elements;
         if (null !== $system->buttonVariationSlug()) $elements['button'] = $system->buttonVariation;

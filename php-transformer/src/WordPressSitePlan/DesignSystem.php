@@ -642,6 +642,7 @@ final class DesignSystem
                     $carried['padding'] = isset($style['spacing']['padding']) || $declares(array('padding'), array('padding-top', 'padding-right', 'padding-bottom', 'padding-left'));
                     $carried['text_transform'] = isset($style['typography']['textTransform']) || $declares(array('text-transform'));
                     $carried['letter_spacing'] = isset($style['typography']['letterSpacing']) || $declares(array('letter-spacing'));
+                    $carried['border'] = isset($style['border']['width'], $style['border']['style'], $style['border']['color']) || $declares(array('border'), array('border-width', 'border-style', 'border-color'));
                 }
                 foreach ($carried as $field => $present) if (!$present) $owned[$field] = false;
             }
@@ -2360,19 +2361,25 @@ final class DesignSystem
     /**
      * Choose each authored field independently by strict weighted majority.
      * Each route has equal say; missing observations count against a majority.
-     * Ties and isolated controls do not establish a design system.
+     *
+     * A site with fewer than three buttons of its own also counts the submits
+     * its form provider renders. When that still leaves fewer than three, one
+     * or two controls are a design system only if they agree
+     * ({@see self::agreedButtonLooks()}).
      *
      * @param array<string,array<string,mixed>> $usageBySource
      * @return array<string,string>
      */
     private static function dominantButtonLook(array $usageBySource): array
     {
+        $looks = array_map(static fn(array $usage): array => ArrayField::array($usage, 'button_looks'), $usageBySource);
+        if (array_sum(array_map('count', $looks)) < 3) foreach ($usageBySource as $source => $usage) array_push($looks[$source], ...ArrayField::array($usage, 'submit_looks'));
+        $looks = array_sum(array_map('count', $looks)) < 3 ? self::agreedButtonLooks($looks)
+            : array_map(static fn(array $rows): array => array_map(static fn(array $look): array => array_diff_key($look, array('border' => true)), $rows), $looks);
         $weights = array();
-        $total = $count = 0;
-        foreach ($usageBySource as $usage) {
-            $rows = $usage['button_looks'] ?? array();
+        $total = 0;
+        foreach ($looks as $rows) {
             foreach ($rows as $look) {
-                ++$count;
                 $weight = self::documentShare(1, count($rows));
                 $total += $weight;
                 foreach ($look as $field => $value) {
@@ -2380,7 +2387,6 @@ final class DesignSystem
                 }
             }
         }
-        if ($count < 3 || array() === $weights) return array();
         $look = array();
         foreach ($weights as $field => $values) {
             foreach ($values as $value => $weight) {
@@ -2394,6 +2400,30 @@ final class DesignSystem
         if (array() === preg_grep('/^0(?:\.0+)?(?:[a-z]+|%)?$/i', array($sides[0], $sides[2] ?? $sides[0]), PREG_GREP_INVERT)) unset($look['padding']);
         ksort($look, SORT_STRING);
         return $look;
+    }
+
+    /**
+     * The looks of a site's one or two buttons when they share one design:
+     * the same opaque fill, text colour, corner and border. Those four make a
+     * button recognizable, so a difference in any means the site has no single
+     * button style. Size, padding and type follow the place a button stands
+     * in, so there a difference only leaves that field to WordPress.
+     *
+     * @param array<string,list<array<string,string>>> $looks
+     * @return array<string,list<array<string,string>>>
+     */
+    private static function agreedButtonLooks(array $looks): array
+    {
+        $designs = array();
+        foreach ($looks as &$rows) foreach ($rows as &$look) {
+            foreach (array('background', 'color') as $field) $look[$field] = self::opaqueHex($look[$field] ?? null);
+            $design = array($look['background'], $look['color'], $look['radius'] ?? null, $look['border'] ?? null);
+            if (in_array(null, $design, true)) return array();
+            $designs[implode("\n", $design)] = true;
+            if ('none' === $look['border']) unset($look['border']);
+        }
+        unset($rows, $look);
+        return 1 === count($designs) ? $looks : array();
     }
 
     /**
