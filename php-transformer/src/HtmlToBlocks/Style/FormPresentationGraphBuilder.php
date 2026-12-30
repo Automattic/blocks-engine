@@ -2509,7 +2509,10 @@ final class FormPresentationGraphBuilder
             if ( count($parts) >= self::MAX_VISUAL_PARTS ) { $this->truncated = true; $this->diagnostics[] = 'visual_part_limit'; break; }
             $selector = SourceDom::elementSelector($svg);
             if ( strlen($selector) > 2048 ) { $this->diagnostics[] = 'visual_selector_limit'; continue; }
-            $markup = trim(($this->sanitizeInlineSvgMarkup)($svg));
+            // The saved button leaves the page's sprite behind, so the icon has to hold its own shapes.
+            $drawn = $svg->cloneNode(true);
+            SourceDom::inlineSpriteUses($drawn);
+            $markup = trim(($this->sanitizeInlineSvgMarkup)($drawn));
             if ( strlen($markup) > self::MAX_VISUAL_BYTES || ! SourceDom::isSafeInlineSvgMarkup($markup) ) { $this->diagnostics[] = 'unsafe_visual_part'; continue; }
             $matched = $this->matched($svg, $rules);
             $styles = $this->styles($matched['base'], $svg, null, $customPropertyRules);
