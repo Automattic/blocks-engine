@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\EmbedFrameMetadata;
 
 /**
@@ -19,15 +20,63 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\EmbedFrameMetadata;
  */
 final class IframeEmbedRuntime
 {
-    /** @param array<int,array<string,mixed>> $documents */
-    public static function source(array $documents): string
+    /** @param array<int,array<string,mixed>> $documents @param array<int,array<string,string>> $tokens */
+    public static function source(array $documents, array $tokens = array()): string
     {
         $frames = self::frames($documents);
         if (array() === $frames) return '';
+        $embedded = array();
+        foreach ($tokens as $token) {
+            $url = WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}';
+            if (isset($frames[$url]) && null !== EmbeddedDocument::hashAtPath($token['target_path'], EmbeddedDocument::TARGET_DIRECTORY)) {
+                $embedded[$url] = $token['target_path'];
+                $sandbox = $frames[$url]['sandbox'] ?? '';
+                $frames[$url]['sandbox'] = EmbeddedDocument::sandbox(is_string($sandbox) ? $sandbox : '');
+            }
+        }
         $pattern = '#^(?:' . implode('|', array_map(static fn(string $url): string => preg_quote($url, '#'), array_keys($frames))) . ')$#';
         $key = EmbedFrameMetadata::KEY;
 
-        return str_replace(array('__PATTERN__', '__KEY__', '__FRAMES__'), array(var_export($pattern, true), var_export($key, true), var_export($frames, true)), <<<'PHP'
+        // Resolve declared theme assets on the current host, not at plan time.
+        $embeddedSetup = array() === $embedded ? '' : "\n" . strtr(<<<'PHP'
+$blocks_engine_embedded_urls = $blocks_engine_embedded_files = array();
+foreach ( __EMBEDDED_PATHS__ as $token => $path ) {
+    $url = get_theme_file_uri( $path );
+    $document = basename( $path, '.txt' );
+    $blocks_engine_embedded_files[$document] = $path;
+    $blocks_engine_embedded_urls[$url] = $blocks_engine_embedded_urls[$token] = home_url( '/?__QUERY_VAR__=' . $document );
+    $frames[$url] = $frames[$token];
+}
+// The framed documents carry their own scripts. The theme stores them as plain
+// text and serves them only under a sandbox policy, so they get an origin of
+// their own even when their address is opened outside the frame.
+add_action( 'init', static function () use ( $blocks_engine_embedded_files ): void {
+    $document = $_GET['__QUERY_VAR__'] ?? null;
+    if ( ! is_string( $document ) || ! isset( $blocks_engine_embedded_files[$document] ) ) return;
+    $file = get_theme_file_path( $blocks_engine_embedded_files[$document] );
+    if ( ! is_readable( $file ) ) return;
+    // PHP would otherwise add a charset that overrides the document's own.
+    ini_set( 'default_charset', '' );
+    header( 'Content-Type: text/html' );
+    header( 'Content-Security-Policy: sandbox __SANDBOX__' );
+    header( 'X-Content-Type-Options: nosniff' );
+    header( 'X-Robots-Tag: noindex' );
+    header( 'Cache-Control: public, max-age=31536000, immutable' );
+    while ( ob_get_level() > 0 && ob_end_clean() );
+    readfile( $file );
+    exit;
+}, 0 );
+PHP, array('__EMBEDDED_PATHS__' => var_export($embedded, true), '__QUERY_VAR__' => EmbeddedDocument::QUERY_VAR, '__SANDBOX__' => implode(' ', EmbeddedDocument::SANDBOX_PERMISSIONS)));
+        $renderEmbedded = array() === $embedded ? '' : <<<'PHP'
+    if ( is_array( $marker ) && is_string( $url ) && isset( $blocks_engine_embedded_urls[$url] ) ) {
+        $sandbox = is_string( $marker['sandbox'] ?? null ) ? $marker['sandbox'] : '';
+        $permissions = preg_split( '/[ \t\r\n\f]+/', $sandbox, -1, PREG_SPLIT_NO_EMPTY ) ?: array();
+        $marker['sandbox'] = implode( ' ', array_intersect( __SANDBOX_PERMISSIONS__, $permissions ) );
+        $class = is_string( $block['attrs']['className'] ?? null ) ? $block['attrs']['className'] : '';
+        return $blocks_engine_frame_html( $blocks_engine_embedded_urls[$url], $marker, $class );
+    }
+PHP;
+        return strtr(<<<'PHP'
 $blocks_engine_safe_frame_url = static function ( $url ): bool {
     // A site route: the frame shows a page the import created.
     if ( is_string( $url ) && 1 === preg_match( '#^/(?![/\\\\])[^\\\\\x00-\x20]*$#', $url ) ) return true;
@@ -48,23 +97,31 @@ $blocks_engine_frame_html = static function ( string $url, $frame, string $class
     }
     return $html . '></iframe>';
 };
-$frames = __FRAMES__;
-add_action( 'init', static function () use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames ): void {
+$frames = __FRAMES__;__EMBEDDED_SETUP__
+add_action( 'init', static function () use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ): void {
     // The editor preview of an imported frame URL is the recorded source frame.
-    wp_embed_register_handler( 'blocks-engine-iframe', __PATTERN__, static function ( array $matches, array $attr, string $url ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames ) {
-        if ( ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return false;
+    wp_embed_register_handler( 'blocks-engine-iframe', __PATTERN__, static function ( array $matches, array $attr, string $url ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ) {
+__PREVIEW_URL__        if ( ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return false;
         return $blocks_engine_frame_html( $url, $frames[ $url ], '' );
     } );
 } );
-add_filter( 'render_block_core/embed', static function ( string $content, array $block ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames ): string {
+add_filter( 'render_block_core/embed', static function ( string $content, array $block ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ): string {
     $marker = $block['attrs']['metadata'][ __KEY__ ] ?? null;
     $url = $block['attrs']['url'] ?? '';
-    if ( ! is_array( $marker ) || ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return $content;
+__RENDER_EMBEDDED__    if ( ! is_array( $marker ) || ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return $content;
     // The source frame itself, not Core's figure: a wrapper would change the
     // containing block and the selectors that size the frame.
     return $blocks_engine_frame_html( $url, $frames[ $url ], is_string( $block['attrs']['className'] ?? null ) ? $block['attrs']['className'] : '' );
 }, 10, 2 );
-PHP);
+PHP, array(
+            '__PATTERN__' => array() === $embedded ? var_export($pattern, true) : "('#^(?:' . implode( '|', array_map( static fn( string \$url ): string => preg_quote( \$url, '#' ), array_keys( \$frames ) ) ) . ')$#')",
+            '__KEY__' => var_export($key, true),
+            '__FRAMES__' => var_export($frames, true),
+            '__EMBEDDED_SETUP__' => $embeddedSetup,
+            '__EMBEDDED_CAPTURE__' => array() === $embedded ? '' : ', $blocks_engine_embedded_urls',
+            '__PREVIEW_URL__' => array() === $embedded ? '' : '        if ( isset( $blocks_engine_embedded_urls[$url] ) ) return $blocks_engine_frame_html( $blocks_engine_embedded_urls[$url], $frames[$url], \'\' );' . "\n",
+            '__RENDER_EMBEDDED__' => '' === $renderEmbedded ? '' : str_replace('__SANDBOX_PERMISSIONS__', var_export(EmbeddedDocument::SANDBOX_PERMISSIONS, true), $renderEmbedded) . "\n",
+        ));
     }
 
     /**

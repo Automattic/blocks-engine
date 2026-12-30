@@ -405,10 +405,39 @@ final class AuthorSelectorProjector
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
+        $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered[$key] = $arms;
         }
 
+        return $arms;
+    }
+
+    /**
+     * A captured press takes some classes off an element, and the theme
+     * replays that. A marker arm stands for the elements a selector matched
+     * before the press, so it keeps such a class as a live condition of no
+     * specificity: a rule for the resting state ends with that state.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withLiveRestingClasses(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $resting = $context->restingPanelClasses();
+        if ( array() === $resting ) return $arms;
+        $host = CssSelectorMatcher::pseudoElementHost($selector);
+        $named = array();
+        foreach ( ($host['parsed'] ?? $context->sourceStyles->parsedSelector($selector))['compounds'] ?? array() as $compound ) {
+            array_push($named, ...array_map('strval', $compound['classes'] ?? array()));
+        }
+        foreach ( array_intersect($resting, $named) as $class ) {
+            $name = CssIdent::compoundClassSelector(array($class));
+            foreach ( $arms as $index => $arm ) {
+                if ( 1 === preg_match('/' . preg_quote($name, '/') . '(?![\\w-])/', $arm) ) continue;
+                $arms[$index] = preg_replace('/\\s*((?:::[\\w-]+(?:\\([^()]*\\))?|:(?:before|after|first-line|first-letter))*)$/iD', ':where(' . $name . ',' . $name . ' *)$1', $arm, 1) ?? $arm;
+            }
+        }
         return $arms;
     }
 
@@ -639,6 +668,7 @@ final class AuthorSelectorProjector
             array_push($arms, ...array_values($hostChildArms));
             if ( $this->hasUniversalStructuralLeaf($structuralParsed)
                 && ! $this->hasDroppedDataAncestry($selector, $structuralParsed, $context) ) {
+                array_push($arms, ...$this->projectLayoutTransparentImageLinks($selector, $structuralParsed, $context));
                 $arms[] = $this->rewriteSourceTagTypes($selector, $structuralParsed, $context, $this->innerHostChildGuard($hostChildArms, $context));
                 return $arms;
             }
@@ -705,7 +735,7 @@ final class AuthorSelectorProjector
                 array_push($arms, ...$dormantControls);
                 return $arms;
             }
-            $arms[] = $this->rewriteSourceTagTypes($selector, $parsed, $context, $hostChildGuard . self::sourceResolvedSiblingExclusion($parsed));
+            $arms[] = $this->rewriteSourceTagTypes($selector, $parsed, $context, $hostChildGuard . self::imageLinkPositionExclusion($parsed, $context) . self::sourceResolvedSiblingExclusion($parsed));
             return $arms;
         }
 
@@ -1316,13 +1346,9 @@ final class AuthorSelectorProjector
             }
             $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']);
             if ($inner['author_precedence']) {
-                $innerArms[] = $this->rewriteSourceTagTypes($selector, $parsed, $context);
+                $innerArms[] = $this->rewriteSourceTagTypes($selector, $parsed, $context, self::imageLinkPositionExclusion($parsed, $context));
             }
-            // A constant baseline beats native defaults without flattening
-            // source specificity, states, conditional groups or layer order.
-            $baseline = $inner['author_precedence']
-                ? str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4)
-                : '';
+            $baseline = $inner['author_precedence'] ? self::nativeSubjectBaseline($context) : '';
             // The part's own selector outranks core's link control even when
             // the source rule does not (`a{color}`), and drops a spare the
             // source selector carries.
@@ -1335,6 +1361,58 @@ final class AuthorSelectorProjector
             $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);
+    }
+
+    /**
+     * A constant baseline beats native defaults without flattening source
+     * specificity, states, conditional groups or layer order.
+     */
+    private static function nativeSubjectBaseline(AuthorStylesheetProjectionContext $context): string
+    {
+        return str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4);
+    }
+
+    /**
+     * core/image wraps a linked image's link in a figure, where it is the only
+     * child. A live rule reading the link's position (`a:first-child`) would
+     * match every such link, so it stays off them; their own arms follow the
+     * position the source gave them. `:not(:where())` adds no specificity.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function imageLinkPositionExclusion(array $parsed, AuthorStylesheetProjectionContext $context): string
+    {
+        $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array());
+
+        return CssSelectorCompoundInspector::readsPosition($subject) && $context->selectorProjections->hasSelfAddressedInnerSubjects()
+            ? ':not(:where(.wp-block-image>a))'
+            : '';
+    }
+
+    /**
+     * A child-position rule without a named subject (`.x > :first-child`)
+     * matches the figure standing in the linked image's place. In a flex or
+     * grid container that figure has no box and the link is the item, so the
+     * rule has to reach the link as well.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array<int, string>
+     */
+    private function projectLayoutTransparentImageLinks(string $selector, array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( null !== $parsed['pseudo_state_suffix_span'] || ! $context->selectorProjections->hasSelfAddressedInnerSubjects() ) {
+            return array();
+        }
+        $arms = array();
+        foreach ( $this->matchingSourceElements($selector, $parsed, $context) as $element ) {
+            $inner = $context->selectorProjections->innerSubject($context->authorStyles->sourcePath($element));
+            if ( null !== $inner && $inner['author_precedence'] ) {
+                $arms[] = ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ')>' . $inner['selector']
+                    . self::nativeSubjectBaseline($context) . $this->selectorSpecificityShims($parsed, $context);
+            }
+        }
+
+        return array_values(array_unique($arms));
     }
 
     /**
@@ -1690,7 +1768,7 @@ final class AuthorSelectorProjector
                     ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION
                     : ':where(.' . AuthorStylesheetProjector::SUPERSEDED_MENU_TOGGLE_CLASS . ')';
             }
-            return array($this->rewriteSourceTagTypes($selector, $parsed, $context, $insertion . $authoredArmExclusion . self::sourceResolvedSiblingExclusion($parsed)));
+            return array($this->rewriteSourceTagTypes($selector, $parsed, $context, $insertion . $authoredArmExclusion . self::imageLinkPositionExclusion($parsed, $context) . self::sourceResolvedSiblingExclusion($parsed)));
         }
         $projectedMarkers = array_merge($controls, $semanticLeaves, $richTextLeaves);
         // Shared stylesheets are projected once per document into that
@@ -1729,7 +1807,7 @@ final class AuthorSelectorProjector
                 $selector,
                 $parsed,
                 $context,
-                ( array() === $exclusion ? '' : ':not(:where(' . implode(',', $exclusion) . '))' ) . $authoredArmExclusion . ( $supersededToggles ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION : '' )
+                ( array() === $exclusion ? '' : ':not(:where(' . implode(',', $exclusion) . '))' ) . $authoredArmExclusion . self::imageLinkPositionExclusion($parsed, $context) . ( $supersededToggles ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION : '' )
                     . ( in_array('.' . self::SEMANTIC_ROLE_CLASS, $exclusion, true) ? '' : self::sourceResolvedSiblingExclusion($parsed) )
             );
         }
@@ -3121,7 +3199,7 @@ final class AuthorSelectorProjector
     {
         $tag = strtolower($element->tagName);
         // Only a table part can project here; skip the ancestor walk for the rest.
-        if ( ! in_array($tag, array( 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true) ) {
+        if ( ! in_array($tag, array( 'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true) ) {
             return null;
         }
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
@@ -3136,13 +3214,18 @@ final class AuthorSelectorProjector
                 return ':root .' . $marker . $this->projectSemanticLeafSelector($selector, $parsed, $marker, $context);
             }
         }
-        if ( ! in_array(strtolower($element->tagName), array( 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th' ), true)
-            || ! TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element)
+        // core/table saves the caption as the figure's own <figcaption>, without
+        // its source tag, class or id, so no authored caption rule still matches.
+        if ( 'caption' !== $tag
+            && ( 'table' === $tag || ! TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element) )
         ) {
             return null;
         }
-        $table = SourceDom::ancestorElement($element, 'table');
         $marker = $table instanceof DOMElement ? $context->selectorProjections->tableMarker($context->pathOf($table)) : '';
+        if ( 'caption' === $tag ) {
+            return '' === $marker ? null : '.' . $marker . '>figcaption' . $this->selectorSpecificityShims($parsed, $context)
+                . ( null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']) );
+        }
         $path = $table instanceof DOMElement ? $this->serializedTableDescendantPath($table, $element, $context) : '';
         if ( '' === $marker || '' === $path ) {
             return null;

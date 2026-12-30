@@ -58,7 +58,8 @@ foreach (array('native', 'navigation') as $subject) {
                 foreach ($page['document_metadata'][$key] as $name => $value) $dom->getElementsByTagName($tag)->item(0)->setAttribute($name, $value);
             }
             // Render the public navigation contract's host/container/item.
-            // Its route-specific classes are emitted on the host by Core.
+            // Its route-specific classes are emitted on the host by Core, and
+            // the item's own on the item.
             if ('navigation' === $subject) {
                 preg_match('/wp:navigation (\{.*?\}) \/-->/', $page['canonical_block_markup'], $block);
                 $attributes = json_decode($block[1], true);
@@ -66,8 +67,9 @@ foreach (array('native', 'navigation') as $subject) {
                 $nav->setAttribute('class', 'wp-block-navigation ' . $attributes['className']);
                 $ul = $dom->createElement('ul');
                 $ul->setAttribute('class', 'wp-block-navigation__container');
+                preg_match('/wp:navigation-link (\{.*?\}) \/-->/', array_column($plan['menus'], 'block_markup', 'token')[preg_replace('/^.*:|\}\}$/', '', $attributes['ref'])], $link);
                 $li = $dom->createElement('li');
-                $li->setAttribute('class', 'wp-block-navigation-item foo');
+                $li->setAttribute('class', 'wp-block-navigation-item foo ' . json_decode($link[1], true)['className']);
                 $ul->appendChild($li);
                 $nav->appendChild($ul);
                 $dom->getElementsByTagName('body')->item(0)->appendChild($nav);

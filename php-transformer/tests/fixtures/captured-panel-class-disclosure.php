@@ -21,10 +21,10 @@ $component = array(
     ),
 );
 
-return array('html' => $html, 'component' => $component, 'compile' => static function (string $html, array $component): array {
+return array('html' => $html, 'component' => $component, 'compile' => static function (string $html, array ...$components): array {
     return (new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => array(
         'website/index.html' => $html,
         'capture-receipt.json' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => array(array('url' => 'https://example.test/', 'path' => 'website/index.html'))), JSON_THROW_ON_ERROR),
-        'interaction-states.json' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v3', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => array($component)))), JSON_THROW_ON_ERROR),
+        'interaction-states.json' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v3', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => $components))), JSON_THROW_ON_ERROR),
     )))->toArray();
 });

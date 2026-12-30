@@ -1087,6 +1087,7 @@ final class AuthorStylesheetProjector
             }
             return $css;
         }
+        $authoredBody = $body;
         $projection = $this->ruleBodyProjector->projectWithDeclarations(
             $prelude,
             $body,
@@ -1107,7 +1108,13 @@ final class AuthorStylesheetProjector
         $margins = array_filter($declarations, static fn (string $name): bool => 'margin' === $name || str_starts_with($name, 'margin-') || ($hasButtonSubjects && in_array($name, array('align-self', 'justify-self', 'place-self'), true)), ARRAY_FILTER_USE_KEY);
         $mediaTextImagePrelude = $this->projectMediaTextImagePrelude($prelude, $context);
         if ( '' !== $mediaTextImagePrelude ) {
-            return $mediaTextImagePrelude . '{' . $body . '}';
+            // The other subjects of the rule are not the photo: they keep it.
+            $others = array_filter(
+                CssStylesheetTransformer::splitSelectorList($prelude) ?? array(),
+                fn (string $selector): bool => '' === $this->projectMediaTextImagePrelude($selector, $context)
+            );
+            return $mediaTextImagePrelude . '{' . $body . '}'
+                . (array() === $others ? '' : $this->emitProjectedStyleRule(implode(',', $others), $authoredBody, $context, $inConditional, $conditions));
         }
         $imagePrelude = $this->projectAuthorImageSelectorPrelude($prelude, $context);
         $imagePlacement = $this->imageLeafPlacementProjection($prelude, $body, $declarations, $imagePrelude, $context);
@@ -4215,9 +4222,54 @@ final class AuthorStylesheetProjector
         if ( array() !== $size && array() !== $marked ) {
             $rule .= implode(',', $marked) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($size) . '}';
         }
+        $rule .= $this->adjacentImageLeafRule($selectors, $declarations, $context);
         $movedPrelude = array() === $moved ? '' : $this->projectAuthorImageSelectorPrelude(implode(',', $moved), $context);
 
         return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit;object-fit:inherit;object-position:inherit' . $fillBody . '}';
+    }
+
+    /**
+     * `.hero > img` and `h2 + img` name the image by its place beside another
+     * element. Its figure now has that place, so the authored selector matches
+     * nothing: state the image's own look on the leaf inside the figure.
+     *
+     * @param list<string> $selectors
+     * @param array<string, string> $declarations
+     */
+    private function adjacentImageLeafRule(array $selectors, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $look = array_filter(
+            $declarations,
+            static fn (string $property): bool => ! str_starts_with($property, 'margin') && ! NativeImageLeafPresentation::isPlacementProperty($property),
+            ARRAY_FILTER_USE_KEY
+        );
+        if ( array() === $look ) {
+            return '';
+        }
+        $arms = array();
+        foreach ( $selectors as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported']
+                || ! in_array(end($parsed['combinators']), array( '>', '+', '~' ), true)
+                || ! $this->subjectStaysOnImage($selector, $context) ) {
+                continue;
+            }
+            $paths = array();
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $image ) {
+                if ( 'img' === strtolower($image->tagName) && $image->parentNode instanceof DOMElement ) {
+                    $paths['a' === strtolower($image->parentNode->tagName) ? 1 : 0] = true;
+                }
+            }
+            if ( array() === $paths ) {
+                continue;
+            }
+            $leaves = CssValueSplitter::splitTopLevel($this->selectors->projectImageSelector($selector, $parsed, $context), array(','));
+            foreach ( array_intersect_key($leaves, $paths) as $leaf ) {
+                $this->pushScopedImageArm($arms, $selector, trim($leaf), $context);
+            }
+        }
+
+        return array() === $arms ? '' : implode(',', $arms) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($look) . '}';
     }
 
     /**
