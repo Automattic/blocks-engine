@@ -755,18 +755,18 @@ final class RichTextMaterializer implements RichTextMaterialization
     private function rulesOutreachCarrierStyle(DOMElement $span): bool
     {
         $styles = $this->session->sourceStyleResolutionState();
-        foreach ( $styles->matchingRules($span, 'static-conditional-pseudo') as $rule ) {
-            // `*` reaches the mark as it is, and a class rule has its own marker.
+        // `*` reaches the mark as it is, and a class rule has its own marker.
+        $namesSpan = static function (array $rule) use ($styles): bool {
             $compounds = $styles->parsedSelector((string) ($rule['selector'] ?? ''))['compounds'] ?? array();
-            if ( 'span' !== strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? '')) ) {
-                continue;
-            }
-            if ( isset($rule['pseudo'])
-                || array() !== array_diff(array_keys($rule['declarations'] ?? array()), self::INLINE_VISUAL_PROPERTIES, array( 'vertical-align' )) ) {
+            return 'span' === strtolower((string) ($compounds[array_key_last($compounds) ?? 0]['type'] ?? ''));
+        };
+        foreach ( $styles->pseudoElementRules() as $rule ) {
+            if ( $namesSpan($rule) && $styles->matches($span, (string) ($rule['selector'] ?? '')) ) {
                 return true;
             }
         }
-        return false;
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($span, null, $namesSpan);
+        return array() !== array_diff(array_keys($declared), self::INLINE_VISUAL_PROPERTIES, array( 'vertical-align' ));
     }
 
     /** @return array<string, string> */

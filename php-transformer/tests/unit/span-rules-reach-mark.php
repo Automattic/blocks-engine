@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 $cases = array(
     'position' => array( 'h1 span{position:relative;white-space:nowrap}', 'position:relative', true ),
     'drawn line' => array( 'h1 span{color:red}h1 span:after{content:"";background:blue}', 'background:blue', true ),
+    'opacity' => array( 'h1 span{color:red}@media(max-width:600px){h1 span{opacity:.5}}', 'opacity:.5', true ),
     'text style only' => array( 'h1 span{color:red}', '', false ),
 );
 foreach ( $cases as $name => [ $css, $declaration, $reaches ] ) {
