@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
@@ -1582,8 +1583,8 @@ final class WrapperCoalescer
     /** Elements {@see self::rulesAreCompiled()} reads before it keeps the wrapper unproven. */
     private const COMPILED_RULES_ELEMENT_BUDGET = 4000;
 
-    /** @var array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}|null */
-    private ?array $authoredSelectors = null;
+    /** @var array<string, array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}> By the frame scopes left out. */
+    private array $authoredSelectors = array();
 
     private const USER_ACTION_STATE = '/(?<![:\\\\]):(?:hover|focus-visible|focus-within|focus|visited|active|target)(?![\w-])/i';
 
@@ -1606,7 +1607,10 @@ final class WrapperCoalescer
      */
     public function rulesAreCompiled(DOMElement $wrapper): bool
     {
-        $authored = $this->authoredSelectors ??= $this->indexAuthoredSelectors();
+        // An inlined frame's rules reach no element outside it, wherever a
+        // wrapper around the frame goes.
+        $otherFrames = $this->session->authorStyleAnalysis()->otherFrameScopes($wrapper);
+        $authored = $this->authoredSelectors[implode(' ', $otherFrames)] ??= $this->indexAuthoredSelectors($otherFrames);
         foreach (SourceDom::classNames($wrapper) as $class) {
             if (isset($authored['tokens']['.' . $class])) return false;
         }
@@ -1649,16 +1653,17 @@ final class WrapperCoalescer
      * matched without its pseudo-element and pseudo-classes, so it matches
      * at least where it could; one the matcher cannot read matches anywhere.
      *
+     * @param list<string> $otherFrames Scopes whose rules are left out.
      * @return array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}
      */
-    private function indexAuthoredSelectors(): array
+    private function indexAuthoredSelectors(array $otherFrames): array
     {
         $index = array('tokens' => array(), 'local' => array(), 'descendant' => array(), 'structural' => array());
         $universal = CssSelectorMatcher::parse('*');
         foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
             foreach ($rule['selectors'] as $entry) {
                 $text = trim((string) preg_replace('~/\*.*?\*/~s', '', (string) $entry['selector']));
-                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text)) continue;
+                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text) || AuthorStyleAnalysis::isScopedTo($text, $otherFrames)) continue;
                 $bare = (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', '[]', $text);
                 if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $bare, $tokens, PREG_SET_ORDER)) {
                     foreach ($tokens as $token) $index['tokens'][$token[1] . stripslashes($token[2])] = true;

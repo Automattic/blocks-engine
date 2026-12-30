@@ -39,6 +39,13 @@ final class CaptureEvidence
     /** On an iframe: its src names an opaque captured document asset. */
     public const EMBEDDED_DOCUMENT = 'data-blocks-engine-capture-embedded-document';
 
+    /**
+     * Class on the root element of a frame's document that the capture put in
+     * the frame's place. Its parent is the frame's own box, whose capture
+     * classes scope the document's styles.
+     */
+    public const INLINED_FRAME_ROOT_CLASS = 'data-blocks-engine-capture-frame-html';
+
     // Document variants and responsive documents.
 
     /** Presence marks an element as a body-equivalent captured document root. */
