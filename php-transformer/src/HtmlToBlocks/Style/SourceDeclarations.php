@@ -31,6 +31,14 @@ final class SourceDeclarations
      */
     public static function parse(string $style): array
     {
+        // Most elements have no style attribute, and readers ask about the
+        // same few declaration lists again for every element.
+        return '' === $style ? array() : CssRuleTreeCache::memo('declarations:physical', $style, static fn (): array => self::parsePhysical($style));
+    }
+
+    /** @return array<string, string> */
+    private static function parsePhysical(string $style): array
+    {
         $declarations = array();
         $authored = self::verbatim($style, true);
         foreach ( $authored as $name => $value ) {
