@@ -34,7 +34,7 @@ final class CopyToClipboardBlockGenerator
                 'style' => array( 'type' => 'string', 'default' => '' ),
                 'label' => array( 'type' => 'string', 'default' => '' ),
                 'copyText' => array( 'type' => 'string', 'default' => '' ),
-                'action' => array( 'type' => 'string', 'enum' => array( '', 'copy-page-address', 'print', 'play-media' ), 'default' => '' ),
+                'buttonAction' => array( 'type' => 'string', 'enum' => array( '', 'copy-page-address', 'print', 'play-media' ), 'default' => '' ),
                 'mediaToken' => array( 'type' => 'string', 'default' => '' ),
                 'iconHtml' => array( 'type' => 'string', 'default' => '' ),
                 'copiedAnnouncement' => array( 'type' => 'string', 'default' => 'Copied' ),
@@ -61,7 +61,7 @@ final class CopyToClipboardBlockGenerator
         $markup = '<button type="button"';
         $ariaLabel = (string) ($attrs['ariaLabel'] ?? '');
         $label = (string) ($attrs['label'] ?? '');
-        $action = $attrs['action'] ?? '';
+        $action = $attrs['buttonAction'] ?? '';
         $playsMedia = 'play-media' === $action;
         if ( '' === $ariaLabel ) {
             $ariaLabel = '' !== $label ? $label : match ( $action ) {

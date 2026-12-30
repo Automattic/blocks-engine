@@ -261,7 +261,8 @@ final class CopyToClipboardConverter implements ElementConverter
             'style' => SourceDom::attr($element, 'style'),
             'label' => $label,
             'copyText' => $copyText,
-            'action' => $action,
+            // Not named `action`: site plan steps resolve that name as a form's URL.
+            'buttonAction' => $action,
             'mediaToken' => $mediaToken,
             'iconHtml' => $generator->safeIcon($iconHtml),
             'copiedAnnouncement' => in_array($action, array( 'print', 'play-media' ), true) ? '' : 'Copied',
