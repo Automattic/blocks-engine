@@ -245,8 +245,9 @@ $assert($cache->candidateRuleMisses <= $distinct, 'candidate-list misses fall to
 $assert(0 === $cache->candidateRuleEvictions, 'every distinct signature fits the candidate bound', json_encode($counters));
 $assert($cache->matchExecutions * 3 < $lookups, 'subject-only selector results are shared across equal-signature elements', json_encode($counters));
 
-// An element's ancestor tokens copy its whole lineage, and compose keeps one
-// cache per route alive: a long document must not keep a copy per element.
+// Compose keeps one cache per route alive, so a long document must not keep
+// the ancestor tokens of every element. A page's every selector is asked of the
+// same elements in turn, so what an ancestor offers is still read only once.
 $deep = new DOMDocument();
 $deep->loadHTML('<body class="theme">' . str_repeat('<div class="row"><p><b>x</b></p></div>', 600) . '</body>');
 $lineage = new CssSelectorMatchCache();
@@ -257,6 +258,17 @@ foreach ( $deep->getElementsByTagName('b') as $bold ) {
     $assert(! $lineage->matches($bold, '.other .row b', $absent)['matches'], 'a selector missing an ancestor does not');
 }
 $kept = count((new ReflectionProperty(CssSelectorMatchCache::class, 'ancestorTokens'))->getValue($lineage));
-$assert(600 === $lineage->ancestorRejections && $kept <= 128, 'ancestor tokens of a long document stay bounded', (string) $kept);
+$answered = 0;
+foreach ( (new ReflectionProperty(CssSelectorMatchCache::class, 'ancestorAnswers'))->getValue($lineage) as $answers ) $answered += count($answers);
+$assert(600 === $lineage->ancestorRejections && $kept <= 256 && $answered <= 32768, 'ancestor tokens of a long document stay bounded', $kept . ' ' . $answered);
+$list = new DOMDocument();
+$list->loadHTML('<body class="theme">' . str_repeat('<div class="row"><b>x</b></div>', 200) . '</body>');
+$held = iterator_to_array($list->getElementsByTagName('*'));
+$repeated = new CssSelectorMatchCache();
+foreach ( range(1, 20) as $rule ) {
+    $selector = '.theme .row b:not(.n' . $rule . ')';
+    foreach ( $list->getElementsByTagName('b') as $bold ) $repeated->matches($bold, $selector, CssSelectorMatcher::parse($selector));
+}
+$assert(201 === $repeated->ancestorTokenReads, 'each ancestor is read once for twenty selectors', (string) $repeated->ancestorTokenReads);
 
 fwrite(STDOUT, 'Selector match cache signature contract passed ' . json_encode($counters) . PHP_EOL);

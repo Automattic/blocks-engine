@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 
 $assert = static function (bool $condition, string $message): void {
@@ -82,4 +83,50 @@ $readsFor = static function (int $rules) use ($counting, $assert): int {
 $few = $readsFor(2);
 $many = $readsFor(40);
 $assert($few > 0 && $few === $many, 'device lookups do not grow with the rules (2 rules: ' . $few . ', 40 rules: ' . $many . ')');
+$document = new DOMDocument();
+$document->registerNodeClass(DOMElement::class, $counting::class);
+$document->loadHTML('<!doctype html>' . str_repeat('<div>', 20) . str_repeat('<p>Leaf</p>', 40) . str_repeat('</div>', 20));
+// Keep the wrappers alive, as the source analysis does during compilation.
+$elements = iterator_to_array($document->getElementsByTagName('*'));
+$leaves = array_filter($elements, static fn (DOMElement $node): bool => 'p' === $node->tagName);
+$leaves = array_values($leaves);
+$state = new SourceStyleResolutionState();
+$copies = $state->deviceCopies();
+$before = $counting::$reads;
+foreach ($leaves as $leaf) {
+    $assert(array('desktop') === $copies->devicesReading($leaf), 'ungated text reads the desktop sheet');
+}
+$assert($counting::$reads - $before <= 2 * (40 + 22), 'siblings should not reread their shared device gates');
+$leaves[0]->parentNode->setAttribute(CaptureEvidence::DEVICE_ONLY, 'mobile');
+$state->invalidateSelectorMatches();
+$assert(array('mobile') === $state->deviceCopies()->devicesReading($leaves[0]), 'invalidation refreshes inherited device gates');
+
+$state->installStylesheetAnalysis(array(), array(
+    'static' => array(), 'navigation_state' => array(), 'reveal_state' => array(),
+    'image_shape' => array(), 'pseudo' => array(), 'custom_properties' => array(),
+    'conditional' => array(array(
+        'selector' => 'body', 'conditions' => array('@media (prefers-color-scheme: dark)'),
+        'cascadedDeclarations' => array('--ink' => 'white'),
+    )),
+));
+foreach ($leaves as $leaf) {
+    for ($repeat = 0; $repeat < 5; ++$repeat) {
+        $assert(array('--ink' => true) === $state->liveColorSchemeProperties($leaf), 'dark palette token is inherited');
+    }
+}
+$assert(count($elements) === $state->colorSchemePropertyReads, 'each element reads its own conditional rules once');
+
+$state->installStylesheetAnalysis(array(), array(
+    'static' => array(
+        array('selector' => 'p', 'declarations' => array('color' => 'red')),
+        array('selector' => 'p', 'customPropertyReferences' => array('--ink')),
+    ),
+    'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(),
+    'image_shape' => array(), 'pseudo' => array(), 'custom_properties' => array(),
+));
+$before = $state->selectorMatchCache->candidateRuleChecks;
+foreach ($leaves as $leaf) {
+    $assert(1 === count($state->matchingRules($leaf, 'static-conditional-pseudo-readers')), 'only the variable reader remains a candidate');
+}
+$assert(1 === $state->selectorMatchCache->candidateRuleChecks - $before, 'the shared subject candidate list excludes nonreaders');
 echo "Source style element identity passed.\n";

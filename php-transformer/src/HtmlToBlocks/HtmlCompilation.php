@@ -1460,7 +1460,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         (new Elements\ListingSortPopupLowering($commerce, $authorDeclares))->lower($body, static fn (): bool => (bool) ($options['source_has_purchase_affordance'] ?? $commerce->hasPurchaseAffordance($body)));
         Elements\DatePickerLowering::lower($body);
         $timer->start('transform.author_selector_preparation');
-        $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session);
+        // The boxes of options no visitor can open stay while markers are
+        // named, which read the elements around them, but no rule is read for them.
+        $optionLists = new Elements\UnopenedOptionLists($this->session, $authorDeclares);
+        $unopenedOptions = $this->session->usesFallbackReductionMode() ? array() : $optionLists->options($body, (string) ($options['declarative_state_html'] ?? $html));
+        $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session, $optionLists::boxes($unopenedOptions));
+        $optionLists->keepText($unopenedOptions);
         $this->session->fallbackEmitter()->configure($this->session->transformationProvenanceState()->fallback(), $this->session->runtimeBehaviorState()->runtimeScriptMetadata(), $this->session->runtimeSelectorState(), $this->session->authorSelectorProjectionState()->tagMarkers());
         // Author-selector preparation marks source nodes for later projection.
         // General style matching begins only after those source mutations settle.

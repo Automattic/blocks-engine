@@ -6,6 +6,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 
 // A utility class (`.t-primary{color:…!important}`, `.p-0{padding:0!important}`)
 // is imported as the block's own value too. That block renders the same whether
@@ -59,4 +61,21 @@ $expect(true, $reaches($link('State'), 'color'), 'a button whose colour another 
 $expect(true, $reaches($group('plain'), 'padding-top'), 'an unedited group');
 $expect(false, $reaches($group('plain'), 'padding-top', 'padding-top:23px'), 'a group beside one that restates the rule, once edited');
 $expect(false, $reaches($group('card'), 'padding-top'), 'a group restating the rule');
+$work = array();
+foreach (array(0, 20) as $extraRules) {
+    $extraCss = '';
+    $extraMarkup = '';
+    for ($index = 0; $index < $extraRules; ++$index) {
+        $extraCss .= '.other-' . $index . ':hover{color:red!important}';
+        $extraMarkup .= '<span class="other-' . $index . '">Other</span>';
+    }
+    $cache = new HtmlTransformerAnalysisCache();
+    (new HtmlTransformer(analysisCache: $cache))->transform(
+        '<style>' . $css . $extraCss . '</style>' . str_replace('Intro', 'Intro ' . $extraMarkup, $html)
+    );
+    $work[] = $cache->importantStateRuleChecks;
+}
+if (0 === $work[0] || $work[0] !== $work[1]) {
+    throw new RuntimeException('Unexpected important state rule work: ' . implode(', ', $work));
+}
 echo "Important value restated by its block passed\n";
