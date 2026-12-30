@@ -1,0 +1,132 @@
+@font-face{font-family:"Gabarito";src:url("../fonts/gabarito-latin-wght-normal.woff2") format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("../fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");font-weight:200 800;font-display:swap}
+
+:root{
+  --ink:#17283F;      /* slate navy */
+  --wall:#F6C945;     /* yellow painted wall */
+  --door:#B92B22;     /* red front door */
+  --sky:#D8EDF6;      /* sky in the glass */
+  --hedge:#A9D3C2;    /* green on the map */
+  --sash:#FFFFFF;     /* white window paint */
+  --head:"Gabarito",system-ui,sans-serif;
+  --body:"Atkinson Hyperlegible Next",system-ui,sans-serif;
+  --edge:clamp(1.25rem,5vw,5rem);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--sash);color:var(--ink);font:400 1.125rem/1.55 var(--body)}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3,p,ol,ul,dl,dd{margin:0}
+ol,ul{padding:0;list-style:none}
+h1,h2,h3{font-family:var(--head);text-wrap:balance}
+h1{font-weight:800;font-size:clamp(3rem,6.6vw,6.5rem);line-height:.94;letter-spacing:-.03em}
+h2{font-weight:800;font-size:clamp(2.25rem,4.4vw,4rem);line-height:1;letter-spacing:-.02em}
+h3{font-weight:700;font-size:1.5rem;line-height:1.15}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:1rem;top:1rem;z-index:9;background:var(--sash);padding:.75rem 1rem}
+
+/* Header */
+.top{background:var(--wall);display:flex;align-items:center;justify-content:space-between;gap:1rem 2rem;padding:1.25rem var(--edge)}
+.brand{display:flex;align-items:center;gap:.75rem;font:800 1.5rem/1 var(--head);letter-spacing:-.01em;text-decoration:none;white-space:nowrap}
+.top nav{display:flex;align-items:center;gap:2rem}
+.top nav a{text-decoration:none;padding:.6rem 0}
+.top nav a:hover{text-decoration:underline}
+.top nav .nav-join{font-weight:700;border:2px solid var(--ink);padding:.5rem 1rem}
+.top nav .nav-join:hover{background:var(--ink);color:var(--sash);text-decoration:none}
+
+/* Hero: a painted wall with a window in it */
+.hero{background:var(--wall);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(2rem,5vw,5rem);align-items:center;padding:1.5rem var(--edge) 5.5rem}
+.hero-text>p{margin-top:1.75rem;max-width:34ch;font-size:1.25rem}
+.hero-text>.actions{display:flex;flex-wrap:wrap;align-items:center;gap:1rem 1.75rem;max-width:none;font-size:1.125rem}
+.button{background:var(--ink);color:var(--sash);font-weight:700;text-decoration:none;padding:1rem 1.6rem}
+.button:hover{background:var(--door)}
+.window{position:relative;background:var(--sash);padding:clamp(.75rem,1.6vw,1.5rem);display:grid;gap:clamp(.75rem,1.6vw,1.5rem);box-shadow:0 0 0 3px rgba(23,40,63,.14)}
+.window::after{content:"";position:absolute;left:-3%;right:-3%;top:100%;height:clamp(1rem,2vw,1.75rem);background:var(--sash);box-shadow:0 10px 0 rgba(23,40,63,.16)}
+.transom{width:100%}
+.pane{position:relative;overflow:hidden;aspect-ratio:4/3}
+.pane .dirty,.pane .strip{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.strip-1{clip-path:inset(0 0 66.6% 0)}
+.strip-2{clip-path:inset(33.3% 0 33.3% 0)}
+.strip-3{clip-path:inset(66.6% 45% 0 0)}
+.pane .squeegee{position:absolute;height:33.4%;width:auto;left:54%;top:66.6%}
+
+/* The window is wiped once when the page opens */
+@media (prefers-reduced-motion:no-preference){
+  .strip-1{animation:wipe-1 1s .5s ease-in-out both}
+  .strip-2{animation:wipe-2 1s 1.6s ease-in-out both}
+  .strip-3{animation:wipe-3 .8s 2.7s ease-out both}
+  .pane .squeegee{animation:pull 3s .5s both}
+}
+@keyframes wipe-1{from{clip-path:inset(0 100% 66.6% 0)}}
+@keyframes wipe-2{from{clip-path:inset(33.3% 0 33.3% 100%)}}
+@keyframes wipe-3{from{clip-path:inset(66.6% 100% 0 0)}}
+@keyframes pull{
+  0%{left:-1%;top:0;transform:none;animation-timing-function:ease-in-out}
+  33.3%{left:99%;top:0;transform:none;animation-timing-function:step-end}
+  36.6%{left:99%;top:33.3%;transform:translateX(-100%) scaleX(-1);animation-timing-function:ease-in-out}
+  70%{left:1%;top:33.3%;transform:translateX(-100%) scaleX(-1);animation-timing-function:step-end}
+  73.3%{left:-1%;top:66.6%;transform:none;animation-timing-function:ease-out}
+  100%{left:54%;top:66.6%;transform:none}
+}
+
+/* What gets cleaned */
+.cleaned{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;background:var(--sash)}
+.house{width:100%;height:100%;object-fit:cover}
+.cleaned-text{padding:4rem var(--edge)}
+.cleaned-text>p{margin-top:1rem;max-width:46ch}
+.keys{counter-reset:k;margin:2.25rem 0 2rem;display:grid;gap:1.5rem}
+.keys li{counter-increment:k;display:grid;grid-template-columns:3rem 1fr;column-gap:1.1rem}
+.keys li::before{content:counter(k);grid-row:1/3;width:3rem;height:3rem;border-radius:50%;border:3px solid var(--ink);background:var(--wall);display:grid;place-items:center;font:800 1.5rem/1 var(--head)}
+.keys p{max-width:40ch;margin-top:.2rem}
+
+/* The round */
+.round{background:var(--hedge);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.round-text{padding:5.5rem var(--edge)}
+.steps{counter-reset:s;margin-top:2.5rem;display:grid;gap:1.75rem}
+.steps li{counter-increment:s;max-width:42ch}
+.steps h3::before{content:counter(s) ". "}
+.steps p{margin-top:.3rem}
+.where{margin-top:3rem}
+.plates{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1rem}
+.plates li{background:var(--sash);border:3px solid var(--ink);font:700 1.125rem/1 var(--head);padding:.75rem 1rem}
+.map{width:100%;height:100%;object-fit:cover;object-position:50% 30%}
+
+/* Questions */
+.questions{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:2rem clamp(2rem,5vw,5rem);padding:6rem var(--edge)}
+.answers{border-top:3px solid var(--ink)}
+details{border-bottom:3px solid var(--ink)}
+summary{cursor:pointer;font:700 1.5rem/1.2 var(--head);padding:1.25rem 0}
+summary::marker{color:var(--door)}
+details p{padding:0 0 1.5rem;max-width:58ch}
+
+/* Get on the round */
+.join{background:var(--door);color:var(--sash);display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:3rem;align-items:end;padding:5.5rem var(--edge) 0}
+.join-text{padding-bottom:5.5rem}
+.join-text>p{margin-top:1.25rem;max-width:44ch;font-size:1.25rem}
+.join dl{margin-top:2.5rem;display:grid;gap:1.5rem}
+.join dd{font:800 clamp(1.75rem,3.4vw,3rem)/1.05 var(--head);letter-spacing:-.015em}
+.kit{width:100%;max-width:30rem;justify-self:end}
+
+footer{background:var(--ink);color:var(--sash);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem 2rem;padding:1.75rem var(--edge)}
+.join :focus-visible,footer :focus-visible{outline-color:var(--sash)}
+
+@media (max-width:860px){
+  .top nav a:not(.nav-join){display:none}
+  .hero,.cleaned,.round,.questions,.join{grid-template-columns:minmax(0,1fr)}
+  .hero{padding-top:1rem;gap:2.5rem}
+  .cleaned-text{padding-block:3rem 4.5rem}
+  .round-text{padding-block:4rem 3rem}
+  .map{height:auto;aspect-ratio:1}
+  .questions{padding-block:4.5rem}
+  .join{padding-top:4rem;gap:0}
+  .join-text{padding-bottom:2.5rem}
+  .kit{max-width:20rem;justify-self:center}
+}
+@media (max-width:460px){
+  .top{gap:.75rem}
+  .brand{font-size:1.1rem;gap:.5rem}
+  .brand img{width:34px;height:34px}
+  .top nav{display:none}
+}

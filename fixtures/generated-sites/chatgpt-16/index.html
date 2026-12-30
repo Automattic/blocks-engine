@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#fffaf0">
+<title>Poppy Pop • Kids’ Birthday Party Entertainer</title>
+<meta name="description" content="Silly magic, balloon animals and games for kids’ birthdays. Meet Poppy, choose your party package and plan your celebration.">
+<link rel="icon" href="images/hat.svg">
+<link rel="stylesheet" href="style.css">
+<script src="party.js" defer></script>
+</head>
+<body id="home">
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="4.75" width="18" height="16.5" rx="3"/><path d="M7.5 2.5v5m9-5v5M3 10h18m-13 5 2.5 2.5L16 13"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="rays" viewBox="0 0 70 70"><path d="M55 31L48 6M33 41L9 21M26 62L4 60" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/></symbol>
+<symbol id="shine" viewBox="0 0 47 57"><path d="M21 4Q23 -3 26 4Q28 24 44 26Q50 28 43 31Q28 33 26 53Q23 61 21 53Q18 34 4 31Q-4 28 4 26Q18 24 21 4" fill="currentColor"/></symbol>
+<symbol id="curl" viewBox="0 0 121 80"><path d="M6 71C8 37 57 12 66 33C77 58 27 66 35 34C42 7 76 3 112 8" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round"/></symbol>
+</defs></svg>
+<header class="wrap">
+<a href="#home" class="brand"><img src="images/hat.svg" alt=""><img src="images/logo.svg" alt="Poppy Pop"></a>
+<nav id="navigation" aria-label="Main">
+<a href="#home" aria-current="location">Home</a>
+<a href="#packages">Party packages</a>
+<a href="#meet">Meet Poppy</a>
+<a href="#faq">FAQs</a>
+</nav>
+<a class="button pink" href="#book"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#calendar"/></svg>Book a party</a>
+<button id="toggle" aria-controls="navigation" aria-expanded="false" aria-label="Menu"><span></span></button>
+</header>
+<main>
+<section class="hero wrap">
+<div class="intro">
+<h1><svg class="rays" aria-hidden="true" viewBox="0 0 70 70"><use href="#rays"/></svg><img src="images/laughs.svg" alt="Big laughs."><img class="magic" src="images/magic.svg" alt="Big magic!"></h1>
+<p>Hi, I’m Poppy! I bring silly magic, balloon animals and giggle-filled games to birthday parties for kids aged 3–9.</p>
+<a class="button" href="#packages">See party packages<svg class="icon down" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></a>
+</div>
+<div class="scene">
+<svg viewBox="0 0 650 550" class="photo" role="img" aria-label="Poppy showing a pink balloon dog to laughing children at a birthday party">
+<defs><path id="outline" d="M131 72 C205 9 337 -4 429 23 C484 40 495 78 540 95 C630 129 658 211 626 293 C609 338 647 392 574 453 C527 493 473 478 419 506 C336 551 231 549 169 505 C107 461 25 463 18 363 C14 313 37 285 21 238 C-8 154 59 95 131 72Z"/><clipPath id="blob"><use href="#outline"/></clipPath></defs>
+<use href="#outline" stroke="white" stroke-width="20" fill="white"/><image href="images/balloon-magic.webp" width="650" height="550" clip-path="url(#blob)" preserveAspectRatio="xMidYMid slice"/>
+</svg>
+<img src="images/star.svg" alt="" class="star">
+<svg class="curl" aria-hidden="true" viewBox="0 0 121 80"><use href="#curl"/></svg>
+<svg class="shine large" aria-hidden="true" viewBox="0 0 47 57"><use href="#shine"/></svg>
+<svg class="shine small" aria-hidden="true" viewBox="0 0 47 57"><use href="#shine"/></svg>
+<i class="bit b1"></i><i class="bit b2"></i><i class="bit b3"></i><i class="bit b4"></i><i class="bit b5"></i><i class="bit b6"></i>
+</div>
+<i class="bit b7"></i><i class="bit b8"></i>
+<svg class="edge-curl" aria-hidden="true" viewBox="0 0 121 80"><use href="#curl"/></svg>
+</section>
+<section class="packages scallop" id="packages">
+<div class="wrap">
+<h2><svg aria-hidden="true" viewBox="0 0 47 57"><use href="#shine"/></svg><img src="images/packages.svg" alt="Party packages"><svg aria-hidden="true" viewBox="0 0 47 57"><use href="#shine"/></svg></h2>
+<div class="cards">
+<article>
+<img src="images/bubbles.svg" alt="">
+<h3>Little Giggles</h3><strong>45 minutes · Ages 3–5</strong>
+<p>Chase bubbles, help a puppet find his missing sock and make a magic scarf appear. Short games leave plenty of time for cake.</p>
+<a href="#book" data-party="Little Giggles">Choose Little Giggles <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></a>
+</article>
+<article>
+<img src="images/magic-hat.svg" alt="">
+<h3>Magic Mayhem</h3><strong>60 minutes · Ages 4–8</strong>
+<p>The birthday kid takes the wand for a comedy magic show. Everyone joins in for silly games and goes home with a balloon animal.</p>
+<a href="#book" data-party="Magic Mayhem">Choose Magic Mayhem <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></a>
+</article>
+<article>
+<img src="images/disco.svg" alt="">
+<h3>Disco Pop</h3><strong>90 minutes · Ages 6–9</strong>
+<p>Learn a magic trick, freeze in your funniest pose and invent a dance with your friends. The birthday kid picks the final song.</p>
+<a href="#book" data-party="Disco Pop">Choose Disco Pop <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></a>
+</article>
+</div></div>
+</section>
+<section id="meet" class="wrap meet">
+<div class="portrait"><img src="images/poppy.webp" alt="Poppy with a magic wand and a top hat full of bright scarves"><svg aria-hidden="true" viewBox="0 0 70 70"><use href="#rays"/></svg></div>
+<div>
+<h2><img src="images/meet.svg" alt="Meet Poppy"></h2>
+<p>My favourite part of a show is when a whole room of kids spots the trick before I do. Especially when the missing scarf is stuck to my back.</p>
+<p>Before the big day, tell me what makes your child laugh. If they love the spotlight, I’ll put them in charge of the magic. If they’d rather watch from your lap, we’ll make the magic happen from there.</p>
+<a href="#book" class="button pink">Plan a party<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></a>
+</div>
+</section>
+<section class="faq" id="faq">
+<h2><img src="images/faq.svg" alt="FAQs"></h2>
+<details><summary>What do I need to set up?</summary><p>A clear patch of floor for the show, a little space for dancing and a power socket for the music. I bring the props, games and speaker.</p></details>
+<details><summary>Can you come to our home?</summary><p>Yes! Living rooms, back gardens and community halls can all work. For outdoor parties, please have an indoor space ready in case it rains.</p></details>
+<details><summary>What if the kids are different ages?</summary><p>Choose a package for the birthday child and tell me the age range of their guests. I can mix quieter games with team challenges so younger siblings and older friends can play together.</p></details>
+<details><summary>How much does a party cost?</summary><p>It depends on the package, guest count and travel. Share your party details below so I can check the date and give you a quote.</p></details>
+</section>
+<section class="book scallop" id="book">
+<h2><img src="images/party.svg" alt="Let’s party!"></h2>
+<p>Pick a date and a party to start your enquiry.</p>
+<form id="enquiry">
+<label>Party date<input type="date" name="date" required></label>
+<label>Party package<select name="package"><option>Help me choose</option><option>Little Giggles</option><option>Magic Mayhem</option><option>Disco Pop</option></select></label>
+<label>Town or neighbourhood<input name="town" pattern=".*\S.*" required maxlength="80" placeholder="Where’s the party?"></label>
+<label>Number of kids<input type="number" min="1" max="999" name="guests" placeholder="Best guess" required></label>
+<button class="button" type="submit">Create enquiry<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/></svg></button>
+<div hidden id="result" tabindex="-1">
+<label>Your message<textarea rows="5" readonly></textarea></label><button type="button" id="copy">Copy message</button><span role="status"></span>
+</div>
+</form>
+<small>Preview only. You can copy your message here. Nothing is sent or booked.</small>
+</section>
+</main>
+<footer class="wrap"><a href="#home" class="brand"><img src="images/hat.svg" alt=""><img src="images/logo.svg" alt="Poppy Pop"></a><a href="#home">Back to top ↑</a></footer>
+</body>
+</html>
