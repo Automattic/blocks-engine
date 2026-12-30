@@ -311,13 +311,14 @@ final class ButtonLabelInset
     }
 
     /** A length that adds to another without knowing the container: no percentages, no negative pull. */
-    private static function isLength(string $value): bool
+    public static function isLength(string $value): bool
     {
         return 1 === preg_match('/^(?:\d+\.?\d*|\.\d+)[a-z]+$/', $value)
             || ( 1 === preg_match('/^(?:calc|min|max|clamp)\([^{}<>;]+\)$/', $value) && ! str_contains($value, '%') && ! preg_match('/(?:^|[\s(,*])-/', $value) );
     }
 
-    private static function sum(string $left, string $right): string
+    /** Two lengths as one, through calc() when their units differ. */
+    public static function sum(string $left, string $right): string
     {
         if ( CssValueInspector::isZeroLength($left) ) return $right;
         if ( preg_match('/^([\d.]+)([a-z]+)$/', $left, $a) && preg_match('/^([\d.]+)([a-z]+)$/', $right, $b) && $a[2] === $b[2] ) {

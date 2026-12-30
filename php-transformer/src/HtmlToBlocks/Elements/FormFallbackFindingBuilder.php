@@ -154,7 +154,12 @@ final class FormFallbackFindingBuilder
             controlElements: $controlElements,
             carryLabelStrut: $purchase ? null : function (int $index, DOMElement $label, array $font, float $size, float $height) use (&$finding): void {
                 $this->projectLabelStrut($finding['controls'][$index], $label, $font, $size, $height);
-            }
+            },
+            dropdownButtons: array_values(array_filter(
+                $controlElements,
+                static fn (DOMElement $control, int $index): bool => 'button' === strtolower($control->tagName) && 'combobox' === SourceDom::role($control) && ! empty($controls[$index]['options']),
+                ARRAY_FILTER_USE_BOTH
+            ))
         ))->build($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), $this->context->styleResolver);
         if ( null !== $readableFormBlock ) {
             $graph = $finding['presentation_graph'];
