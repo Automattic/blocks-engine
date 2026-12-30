@@ -32,8 +32,9 @@ final class DeclarativeProseColumns
      * beside its image or sidebar); text in any other one (`cell`: cards,
      * panels) only shows how wide that cell is. `centered` is the width of a column that
      * normal flow centers through a fixed `width`, which no `max-width` states.
+     * `text` is a digest of all the text a column holds.
      *
-     * @return array{centered:float|null,columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
+     * @return array{centered:float|null,columns:list<array{viewport:int,left:float,width:float,text:string,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -116,7 +117,7 @@ final class DeclarativeProseColumns
                 $width -= $pl + $pr;
                 if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => self::isListed($element, $titles), 'cell' => $cell, 'grid' => $inGrid, 'fixed' => $fixed);
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => self::isListed($element, $titles), 'cell' => $cell, 'grid' => $inGrid, 'fixed' => $fixed, 'text' => trim($element->textContent));
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
                 $tracks = $shares;
@@ -155,8 +156,17 @@ final class DeclarativeProseColumns
             foreach (array_slice($candidates, $first) as $candidate) {
                 if (!$candidate['listed'] && !$candidate['cell'] && $candidate['width'] > ($best['width'] ?? 0)) $best = $candidate;
             }
+            if (null !== $best) {
+                // What the column says tells a page's own text from a sidebar
+                // every page repeats.
+                $texts = array();
+                foreach (array_slice($candidates, $first) as $candidate) if (abs($candidate['left'] - $best['left']) <= 1 && abs($candidate['width'] - $best['width']) <= 1) $texts[] = $candidate['text'];
+                $best['text'] = hash('sha256', implode("\n", $texts));
+            }
             if (null !== $best) $columns[] = array_diff_key($best, array('page' => true, 'listed' => true, 'cell' => true) + (array() === $best['wrappers'] ? array('wrappers' => true) : array()));
         }
+        foreach ($candidates as &$candidate) unset($candidate['text']);
+        unset($candidate);
         // Where stacked cells are the only text a phone resolves, that column
         // says nothing about wider windows.
         if (1440 !== (end($columns)['viewport'] ?? null)) $columns = array();

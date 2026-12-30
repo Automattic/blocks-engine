@@ -94,6 +94,7 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
                 (string) $attrs['className'],
                 $this->styleResolver->inlineStyle()->emptyElementBackgroundCarrierClassName($element)
             );
+            $children = $this->session->authorStyleAnalysis()->emptyingChangesRules($element) ? array( $this->emptyContent() ) : $children;
         }
         $block = $this->blocks->createBlock('core/group', $attrs, $children, $element);
         if ( $isAuthorOwnedLayout ) {
@@ -156,5 +157,15 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
         $attrs['content'] = $content;
 
         return $this->blocks->createBlock('core/paragraph', $attrs, array(), $element);
+    }
+
+    /**
+     * Stands for the unseen content of a box whose rules ask for `:empty`.
+     *
+     * @return array<string, mixed>
+     */
+    private function emptyContent(): array
+    {
+        return $this->blocks->createBlock('core/group', array( 'className' => HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS ));
     }
 }

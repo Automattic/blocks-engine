@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssAnalysisLimits;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleListCandidates;
@@ -251,8 +252,9 @@ final class FormPresentationGraphBuilder
      * @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one.
      * @param (Closure(int, DOMElement, array<string, string>, float, float): void)|null $carryLabelStrut
      * @param array{control: DOMElement, caption: DOMElement}|null $controlCaption Visible text the caller recognized as the control's label.
+     * @param list<DOMElement> $dropdownButtons Buttons whose choices the caller captured, which a provider draws as a native select.
      */
-    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly ?array $controlCaption = null)
+    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly ?array $controlCaption = null, private readonly array $dropdownButtons = array())
     {
         $this->matchCache = $selectorMatchCache ?? new CssSelectorMatchCache();
         $this->ruleCandidates = new CssRuleListCandidates($this->matchCache);
@@ -760,6 +762,7 @@ final class FormPresentationGraphBuilder
                     );
                     foreach ( array_keys($labelInset['conditional']) as $encoded ) $conditional[$encoded] ??= array();
                 }
+                $arrow = $buttonCaption ? $this->dropdownArrow($element, $matched['base'], $conditional, $analysis['rules'], $customPropertyAnalysis['rules']) : null;
                 if ( 'label' === $role || $buttonCaption ) {
                     // The label's text is painted by its sole text carrier (a `<p>`
                     // or `<span>` inside it). Typography that carrier declares wins
@@ -793,6 +796,10 @@ final class FormPresentationGraphBuilder
                 if ( 'control' === $role && null !== $styleResolver && ! $this->truncated
                     && array() !== ($chrome = NativeButtonChrome::formControlStyles($element, $styleResolver)) ) {
                     $styles += $chrome;
+                    ksort($styles);
+                }
+                if ( null !== $arrow ) {
+                    $styles = array_replace($styles, $arrow['styles']);
                     ksort($styles);
                 }
                 if ( array() !== $styles || 'required_marker' === $role ) {
@@ -830,6 +837,11 @@ final class FormPresentationGraphBuilder
                         $precedence = $insetPatch['precedence'] + self::withoutPadding($precedence);
                         ksort($precedence);
                         $variantProvenance = array_merge(self::asPaddingProvenance($variantProvenance, false), $insetPatch['provenance']);
+                    }
+                    if ( isset($arrow['conditional'][$encoded]) ) {
+                        $patch = array_replace($patch, $arrow['conditional'][$encoded]['styles']);
+                        $precedence = array_replace($precedence, $arrow['conditional'][$encoded]['precedence']);
+                        ksort($precedence);
                     }
                     if ( 'label' === $role ) {
                         $this->carryLabelColumnGap($patch, $variantProvenance, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $condition);
@@ -1404,21 +1416,12 @@ final class FormPresentationGraphBuilder
             if ( null !== $svg || 'svg' !== strtolower($child->tagName) ) return null;
             $svg = $child;
         }
-        if ( ! $svg instanceof DOMElement || ! SourceDom::svgHasDrawableContent($svg) ) return null;
-        $markup = trim(SvgSanitizer::fromElement($svg));
-        // A glyph is painted as a standalone image, so its root names the SVG namespace.
-        if ( 1 !== preg_match('/^<svg[^>]*\sxmlns="/', $markup) ) $markup = preg_replace('/^<svg/', '<svg xmlns="http://www.w3.org/2000/svg"', $markup, 1) ?? '';
-        if ( '' === $markup || strlen($markup) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($markup) ) return null;
+        if ( ! $svg instanceof DOMElement || null === ($markup = self::glyphMarkup($svg)) ) return null;
         $paint = array( 'display', 'height', 'width', ...self::CHOICE_CONTROL_PAINT_PROPERTIES );
         $base = array_intersect_key($this->matched($svg, $rules, false, self::CHOICE_CONTROL_PAINT_PROPERTIES)['base'], array_flip($paint));
         $rest = $this->styles($base, $svg, null, $customRules);
         $checked = array_merge($rest, ($facts = $this->checkedFacts($control, $proxy, $svg, $base, $rules, $paint)) ? $this->styles($facts, $svg, self::CHECKED_STATE, $customRules) : array());
-        $size = array();
-        foreach ( array( 'width', 'height' ) as $axis ) {
-            $value = $rest[$axis] ?? (null !== ($pixels = $this->dimension(SourceDom::attr($svg, $axis))) ? $pixels . 'px' : null);
-            if ( ! is_string($value) || ! self::validGlyphLength($value) ) return null;
-            $size[$axis] = $value;
-        }
+        if ( null === ($size = $this->glyphSize($svg, $rest)) ) return null;
         $currentColor = 1 === preg_match('/currentcolor/i', $markup);
         $glyph = array( 'markup' => $markup ) + $size;
         foreach ( array( 'rest' => array( $rest, $restColor ), 'checked' => array( $checked, $checkedColor ) ) as $state => [ $own, $color ] ) {
@@ -1429,6 +1432,159 @@ final class FormPresentationGraphBuilder
             $glyph[$state] = array( 'visible' => ! $hidden ) + ( $currentColor ? array( 'color' => (string) $color ) : array() );
         }
         return $glyph['rest']['visible'] || $glyph['checked']['visible'] ? $glyph : null;
+    }
+
+    /** A drawable inline SVG as the standalone document an image can hold, or null when it cannot. */
+    private static function glyphMarkup(DOMElement $svg): ?string
+    {
+        if ( ! SourceDom::svgHasDrawableContent($svg) ) return null;
+        $markup = trim(SvgSanitizer::fromElement($svg));
+        // A glyph is painted as a standalone image, so its root names the SVG namespace.
+        if ( 1 !== preg_match('/^<svg[^>]*\sxmlns="/', $markup) ) $markup = preg_replace('/^<svg/', '<svg xmlns="http://www.w3.org/2000/svg"', $markup, 1) ?? '';
+        return '' === $markup || strlen($markup) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($markup) ? null : $markup;
+    }
+
+    /**
+     * A glyph's declared size, else the size its attributes state.
+     *
+     * @param array<string, string> $styles
+     * @return array{width: string, height: string}|null
+     */
+    private function glyphSize(DOMElement $svg, array $styles): ?array
+    {
+        $size = array();
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $value = $styles[$axis] ?? (null !== ($pixels = $this->dimension(SourceDom::attr($svg, $axis))) ? $pixels . 'px' : null);
+            if ( ! is_string($value) || ! self::validGlyphLength($value) ) return null;
+            $size[$axis] = $value;
+        }
+        return $size;
+    }
+
+    /**
+     * An arrow's declared size, which paint can state as arithmetic, else the
+     * size its attributes state.
+     *
+     * @param array<string, string> $styles
+     * @return array{width: string, height: string}|null
+     */
+    private function arrowSize(DOMElement $svg, array $styles): ?array
+    {
+        $size = array();
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $value = CssValueInspector::comparable($styles[$axis] ?? '');
+            if ( ! str_starts_with($value, 'calc(') ) return $this->glyphSize($svg, $styles);
+            if ( str_contains($value, 'var(') || ! ButtonLabelInset::isLength($value) ) return null;
+            $size[$axis] = $value;
+        }
+        return $size;
+    }
+
+    private function isDropdownButton(DOMElement $control): bool
+    {
+        foreach ( $this->dropdownButtons as $button ) if ( $button->isSameNode($control) ) return true;
+        return false;
+    }
+
+    /**
+     * The box a button's caption sits in. A dropdown with nothing chosen has
+     * no caption, but its empty value box still sizes the button.
+     */
+    private function captionBox(DOMElement $control): ?DOMElement
+    {
+        if ( null !== ($carrier = self::soleTextCarrier($control)) || ! $this->isDropdownButton($control) || '' !== self::collapsedCarrierText($control, array()) ) return $carrier;
+        $box = null;
+        foreach ( $control->getElementsByTagName('*') as $candidate ) {
+            if ( null !== $candidate->firstElementChild || 'svg' === strtolower($candidate->tagName) || SourceDom::hasAncestorTag($candidate, array( 'svg' )) ) continue;
+            if ( null !== $box ) return null;
+            $box = $candidate;
+        }
+        return $box;
+    }
+
+    /** The one inline SVG a dropdown button draws after its value. */
+    private function dropdownArrowSvg(DOMElement $control): ?DOMElement
+    {
+        if ( ! $this->isDropdownButton($control) || 0 < $control->getElementsByTagName('img')->length ) return null;
+        $svgs = $control->getElementsByTagName('svg');
+        $svg = 1 === $svgs->length ? $svgs->item(0) : null;
+        for ( $node = $svg; $node instanceof DOMElement && ! $node->isSameNode($control); $node = $node->parentNode ) {
+            if ( null !== $node->nextElementSibling ) return null;
+        }
+        return $svg;
+    }
+
+    /**
+     * A dropdown button's own arrow as the paint of the select that replaces
+     * it: the image at its source size and inset, with no native arrow, and
+     * padding that keeps the chosen text clear of it. Each condition that
+     * changes the button's padding or background restates what it would reset.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param array<string, array<string, array<string, mixed>>> $conditional
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     * @return array{styles: array<string, string>, conditional: array<string, array{styles: array<string, string>, precedence: array<string, mixed>}>}|null
+     */
+    private function dropdownArrow(DOMElement $control, array $base, array $conditional, array $rules, array $customRules): ?array
+    {
+        $svg = $this->dropdownArrowSvg($control);
+        if ( null === $svg || null === ($markup = self::glyphMarkup($svg)) || null !== $this->hiddenBelow($svg, $control, $rules) ) return null;
+        $own = $this->styles($this->matched($svg, $rules)['base'], $svg, null, $customRules, true);
+        $size = $this->arrowSize($svg, $own);
+        // An arrow placed out of flow states its inset another way.
+        if ( null === $size || ! in_array($own['position'] ?? 'static', array( 'static', 'relative' ), true) ) return null;
+        $color = '';
+        $chain = array();
+        for ( $element = $svg; $element instanceof DOMElement; $element = $element->parentNode ) {
+            $isControl = $element->isSameNode($control);
+            $facts = $isControl ? $base : $this->matched($element, $rules)['base'];
+            $styles = $this->styles($facts, $element, null, $customRules, true);
+            // The select has the button's font size, so an em must mean that one.
+            if ( ! $isControl && ( isset($styles['font_size']) || isset($styles['font']) ) && 1 === preg_match('/[0-9.](?:em|ex|ch|lh)\b/i', implode(' ', $size)) ) return null;
+            if ( '' === $color && ! in_array(CssValueInspector::comparable($styles['color'] ?? ''), array( '', 'inherit', 'unset', 'currentcolor' ), true) ) $color = $styles['color'];
+            if ( ! $element->isSameNode($svg) ) array_unshift($chain, array( 'element' => $element, 'facts' => $facts ));
+            if ( $isControl ) break;
+        }
+        if ( 1 === preg_match('/currentcolor/i', $markup) ) {
+            // A button does not inherit its colour; the browser's own is black.
+            if ( '' === $color ) $color = '#000';
+            if ( null === CssColor::parse($color) || CssValueInspector::isTransparentColor($color) ) return null;
+            $markup = str_ireplace('currentColor', $color, $markup);
+        }
+        $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '")';
+        $background = $this->styles(array_intersect_key($base, array( 'background' => true, 'background-image' => true )), $control, null, $customRules, true);
+        // The button already paints an image of its own.
+        if ( strlen($image) > self::MAX_STYLE_VALUE_BYTES || 1 === preg_match('/(?:url|gradient)\(/i', implode(' ', $background)) ) return null;
+
+        $inset = function (?string $encoded) use ($chain, $conditional, $customRules, $size): ?array {
+            $condition = null === $encoded ? null : json_decode($encoded, true);
+            if ( null !== $encoded ) $chain[0]['facts'] = $this->shorthandCascade(array_replace($chain[0]['facts'], $conditional[$encoded]));
+            $boxes = array();
+            foreach ( $chain as $box ) {
+                $declarations = array();
+                foreach ( $this->styles(array_intersect_key($box['facts'], array_flip(ButtonLabelInset::PROPERTIES)), $box['element'], $condition, $customRules, null === $condition) as $key => $value ) $declarations[str_replace('_', '-', $key)] = $value;
+                $boxes[] = array( 'tag' => strtolower($box['element']->tagName), 'declarations' => $declarations );
+            }
+            $right = ButtonLabelInset::padding($boxes[0], array_slice($boxes, 1))['padding'][1] ?? null;
+            return null === $right ? null : array( 'background_position' => 'right ' . $right . ' center', 'padding_right' => ButtonLabelInset::sum($right, $size['width']) );
+        };
+        $paint = array( 'background_image' => $image, 'background_repeat' => 'no-repeat', 'background_size' => $size['width'] . ' ' . $size['height'] );
+        if ( null === ($rest = $inset(null)) ) return null;
+        $result = array( 'styles' => array( 'appearance' => 'none' ) + $paint + $rest, 'conditional' => array() );
+        foreach ( $conditional as $encoded => $facts ) {
+            $changes = static fn (string $family): array => array_filter($facts, static fn (string $property): bool => str_starts_with($property, $family), ARRAY_FILTER_USE_KEY);
+            $padding = $changes('padding');
+            $fill = $changes('background');
+            if ( array() === $padding && ! isset($fill['background']) ) continue;
+            if ( null === ($patch = $inset($encoded)) ) return null;
+            if ( isset($fill['background']) ) $patch += $paint;
+            $winner = null;
+            foreach ( $padding + $fill as $fact ) if ( null === $winner || CssCascade::wins($fact, $winner) ) $winner = $fact;
+            $properties = array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($patch));
+            $result['conditional'][$encoded] = array( 'styles' => $patch, 'precedence' => $this->precedence(array_fill_keys($properties, $winner)) );
+        }
+        return $result;
     }
 
     private static function validGlyphMarkup(string $markup): bool
@@ -1507,7 +1663,7 @@ final class FormPresentationGraphBuilder
     {
         $chain = array( array( 'element' => $control, 'base' => $base, 'conditional' => $conditional ) );
         $boxes = array();
-        for ( $element = self::soleTextCarrier($control); $element instanceof DOMElement && ! $element->isSameNode($control); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
+        for ( $element = $this->captionBox($control); $element instanceof DOMElement && ! $element->isSameNode($control); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
             $matched = $this->matched($element, $rules);
             array_unshift($boxes, array( 'element' => $element, 'base' => $matched['base'], 'conditional' => $this->effectiveConditional($matched['conditional'], $matched['base']) ));
         }
@@ -2462,7 +2618,8 @@ final class FormPresentationGraphBuilder
     {
         $elements = $this->controls($form);
         foreach ( $this->controls($form) as $control ) {
-            if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
+            if (($carrier = $this->captionBox($control)) instanceof DOMElement) $elements[] = $carrier;
+            if (($arrow = $this->dropdownArrowSvg($control)) instanceof DOMElement) $elements[] = $arrow;
             if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; if (($box = self::soleElementChild($proxy)) instanceof DOMElement) $elements[] = $box; }
             $label = FormControlLabel::element($control) ?? FormControlLabel::unlabelledChoiceCaption($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
@@ -2509,7 +2666,10 @@ final class FormPresentationGraphBuilder
             if ( count($parts) >= self::MAX_VISUAL_PARTS ) { $this->truncated = true; $this->diagnostics[] = 'visual_part_limit'; break; }
             $selector = SourceDom::elementSelector($svg);
             if ( strlen($selector) > 2048 ) { $this->diagnostics[] = 'visual_selector_limit'; continue; }
-            $markup = trim(($this->sanitizeInlineSvgMarkup)($svg));
+            // The saved button leaves the page's sprite behind, so the icon has to hold its own shapes.
+            $drawn = $svg->cloneNode(true);
+            SourceDom::inlineSpriteUses($drawn);
+            $markup = trim(($this->sanitizeInlineSvgMarkup)($drawn));
             if ( strlen($markup) > self::MAX_VISUAL_BYTES || ! SourceDom::isSafeInlineSvgMarkup($markup) ) { $this->diagnostics[] = 'unsafe_visual_part'; continue; }
             $matched = $this->matched($svg, $rules);
             $styles = $this->styles($matched['base'], $svg, null, $customPropertyRules);

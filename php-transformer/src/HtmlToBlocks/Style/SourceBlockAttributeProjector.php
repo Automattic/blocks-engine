@@ -2222,10 +2222,18 @@ final class SourceBlockAttributeProjector
         }
         $direct = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($anchor));
         $declarations = array();
+        $paragraphInherits = false;
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
             $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
             $ownedColor = '' === $inheritedColor ? '' : $this->nativeCarrierTextColor($attrs, $inheritedColor);
-            if ( '' !== $ownedColor ) {
+            if ( '' !== $ownedColor && ! $this->declaresColorBelowHeader($anchor) ) {
+                // The colour comes from the header or the page, and another
+                // page can give the same header another one. The paragraph
+                // passes it on, against author rules for `p` it did not have
+                // in the source, until the editor sets a colour on it.
+                $paragraphInherits = true;
+                $declarations['color'] = 'inherit';
+            } elseif ( '' !== $ownedColor ) {
                 // The paragraph stands in for the anchor's parent, so it owns
                 // the colour the anchor inherits as its native text colour and
                 // the anchor keeps inheriting: an editor's colour on the
@@ -2257,10 +2265,26 @@ final class SourceBlockAttributeProjector
             return $attrs;
         }
         $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
+        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
-        $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');
+        $generatedStyles->registerSyntheticHeaderAnchor(
+            $className,
+            'p.' . $className . '>a{' . $css . '}'
+                . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '')
+        );
         return $attrs;
+    }
+
+    /** Whether a box between the anchor and its header declares a text colour. */
+    private function declaresColorBelowHeader(DOMElement $anchor): bool
+    {
+        for ( $box = $anchor->parentNode; $box instanceof DOMElement && 'header' !== strtolower($box->tagName); $box = $box->parentNode ) {
+            if ( array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'color' ))
+                || isset(SourceDeclarations::parse($box->getAttribute('style'))['color']) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

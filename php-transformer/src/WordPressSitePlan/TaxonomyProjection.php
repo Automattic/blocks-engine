@@ -166,7 +166,7 @@ final class TaxonomyProjection
             }
             $corroboratedBySlug[$taxonomy . ':' . $slug][] = array('source' => $source, 'route' => $route, 'taxonomy' => $taxonomy, 'slug' => $slug, 'heading' => $name, 'members' => $members, 'archive' => $archive, 'pagination_sources' => array_keys($paginationSources), 'parent_route' => 'category' === $taxonomy && str_contains($termMatch[2], '/') ? ArtifactPath::directory($route) : null);
         }
-        $paginationSourcesByArchive = array();
+        $paginationSourcesByArchive = $declared['pagination_source_paths_by_archive'];
         $candidatesByRoute = array();
         foreach ($corroboratedBySlug as $key => $group) {
             // A declared term owns its slug; reciprocal-link proof cannot claim it again.
@@ -208,77 +208,81 @@ final class TaxonomyProjection
     }
 
     /**
-     * Tags declared by content records (`metadata.declared_content`): posts
-     * name their terms, and a declared term archive names the term it lists.
+     * Tags and categories declared by content records (`metadata.declared_content`):
+     * posts name their terms, and a declared term archive names the term it lists.
      * The declaration is the proof, so no reciprocal links are required.
      * Tags proven by links join them unless a declaration names the same term.
      *
      * @param array<int,array<string,mixed>> $documents @param array<string,mixed> $routeBySource @param array<string,array<string,list<string>>> $linkedTags
-     * @return array{entities:array<int,array<string,mixed>>,unarchived:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>,archive_sources:array<string,bool>,keys:array<string,bool>}
+     * @return array{entities:array<int,array<string,mixed>>,unarchived:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>,archive_sources:array<string,bool>,keys:array<string,bool>,pagination_source_paths_by_archive:array<string,list<string>>}
      */
     private static function declaredTerms(array $documents, array $routeBySource, array $linkedTags): array
     {
-        $members = array();
-        $archives = array();
+        $members = $archives = array('post_tag' => array(), 'category' => array());
         foreach ($documents as $document) {
             $source = $document['source_path'] ?? null;
             $declared = DeclaredContent::sanitize($document['metadata']['declared_content'] ?? null);
             if (!is_string($source) || null === $declared) continue;
             if (isset($declared['term_archive'])) {
                 $route = $routeBySource[$source] ?? null;
-                if (is_string($route)) $archives[$declared['term_archive']['name']][] = array('source' => $source, 'route' => $route, 'archive' => $document, 'generated' => isset($declared['term_archive']['generated']));
+                if (is_string($route)) $archives[$declared['term_archive']['taxonomy'] ?? 'post_tag'][$declared['term_archive']['name']][] = array('source' => $source, 'route' => $route, 'archive' => $document, 'generated' => isset($declared['term_archive']['generated']));
                 continue;
             }
             if ('post' !== ($document['metadata']['post_type'] ?? null)) continue;
-            foreach ($declared['terms'] ?? array() as $name) $members[$name][] = $source;
+            foreach (array('post_tag' => 'terms', 'category' => 'categories') as $taxonomy => $key) foreach ($declared[$key] ?? array() as $name) $members[$taxonomy][$name][] = $source;
         }
-        $result = array('entities' => array(), 'unarchived' => array(), 'diagnostics' => array(), 'archive_sources' => array(), 'keys' => array());
-        $bySlug = array();
-        foreach (array_unique(array_merge(array_map('strval', array_keys($members)), array_map('strval', array_keys($archives)))) as $name) {
-            $archive = null;
-            $candidates = $archives[$name] ?? array();
-            foreach ($candidates as $candidate) $result['archive_sources'][$candidate['source']] = true;
-            if (1 < count($candidates)) {
-                foreach ($candidates as $candidate) $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_ambiguous_term', 'severity' => 'info', 'message' => 'More than one captured taxonomy archive claims the same term slug, so none of them can prove ownership of that term.', 'source_path' => $candidate['source'], 'source_route' => $candidate['route']);
-            } elseif (1 === count($candidates)) {
-                if (self::supportedTermSpelling($candidates[0]['route'], PageRoute::slug($candidates[0]['route']))) $archive = $candidates[0];
-                else $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_unsupported_spelling', 'severity' => 'info', 'message' => 'A captured taxonomy route or slug spelling is outside the canonical term vocabulary, so the collection stays explicitly unproven.', 'source_path' => $candidates[0]['source'], 'source_route' => $candidates[0]['route']);
+        $result = array('entities' => array(), 'unarchived' => array(), 'diagnostics' => array(), 'archive_sources' => array(), 'keys' => array(), 'pagination_source_paths_by_archive' => array());
+        foreach ($members as $taxonomy => $membersByName) {
+            $bySlug = array();
+            foreach (array_unique(array_merge(array_map('strval', array_keys($membersByName)), array_map('strval', array_keys($archives[$taxonomy])))) as $name) {
+                $archive = null;
+                $candidates = $archives[$taxonomy][$name] ?? array();
+                foreach ($candidates as $candidate) $result['archive_sources'][$candidate['source']] = true;
+                if (1 < count($candidates)) {
+                    foreach ($candidates as $candidate) $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_ambiguous_term', 'severity' => 'info', 'message' => 'More than one captured taxonomy archive claims the same term slug, so none of them can prove ownership of that term.', 'source_path' => $candidate['source'], 'source_route' => $candidate['route']);
+                } elseif (1 === count($candidates)) {
+                    if (self::supportedTermSpelling($candidates[0]['route'], PageRoute::slug($candidates[0]['route']))) $archive = $candidates[0];
+                    else $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_unsupported_spelling', 'severity' => 'info', 'message' => 'A captured taxonomy route or slug spelling is outside the canonical term vocabulary, so the collection stays explicitly unproven.', 'source_path' => $candidates[0]['source'], 'source_route' => $candidates[0]['route']);
+                }
+                $termMembers = array_values(array_unique($membersByName[$name] ?? array()));
+                sort($termMembers, SORT_STRING);
+                $slug = null !== $archive ? PageRoute::slug($archive['route']) : self::termSlug($name);
+                $bySlug[$slug][] = array('name' => $name, 'slug' => $slug, 'archive' => $archive, 'members' => $termMembers);
             }
-            $termMembers = array_values(array_unique($members[$name] ?? array()));
-            sort($termMembers, SORT_STRING);
-            $slug = null !== $archive ? PageRoute::slug($archive['route']) : self::termSlug($name);
-            $bySlug[$slug][] = array('name' => $name, 'slug' => $slug, 'archive' => $archive, 'members' => $termMembers);
-        }
-        foreach ($linkedTags as $slug => $names) {
-            if (isset($bySlug[$slug]) || array_intersect_key($names, $members + $archives)) continue;
-            foreach ($names as $name => $sources) $bySlug[$slug][] = array('name' => (string) $name, 'slug' => $slug, 'archive' => null, 'members' => $sources, 'provenance' => self::LINK_PROVENANCE);
-        }
-        foreach ($bySlug as $slug => $group) {
-            if (1 < count($group)) {
-                $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_declared_term_ambiguous', 'severity' => 'info', 'message' => 'More than one declared term name resolves to the same term slug, so none of them is projected.', 'source_route' => (string) $slug);
-                continue;
+            if ('post_tag' === $taxonomy) foreach ($linkedTags as $slug => $names) {
+                if (isset($bySlug[$slug]) || array_intersect_key($names, $membersByName + $archives[$taxonomy])) continue;
+                foreach ($names as $name => $sources) $bySlug[$slug][] = array('name' => (string) $name, 'slug' => $slug, 'archive' => null, 'members' => $sources, 'provenance' => self::LINK_PROVENANCE);
             }
-            $term = $group[0];
-            $result['keys']['post_tag:' . $slug] = true;
-            $entity = array('kind' => 'taxonomy_term', 'taxonomy' => 'post_tag', 'slug' => (string) $slug, 'name' => $term['name'], 'membership_source_paths' => $term['members']);
-            if (null === $term['archive']) {
-                if (array() === $term['members']) continue;
-                $result['unarchived'][] = $entity + array('evidence' => array('membership' => true, 'name' => true), 'provenance' => $term['provenance'] ?? DeclaredContent::PROVENANCE);
-                continue;
+            foreach ($bySlug as $slug => $group) {
+                if (1 < count($group)) {
+                    $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_declared_term_ambiguous', 'severity' => 'info', 'message' => 'More than one declared term name resolves to the same term slug, so none of them is projected.', 'source_route' => (string) $slug);
+                    continue;
+                }
+                $term = $group[0];
+                $result['keys'][$taxonomy . ':' . $slug] = true;
+                $entity = array('kind' => 'taxonomy_term', 'taxonomy' => $taxonomy, 'slug' => (string) $slug, 'name' => $term['name'], 'membership_source_paths' => $term['members']);
+                if (null === $term['archive']) {
+                    if (array() === $term['members']) continue;
+                    $result['unarchived'][] = $entity + array('evidence' => array('membership' => true, 'name' => true), 'provenance' => $term['provenance'] ?? DeclaredContent::PROVENANCE);
+                    continue;
+                }
+                $entity['archive'] = array(
+                    'source_path' => $term['archive']['source'],
+                    'source_route' => $term['archive']['route'],
+                    'presentation_markup' => (string) ($term['archive']['archive']['block_markup'] ?? ''),
+                    'query' => array('post_type' => 'post', 'taxonomy' => $taxonomy, 'term' => (string) $slug),
+                );
+                // The declaration proves the archive, so its numbered captures are its pages.
+                $numbered = array_keys(array_filter($routeBySource, static fn(mixed $route): bool => is_string($route) && $term['archive']['route'] === PageRoute::paginationParent($route)));
+                if (array() !== $numbered) $result['pagination_source_paths_by_archive'][$term['archive']['source']] = array_map('strval', $numbered);
+                // A generated archive proves the term and its route but carries no
+                // source presentation: the template hierarchy serves it.
+                if ($term['archive']['generated']) {
+                    unset($entity['archive']['presentation_markup']);
+                    $entity['_generated_archive'] = true;
+                }
+                $result['entities'][] = $entity + array('evidence' => array('membership' => true, 'name' => true, 'archive' => true), 'provenance' => DeclaredContent::PROVENANCE);
             }
-            $entity['archive'] = array(
-                'source_path' => $term['archive']['source'],
-                'source_route' => $term['archive']['route'],
-                'presentation_markup' => (string) ($term['archive']['archive']['block_markup'] ?? ''),
-                'query' => array('post_type' => 'post', 'taxonomy' => 'post_tag', 'term' => (string) $slug),
-            );
-            // A generated archive proves the term and its route but carries no
-            // source presentation: the template hierarchy serves it.
-            if ($term['archive']['generated']) {
-                unset($entity['archive']['presentation_markup']);
-                $entity['_generated_archive'] = true;
-            }
-            $result['entities'][] = $entity + array('evidence' => array('membership' => true, 'name' => true, 'archive' => true), 'provenance' => DeclaredContent::PROVENANCE);
         }
         return $result;
     }

@@ -264,13 +264,18 @@ final class SitePlanRun
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
             // Pages that share a column can wrap it differently.
-            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
-            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array());
+            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true, 'text' => true)), $observed['prose_columns'])) + $observed);
+            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array(), 'texts' => array());
             ++$shared[$key]['pages'];
             $shared[$key]['joined'][] = $document['source_path'];
             $observations[$document['source_path']] = $observed['prose_columns'];
+            $shared[$key]['texts'][] = end($observed['prose_columns'])['text'] ?? $document['source_path'];
             $carried[$document['source_path']] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
         }
+        // Text several pages repeat word for word (a sidebar beside a photo)
+        // is not their own: it sets the column only when no page has other text.
+        $own = array_filter($shared, static fn(array $candidate): bool => 1 === $candidate['pages'] || count(array_unique($candidate['texts'])) > 1);
+        $shared = array() === $own ? $shared : $own;
         // Text boxes may each carry their own width, so siblings can
         // disagree on their widest paragraph while every one of them sets
         // body text in a narrower column they share. Prefer the column the

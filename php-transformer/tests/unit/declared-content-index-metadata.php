@@ -61,6 +61,31 @@ $assert('/search/label/food' === ($terms['food']['archive']['source_route'] ?? n
 $about = $pages['about.html'];
 $assert('page' === $about['post_type'] && 'about' === $about['slug'] && !isset($about['metadata']['declared_content']) && !isset($about['publication_timestamp']) && 'metadata:content_index' !== ($about['content_decision']['provenance'] ?? null), 'Invalid declarations are dropped.');
 
+// Declared categories are categories: one archive captured under its own name
+// with a numbered page, one the exporter generated, one with no archive at all.
+$page = static fn(string $path, string $body, array $metadata = array()): array => array('path' => $path . '.html', 'content' => '<html><head><title>' . strip_tags($body) . '</title></head><body><main>' . $body . '</main></body></html>', 'metadata' => $metadata + array('route_path' => '/' . $path));
+$story = static fn(string $file, array $declared): array => $page('post/' . $file, '<h1>Story ' . $file . '</h1><p>Body.</p>', array('post_type' => 'post', 'declared_content' => $declared));
+$archive = static fn(string $path, string $body, array $term): array => $page($path, $body, array('declared_content' => array('term_archive' => $term + array('taxonomy' => 'category'))));
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => '<html><head><title>Home</title></head><body><main><h1>Home</h1></main></body></html>', 'metadata' => array('route_path' => '/')),
+    $story('one', array('categories' => array('Sea Trips', 'All Inclusive'), 'terms' => array('Sea Trips'))),
+    $story('two', array('categories' => array('Sea Trips', 'Notes'))),
+    $archive('blog/categories/sea', '<article><h2><a href="/post/one">Story one</a></h2></article>', array('name' => 'Sea Trips')),
+    $page('blog/categories/sea/page/2', '<article><h2><a href="/post/two">Story two</a></h2></article>'),
+    $archive('blog/categories/all-inclusive-resorts', '<h1>All Inclusive</h1>', array('name' => 'All Inclusive', 'generated' => true)),
+)))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($plan);
+$terms = array();
+foreach ($plan['taxonomy_entities'] as $term) $terms[$term['taxonomy'] . ':' . $term['slug']] = array($term['name'], $term['membership_source_paths'], $term['archive']['source_route'] ?? null);
+ksort($terms);
+$assert(array(
+    'category:all-inclusive-resorts' => array('All Inclusive', array('post/one.html'), '/blog/categories/all-inclusive-resorts'),
+    'category:notes' => array('Notes', array('post/two.html'), null),
+    'category:sea' => array('Sea Trips', array('post/one.html', 'post/two.html'), '/blog/categories/sea'),
+    'post_tag:sea-trips' => array('Sea Trips', array('post/one.html'), null),
+) === $terms, 'Declared categories: ' . json_encode($terms));
+$assert(array() === array_filter(array_column($plan['pages'], 'source_path'), static fn(string $source): bool => str_starts_with($source, 'blog/')), 'No category archive, numbered or generated, becomes a page.');
+
 // Undeclared files compile as before: route slugs, no declared rows, no proof-less terms.
 $baseline = $compile(false);
 WordPressSitePlan::assertValid($baseline);

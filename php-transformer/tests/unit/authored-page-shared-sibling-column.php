@@ -27,4 +27,15 @@ $authored = $templates['authored-page'] ?? $fail('new pages need their own templ
 foreach (array('margin-left:clamp(19.5px,', ',45px)', 'margin-right:clamp(19.5px,', ',603px)') as $needle) {
     if (!str_contains($authored, $needle)) $fail("new-page template lacks {$needle}");
 }
+// Most pages hold only a photo beside a sidebar that says the same on all of
+// them. New pages take the main column, which the pages with text of their own use.
+$photoStyle = '<style>.container{width:990px;margin:0 auto}.row{overflow:hidden}.main{float:left;width:720px;padding:0 20px;box-sizing:border-box}.side{float:left;width:230px;padding:0 20px;box-sizing:border-box;margin-left:40px}</style>';
+$row = static fn(string $main): string => $photoStyle . '<div class="container"><div class="row"><div class="main">' . $main . '</div><div class="side"><p>What a lovely harbour, we will be back.</p></div></div></div>';
+$files = array('index.html' => $page('Home', $row('<p>Welcome to the harbour, with boats and lights.</p>')));
+foreach (array('one', 'two') as $slug) $files[$slug . '/index.html'] = $page($slug, $row('<p>Story ' . $slug . ' of the harbour, told at length by the people who live there.</p>'));
+foreach (array('three', 'four', 'five') as $slug) $files[$slug . '/index.html'] = $page($slug, $row('<img src="/' . $slug . '.jpg" alt="Boat">'));
+$compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+$templates = array_column($compiled['source_reports']['wordpress_site_plan']['templates'], 'canonical_block_markup', 'slug');
+$authored = $templates['authored-page'] ?? $fail('new pages beside photo pages need their own template');
+if (!str_contains($authored, ',245px)') || !str_contains($authored, ',515px)')) $fail('new pages take the sidebar\'s width, not the main column\'s');
 echo "authored-page-shared-sibling-column: passed\n";
