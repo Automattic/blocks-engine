@@ -636,6 +636,8 @@ PHP;
             foreach (self::fallbackDeviceScripts($scripts, $assets) as $identity) $lines[] = "    if ( ! \$blocks_engine_route_styles ) wp_enqueue_script( " . var_export('blocks-engine-script-' . substr(hash('sha256', $identity), 0, 12), true) . " );";
         }
         $lines[] = "}, 1 );";
+        $borrowedSelection = self::borrowedDeviceSelection($scripts, $assets);
+        if (null !== $borrowedSelection) $lines[] = $borrowedSelection;
         self::serve($lines, $served, $units, 'stylesheets');
         $stylesheetAttributes = array_filter($stylesheetAttributes, static fn(array $state): bool => array('rel' => 'stylesheet') !== $state);
         if (array() !== $stylesheetAttributes) {
@@ -1348,19 +1350,66 @@ PHP;
      *
      * @param array<int,array<string,mixed>> $scripts
      * @param array<int,array<string,mixed>> $assets
+     * @param string|null $kind Count only documents of this scope kind, when any of them loads one.
      * @return list<string> Script identities, in loading order.
      */
-    private static function fallbackDeviceScripts(array $scripts, array $assets): array
+    private static function fallbackDeviceScripts(array $scripts, array $assets, ?string $kind = null): array
+    {
+        $shared = array();
+        foreach (self::deviceSelectionScripts($scripts, $assets) as $script) {
+            $scopes = null === $kind ? $script['scopes'] : array_filter($script['scopes'], static fn(array $scope): bool => $kind === ($scope['kind'] ?? null));
+            if (count($scopes) > ($shared[$script['placement']]['count'] ?? 0)) $shared[$script['placement']] = array('count' => count($scopes), 'order' => min(array_column($script['scopes'], 'order')), 'identity' => $script['identity']);
+        }
+        if (array() === $shared && null !== $kind) return self::fallbackDeviceScripts($scripts, $assets);
+        usort($shared, static fn(array $a, array $b): int => $a['order'] <=> $b['order']);
+        return array_column($shared, 'identity');
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     * @return list<array<string,mixed>> The scripts that select a captured page's device document.
+     */
+    private static function deviceSelectionScripts(array $scripts, array $assets): array
     {
         $contents = array_column($assets, 'content', 'target_path');
-        $shared = array();
-        foreach ($scripts as $script) {
+        return array_values(array_filter($scripts, static function (array $script) use ($contents): bool {
             $content = (string) ($contents[$script['local_target'] ?? ''] ?? '');
-            if (!str_contains($content, CaptureEvidence::SELECTED_DOCUMENT) || CaptureEvidence::isRecognizedRuntime($content)) continue;
-            if (count($script['scopes']) > count($shared[$script['placement']]['scopes'] ?? array())) $shared[$script['placement']] = $script;
-        }
-        usort($shared, static fn(array $a, array $b): int => min(array_column($a['scopes'], 'order')) <=> min(array_column($b['scopes'], 'order')));
-        return array_column($shared, 'identity');
+            return str_contains($content, CaptureEvidence::SELECTED_DOCUMENT) && !CaptureEvidence::isRecognizedRuntime($content);
+        }));
+    }
+
+    /**
+     * A view that borrows a captured design, such as a post written after the
+     * import, can load the sheet that hides the other device's copy. That
+     * sheet waits for a selection script, which only captured documents name.
+     *
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     */
+    private static function borrowedDeviceSelection(array $scripts, array $assets): ?string
+    {
+        $handle = static fn(string $identity): string => 'blocks-engine-script-' . substr(hash('sha256', $identity), 0, 12);
+        $selectors = array_map($handle, array_column(self::deviceSelectionScripts($scripts, $assets), 'identity'));
+        $sheets = array();
+        foreach ($assets as $asset) if ('css' === ($asset['kind'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? 'both') && str_contains((string) ($asset['content'] ?? ''), CaptureEvidence::SELECTED_DOCUMENT)) $sheets[] = self::encodedAssetUrlPath($asset['target_path']);
+        if (array() === $selectors || array() === $sheets) return null;
+        return strtr(<<<'PHP'
+add_action( 'wp_enqueue_scripts', static function (): void {
+    foreach ( __SELECTORS__ as $handle ) if ( wp_script_is( $handle, 'enqueued' ) ) return;
+    $styles = wp_styles();
+    foreach ( $styles->queue as $style ) foreach ( __SHEETS__ as $sheet ) {
+        if ( ! str_ends_with( (string) ( $styles->registered[ $style ]->src ?? '' ), $sheet ) ) continue;
+        foreach ( is_singular( 'post' ) ? __POST__ : __ANY__ as $handle ) wp_enqueue_script( $handle );
+        return;
+    }
+}, PHP_INT_MAX );
+PHP, array(
+            '__SELECTORS__' => BootstrapData::literal(array_values(array_unique($selectors))),
+            '__SHEETS__' => BootstrapData::literal(array_values(array_unique($sheets))),
+            '__POST__' => BootstrapData::literal(array_map($handle, self::fallbackDeviceScripts($scripts, $assets, 'post'))),
+            '__ANY__' => BootstrapData::literal(array_map($handle, self::fallbackDeviceScripts($scripts, $assets))),
+        ));
     }
 
     /** Keep an active capture selector authoritative over the desktop fallback. */
