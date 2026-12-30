@@ -40,7 +40,7 @@ final class HiddenDisclosures
                 && trim($header->textContent ?? '') === trim($button->textContent ?? '') ? $header : $button;
             $panel = $header->nextElementSibling;
             if ( $panel instanceof DOMElement && self::opens($button, $panel) && self::opensByButton($panel)
-                && '' !== trim($button->textContent ?? '') && $this->hasOtherContent($header, $panel) && $this->stacks($header) ) {
+                && '' !== trim($button->textContent ?? '') && self::needsWrapper($header->parentNode) && $this->stacks($header) ) {
                 $pairs[] = array( $header, $panel );
             }
         }
@@ -117,18 +117,26 @@ final class HiddenDisclosures
         return false;
     }
 
-    /** A pair alone in its parent already has a wrapper. */
-    private function hasOtherContent(DOMElement $header, DOMElement $panel): bool
+    /** Details takes the only toggle of an article, div or section, whatever stands beside it. */
+    private static function needsWrapper(DOMElement $parent): bool
     {
-        $parent = $header->parentNode;
+        if ( 'main' === strtolower($parent->tagName) ) {
+            return true;
+        }
+        $toggles = 0;
+        foreach ( $parent->getElementsByTagName('button') as $button ) {
+            $toggles += $button->hasAttribute('aria-expanded') ? 1 : 0;
+        }
 
-        return $parent instanceof DOMElement && ( 2 < $parent->childElementCount
-            || ! in_array(strtolower($parent->tagName), array( 'article', 'div', 'section' ), true) );
+        return 1 < $toggles && 2 < $parent->childElementCount;
     }
 
     /** Whether the parent stacks its children, so that a wrapper around two of them moves nothing. */
     private function stacks(DOMElement $header): bool
     {
+        if ( ! in_array(strtolower($header->parentNode->nodeName), array( 'article', 'div', 'main', 'section' ), true) ) {
+            return false;
+        }
         foreach ( $this->styles->matchingRules($header->parentNode, 'static-conditional') as $rule ) {
             if ( ! in_array(strtolower(trim((string) ($rule['declarations']['display'] ?? 'block'))), array( 'block', 'flow-root' ), true)
                 || isset($rule['declarations']['columns']) || isset($rule['declarations']['column-count']) ) {
