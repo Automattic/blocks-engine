@@ -1,0 +1,272 @@
+@font-face{font-family:"Archivo";src:url("fonts/archivo.woff2") format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+@font-face{font-family:"Besley";src:url("fonts/besley.woff2") format("woff2");font-weight:400 900;font-display:swap}
+
+:root{
+  --ink:#3a1026;
+  --paper:#ffffff;
+  --yellow:#f2c230;
+  --pink:#f0a9b4;
+  --green:#8ccbad;
+  --sky:#a9cfdc;
+  --edge:clamp(1.125rem,3.4vw,3.25rem);
+  --gap:clamp(3rem,7vw,6rem);
+  --flood:var(--paper);
+  --on:var(--ink);
+}
+/* Each show has its own colour, taken from its set */
+.s-seagull{--flood:#0d5a86;--on:#fff3d2}
+.s-late-wash{--flood:#8ccbad;--on:#3a1026}
+.s-weather{--flood:#f2c230;--on:#3a1026}
+.s-earnest{--flood:#f0a9b4;--on:#3a1026}
+.s-scratch{--flood:#3c1748;--on:#ffd99a}
+.s-ladders{--flood:#f27046;--on:#3a1026}
+
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:"Besley",Georgia,serif;font-size:1.0625rem;line-height:1.6}
+img{display:block;width:100%;height:auto}
+h1,h2,h3,p,ul,ol,dl,dd,figure,table{margin:0;padding:0}
+h1,h2,h3{font-family:"Archivo",Arial,sans-serif;font-weight:800;line-height:1.05;text-wrap:balance}
+a{color:inherit;text-decoration-thickness:.08em;text-underline-offset:.2em}
+a:hover{text-decoration-thickness:.16em}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:1rem;top:1rem;z-index:9;background:var(--paper);color:var(--ink);padding:.6rem 1rem}
+.flood{background:var(--flood);color:var(--on)}
+
+/* Plain sections go back to the house colours, whatever the page colour */
+.sec:not(.flood),.split{--flood:var(--paper);--on:var(--ink)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Header */
+.top{background:var(--flood);color:var(--on);display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.35rem 2rem;padding:1.1rem var(--edge)}
+.name{font-family:"Archivo",Arial,sans-serif;font-weight:850;font-stretch:122%;font-size:1.5rem;line-height:1.2;text-decoration:none}
+.top nav ul{list-style:none;display:flex;flex-wrap:wrap;gap:.1rem clamp(.8rem,2.2vw,2rem)}
+.top nav a{font-family:"Archivo",Arial,sans-serif;font-weight:600;font-size:1.0625rem;text-decoration:none;display:inline-block;padding:.35rem 0;border-bottom:3px solid transparent}
+.top nav a:hover,.top nav a[aria-current]{border-color:currentColor}
+
+/* Playbill lettering: every line is set to fill the measure */
+.bill{container-type:inline-size;display:block}
+.bill .l{display:block;white-space:nowrap;text-transform:uppercase;font-family:"Archivo",Arial,sans-serif;font-weight:850;line-height:.75;padding-top:.045em}
+.bill .l+.l{margin-top:2.2cqi}
+
+.btn{display:inline-block;font-family:"Archivo",Arial,sans-serif;font-weight:700;font-size:1.0625rem;line-height:1.2;text-decoration:none;background:var(--on);color:var(--flood);padding:.9rem 1.35rem;border:2px solid var(--on)}
+.btn:hover{background:transparent;color:var(--on)}
+.btn.line{background:transparent;color:var(--on)}
+.btn.line:hover{background:var(--on);color:var(--flood)}
+
+/* Home poster */
+.poster{overflow:hidden}
+.poster .bill{margin:clamp(.6rem,1.4vw,1.4rem) var(--edge) 0;position:relative;z-index:2}
+.poster-info{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:1rem 2.5rem;align-items:center;justify-content:space-between;margin:clamp(1.1rem,2vw,1.8rem) var(--edge) 0}
+.poster-info p{font-family:"Archivo",Arial,sans-serif;font-weight:600;font-size:clamp(1.125rem,1.75vw,1.5rem);line-height:1.3;max-width:34em}
+.poster-info .btns{display:flex;flex-wrap:wrap;gap:.75rem}
+.poster figure{margin-top:clamp(-9rem,-9vw,-1rem);-webkit-mask-image:linear-gradient(transparent,#000 26%);mask-image:linear-gradient(transparent,#000 26%)}
+.poster figure img{aspect-ratio:16/8.6;object-fit:cover;object-position:50% 72%}
+
+/* The wall of bills */
+.wall{display:grid;grid-template-columns:repeat(6,1fr);list-style:none;margin:0;padding:0}
+.wall li{grid-column:span 2;display:flex}
+.wall li:nth-child(-n+2){grid-column:span 3}
+.wall a{flex:1;display:flex;flex-direction:column;background:var(--flood);color:var(--on);text-decoration:none}
+.wall img{aspect-ratio:3/2;object-fit:cover}
+.wall .txt{padding:clamp(1.1rem,2.2vw,2rem);display:flex;flex-direction:column;gap:1.1rem;flex:1}
+.wall .when{font-family:"Archivo",Arial,sans-serif;font-weight:700;font-size:1.125rem;line-height:1.3;margin-top:auto}
+.wall .when span{display:block;font-weight:500}
+.wall a:hover .when,.wall a:focus-visible .when{text-decoration:underline;text-underline-offset:.2em}
+.wall a:focus-visible{outline-offset:-6px}
+
+.sec{padding:var(--gap) var(--edge)}
+.sec h2{font-size:clamp(1.85rem,3.6vw,3.1rem);max-width:18em}
+.split{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.split>figure img{height:100%;object-fit:cover}
+.split .words{padding:var(--gap) var(--edge);align-self:center;display:grid;gap:1.25rem;justify-items:start}
+.split .words h2{font-size:clamp(1.85rem,3.2vw,2.9rem)}
+.split .words p{max-width:34em}
+.split.flip{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.split.flip>figure{order:2}
+
+/* What's on */
+.page-head{background:var(--flood);color:var(--on);padding:clamp(1.5rem,4vw,3.5rem) var(--edge) clamp(2.25rem,5vw,4.25rem)}
+.page-head h1{font-size:clamp(2.5rem,6.6vw,6rem);line-height:.98;max-width:13em}
+.page-head p{font-size:1.1875rem;max-width:36em;margin-top:1.4rem}
+.rows{list-style:none;margin:0;padding:0}
+.row{background:var(--flood);color:var(--on);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr) minmax(0,3.4fr);gap:0 clamp(1.5rem,3.5vw,3.5rem);align-items:center;padding-right:var(--edge)}
+.row img{aspect-ratio:3/2;object-fit:cover}
+.row h2 a{text-decoration:none;display:block}
+.row .by{margin-top:1.25rem;font-size:1.0625rem;line-height:1.5}
+.row .do{font-family:"Archivo",Arial,sans-serif;font-weight:500;line-height:1.45;display:grid;gap:1rem;justify-items:start;padding:1.5rem 0}
+.row .do strong{display:block;font-size:1.375rem;font-weight:800;line-height:1.2;margin-bottom:.3rem}
+
+.months{display:grid;align-items:start;grid-template-columns:repeat(3,minmax(0,1fr));gap:3rem clamp(1.5rem,4vw,4rem);margin-top:2.5rem}
+.cal{width:100%;border-collapse:separate;border-spacing:3px;font-family:"Archivo",Arial,sans-serif;table-layout:fixed}
+.cal caption{text-align:left;font-weight:800;font-size:1.375rem;padding:0 0 .6rem 3px}
+.cal th{font-weight:500;font-size:.875rem;padding:.2rem 0;text-align:center}
+.cal td{height:2.75rem;text-align:center;font-weight:500;font-variant-numeric:tabular-nums;padding:0;color:#7a5f6c}
+.cal td a{display:grid;place-items:center;height:100%;background:var(--flood);color:var(--on);font-weight:800;text-decoration:none}
+.cal td a:hover{text-decoration:underline}
+.key{list-style:none;display:flex;flex-wrap:wrap;gap:.6rem 1.6rem;margin-top:1.75rem;font-family:"Archivo",Arial,sans-serif;font-weight:600}
+.key li{display:flex;align-items:center;gap:.55rem}
+.key i{width:1.35rem;height:1.35rem;background:var(--flood);display:block}
+
+/* Show pages */
+.show-top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:stretch}
+.show-top .left{padding:clamp(1rem,2.4vw,2.25rem) clamp(1.5rem,3vw,3rem) clamp(2rem,3.5vw,3.25rem) var(--edge);display:flex;flex-direction:column;gap:clamp(1.4rem,2.4vw,2.2rem)}
+.show-top .left .by{font-family:"Archivo",Arial,sans-serif;font-weight:600;font-size:clamp(1.125rem,1.6vw,1.375rem);line-height:1.35}
+.show-top .left .go{margin-top:auto;display:flex;flex-wrap:wrap;gap:1rem 1.5rem;align-items:center}
+.show-top .left .run{font-family:"Archivo",Arial,sans-serif;font-weight:800;font-size:clamp(1.5rem,2.5vw,2.25rem);line-height:1.1}
+.pair{display:grid;gap:inherit;margin-top:-.6rem}
+.show-top figure img{height:100%;min-height:min(70vh,42rem);object-fit:cover}
+.show-main{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:3rem clamp(2rem,7vw,7rem);padding:var(--gap) var(--edge)}
+.story{display:grid;gap:1.25rem;align-content:start;max-width:40em}
+.story .lead{font-size:clamp(1.375rem,2.15vw,1.875rem);line-height:1.38}
+.facts{display:grid;gap:1.1rem;align-content:start;font-family:"Archivo",Arial,sans-serif}
+.facts div{border-top:2px solid currentColor;padding-top:.65rem}
+.facts dt{font-weight:800}
+.facts dd{line-height:1.45}
+.people{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch}
+.people figure img{height:100%;object-fit:cover;aspect-ratio:1}
+.people .txt{padding:clamp(2rem,5vw,5rem) var(--edge);align-self:center}
+.people h2{font-size:clamp(1.85rem,3.2vw,2.75rem);margin-bottom:1.5rem}
+.cast{width:100%;border-collapse:collapse}
+.cast th,.cast td{text-align:left;vertical-align:top;padding:.5rem 0;border-top:1px solid currentColor;font-weight:400}
+.cast th{padding-right:1.25rem;font-family:"Archivo",Arial,sans-serif;font-weight:600;width:46%}
+.perfs{width:100%;border-collapse:collapse;margin-top:2rem;font-family:"Archivo",Arial,sans-serif;line-height:1.35}
+.perfs caption{position:absolute;left:-999px}
+.perfs th,.perfs td{text-align:left;padding:.8rem 1rem .8rem 0;border-top:2px solid currentColor;vertical-align:baseline}
+.perfs th{font-weight:800;font-size:1.1875rem;width:27%}
+.perfs td:nth-child(2){width:15%;font-variant-numeric:tabular-nums}
+.perfs td:last-child{text-align:right;padding-right:0;width:12%}
+.perfs td a{font-weight:700;display:inline-block;padding:.2rem 0}
+.next a{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:center;background:var(--flood);color:var(--on);text-decoration:none}
+.next .txt{padding:2.5rem clamp(1.5rem,3vw,3rem) 2.5rem var(--edge);display:grid;gap:1.4rem;font-family:"Archivo",Arial,sans-serif;font-weight:600;font-size:1.1875rem}
+.next img{aspect-ratio:2/1;object-fit:cover}
+.next a:hover .d{text-decoration:underline;text-underline-offset:.2em}
+.next a:focus-visible{outline-offset:-6px}
+
+/* Tickets */
+.prices{width:100%;border-collapse:collapse;font-family:"Archivo",Arial,sans-serif;margin-top:2rem}
+.prices th,.prices td{text-align:left;padding:1rem 1.25rem 1rem 0;border-top:2px solid var(--ink);vertical-align:baseline;line-height:1.4}
+.prices th{font-size:1.25rem;font-weight:800;width:32%}
+.prices td:last-child{font-size:clamp(1.5rem,2.6vw,2.25rem);font-weight:800;text-align:right;padding-right:0;line-height:1;white-space:nowrap}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3rem clamp(2rem,6vw,6rem)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.5rem clamp(1.75rem,4vw,4rem);margin-top:2.25rem}
+.three h3,.two h3{font-size:1.375rem;margin-bottom:.6rem}
+.stack{display:grid;gap:1.1rem;align-content:start;justify-items:start}
+.stack p{max-width:36em}
+.plan{margin-top:2rem}
+.plan svg{display:block;width:100%;height:auto}
+.plan text{font-family:"Archivo",Arial,sans-serif;font-weight:700;fill:var(--ink)}
+.plan-key{list-style:none;font-family:"Archivo",Arial,sans-serif;font-weight:600;display:grid;gap:.7rem}
+.plan-key li{display:flex;gap:.7rem;align-items:center}
+.plan-key i{flex:none;width:1.5rem;height:1.5rem;border:2px solid var(--ink)}
+
+/* Visiting */
+.wide-pic img{aspect-ratio:16/9.6;object-fit:cover;object-position:50% 60%}
+.lines{border-top:2px solid currentColor;margin-top:2rem}
+.lines div{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,8fr);gap:.4rem 2rem;border-bottom:2px solid currentColor;padding:1.2rem 0}
+.lines dt{font-family:"Archivo",Arial,sans-serif;font-weight:800;font-size:1.25rem;line-height:1.3}
+.lines dd{max-width:40em}
+
+/* History */
+.years{list-style:none;margin:0;padding:0}
+.years li{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:.5rem clamp(2rem,5vw,5rem);padding:clamp(1.75rem,3.6vw,3.25rem) 0;border-top:2px solid var(--ink)}
+.years .y{font-family:"Archivo",Arial,sans-serif;font-weight:850;line-height:.8;font-size:clamp(3.75rem,10.5vw,9.5rem);font-stretch:var(--w);font-variant-numeric:lining-nums}
+.years h2{font-size:clamp(1.5rem,2.3vw,2rem);margin-bottom:.7rem}
+.years p{max-width:36em}
+
+/* Footer */
+.foot{background:var(--ink);color:#fff;padding:var(--gap) var(--edge) 2rem;font-family:"Archivo",Arial,sans-serif;--on:#fff;--flood:var(--ink)}
+.foot .cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2rem;line-height:1.5}
+.foot h2{font-size:1.125rem;margin-bottom:.5rem}
+.foot ul{list-style:none}
+.foot li a{display:inline-block;padding:.15rem 0}
+.foot .bill{margin-top:clamp(2.5rem,6vw,5rem);color:var(--yellow)}
+
+@media (max-width:900px){
+  .wall{grid-template-columns:1fr 1fr}
+  .wall li,.wall li:nth-child(-n+2){grid-column:span 1}
+  .wall li:first-child{grid-column:span 2}
+  .row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding-right:0}
+  .row figure{grid-row:span 2;align-self:stretch}
+  .row figure img{height:100%}
+  .row .tt{padding:1.75rem var(--edge) 0 0}
+  .row .do{padding:1.25rem var(--edge) 1.75rem 0}
+  .months{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .three{grid-template-columns:1fr}
+  .foot .cols{grid-template-columns:1fr 1fr}
+}
+@media (max-width:680px){
+  .top{padding-top:.9rem;padding-bottom:.6rem}
+  .top nav{width:100%}
+  .top nav ul{justify-content:space-between;gap:0 .5rem}
+  .top nav a{font-size:.9875rem;padding:.55rem 0}
+  .poster figure{margin-top:-1.5rem}
+  .poster figure img{aspect-ratio:1/1;object-position:56% 60%}
+  .poster-info .btns{width:100%;gap:.6rem}
+  .poster-info .btn{padding:.85rem 1rem;font-size:1rem}
+  .wall,.split,.split.flip,.show-top,.show-main,.people,.two,.months{grid-template-columns:minmax(0,1fr)}
+  .wall li:first-child{grid-column:auto}
+  .split.flip>figure{order:0}
+  .split .words{padding:2.25rem var(--edge) 3rem}
+  .row{grid-template-columns:minmax(0,1fr);padding:0}
+  .row figure{grid-row:auto}
+  .row .tt{padding:1.5rem var(--edge) 0}
+  .row .do{padding:1.25rem var(--edge) 2.25rem}
+  .show-top figure{order:-1}
+  .show-top figure img{min-height:0;aspect-ratio:5/4}
+  .show-top .left{padding:1.5rem var(--edge) 2.25rem}
+  .people figure{order:-1}
+  .perfs tr{display:grid;grid-template-columns:1fr auto;border-top:2px solid currentColor;padding:.8rem 0}
+  .perfs th,.perfs td,.perfs td:nth-child(2),.perfs td:last-child{border:0;padding:0;width:auto}
+  .perfs th{grid-column:1;grid-row:1}
+  .perfs td:nth-child(2){grid-column:1;grid-row:2}
+  .perfs td:nth-child(3){grid-column:1/-1;grid-row:3}
+  .perfs td:last-child{grid-column:2;grid-row:1/3;align-self:center}
+  .perfs td a{padding:.6rem 0 .6rem 1rem}
+  .next a{grid-template-columns:minmax(0,1fr)}
+  .next img{order:-1}
+  .next .txt{padding:1.75rem var(--edge) 2.5rem}
+  .prices tr{display:grid;grid-template-columns:1fr auto;gap:.2rem 1rem;border-top:2px solid var(--ink);padding:1rem 0}
+  .prices th,.prices td,.prices td:last-child{border:0;padding:0;width:auto}
+  .prices td:nth-child(2){grid-column:1/-1;grid-row:2}
+  .lines div,.years li{grid-template-columns:minmax(0,1fr)}
+  .wide-pic img{aspect-ratio:1/1}
+}
+@media (max-width:430px){.foot .cols{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* Page colours */
+.p-tickets{--flood:var(--yellow)}
+.p-visiting{--flood:var(--sky)}
+.p-history{--flood:var(--green)}
+.p-contact{--flood:var(--pink)}
+
+/* Playbill lines: size and width worked out for each line so it fills the measure.
+   If you change the wording of a title, its line here needs a new font-size. */
+.b-late-wash .l1{font-stretch:84%;font-size:22.63cqi}
+.b-late-wash .l2{font-stretch:125%;font-size:24.99cqi}
+.b-earnest .l1{font-stretch:62%;font-size:15.47cqi}
+.b-earnest .l2{font-stretch:92%;font-size:21.05cqi}
+.b-earnest .l3{font-stretch:118%;font-size:16.51cqi}
+.b-weather .l1{font-stretch:64%;font-size:18.89cqi}
+.b-weather .l2{font-stretch:84%;font-size:21.33cqi}
+.b-scratch .l1{font-stretch:88%;font-size:21.57cqi}
+.b-scratch .l2{font-stretch:125%;font-size:23.31cqi}
+.b-ladders .l1{font-stretch:118%;font-size:19.80cqi}
+.b-ladders .l2{font-stretch:88%;font-size:21.71cqi}
+.b-seagull .l1{font-stretch:62%;font-size:20.44cqi}
+.b-foot .l1{font-stretch:112%;font-size:11.89cqi}
+.b-chekhov .l1{font-stretch:72%;font-size:12.02cqi}
+.b-seagull-page .l1{font-stretch:62%;font-size:20.44cqi}
+.b-scratch-page .l1{font-stretch:88%;font-size:21.57cqi}
+.b-scratch-page .l2{font-stretch:125%;font-size:23.31cqi}
+.b-late-wash-page .l1{font-stretch:84%;font-size:22.63cqi}
+.b-late-wash-page .l2{font-stretch:125%;font-size:24.99cqi}
+.b-weather-page .l1{font-stretch:64%;font-size:18.89cqi}
+.b-weather-page .l2{font-stretch:84%;font-size:21.33cqi}
+.b-earnest-page .l1{font-stretch:62%;font-size:15.47cqi}
+.b-earnest-page .l2{font-stretch:92%;font-size:21.05cqi}
+.b-earnest-page .l3{font-stretch:118%;font-size:16.51cqi}
+.b-ladders-page .l1{font-stretch:118%;font-size:19.80cqi}
+.b-ladders-page .l2{font-stretch:88%;font-size:21.71cqi}

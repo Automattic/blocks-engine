@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -106,7 +107,9 @@ final class RouteStylesheetDeliveries
      * navigation and pagination state): never pruned by absence. Where core
      * uses a common word for a closed set of classes (`format-image`,
      * `menu-item-12`, `page-id-7`, `avatar-96`), only that set is listed:
-     * `.format-card` or `.menu-toggle` is an author's own class.
+     * `.format-card` or `.menu-toggle` is an author's own class. The prefixes
+     * {@see self::AUTHOR_NAMED_CLASS} splits stay whole here, so a class some
+     * markup names is still kept on every route.
      */
     private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu(?:$|-item|-.+-container$)|sub-menu|page(?:$|d$|d-\d|-(?:id|item|paged)-|-(?:parent|child|template|numbers|links|title)|_item)|post|type-|status-|format-(?:standard|aside|chat|gallery|link|image|quote|status|video|audio)$|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar(?:$|-\d+$|-default$)|emoji|children$|sticky|hentry|nav-)/i';
     /**
@@ -126,6 +129,14 @@ final class RouteStylesheetDeliveries
      * these.
      */
     private const RENDERED_CLASS = '/^(?:entry-|lightbox-|hidden-by-default$|disable-default-overlay$|always-shown$|photo$|fn$|url$|vcard$|says$|reply$|dots$|next$|prev$|cat-item|more-link$|edit-link$|gallery|pingback$|trackback$|rss-|widget|wpcf7|rich-text$|block-|interface-|edit-)/i';
+    /**
+     * Classes that only start like one WordPress prints: `.search-tray` or
+     * `.post-card`, unlike `.search-form`, `.post-7` or `.comment-body`. The
+     * names excluded here are those core, its widgets and blocks, the comment
+     * form and a store plugin print. A class of this shape that nothing on
+     * the site names is one conversion consumed.
+     */
+    private const AUTHOR_NAMED_CLASS = '/^(?!post(?:$|_|ed|-\d|id-|form$|s-navigation$|-(?:categories|comments|date|edit-link|format|meta|nav|page-numbers|password|revisions|state|template|type))|search(?:$|form$|submit$|-(?:results|no-results|field|submit|icon)$|-form|-paged-)|comments?(?:$|_|form|list$|metadata$|-(?:area|author|awaiting|body|content|date|edit-link|form|link|list|meta|navigation|notes|page|pagination|reply(?:$|-(?:link|login|title)$)|respond|subscription|template|text|title))|nav-(?:links|next|previous|menu|tab)|custom-(?:background|header|html|logo|size)|columns-(?:\d|default$))(?:posts?-|search-|comments?-|nav-|custom-|columns-)/i';
     /**
      * Blocks that print other posts' saved content, whose classes no markup
      * of the document spells: core/post-content, and core/latest-posts,
@@ -155,7 +166,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,array<string,mixed>> $documentsBySource Every canonical document by source path.
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
-     * @param string|null $sharedRecords The records within $shared (runtime records, the theme, root documents) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
+     * @param string|null $sharedRecords The records within $shared (runtime records, the theme) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
      * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
@@ -461,7 +472,7 @@ final class RouteStylesheetDeliveries
             $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
             if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
             $document = null === $sharedIndex ? new ExcludedGuardArms($markup . $common) : new ExcludedGuardArms($markup, $sharedIndex);
-            $loose = self::tokens(json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
+            $loose = self::tokens(self::rootMetadata($documentsBySource[$source]) . "\n" . ($entities[$source] ?? ''));
             foreach ($indexes as $index => $_) {
                 $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms((string) $assets[$index]['content']), array_diff_key($reliable[$index], $loose), $namedByScript, $generated);
                 ksort($excluded, SORT_STRING);
@@ -710,7 +721,7 @@ final class RouteStylesheetDeliveries
         $documents = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $carried = self::carriedClasses($assets, $documents, $shared, $owned);
         if (null === $carried) return $assets;
-        $roots = self::tokens((string) json_encode(array_column($documents, 'document_metadata'), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $roots = self::tokens(implode("\n", array_map(self::rootMetadata(...), $documents)));
         $stylesheets = $bytes = $targets = array();
         $partTargets = self::deliveryTargets($assets);
         foreach ($assets as $index => $asset) {
@@ -1074,7 +1085,7 @@ final class RouteStylesheetDeliveries
             $text .= "\n" . $asset['content'];
         }
         foreach ($documentsBySource as $document) {
-            $text .= "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $text .= "\n" . self::rootMetadata($document);
             $markups[] = (string) ($document['canonical_block_markup'] ?? '');
         }
         foreach ($markups as $markup) {
@@ -1083,6 +1094,22 @@ final class RouteStylesheetDeliveries
         }
         preg_match_all('/[\w-]+/', $text, $runs);
         return array_fill_keys($runs[0], true);
+    }
+
+    /**
+     * A document's metadata with the classes its `<html>` and `<body>` print:
+     * one WordPress prints too (`single`, `blog`) is selected through a marker
+     * the bootstrap adds beside it.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function rootMetadata(array $document): string
+    {
+        $metadata = $document['document_metadata'] ?? null;
+        foreach (array('root_attributes', 'body_attributes') as $field) {
+            if (is_array($metadata[$field] ?? null)) $metadata[$field] = SourceClassIdentity::projectRoot($metadata[$field]);
+        }
+        return (string) json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
@@ -1108,8 +1135,14 @@ final class RouteStylesheetDeliveries
         }
         $documents = $elsewhere = $markers = array();
         foreach ($documentsBySource as $source => $document) {
-            if (!is_string($document['canonical_block_markup'] ?? null)) continue;
-            $rendered = $document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($owned[(string) $source] ?? '');
+            $metadata = self::rootMetadata($document);
+            // Of an archive only its root is known: other documents do not
+            // carry its classes, and it keeps every authored arm itself.
+            if (!is_string($document['canonical_block_markup'] ?? null)) {
+                $elsewhere += self::tokens($metadata);
+                continue;
+            }
+            $rendered = $document['canonical_block_markup'] . "\n" . $metadata . "\n" . ($owned[(string) $source] ?? '');
             $tokens = self::tokens($rendered);
             $elsewhere += $tokens;
             // A document that renders other posts' content can carry their
@@ -1134,8 +1167,8 @@ final class RouteStylesheetDeliveries
      * The sheet's class selectors (as spelled in it) naming an authored class
      * some document carries, or one conversion consumed (no emitted markup
      * names it, and WordPress does not render it), but nothing every route
-     * renders and no script. Compiled classes need positive document evidence
-     * and are returned separately so they never enter the authored proofs.
+     * renders and no script. Compiled classes are returned separately so they
+     * never enter the authored proofs.
      *
      * @param array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string} $carried
      * @return array{array<string,string>,array<string,true>} Authored spellings to classes, then compiled class set.
@@ -1151,13 +1184,16 @@ final class RouteStylesheetDeliveries
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
             if (isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
-            if ($spelling === $class && isset($carried['elsewhere'][$class]) && 1 === preg_match(self::COMPILED_CLASS, $class)) {
+            // Minted by the compiler for elements in the markup, so one no
+            // markup names lost its elements to conversion.
+            if ($spelling === $class && 1 === preg_match(self::COMPILED_CLASS, $class)) {
                 $compiled[$class] = true;
                 continue;
             }
-            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))) continue;
+            $named = isset($carried['elsewhere'][$class]);
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class) && ($named || 1 !== preg_match(self::AUTHOR_NAMED_CLASS, $class)))) continue;
             // Named by no document: consumed by conversion, unless WordPress renders it.
-            if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
+            if (!$named && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;
         }
         return array($classes, $compiled);
@@ -1222,7 +1258,7 @@ final class RouteStylesheetDeliveries
                 $document['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '')
             );
             if (null === $rest) continue;
-            $rest .= "\n" . json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? '');
+            $rest .= "\n" . self::rootMetadata($document) . "\n" . ($entities[$source] ?? '');
             $elements[(string) $source] = array('sets' => $sets, 'loose' => self::tokens($rest));
         }
         return $elements;

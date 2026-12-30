@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign up | Evan Hartwell Photography Workshops</title>
+<meta name="description" content="Choose a workshop date and sign up.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top on-grey"><div class="wrap">
+<a class="name" href="index.html">Evan Hartwell Photography Workshops</a>
+<nav aria-label="Main"><a href="index.html#workshops">Workshops</a><a href="index.html#dates">Dates</a><a href="index.html#questions">Questions</a><a href="sign-up.html" aria-current="page">Sign up</a></nav>
+</div></header>
+<main id="main">
+<div class="signup wrap"><div>
+<h1>Sign up for a workshop</h1>
+<p class="intro">Choose a date and tell me who's coming. I'll email you the meeting place and how to pay.</p>
+<form id="signup-form" action="#" method="post">
+<fieldset><legend>Which date?</legend>
+<div class="pick"><input type="radio" name="date" id="feb-6" value="Off auto, Saturday Feb 6" required><label for="feb-6"><b>Feb 6</b><span>Off auto<br>10 am to 4 pm, Stone Cove</span><span>$145</span></label></div>
+<div class="pick"><input type="radio" name="date" id="feb-27" value="Buildings and shadow, Saturday Feb 27" required><label for="feb-27"><b>Feb 27</b><span>Buildings and shadow<br>10 am to 3 pm, Downtown Vancouver</span><span>$135</span></label></div>
+<div class="pick"><input type="radio" name="date" id="apr-3" value="Off auto, Saturday Apr 3" required><label for="apr-3"><b>Apr 3</b><span>Off auto<br>10 am to 4 pm, Stone Cove</span><span>$145</span></label></div>
+<div class="pick"><input type="radio" name="date" id="apr-24" value="Flowers up close, Saturday Apr 24" required><label for="apr-24"><b>Apr 24</b><span>Flowers up close<br>9 am to 1 pm, North Harbor</span><span>$110</span></label></div>
+<div class="pick"><input type="radio" name="date" id="may-8" value="Buildings and shadow, Saturday May 8" required><label for="may-8"><b>May 8</b><span>Buildings and shadow<br>10 am to 3 pm, Downtown Vancouver</span><span>$135</span></label></div>
+<div class="pick"><input type="radio" name="date" id="may-29" value="Flowers up close, Saturday May 29" required><label for="may-29"><b>May 29</b><span>Flowers up close<br>9 am to 1 pm, North Harbor</span><span>$110</span></label></div>
+<div class="pick"><input type="radio" name="date" id="jun-12" value="Black and white, Saturday Jun 12" required><label for="jun-12"><b>Jun 12</b><span>Black and white<br>10 am to 4 pm, Stone Cove</span><span>$145</span></label></div>
+</fieldset>
+<fieldset><legend>About you</legend><div class="fields">
+<div class="field"><label for="name">Name</label><input id="name" name="name" autocomplete="name" required></div>
+<div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+<div class="field"><label for="people">How many places?</label><select id="people" name="people"><option>1</option><option>2</option><option>3</option></select></div>
+<div class="field"><label for="camera">What camera do you use?</label><input id="camera" name="camera"></div>
+<div class="field wide"><label for="note">Anything you'd like to work on? (optional)</label><textarea id="note" name="note"></textarea></div>
+</div></fieldset>
+<button class="button" type="submit">Sign up</button></form>
+<div class="done" id="done" tabindex="-1" hidden><h2>You're signed up</h2><p>Your workshop: <strong id="done-date"></strong>. Look out for an email with the meeting place and payment details.</p><p>Design preview: this form is not connected yet, so nothing was sent.</p></div>
+</div>
+<aside class="aside"><img src="images/window-grid.webp" width="1200" height="799" alt="Rows of identical windows on a white building">
+<h2>What to bring</h2><ul><li>Your camera and its charger</li><li>An empty memory card</li><li>Shoes you can stand in all day</li><li>A rain jacket</li></ul>
+<p style="margin-top:1.25rem">Mar 6 is full. <a href="mailto:hello@example.com?subject=Waitlist%20Mar%206">Join the waitlist</a></p></aside></div>
+</main>
+<footer class="foot on-grey"><div class="wrap">
+<div><h2>Bring the camera you have.</h2></div>
+<address>Questions before you book?<br><a href="mailto:hello@example.com">hello@example.com</a><br>Stone Cove, British Columbia</address>
+</div></footer>
+<script src="js/signup.js"></script>
+</body>
+</html>

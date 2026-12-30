@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#fffbf1">
+<title>Bramble &amp; Spoon · Homemade jams &amp; chutneys</title>
+<meta name="description" content="Explore Bramble & Spoon’s small-batch fruit jams and savoury chutneys. Pick a jar for your morning toast or next cheese board.">
+<link rel="icon" href="images/berry.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7"/></symbol>
+<symbol id="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6"/></symbol>
+<symbol id="bag" viewBox="0 0 24 24"><path d="M4 7.5h16L21 21a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM8 10V6a4 4 0 1 1 8 0v4"/></symbol>
+<symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<a class="skip" href="#shop">Skip to products</a>
+<header><div class="wrap bar">
+<button id="hamburger" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg viewBox="0 0 24 24"><path d="M2 6h20M2 12h20M2 18h20"/></svg></button>
+<nav id="nav" aria-label="Main">
+<div class="dropdown">
+<button id="toggle" aria-expanded="false" aria-controls="categories">Shop <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button>
+<div id="categories" hidden><a href="#shop" data-group="all">All jars</a><a href="#shop" data-group="jam">Jams</a><a href="#shop" data-group="chutney">Chutneys</a></div>
+</div>
+<a href="#kitchen">Our kitchen</a><a href="#faq">FAQs</a>
+</nav>
+<a class="brand" href="#top"><img src="images/berry.svg" alt="">Bramble &amp; Spoon</a>
+<div class="actions">
+<button id="search" aria-label="Search products"><svg><use href="#lens"/></svg></button>
+<button id="basket"><svg><use href="#bag"/></svg><span>Basket</span> <span id="count">(0)</span></button>
+</div></div></header>
+<main>
+<section class="hero" aria-labelledby="title">
+<img class="scene" src="images/strawberry-table.webp" alt="An open jar of strawberry jam with fresh berries, a silver spoon and toast" fetchpriority="high">
+<div class="wrap"><h1 id="title">Homemade<br>jams <em>&amp;</em> chutneys</h1>
+<p>Small-batch preserves made by hand with ripe, seasonal fruit and a little patience.</p>
+<a href="#shop" data-group="all" class="primary">Shop all jars <svg><use href="#arrow"/></svg></a></div>
+</section>
+<section class="wrap collection" id="shop">
+<div class="heading"><h2>Shop the jars</h2>
+<div class="filters" role="group" aria-label="Filter products"><button aria-pressed="true" data-group="all">All jars</button><button aria-pressed="false" data-group="jam">Jams</button><button aria-pressed="false" data-group="chutney">Chutneys</button></div></div>
+<div class="products">
+<article data-id="strawberry" data-kind="jam" data-cents="1000">
+<button class="product"><img src="images/strawberry.webp" alt="" width="621" height="621"><span>Strawberry Jam</span></button>
+<div class="meta">250 g <span>$10.00</span></div>
+<p>Soft pieces of strawberry in a bright, lemony jam. Spoon it onto a warm buttered scone or swirl it through plain yogurt.</p>
+<button class="add">Add to basket</button></article>
+<article data-id="apple" data-kind="chutney" data-cents="1200">
+<button class="product"><img src="images/apple.webp" alt="" width="621" height="621"><span>Apple Chutney</span></button>
+<div class="meta">250 g <span>$12.00</span></div>
+<p>Tart apple, slow-cooked onion and a warm ginger finish. Tuck a spoonful into a sharp cheddar sandwich.</p>
+<button class="add">Add to basket</button></article>
+<article data-id="apricot" data-kind="jam" data-cents="1000">
+<button class="product"><img src="images/apricot.webp" alt="" width="621" height="621"><span>Apricot Jam</span></button>
+<div class="meta">250 g <span>$10.00</span></div>
+<p>Golden apricots cooked until soft, with just enough tartness to balance the honeyed fruit. Try it on toast with fresh ricotta.</p>
+<button class="add">Add to basket</button></article>
+<article data-id="plum" data-kind="chutney" data-cents="1200">
+<button class="product"><img src="images/plum.webp" alt="" width="621" height="621"><span>Plum Chutney</span></button>
+<div class="meta">250 g <span>$12.00</span></div>
+<p>Deep purple plums, a splash of cider vinegar and a hint of clove. Serve alongside a wedge of brie or a slice of roast pork.</p>
+<button class="add">Add to basket</button></article>
+</div>
+</section>
+<section id="kitchen"><div class="wrap story">
+<img src="images/preserving-pan.webp" alt="Stirring strawberry jam by hand in a copper preserving pan" width="1200" height="800" loading="lazy">
+<div><div class="label">Our kitchen</div><h2>One pan at a time</h2>
+<p>I make my jams and chutneys in small batches so I can taste each one as it cooks. Some mornings the strawberries need a little more lemon. Other days a tart apple does all the work.</p>
+<p>My favourite bit is the spoonful left in the pan after the last jar is filled. There’s always a piece of toast waiting for it.</p>
+<a class="textlink" href="#shop" data-group="all">Choose a jar <svg><use href="#arrow"/></svg></a></div>
+</div></section>
+<section class="wrap faq" id="faq"><h2>Good to know</h2><div>
+<details><summary>Which jar goes best with cheese?</summary><p>Try the apple chutney with a mature cheddar or the plum chutney with brie. For a sweeter pairing, spread apricot jam on a cracker with soft goat cheese.</p></details>
+<details><summary>Can I mix jams and chutneys?</summary><p>Yes. Pick any combination of jars and adjust the quantities in your basket.</p></details>
+<details><summary>How much is delivery?</summary><p>The sample checkout shows $8 delivery within Canada, free on orders of $45 or more. All prices are in Canadian dollars.</p></details>
+<details><summary>Can I place an order yet?</summary><p>This shop is a preview. You can try the basket and review a sample order. No orders or payments are taken.</p></details>
+</div></section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#top"><img src="images/berry.svg" alt="">Bramble &amp; Spoon</a>
+<a href="#shop" data-group="all">Shop</a><a href="#kitchen">Our kitchen</a><a href="#faq">FAQs</a><small>Shop preview · CAD</small></div></footer>
+<dialog id="panel" aria-labelledby="panelTitle">
+<button class="close" aria-label="Close"><svg><use href="#cross"/></svg></button>
+<div id="content"></div>
+</dialog>
+<div role="status" class="sr" id="status"></div>
+<script src="shop.js"></script>
+</body></html>

@@ -3,10 +3,11 @@ declare(strict_types=1);
 
 /**
  * A link in a header that inherits its colour (`a{color:inherit}`) imports as
- * a synthetic paragraph standing in for the link's parent. That paragraph
- * owns the inherited colour as its native text colour, and the link keeps
- * inheriting, so an editor's text colour on the paragraph reaches the link
- * text. Restating the resolved colour on the link (`p.carrier>a{color:#131310}`)
+ * a synthetic paragraph standing in for the link's parent. A colour declared
+ * between the link and the header becomes the paragraph's native text colour.
+ * One declared by the header or the page is passed on, because another page
+ * can give the shared header another colour. The link keeps inheriting, so an
+ * editor's text colour on the paragraph reaches the link text. Restating the resolved colour on the link (`p.carrier>a{color:#131310}`)
  * would leave the link painted by a stylesheet no block control owns.
  *
  * The rendered colour is checked with a small cascade over the compiled
@@ -18,7 +19,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 
-$html = '<!doctype html><html><head><style>body{color:#131310}a{color:inherit}'
+$failures = array();
+foreach ( array( 'body{color:#131310}p{color:#999}' => false, '.shell{color:#131310}' => true ) as $colorRule => $native ) {
+$html = '<!doctype html><html><head><style>' . $colorRule . 'a{color:inherit}'
     . '.brand{display:flex;align-items:flex-start}.wordmark{font-weight:700}</style></head><body>'
     . '<header class="masthead"><div class="shell"><a class="brand" href="/"><span class="wordmark">PLEIN SUD</span></a></div></header>'
     . '<main><p>Body copy.</p></main></body></html>';
@@ -32,17 +35,16 @@ foreach ( ($result['assets'] ?? array()) as $asset ) {
     }
 }
 
-$failures = array();
 
 if ( ! preg_match('/<!--\s*wp:paragraph\s+(\{(?:(?!-->).)*blocks-engine-synthetic-header-anchor-(?:(?!-->).)*\})\s*-->/s', $blocks, $paragraphMatch) ) {
     throw new RuntimeException('The header link imports as a synthetic header anchor paragraph: ' . $blocks);
 }
 $paragraph = (array) json_decode($paragraphMatch[1], true);
 
-// 1. The paragraph owns the colour its link inherits as a native control.
+// 1. The paragraph owns only a colour declared inside the header.
 $owned = (string) ($paragraph['style']['color']['text'] ?? '');
-if ( '#131310' !== strtolower($owned) && ! isset($paragraph['textColor']) ) {
-    $failures[] = 'the header link paragraph owns the inherited colour as its text colour: ' . $paragraphMatch[1];
+if ( $native !== ('#131310' === strtolower($owned) || isset($paragraph['textColor'])) ) {
+    $failures[] = $colorRule . ' decides whether the header link paragraph owns the colour: ' . $paragraphMatch[1];
 }
 
 /** Top-level `selector{declarations}` rules; at-rule blocks are skipped. */
@@ -84,6 +86,7 @@ $renderedTextColor = static function (string $paragraphColor) use ($blocks, $rul
     if ( '' !== $paragraphColor && $carrier instanceof DOMElement ) {
         $style = (string) preg_replace('/(?:^|;)\s*color\s*:[^;]*/', '', $carrier->getAttribute('style'));
         $carrier->setAttribute('style', trim($style . ';color:' . $paragraphColor, ';'));
+        $carrier->setAttribute('class', $carrier->getAttribute('class') . ' has-text-color');
     }
     $leaf = $anchor;
     while ( $leaf->firstChild instanceof DOMElement ) {
@@ -138,6 +141,7 @@ if ( '#131310' !== $resting ) {
 $edited = $renderedTextColor('#0b1c10');
 if ( '#0b1c10' !== $edited ) {
     $failures[] = 'the header link text follows the paragraph text colour #0b1c10, got ' . $edited;
+}
 }
 
 if ( array() !== $failures ) {

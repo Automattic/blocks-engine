@@ -1,6 +1,12 @@
 name: JS Transformer
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test, when a release calls this workflow
+        type: string
+        required: true
   pull_request:
     paths:
       - ".github/workflows/js.yml"
@@ -24,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup Node
         uses: actions/setup-node@v4

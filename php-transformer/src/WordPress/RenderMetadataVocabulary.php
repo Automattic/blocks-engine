@@ -19,6 +19,8 @@ final class RenderMetadataVocabulary
 
     /** Comments form metadata holding the source title's text, tag and inline style: the theme passes them to Core's form. */
     public const COMMENT_REPLY_TITLE = 'blocksEngineCommentReplyTitle';
+    /** Marks the comments area that stands for a captured comment composer; true in the default device's copy. The theme renders one area per post. */
+    public const COMMENT_AREA = 'blocksEngineCommentArea';
 
     /** Block metadata listing the preset-capable properties the source's own inline style declares and another device's style drops. Preset binding never gives them a preset class, which would outlive the swap; nothing renders it. */
     public const DEVICE_DROPPED_INLINE = 'blocksEngineDeviceDroppedInline';

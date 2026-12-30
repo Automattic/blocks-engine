@@ -1,0 +1,134 @@
+/* Church website
+   Colours: change them once here and every page follows. */
+@font-face{font-family:Besley;src:url(../fonts/besley-latin-500-normal.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:Besley;src:url(../fonts/besley-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible";src:url(../fonts/atkinson-hyperlegible-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible";src:url(../fonts/atkinson-hyperlegible-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{
+  --ink:#14283a; --red:#9e2b35; --red-deep:#7c1f28; --wax:#f3d98b;
+  --wall:#dde7ec; --line:#b5c5ce; --paper:#fff; --wood:#6b4226; --wood-dark:#4e2e19;
+  --display:Besley,Georgia,serif; --body:"Atkinson Hyperlegible",Verdana,sans-serif;
+  --gap:clamp(4rem,8vw,7rem);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1.125rem/1.6 var(--body)}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3{font-family:var(--display);line-height:1.12;margin:0;text-wrap:balance}
+h1{font-weight:700;font-size:clamp(2.6rem,5.6vw,4.75rem);letter-spacing:-.02em}
+h2{font-weight:700;font-size:clamp(1.9rem,3.4vw,2.75rem);letter-spacing:-.012em}
+h3{font-weight:500;font-size:1.45rem;line-height:1.25}
+p{margin:0 0 1.1em;max-width:62ch}
+p:last-child{margin-bottom:0}
+a{color:var(--red);text-underline-offset:.18em}
+a:hover{color:var(--red-deep);text-decoration-thickness:.14em}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.wrap{width:min(1160px,100% - 2.5rem);margin-inline:auto}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:1rem;top:-5rem;background:var(--ink);color:#fff;padding:.7rem 1.1rem;z-index:5}
+.skip:focus{top:1rem}
+.lead{font-size:1.3rem;line-height:1.5}
+.button{display:inline-block;background:var(--red);color:#fff;font:700 1.125rem/1.2 var(--body);padding:.95rem 1.5rem;border:0;border-radius:3px;text-decoration:none;cursor:pointer}
+.button:hover{background:var(--red-deep);color:#fff}
+
+/* Header */
+.top{background:var(--paper)}
+.top .wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem 2rem;padding-block:1.1rem}
+.name{font:700 1.5rem/1.2 var(--display);color:var(--ink);text-decoration:none}
+.top ul{display:flex;flex-wrap:wrap;gap:0 1.75rem;list-style:none;margin:0;padding:0}
+.top li a{display:block;padding:.6rem 0;color:var(--ink);text-decoration:none;border-bottom:3px solid transparent}
+.top li a:hover{border-color:var(--line);color:var(--ink)}
+.top li a[aria-current]{border-color:var(--red);font-weight:700}
+
+/* Home hero: the hymn board on a sunlit wall */
+.hero{background:var(--wall) url(../images/wall-light.jpg) center bottom/cover}
+.hero .wrap{display:grid;grid-template-columns:1fr minmax(0,31rem);gap:3rem 4rem;align-items:center;padding-block:clamp(2.75rem,5vw,4.5rem) clamp(7rem,13vw,11rem)}
+.hero .lead{margin:1.5rem 0 2rem;max-width:30ch}
+
+.board{position:relative;margin-top:3.4rem;padding:.4rem 1.5rem 1.6rem;color:var(--wax);
+  background:linear-gradient(100deg,#7a4c2a,var(--wood) 45%,#5c371e);
+  border:.7rem solid var(--wood-dark);border-top:0;box-shadow:0 1.6rem 2.6rem -.6rem rgb(20 40 58/.5)}
+.board::before{content:"";position:absolute;left:-1.4rem;right:-1.4rem;bottom:calc(100% - 1px);height:3.4rem;background:var(--wood-dark);clip-path:polygon(50% 0,100% 82%,100% 100%,0 100%,0 82%)}
+.board h2{font-size:1.75rem;text-align:center;padding:.6rem 0 .9rem}
+.board ul{list-style:none;margin:0;padding:0}
+.board li{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;padding:.55rem .3rem 0;border-bottom:.55rem solid var(--wood-dark);box-shadow:0 2px 0 #8a5a34}
+.board li+li{margin-top:.55rem}
+.what{padding-bottom:.55rem;line-height:1.3;color:#fff}
+.what strong{display:block;font:500 1.35rem/1.2 var(--display);color:var(--wax)}
+.cards{display:flex;align-items:flex-end;gap:.22rem;flex:none}
+.cards b{display:grid;place-items:center;width:2.7rem;height:3.9rem;background:#fbfaf5;color:var(--ink);font:700 2.7rem/1 var(--display);box-shadow:0 2px 5px rgb(0 0 0/.45)}
+.cards i{width:.3rem}
+.cards span{align-self:center;padding-left:.35rem;font-weight:700;min-width:2rem}
+
+/* Sections */
+section{padding-block:var(--gap)}
+section h2+*{margin-top:1.4rem}
+.split>h2+div{margin-top:.5rem}
+.split{display:grid;grid-template-columns:1.15fr 1fr;gap:clamp(2rem,5vw,4.5rem);align-items:center}
+.split.flip{grid-template-columns:1fr 1.15fr}
+.top-align{align-items:start}
+.tint{background:var(--wall)}
+.pagehead{background:var(--wall);padding-block:clamp(3rem,6vw,5rem)}
+.pagehead .lead{margin-top:1.4rem;max-width:44ch}
+.banner{padding:0;background:linear-gradient(var(--wall) 50%,var(--paper) 50%)}
+.banner img{width:100%;aspect-ratio:2.3;object-fit:cover}
+.banner-top{background:none;padding-bottom:var(--gap)}
+.banner-top img{aspect-ratio:1.6}
+.banner+section{padding-top:clamp(3rem,6vw,5rem)}
+
+/* Ruled lists: services, events, what to expect */
+.rows{list-style:none;margin:2.2rem 0 0;padding:0;border-top:2px solid var(--ink)}
+.rows>li,.rows>div{display:grid;grid-template-columns:13rem 1fr;gap:.4rem 2.5rem;padding:1.6rem 0;border-bottom:1px solid var(--line)}
+.rows dt{font:500 1.45rem/1.25 var(--display)}
+.rows dd{margin:0}
+.rows p{margin:.35rem 0 0}
+.when{font:700 1.9rem/1.1 var(--display);color:var(--red)}
+.when small{display:block;font:400 1.0625rem/1.4 var(--body);color:var(--ink);margin-top:.35rem}
+.more{margin-top:2rem}
+.group{margin-top:3.5rem}
+.people{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem 3rem;list-style:none;padding:0;margin:2.2rem 0 0}
+.people li{border-top:2px solid var(--ink);padding-top:1.2rem}
+.people p{margin:.3rem 0 0}
+
+/* Contact */
+.contact{display:grid;grid-template-columns:1fr 1.25fr;gap:clamp(2.5rem,6vw,5.5rem)}
+.contact dt{font:500 1.45rem/1.25 var(--display)}
+.contact dd{margin:.3rem 0 1.7rem}
+form{display:grid;gap:1.3rem}
+label{display:block;font-weight:700;margin-bottom:.35rem}
+input,textarea{width:100%;font:inherit;color:inherit;background:#fff;border:1.5px solid #5d7280;border-radius:3px;padding:.75rem .85rem}
+textarea{min-height:10rem;resize:vertical}
+form .button{justify-self:start}
+.note{border-left:4px solid var(--red);padding:.2rem 0 .2rem 1rem}
+.note:empty{display:none}
+
+/* Footer */
+.foot{background:var(--red-deep);color:#fff;padding-block:3.5rem}
+.foot .wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:2rem 3rem}
+.foot .name,.foot a{color:#fff}
+.foot p{margin:0}
+.foot .name{display:inline-block;margin-bottom:.5rem}
+.foot :focus-visible{outline-color:#fff}
+
+@media(max-width:860px){
+  .hero .wrap,.split,.split.flip,.contact,.people,.foot .wrap{grid-template-columns:1fr}
+  .hero .lead{max-width:36ch}
+  .split.flip img{order:-1}
+  .banner img{aspect-ratio:1.5}
+}
+@media(max-width:600px){
+  body{font-size:1.0625rem}
+  .top ul{gap:0 1.15rem}
+  .rows>li,.rows>div{grid-template-columns:1fr}
+  .board{margin-inline:.5rem;padding-inline:.8rem}
+  .board::before{left:-1.1rem;right:-1.1rem}
+  .cards b{width:1.75rem;height:2.7rem;font-size:1.8rem}
+  .cards{gap:.15rem}
+  .board li{gap:.5rem}
+  .what{font-size:1rem}.what strong{font-size:1.15rem}
+}
+@media(max-width:360px){
+  .cards b{width:1.45rem;height:2.3rem;font-size:1.5rem}
+  .cards span{min-width:0}
+  .board{padding-inline:.4rem}
+}

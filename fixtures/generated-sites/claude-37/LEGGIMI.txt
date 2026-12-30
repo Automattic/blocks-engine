@@ -1,0 +1,22 @@
+PODERE SETTESOLCHI (nome provvisorio)
+
+Apri index.html con un doppio clic: il sito funziona anche senza internet.
+
+DA SOSTITUIRE PRIMA DI PUBBLICARE
+- Nome: "Podere Settesolchi", in tutte le pagine
+- Indirizzo, telefono (+39 000 000 0000) ed email (info@example.it)
+- P. IVA e CIN, in fondo a ogni pagina
+- contatti.html: uscita, distanze, stazione, passaggio dalla stazione
+- camere.html: numero e nomi delle camere, letti, servizi, orari, cani
+- ristorante.html: orari, giorni di chiusura, piatti
+- index.html: colture (ulivi, vigna, grano, orto), assaggio dell'olio, piatti
+
+FILE
+- index.html, camere.html, ristorante.html, contatti.html
+- stile.css: i colori sono nelle prime righe, sotto ":root"
+- sito.js: stagioni e modulo di richiesta
+- immagini/: illustrazioni originali. Per usare una foto, salvala qui
+  e cambia il nome del file nella pagina.
+- font/: Alegreya e Alegreya Sans, licenza libera OFL
+
+Il modulo prepara un'email nel programma di posta di chi scrive: non invia da solo.

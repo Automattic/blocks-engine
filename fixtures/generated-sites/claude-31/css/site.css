@@ -1,0 +1,107 @@
+@font-face{font-family:Ysabeau;src:url(../fonts/ysabeau.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Ysabeau;src:url(../fonts/ysabeau-italic.woff2) format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
+
+:root{
+  --sky:#d3dee3;      /* wall above the horizon */
+  --land:#b3bda5;     /* wall below the horizon */
+  --ink:#1b2a31;
+  --deep:#22383c;     /* footer */
+  --pad:clamp(1.25rem,4vw,4rem);
+  --gap:clamp(1.5rem,3vw,3.5rem);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--land);color:var(--ink);font:400 1.25rem/1.5 Ysabeau,"Gill Sans",Candara,sans-serif;font-variant-numeric:oldstyle-nums}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:.2em}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+h1,h2,p,dl,dd,ul,figure{margin:0}
+h1,h2{font-weight:300;line-height:1.12;letter-spacing:-.012em;text-wrap:balance}
+h1{font-size:clamp(2.1rem,4.2vw,3.75rem)}
+h2{font-size:clamp(1.8rem,3vw,2.6rem)}
+.skip{position:absolute;left:-99rem}
+.skip:focus{left:1rem;top:1rem;background:#fff;padding:.5rem 1rem;z-index:2}
+
+/* Header sits in the sky */
+.site-head{background:var(--sky);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.25rem 2rem;padding:1.5rem var(--pad) 1.25rem}
+.name{font-size:1.75rem;font-weight:600;letter-spacing:-.01em;text-decoration:none}
+.site-head nav{display:flex;gap:1.75rem}
+.site-head nav a{text-decoration:none;padding:.35rem 0}
+.site-head nav a:hover,.site-head nav a[aria-current]{text-decoration:underline;text-decoration-thickness:2px}
+
+/* The wall. --u is the size of one centimetre, so pictures keep their true relative scale.
+   --above is the tallest amount of picture (in cm) above the horizon on that wall.
+   Each picture has --w and --h in cm, and --hz, how far down its own horizon falls (0 to 1). */
+.wall{--line:calc(var(--above)*var(--u) + var(--top,1.5rem));background:linear-gradient(var(--sky) var(--line),var(--land) var(--line))}
+.hang{display:flex;align-items:flex-start;gap:var(--gap);padding:0 var(--pad) 1.5rem;margin:0;list-style:none}
+.hang li{flex:none;width:calc(var(--w)*var(--u));margin-top:calc(var(--line) - var(--h)*var(--hz)*var(--u))}
+.hang a{display:block;text-decoration:none}
+.hang img{width:100%;aspect-ratio:var(--w)/var(--h)}
+.hang .cap{display:block;margin-top:.8rem;font-size:1.0625rem;line-height:1.3}
+.hang a:hover .cap{text-decoration:underline}
+.canvas{box-shadow:0 1px 2px rgb(20 32 34/.4),0 14px 20px -12px rgb(20 32 34/.5)}
+
+.long{--u:clamp(3.4px,.6svh,7px);--above:49;overflow-x:auto;background-attachment:local;scrollbar-color:var(--ink) transparent}
+.long .hang{width:max-content}
+
+.opening{padding:clamp(2rem,4vw,3.5rem) var(--pad) clamp(4rem,8vw,7rem);display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1.5rem var(--gap);align-items:end}
+.opening p{max-width:34rem}
+
+/* Close-up beside words */
+.close{background:var(--sky);display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.close img{width:100%;height:100%;min-height:22rem;max-height:46rem;object-fit:cover}
+.close div{padding:clamp(2.5rem,6vw,6rem) var(--pad);align-self:center}
+.close p{margin-top:1.25rem;max-width:32rem}
+
+.pair{padding:clamp(4rem,8vw,7rem) var(--pad);display:grid;grid-template-columns:1fr 1fr;gap:3rem var(--gap)}
+.pair p{margin-top:1rem;max-width:32rem}
+
+/* All paintings */
+.intro{background:var(--sky);padding:clamp(1.5rem,4vw,3rem) var(--pad) 1rem}
+.intro p{margin-top:1rem;max-width:38rem}
+.room{--u:.186vw;--top:5.5rem;position:relative}
+.room h2{position:absolute;left:var(--pad);top:1.25rem}
+.room .hang{padding-bottom:3.5rem;justify-content:space-between;gap:1rem}
+.shore{--above:37;--sky:#cfdce4;--land:#a9b7bd}
+.fields{--above:72;--sky:#d9dfdc;--land:#c4bd94}
+.high{--above:65;--sky:#d5d6e0;--land:#aca9b2}
+
+/* One painting */
+.stage{--ph:min(74svh,calc((100vw - 2*var(--pad))/(var(--w)/var(--h))));background:linear-gradient(var(--sky) calc(1rem + var(--ph)*var(--hz)),var(--land) calc(1rem + var(--ph)*var(--hz)));padding:1rem var(--pad) 0}
+.stage img{height:var(--ph);width:auto;aspect-ratio:var(--w)/var(--h);margin-inline:auto}
+.label{padding:clamp(2.5rem,5vw,4rem) var(--pad) clamp(3rem,6vw,5rem);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2.5rem var(--gap)}
+.label .words>p{margin-top:1.25rem;max-width:34rem}
+.facts{margin-top:1.5rem;display:grid;grid-template-columns:auto 1fr;gap:.2rem 1.5rem}
+.facts dt{font-weight:600}
+.ask{display:inline-block;margin-top:1.75rem;background:var(--ink);color:#fff;text-decoration:none;padding:.7rem 1.4rem;font-weight:500}
+.ask:hover{background:#000}
+.label figcaption{margin-top:.6rem;font-size:1.0625rem}
+.along{display:flex;justify-content:space-between;gap:2rem;padding:1.5rem var(--pad) 2.5rem;border-top:1px solid rgb(27 42 49/.45)}
+.along a:last-child{text-align:right}
+
+/* Words only pages */
+.page{padding:clamp(3rem,6vw,5rem) var(--pad) clamp(4rem,8vw,7rem);display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:3rem var(--gap)}
+.page p{max-width:36rem}
+.page p+p{margin-top:1rem}
+.page section+section{margin-top:3rem}
+.page h2{margin-bottom:.9rem}
+.big{font-size:clamp(1.5rem,2.6vw,2.2rem);font-weight:300;line-height:1.3;overflow-wrap:anywhere}
+.years{display:grid;grid-template-columns:auto 1fr;gap:.6rem 1.5rem}
+.years dt{font-weight:600}
+
+.site-foot{background:var(--deep);color:#e6edec;padding:3rem var(--pad);display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem 3rem}
+
+@media(max-width:760px){
+  body{font-size:1.1875rem}
+  .opening,.close,.pair,.label,.page{grid-template-columns:minmax(0,1fr)}
+  .room{--u:2.5px;overflow-x:auto;background-attachment:local}
+  .room h2{position:sticky;left:var(--pad);top:auto;width:max-content;padding-top:1.25rem;margin-bottom:calc(-1.25rem - 1.12em)}
+  .room .hang{width:max-content;gap:1.5rem}
+  .hang li{min-width:7rem}
+  .hang li img{width:calc(var(--w)*var(--u))}
+  .close img{max-height:24rem}
+}
+
+/* A painting you choose moves from the wall to its own page, in browsers that support it */
+@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}

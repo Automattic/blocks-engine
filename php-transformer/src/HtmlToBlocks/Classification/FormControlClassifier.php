@@ -785,6 +785,13 @@ final class FormControlClassifier
         return null !== SourceDom::ancestorElement($element, 'form');
     }
 
+    /** Whether an element is a hidden input that no form contains or names as its owner. */
+    public static function isFormlessHiddenInput(DOMElement $element): bool
+    {
+        return 'input' === strtolower($element->tagName) && 'hidden' === self::controlType($element)
+            && ! $element->hasAttribute('form') && ! self::hasFormAncestor($element);
+    }
+
     /**
      * Whether a degraded page can summarize the control as prose. Other
      * readable controls stay native inputs in the readable tree only.
@@ -1022,6 +1029,47 @@ final class FormControlClassifier
         }
 
         return false;
+    }
+
+    /**
+     * Whether a button only frames a picture and answers nobody: it has no
+     * name, the keyboard skips it, and neither its markup nor the capture says
+     * what a press does. A page's script may have used it for some pictures,
+     * but nothing of that is left to press.
+     */
+    public static function isUnansweredPictureButton(DOMElement $button): bool
+    {
+        if ( 'button' !== strtolower($button->tagName) || '-1' !== trim($button->getAttribute('tabindex')) || $button->hasAttribute('role')
+            || self::hasWrappedButtonAction($button) || self::hasUnportedButtonBehavior($button) || self::hasFormAncestor($button) ) {
+            return false;
+        }
+        foreach ( array_merge(array( $button ), iterator_to_array($button->getElementsByTagName('*'), false)) as $node ) {
+            if ( ! $node instanceof DOMElement ) {
+                continue;
+            }
+            foreach ( array( 'aria-label', 'aria-labelledby', 'title', 'alt' ) as $name ) {
+                if ( '' !== trim($node->getAttribute($name)) ) {
+                    return false;
+                }
+            }
+            if ( ! $node->isSameNode($button) && ( $node->hasAttribute('tabindex') || in_array(strtolower($node->tagName), array( 'a', 'button', 'input', 'select', 'textarea', 'video', 'audio', 'iframe', 'object', 'embed' ), true) ) ) {
+                return false;
+            }
+            foreach ( $node->attributes as $attribute ) {
+                if ( str_starts_with(strtolower($attribute->nodeName), 'on') ) {
+                    return false;
+                }
+            }
+        }
+        for ( $node = $button; $node instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( array( CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::LISTBOX_TRIGGER, CaptureEvidence::COMPONENT_DISCLOSURE, CaptureEvidence::GALLERY, CaptureEvidence::GALLERY_DIRECTION, CaptureEvidence::GALLERY_INDEX, CaptureEvidence::SCROLL_DIRECTION, CaptureEvidence::COLLECTION_CATEGORY_CONTROL, CaptureEvidence::CHOICE_GROUP, CaptureEvidence::TRANSFORM_TOGGLE_TRIGGER, CaptureEvidence::FIELD_REVEAL_TRIGGER, CaptureEvidence::TABS, CaptureEvidence::ACTION ) as $evidence ) {
+                if ( $node->hasAttribute($evidence) ) {
+                    return false;
+                }
+            }
+        }
+
+        return '' === trim($button->textContent);
     }
 
     /**

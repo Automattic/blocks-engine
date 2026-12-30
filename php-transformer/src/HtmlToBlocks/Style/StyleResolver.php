@@ -996,7 +996,9 @@ final class StyleResolver implements ElementPresentationResolver
      * source's stated intent for it, and losing it silently drops the element
      * to the destination default.
      *
-     * A selector the matcher does evaluate only counts where it matches.
+     * A selector the matcher does evaluate only counts where it matches, and
+     * a conditional rule only where its condition holds at the reference
+     * viewport: a phone rule is not the value the document renders with.
      *
      * Later rules win, matching declaration order, since specificity cannot be
      * compared for a selector that was never parsed.
@@ -1010,6 +1012,7 @@ final class StyleResolver implements ElementPresentationResolver
                 // The matcher reads this one, and it names the element only as
                 // part of another subject's path (`.item .label`).
                 || ( $this->stylesheetRuleAnalyzer()->isSupportedCssSelector($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
+                || ! $this->conditionalStyle()->conditionsApplyAtReferenceViewport(ArrayField::array($rule, 'conditions'))
             ) {
                 continue;
             }
@@ -1342,22 +1345,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function positionedLayerCoversContainingBlock(DOMElement $element): bool
     {
-        $declarations = $this->structuralPresentationDeclarations($element);
-        if ( ! in_array(CssValueInspector::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true) ) {
-            return false;
-        }
-        $sides = CssValueInspector::expandBoxShorthand(CssValueInspector::declared($declarations, 'inset'));
-        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
-            $value = CssValueInspector::declared($declarations, $side);
-            $sides[ $index ] = '' === $value ? $sides[ $index ] : $value;
-        }
-        $zero = static fn (string $value): bool => '' !== $value && CssValueInspector::isZeroLength($value);
-        if ( 4 === count(array_filter($sides, $zero)) ) {
-            return true;
-        }
-        return $zero($sides[0]) && $zero($sides[3])
-            && '100%' === CssValueInspector::declared($declarations, 'width')
-            && '100%' === CssValueInspector::declared($declarations, 'height');
+        return CssValueInspector::coversContainingBlock($this->structuralPresentationDeclarations($element));
     }
 
     /**
@@ -2463,16 +2451,20 @@ final class StyleResolver implements ElementPresentationResolver
         // The winners depend only on the matched rules, the viewport and the
         // inline style, so they are remembered with the matched rules. An
         // exclusion callback is opaque and always resolves afresh.
-        $declarations = null === $excludeSelector
-            ? $state->derivedFromMatchingRules(
-                $element,
-                $collection,
-                'cascade-style' . "\0" . $viewportWidth . "\0" . $style,
-                fn (array $rules): array => $this->cascadeWinners($rules, $viewportWidth, null, $style)
-            )
-            : $this->cascadeWinners($state->matchingRules($element, $collection), $viewportWidth, $excludeSelector, $style);
+        $hints = SourceCascade::presentationalHints($element);
+        if ( null !== $excludeSelector ) {
+            $winners = $this->cascadeWinners($state->matchingRules($element, $collection), $viewportWidth, $excludeSelector, $style);
+            return $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace($hints, $winners));
+        }
 
-        return $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace(SourceCascade::presentationalHints($element), $declarations));
+        return $state->derivedFromMatchingRules(
+            $element,
+            $collection,
+            'cascade-style' . "\0" . $viewportWidth . "\0" . $style . "\0" . serialize($hints),
+            fn (array $rules): array => array(
+                'style' => $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace($hints, $this->cascadeWinners($rules, $viewportWidth, null, $style))),
+            )
+        )['style'];
     }
 
     /**

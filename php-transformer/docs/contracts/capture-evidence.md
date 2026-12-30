@@ -93,6 +93,7 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-source-media` | attribute on `<style>`/`<link>` | media query | The authored media condition, independent of a serialized `media` that only records the inactive document's activation. |
 | `blocks-engine-capture-width-gated` | query token on font `src` URLs | ignored | Marks a device variant of a linked stylesheet (for example a font service's mobile response). A `<style>` placed right after the default response's `<link>` gates it in with `@import url(variant) (<width condition>);` and the device's root font declarations. Which faces render belongs to the stylesheet URL, not the route, so a document the capture left without the gate receives the gate every other document links that stylesheet with, when they all agree. |
 | `data-blocks-engine-capture-compat-mode` | attribute on `<html>` | `BackCompat` | The source rendered in quirks mode. A block whose text is one sized `<font>` run takes the run's size, so its standards-mode lines keep the source's tight line boxes. |
+| `data-blocks-engine-capture-script-class` | attribute on `<html>` | class list | Classes the root only has because a startup script added them, when that script is not imported. Content that rules needing such a class hide (`.js .answer{display:none}`) stays readable, except in menus. |
 
 ### Embedded documents
 
@@ -201,6 +202,12 @@ See [Verified editable collection filters](../collection-filters.md).
 | `data-blocks-engine-capture-no-match` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 | `data-blocks-engine-capture-finite-probe` | probe token | — | A finite-bootstrap status template containing it is not projected. |
 
+### Comment composers
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | An open source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. On other pages, the marked box is omitted. The marker is not emitted. |
+
 ### Choice groups and native controls
 
 See [Native control state](../native-control-state.md).
@@ -223,6 +230,12 @@ See [Native control state](../native-control-state.md).
 Published choice bindings replay `class`, `style`, `hidden`, `aria-*`,
 non-engine `data-*`, and the control state attributes `disabled`, `checked`,
 `selected`, and `tabindex`. Values are strings to set or `null` to remove.
+
+### Author profiles
+
+| Name | Kind | Value | Meaning |
+| ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-author-profile` | attribute on `<a>` | `true` | The link targets a generated author profile that is not imported. A name link in a byline also carries `rel="author"` to prove authorship. Links use the proven WordPress author archive, following the displayed post in templates and query cards. Without proof only the link's contents remain navigable as ordinary text or media, not as a link. The marker is never emitted. |
 
 ### Presentation and diagnostics
 

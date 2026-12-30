@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
@@ -29,6 +30,9 @@ final class AuthorStylesheetProjector
 {
     /** Leaves out links of a block with its own link colour, at no specificity. */
     public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+
+    /** The same for a selector that also paints other elements, which keep its colour there. */
+    private const BLOCK_LINK_COLOR_SPARE_LINKS = ':where(:not([class~=has-link-color] a))';
 
     /** Leaves out text of a block with its own text colour, at no specificity. */
     public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
@@ -839,11 +843,12 @@ final class AuthorStylesheetProjector
      * link colour (`has-link-color`), so the one an owner sets in the editor
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
-     * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. Text and text links the block
-     * renders afresh, such as breadcrumbs, get their spare on their own arm
-     * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
-     * colour only has to stand in a rule of its own. Null when nothing splits.
+     * and none that paints a button, menu or social link, which takes its
+     * colour from another control. A selector that also paints other elements
+     * (`.title` on a wrapper and its link) gives way on its links alone.
+     * Text and text links the block renders afresh, such as breadcrumbs, get
+     * their spare on their own arm ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}),
+     * so its colour only has to stand in a rule of its own. Null when nothing splits.
      *
      * @return list<array{0: string, 1: string}>|null
      */
@@ -854,7 +859,11 @@ final class AuthorStylesheetProjector
             return null;
         }
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
-        $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
+        $arms = array_map(function (string $selector) use ($context): string {
+            $spare = $this->blockLinkColorSpare($selector, $context);
+
+            return '' === $spare ? $selector : rtrim($selector) . $spare;
+        }, $selectors);
         list( $kept, $colors ) = self::withoutColor($body);
         if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
@@ -865,32 +874,38 @@ final class AuthorStylesheetProjector
         return $rules;
     }
 
-    /** Whether a resting selector matches text links only, at core's link control's specificity or above. */
-    private function outranksLinkControl(string $selector, AuthorStylesheetProjectionContext $context): bool
+    /** The spare a resting selector needs: '' when it paints no text link, or ranks below core's link control. */
+    private function blockLinkColorSpare(string $selector, AuthorStylesheetProjectionContext $context): string
     {
         // An attribute the block cannot save is matched through a class of its
         // own, by projections that need the selector as authored.
         if ( str_contains($selector, '[') || str_contains($selector, '::')
             || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
             || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
-            return false;
+            return '';
         }
         $parsed = $context->sourceStyles->parsedSelector($selector);
         if ( ! ( $parsed['supported'] ?? false ) || array_values(CssSelectorMatcher::specificityCounts($parsed)) < ContainerLinkColorOwnership::LINK_CONTROL_SPECIFICITY ) {
-            return false;
+            return '';
         }
+        $links = 0;
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
             $path = $context->pathOf($element);
             if ( $context->selectorProjections->isInnerTextLink($path) ) {
+                ++$links;
                 continue;
             }
-            if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
-                return false;
+            if ( str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
+                return '';
             }
+            $links += (int) ( 'a' === strtolower($element->tagName) );
+        }
+        if ( 0 === $links ) {
+            return '';
         }
 
-        return array() !== $subjects;
+        return count($subjects) === $links ? self::BLOCK_LINK_COLOR_SPARE : self::BLOCK_LINK_COLOR_SPARE_LINKS;
     }
 
     /** @param array<int, string> $selectors */
@@ -1205,6 +1220,7 @@ final class AuthorStylesheetProjector
             . $this->navigationListBoxRule($prelude, $declarations, $context)
             . $this->directNavigationHostRule($prelude, $declarations, $context)
             . $this->tagNavigationHostRule($prelude, $declarations, $context)
+            . $this->navigationHostPositionRule($prelude, $declarations['position'] ?? '', $context)
             . $this->navigationItemFlexItemRule($prelude, $declarations, $context)
             . $this->syntheticParagraphItemRule($prelude, $declarations, $context)
             . $this->navigationToggleRowRule($prelude, $declarations, $context);
@@ -1361,7 +1377,7 @@ final class AuthorStylesheetProjector
             if (!$parsed['supported']) continue;
             foreach ($this->selectors->matchingSourceElements($selector, $parsed, $context) as $element) {
                 // A current-page link run lowers to core/navigation whatever its tag.
-                if (\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)) {
+                if (MenuVocabulary::isDirectNavigationHost($element)) {
                     $targets[] = $compound
                         ? ':root .wp-block-navigation' . $match[0]
                         : substr($selector, 0, (int) $subject) . '.wp-block-navigation.wp-block-navigation' . substr($selector, (int) $subject);
@@ -1388,11 +1404,7 @@ final class AuthorStylesheetProjector
     {
         $properties = NavigationContainerHostScope::tagHostProperties($declarations);
         $lifted = array_intersect_key($declarations, array('display' => true, 'align-items' => true));
-        // Core's own `position:relative` outweighs a rule for bare tags. At
-        // Core's weight, printed after it, the rule still yields to a class.
-        $position = CssValueInspector::comparable(CssValueInspector::withoutImportant($declarations['position'] ?? ''));
-        $positions = in_array($position, array( 'absolute', 'fixed', 'sticky', '-webkit-sticky' ), true) ? array( 'position' => $declarations['position'] ) : array();
-        if ( array() === $lifted && array() === $properties && array() === $positions ) return '';
+        if ( array() === $lifted && array() === $properties ) return '';
         $rules = '';
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $selector = trim($selector);
@@ -1411,15 +1423,12 @@ final class AuthorStylesheetProjector
                 && in_array(end($parsed['combinators']), array( false, ' ' ), true);
             $hosts = array_values(array_filter(
                 $this->selectors->matchingSourceElements($selector, $parsed, $context),
-                static fn (\DOMElement $element): bool => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)
+                static fn (DOMElement $element): bool => MenuVocabulary::isDirectNavigationHost($element)
             ));
             if ( array() === $hosts ) continue;
             foreach ( CssStylesheetTransformer::splitSelectorList($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) ?? array() as $arm ) {
                 if ( ! str_contains($arm, '.' . $marker) || str_contains($arm, '.wp-block-') ) continue;
                 $target = trim($arm) . '.wp-block-navigation.wp-block-navigation';
-                if ( array() !== $positions && 1 !== preg_match('/[.#\[:]/', $selector) ) {
-                    $rules .= ':where(' . trim($arm) . ').wp-block-navigation{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($positions) . '}';
-                }
                 if ( array() !== $lifted ) {
                     $rules .= $target . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}';
                 }
@@ -1433,6 +1442,35 @@ final class AuthorStylesheetProjector
             }
         }
         return $rules;
+    }
+
+    /**
+     * Core positions the menu by class. Add that same class to every author
+     * position on a tag-marked host, including resets and class rules. The
+     * projected selectors keep their relative specificity and source order.
+     */
+    private function navigationHostPositionRule(string $prelude, string $position, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( '' === $position || array() === $context->selectorProjections->tagMarkers() ) return '';
+        $targets = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || null !== CssSelectorMatcher::pseudoElementHost($selector) ) continue;
+            $markers = array();
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                $marker = $context->selectorProjections->tagMarker($element->tagName);
+                if ( '' !== $marker && $context->emits($marker) && MenuVocabulary::isDirectNavigationHost($element) ) {
+                    $markers[$marker] = '.' . $marker;
+                }
+            }
+            if ( array() === $markers ) continue;
+            // The inner list can repeat the root's classes, including the tag marker.
+            $guard = ':where(:is(' . implode(',', $markers) . '):not(.wp-block-navigation__container))';
+            foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($selector, $context)) ?? array() as $arm ) {
+                $targets[] = rtrim($arm) . $guard . '.wp-block-navigation';
+            }
+        }
+        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{position:' . $position . '}';
     }
 
     /**

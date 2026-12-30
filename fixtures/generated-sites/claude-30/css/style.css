@@ -1,0 +1,94 @@
+@font-face { font-family: "Ysabeau"; src: url("../fonts/ysabeau.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Ysabeau"; src: url("../fonts/ysabeau-ext.woff2") format("woff2"); font-weight: 1 1000; font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  /* One colour per wine. Change them here and the whole page follows. */
+  --table: #e7e2db;
+  --ink: #2c0f17;
+  --sparkling: #ebe2a4;
+  --white: #e3c85c;
+  --orange: #e2953f;
+  --rose: #f2a79d;
+  --red: #8d1f38;
+  --sweet: #63301a;
+  --pale: #fff3ec;
+  --gutter: clamp(1.25rem, 4.5vw, 4.5rem);
+  --bar: 3.25rem;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--table); color: var(--ink); font: 400 1.1875rem/1.45 "Ysabeau", "Gill Sans", "Trebuchet MS", sans-serif; font-variant-numeric: lining-nums tabular-nums; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+h1, h2, h3, p, table { margin: 0; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: var(--gutter); top: -5rem; z-index: 10; padding: .6rem 1rem; background: var(--ink); color: var(--pale); }
+.skip:focus { top: .5rem; }
+
+/* Top */
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 1.25rem var(--gutter) 0; }
+.mark { font-size: 1.5rem; font-weight: 800; letter-spacing: -.01em; text-decoration: none; }
+.top nav { display: flex; gap: clamp(1rem, 2.5vw, 2.25rem); }
+.top nav a { padding: .5rem 0; text-decoration-thickness: 1px; text-underline-offset: .3em; }
+.top nav a:hover { text-decoration-thickness: 3px; }
+
+.hero h1 { position: relative; z-index: 1; padding: clamp(1.75rem, 3.5vw, 3rem) var(--gutter) 0; font-size: clamp(2.75rem, 6.3vw, 6.5rem); font-weight: 300; line-height: 1; letter-spacing: -.03em; text-wrap: balance; }
+.hero img { width: 100%; -webkit-mask-image: linear-gradient(transparent, #000 14%); mask-image: linear-gradient(transparent, #000 14%); }
+
+/* Colour bar: one block under each glass, then it stays with you down the list */
+.colours { position: sticky; top: 0; bottom: 0; z-index: 5; display: grid; grid-template-columns: repeat(6, 1fr); }
+.colours a { display: grid; place-items: center; min-height: var(--bar); font-weight: 600; text-decoration: none; }
+.colours a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .25em; }
+.colours a:focus-visible { outline-offset: -5px; }
+
+.sparkling { background: var(--sparkling); }
+.white { background: var(--white); }
+.orange { background: var(--orange); }
+.rose { background: var(--rose); }
+.red { background: var(--red); color: var(--pale); }
+.sweet { background: var(--sweet); color: var(--pale); }
+
+/* Wine bands */
+.band { display: grid; grid-template-columns: 5fr 7fr; }
+.band, .food, .find { scroll-margin-top: var(--bar); }
+.band > img { width: 100%; height: 100%; min-height: 40rem; object-fit: cover; }
+.list { align-self: center; max-width: 54rem; padding: clamp(3rem, 6vw, 6rem) var(--gutter); }
+h2 { font-size: clamp(3.5rem, 7.5vw, 7rem); font-weight: 300; line-height: .95; letter-spacing: -.035em; }
+.lede { margin-top: 1.4rem; font-size: 1.375rem; line-height: 1.3; }
+
+table { width: 100%; border-collapse: collapse; }
+.list table { margin-top: 1.5rem; }
+th { font-weight: 400; text-align: left; }
+td, thead th:not(:first-child) { width: 4.75rem; text-align: right; vertical-align: top; white-space: nowrap; }
+tbody th, tbody td { padding: .7rem 0; }
+td { font-size: 1.5rem; line-height: 1.25; }
+.name, .from, .note { display: block; }
+.name { font-size: 1.5rem; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
+.from { font-weight: 600; }
+
+/* Food and details */
+.food > img { width: 100%; max-height: 52rem; object-fit: cover; object-position: 50% 8%; }
+.food-list, .find { padding: clamp(3rem, 6vw, 6rem) var(--gutter); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem clamp(2.5rem, 8vw, 8rem); margin-top: 2.5rem; }
+h3 { margin-bottom: .5rem; font-size: 2rem; font-weight: 300; letter-spacing: -.02em; }
+.find { background: var(--ink); color: var(--pale); }
+.find address { display: grid; gap: 1.25rem; align-content: start; font-size: 1.5rem; font-style: normal; line-height: 1.35; }
+.find tbody th, .find td { width: auto; padding: .3rem 0; font-size: 1.25rem; line-height: 1.4; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; padding: 0 var(--gutter) 2rem; background: var(--ink); color: var(--pale); }
+
+@media (max-width: 52rem) {
+  body { font-size: 1.125rem; }
+  .colours a { font-size: clamp(.8125rem, 3.7vw, 1rem); }
+  .band { grid-template-columns: 1fr; }
+  .band > img { min-height: 0; height: auto; aspect-ratio: 1; object-position: 50% 0; }
+  .list { padding-top: 2.25rem; }
+  .name, td { font-size: 1.375rem; }
+  td, thead th:not(:first-child) { width: 3.75rem; }
+  .cols { grid-template-columns: 1fr; }
+  .food > img { aspect-ratio: 5 / 4; }
+}
+@media (max-width: 26rem) { .top { flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

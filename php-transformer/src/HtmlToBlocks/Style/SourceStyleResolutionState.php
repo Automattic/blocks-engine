@@ -279,6 +279,21 @@ final class SourceStyleResolutionState
     }
 
     /**
+     * The rules that match an element on one captured device: those of every
+     * sheet the capture does not limit to other devices.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function matchingRulesOnDevice(DOMElement $element, string $collection, string $device): array
+    {
+        return array_values(array_filter($this->candidateRules($element, $collection), function (array $rule) use ($element, $device): bool {
+            $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
+
+            return ( array() === $sheetDevices || in_array($device, $sheetDevices, true) ) && $this->matches($element, (string) ( $rule['selector'] ?? '' ));
+        }));
+    }
+
+    /**
      * A value derived only from the element's matching rules in a collection
      * and `$derivation` (which must name every other input), remembered with
      * those matched rules: it is recomputed whenever they are, so it is

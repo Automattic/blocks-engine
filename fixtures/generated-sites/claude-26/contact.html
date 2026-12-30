@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact Claire Rossier</title>
+<meta name="description" content="Ask about a trip or a date.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="brand" href="index.html">Claire Rossier<span>Mountain guide, Martigny</span></a>
+<nav aria-label="Main"><a href="index.html#trips">Trips</a><a href="about.html">About</a><a href="contact.html" aria-current="page">Contact</a></nav>
+</header>
+<main id="main">
+<div class="c-wrap"><div class="c-photo"><img src="images/shore-2400.jpg" srcset="images/shore-1200.jpg 1200w, images/shore-2400.jpg 2400w" sizes="(max-width:900px) 100vw, 45vw" width="2400" height="1350" alt="Blue mountains behind a shallow stony lake at dusk" fetchpriority="high" style="object-position:30% 50%"></div>
+<div class="c-main"><h1>Tell me where you’d like to go</h1><p class="lead">I answer within two days, or sooner if I’m not up a mountain.</p>
+<form id="ask" action="mailto:hello@example.com" method="post" enctype="text/plain">
+<label for="name">Your name</label><input id="name" name="Name" autocomplete="name" required>
+<label for="email">Email</label><input id="email" name="Email" type="email" autocomplete="email" required>
+<label for="trip">Trip</label><select id="trip" name="Trip"><option value="">Not sure yet</option><option value="arpy-mont-blanc">Arpy and the Mont Blanc balcony, CHF 690</option><option value="val-ferret-snowshoe">Val Ferret on snowshoes, CHF 420</option><option value="dolomites-via-ferrata">Dolomites via ferrata, CHF 1,180</option><option value="aletsch-glacier">Aletsch glacier crossing, CHF 680</option><option value="breithorn-first-4000">Breithorn, your first 4000, CHF 1,290</option></select>
+<label for="msg">When, how many of you, and what you’ve done before</label><textarea id="msg" name="Message" rows="6" required></textarea>
+<button class="btn" type="submit">Continue in your email app</button></form>
+<div class="direct"><h2>Or reach me directly</h2><p><a href="mailto:hello@example.com">hello@example.com</a><br>+41 00 000 00 00<br>Martigny, Switzerland</p></div></div></div>
+
+</main>
+<footer class="foot">
+<div class="foot-in">
+<div><p class="foot-name">Claire Rossier</p><p>Mountain guide<br>Martigny, Switzerland</p></div>
+<div><h2>Trips</h2><ul><li><a href="arpy-mont-blanc.html">Arpy and the Mont Blanc balcony</a></li><li><a href="val-ferret-snowshoe.html">Val Ferret on snowshoes</a></li><li><a href="dolomites-via-ferrata.html">Dolomites via ferrata</a></li><li><a href="aletsch-glacier.html">Aletsch glacier crossing</a></li><li><a href="breithorn-first-4000.html">Breithorn, your first 4000</a></li></ul></div>
+<div><h2>Get in touch</h2><ul><li><a href="mailto:hello@example.com">hello@example.com</a></li><li><a href="contact.html">Ask about a date</a></li><li><a href="credits.html">Photo credits</a></li></ul></div>
+</div>
+</footer>
+<script src="contact.js"></script>
+</body>
+</html>

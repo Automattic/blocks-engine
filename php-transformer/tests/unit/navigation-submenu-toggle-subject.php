@@ -89,4 +89,8 @@ $html = '<header><nav id="menu"><ul class="nav"><li class="nav-item dropdown"><b
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>' . $plain . '</style>' . $html)))->toArray();
 $assert(str_contains($result['serialized_blocks'], '<!-- wp:navigation-submenu'), 'plain toggle: lowers to a submenu');
 $assert(!array_key_exists('showSubmenuIcon', $attributes($result['serialized_blocks'], 'navigation')), 'plain toggle: core keeps its submenu indicator');
+
+// Text that a stylesheet adds after links on paper is not an indicator.
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>' . $plain . '@media print{button:after{content:" (" attr(id) ")"}}</style>' . $html)))->toArray();
+$assert(!array_key_exists('showSubmenuIcon', $attributes($result['serialized_blocks'], 'navigation')), 'print rule: core keeps its submenu indicator');
 echo "Navigation submenu toggle subject passed\n";

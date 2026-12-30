@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 use DOMText;
 use DOMComment;
@@ -20,6 +22,22 @@ final class WordPressCommentForm
     private const TEXT_FIELDS = array('comment', 'author', 'email', 'url');
 
     private const SUBMIT = 'input[type="submit"]';
+
+    public static function isCapturedComposer(DOMElement $element): bool
+    {
+        return 'true' === trim($element->getAttribute(CaptureEvidence::COMMENT_FORM));
+    }
+
+    public static function isDefaultComposer(DOMElement $element): bool
+    {
+        $root = SourceDom::documentVariantRoot($element);
+        if ($root instanceof DOMElement && 'desktop' !== trim(EngineMarker::deviceScopeValue($root)) && '' !== SourceDom::documentVariantIdSuffix($element)) return false;
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $only = trim($node->getAttribute(CaptureEvidence::DEVICE_ONLY));
+            if (SourceDom::hasClass($node, CaptureEvidence::MOBILE_ONLY_CLASS) || ('' !== $only && 'desktop' !== $only)) return false;
+        }
+        return true;
+    }
 
     public static function matches(DOMElement $element): bool
     {
