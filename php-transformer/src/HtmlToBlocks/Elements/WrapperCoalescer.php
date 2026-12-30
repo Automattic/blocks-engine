@@ -236,12 +236,10 @@ final class WrapperCoalescer
         } elseif (null !== $candidate['boundary']) {
             $block['_wrapper_normalization_boundary'] = $candidate['boundary'];
         }
-        // Freeform is a conversion fragment, not a saved block level. Its
-        // children serialize in place, just as nativeBlockHeight accounts for.
         if (is_array($block['innerBlocks'] ?? null)) {
             $block['innerBlocks'] = $this->compressGroupChains(
                 $block['innerBlocks'],
-                $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1),
+                $depth + $this->ownLevels($block),
                 isset($block['attrs']['metadata']['blocksEngineDialog'])
             );
         }
@@ -306,8 +304,22 @@ final class WrapperCoalescer
     }
 
     /**
-     * Levels a block occupies in the saved tree. A freeform chain terminal is
-     * not saved itself: its children take its place.
+     * The levels a block itself adds to the depth its content is charged for.
+     *
+     * A freeform fragment is not saved: its children take its place. The
+     * shared page frame moves to the template, so its boxes are no part of a
+     * page's own content: charging them would fold boxes of a page that is
+     * within the budget once saved.
+     *
+     * @param array<string,mixed> $block
+     */
+    private function ownLevels(array $block): int
+    {
+        return 'core/freeform' === ($block['blockName'] ?? null) || $this->isSharedPageFrame($block) ? 0 : 1;
+    }
+
+    /**
+     * Levels a block and its descendants are charged for ({@see self::ownLevels()}).
      *
      * @param array<string,mixed> $block
      */
@@ -318,7 +330,7 @@ final class WrapperCoalescer
             if (is_array($child)) $height = max($height, $this->nativeBlockHeight($child));
         }
 
-        return 'core/freeform' === ($block['blockName'] ?? null) ? $height : $height + 1;
+        return $height + $this->ownLevels($block);
     }
 
     /**
@@ -342,7 +354,7 @@ final class WrapperCoalescer
         }
         if (2 > $run) {
             $inner = ArrayField::array($block, 'innerBlocks');
-            $own = 'core/freeform' === ($block['blockName'] ?? null) ? 0 : 1;
+            $own = $this->ownLevels($block);
         } else {
             $own = 1;
         }
@@ -367,7 +379,7 @@ final class WrapperCoalescer
         $compressed = $depth - 1 + max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
         if ($compressed <= self::MAX_NATIVE_WRAPPER_DEPTH) return $compressed;
         foreach ($blocks as $block) {
-            $compressed = max($compressed, $this->foldedDepth(ArrayField::array($block, 'innerBlocks'), $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1)));
+            $compressed = max($compressed, $this->foldedDepth(ArrayField::array($block, 'innerBlocks'), $depth + $this->ownLevels($block)));
         }
         return $compressed;
     }
