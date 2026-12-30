@@ -36,7 +36,7 @@
     { "path": "blocks.1.attrs.linkClass", "assert": "contains", "value": "media-link" },
     { "path": "serialized_blocks", "assert": "contains", "value": "href=\"/retreats\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "\"srcset\":\"/assets/one-large.jpg 900w\"" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "\"className\":\"gallery-cards blocks-engine-editor-anchor-pattern-gallery\"" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "\"className\":\"gallery-cards blocks-engine-editor-anchor-pattern-gallery blocks-engine-plain-gallery\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "dicon" },
     { "path": "source_reports.conversion_report.metrics.fallback_count", "assert": "equals", "value": 0 }
   ]
