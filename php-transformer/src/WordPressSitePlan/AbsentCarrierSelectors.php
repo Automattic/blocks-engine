@@ -8,7 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 /**
  * Projection restates an authored rule for every native carrier a source
  * element could become: a lowered layout-table cell, an inline or flex-item
- * image figure, a listing card's core/post-featured-image. Which carriers a
+ * image figure, a paragraph around inline content, a listing card's
+ * core/post-featured-image. Which carriers a
  * site actually has is known only once the plan's markup is final. A selector
  * arm that requires a carrier class no emitted markup has matches nothing on
  * any route, so it is dropped rather than shipped in every theme stylesheet.
@@ -29,6 +30,12 @@ final class AbsentCarrierSelectors
         'blocks-engine-synthetic-image-figure-strut' => 'blocks-engine-synthetic-image-figure-strut',
         'blocks-engine-layout-table-cell' => 'blocks-engine-layout-table-cell',
         'blocks-engine-linked-image-figure' => 'blocks-engine-linked-image-figure',
+        'blocks-engine-custom-host-image' => 'blocks-engine-custom-host-image',
+        'blocks-engine-background-image-host' => 'blocks-engine-background-image-host',
+        'blocks-engine-inline-layout-carrier' => 'blocks-engine-inline-layout-carrier',
+        'blocks-engine-summary-content-carrier' => 'blocks-engine-summary-content-carrier',
+        'blocks-engine-synthetic-anchor-block-display' => 'blocks-engine-synthetic-anchor-block-display',
+        'blocks-engine-synthetic-blockified-item' => 'blocks-engine-synthetic-blockified-item',
         // Engine support ships every layout-neutral button modifier, because
         // per-route sheets coexist until the plan folds them. Once markup is
         // final, a modifier no button carries restores nothing anywhere.
