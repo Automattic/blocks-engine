@@ -125,8 +125,9 @@ final class PostDeviceDocuments
             $attrs = preg_replace_callback(
                 '~([^\s=]+)(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s]+)|[^\s=]+~',
                 static function (array $match) use ($suffix): string {
+                    if (!isset($match[2])) return $match[0];
                     $name = strtolower($match[1]);
-                    if (!isset($match[2]) || !in_array($name, array('id', 'href', 'class'), true)) return $match[0];
+                    if (!in_array($name, array('id', 'href', 'class'), true)) return $match[0];
                     $token = $match[3];
                     $quote = '"' === $token[0] || "'" === $token[0] ? $token[0] : '';
                     $value = '' === $quote ? $token : substr($token, 1, -1);
