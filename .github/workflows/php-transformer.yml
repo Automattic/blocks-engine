@@ -276,6 +276,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/size-contained-image-backdrop-editor-browser.mjs
 
+      - name: Verify an image backdrop pulled up by a scroll effect leaves the section before it selectable
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-backdrop-parallax-margin-editor-browser.mjs
+
       - name: Verify authored :empty rules never hide the paragraph being edited
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/focused-empty-rich-text-editor-browser.mjs
