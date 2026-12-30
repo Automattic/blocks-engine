@@ -51,4 +51,19 @@ $files['notes/wood/index.html'] = str_replace('<a rel="tag" href="/tag/field-not
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
 $template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
 if (!str_contains($template, '"aspectRatio":"454/340"')) throw new RuntimeException('A picture beside the text keeps its own box shape: ' . $template);
+// The text float copied the positioned card's outer height. Once the card
+// grows in flow, that height must not push the row past the media and borders.
+$files['tag/field-notes/index.html'] = str_replace(
+    array('overflow:hidden;width:940px', 'float:left;width:454px;height:340px', 'float:left;width:480px'),
+    array('overflow:hidden;box-sizing:border-box;border:2px solid #123456;width:940px', 'float:left;width:454px;height:336px', 'float:right;width:480px;height:340px'),
+    $files['tag/field-notes/index.html'],
+);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
+$themeFunctions = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'] ?? '';
+if (!preg_match('/class="[^"]*\binfo\b[^"]*\bblocks-engine-listing-flow-height\b/', $template)
+    || !preg_match('/<!-- wp:post-featured-image \{[^}]*"className":"[^"]*\bblocks-engine-listing-flow\b/', $template)
+    || !str_contains($themeFunctions, '.is-layout-grid>.wp-block-post:has(.wp-block-post-featured-image.blocks-engine-listing-flow img) .blocks-engine-listing-flow-height:not(#be-i-0):not(#be-i-0){height:auto!important}')) {
+    throw new RuntimeException('Only a row with its own rendered featured image can relinquish the text float height: ' . $template);
+}
 echo "listing-cards-placed-by-coordinates: passed\n";

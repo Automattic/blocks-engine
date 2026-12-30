@@ -4,7 +4,8 @@ declare(strict_types=1);
 /**
  * A <figure>, <dl> or image paragraph written as another block keeps the browser's default
  * margins on every side the author leaves unset, and no others: each text
- * renders where the source page puts it.
+ * renders where the source page puts it. An image paragraph's own inline font
+ * and margins move to the image block.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -41,6 +42,9 @@ $cases = array(
     'image paragraph'                    => array('', $image),
     'image paragraph reset'              => array('p{margin:0}', $image),
     'image paragraph, everything reset'  => array('*{margin:0}', $image),
+    'image paragraph, type from a rule'  => array('.big{font-size:30px}', str_replace('<p>', '<p class="big">', $image)),
+    'image paragraph, inline margin'     => array('', str_replace('<p>', '<p style="font-size:30px;margin:0 0 1.5em">', $image)),
+    'linked image paragraph, inline font' => array('p{margin:1em 0}', '<p style="font:30px/2 sans-serif"><a href="b.html"><img src="a.png" width="100" height="50"></a></p>'),
 );
 
 $frames = array();

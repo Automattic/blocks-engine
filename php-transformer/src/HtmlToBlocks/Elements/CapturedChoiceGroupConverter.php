@@ -263,19 +263,22 @@ final class CapturedChoiceGroupConverter implements ElementConverter
             if (null !== $active && 1 === count($inactive)) {
                 // Selected vs. unselected is the whole difference: key it on
                 // the runtime's per-choice activation flag.
-                $rules[] = '%1$s ' . $choice . '[data-blocks-engine-choice-active="true"]{' . $body($active) . '}';
-                $rules[] = '%1$s ' . $choice . '[data-blocks-engine-choice-active="false"]{' . $body(array_values(array_filter($byState, static fn (int $selected): bool => $selected !== $index, ARRAY_FILTER_USE_KEY))[0]) . '}';
+                $rules[] = ' ' . $choice . '[data-blocks-engine-choice-active="true"]{' . $body($active) . '}';
+                $rules[] = ' ' . $choice . '[data-blocks-engine-choice-active="false"]{' . array_key_first($inactive) . '}';
                 continue;
             }
             foreach ($byState as $selected => $values) {
-                $rules[] = '%1$s[data-blocks-engine-choice-selected-index="' . $selected . '"] ' . $choice . '{' . $body($values) . '}';
+                $rules[] = '[data-blocks-engine-choice-selected-index="' . $selected . '"] ' . $choice . '{' . $body($values) . '}';
             }
         }
         if (array() === $rules) {
             return array('className' => '', 'tokens' => array_keys($stateTokens));
         }
-        $className = 'blocks-engine-choice-state-' . substr(md5(implode("\n", $rules)), 0, 10);
-        $this->session->layoutGeometryState()->registerRule($className, implode("\n", array_map(static fn (string $rule): string => sprintf($rule, '.' . $className), $rules)));
+        // Keep the legacy scope marker in the hash input only, so class names stay stable.
+        $hashInput = '%1$s' . implode("\n" . '%1$s', $rules);
+        $className = 'blocks-engine-choice-state-' . substr(md5($hashInput), 0, 10);
+        $scope = '.' . $className;
+        $this->session->layoutGeometryState()->registerRule($className, $scope . implode("\n" . $scope, $rules));
 
         return array('className' => $className, 'tokens' => array_keys($stateTokens));
     }

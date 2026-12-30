@@ -999,6 +999,40 @@ final class NavigationPatternContext
     }
 
     /**
+     * Carry a dropdown the source keeps open on the pages of its own section
+     * through a class it writes there (`.dropdown.open .panel{display:block}`).
+     * Core renders the item current on those pages, so that is the state that
+     * shows the panel, with the colour the class gives the item.
+     */
+    public function openSectionMarker(DOMElement $item, DOMElement $submenu): string
+    {
+        $classes = array_values(array_filter(explode(' ', $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE))));
+        if ( array() === $classes ) return '';
+        $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
+            return array_map(
+                static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
+                $this->styleResolver->authorViewport->atViewport($box, $properties, self::PANEL_PLACEMENT_WIDTH, stateClasses: $classes, stateElement: $item)
+            );
+        };
+        $hides = static function (array $style): bool {
+            return 'none' === ($style['display'] ?? '') || in_array($style['visibility'] ?? '', array( 'hidden', 'collapse' ), true)
+                || CssValueInspector::isZeroLength($style['opacity'] ?? '') || CssValueInspector::isZeroLength($style['height'] ?? '') || CssValueInspector::isZeroLength($style['max-height'] ?? '');
+        };
+        $visibility = array( 'display', 'visibility', 'opacity', 'height', 'max-height' );
+        if ( ! $hides($values($submenu, $visibility, array())) || $hides($values($submenu, $visibility, $classes)) ) return '';
+
+        $paint = '';
+        $painted = $values($item, array( 'background', 'background-color' ), $classes);
+        if ( $painted !== $values($item, array( 'background', 'background-color' ), array()) ) {
+            foreach ( $painted as $property => $value ) if ( ! str_contains($value, 'url(') ) $paint .= $property . ':' . $value . ';';
+        }
+        $marker = 'blocks-engine-navigation-section-open-' . substr(hash('sha256', $paint), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint);
+
+        return $marker;
+    }
+
+    /**
      * The colour a box between the item and its glyph paints the glyph with.
      * Core's toggle is a child of the item, beside that box, so it inherits
      * only the item's own colour. A colour that changes with the viewport stays
@@ -2976,7 +3010,7 @@ final class NavigationPatternContext
      * inline SVG has nowhere to land. An icon-only anchor keeps its accessible
      * name as the saved label and has that icon replace it visually; an
      * anchor that ALSO shows a word keeps that word and gets the icon
-     * projected beside it as a leading mark, so neither is lost. Either way
+     * projected beside it, on the side the source has it. Either way
      * the owning transformer registers the recovered presentation and this
      * returns an opaque marker class.
      */
@@ -3038,24 +3072,80 @@ final class NavigationPatternContext
             return $marker;
         }
 
-        $gap = $this->navigationLinkLeadingIconGap($svg);
-        $declarations = 'content:"";display:inline-block;vertical-align:middle;margin-inline-end:' . $gap . ';' . $box . $background;
-        $marker = 'blocks-engine-navigation-link-leading-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
+        // One artwork colour that follows the link's text keeps following it,
+        // on hover too, when the drawing is a mask over that colour.
+        if ( self::paintsOnlyInTextColor($svg, $markup) ) {
+            $size = 1.0 === $scale ? 'contain' : round($scale * 100, 4) . '% ' . round($scale * 100, 4) . '%';
+            $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/' . $size . ' no-repeat';
+            $background = ';background-color:currentColor;-webkit-mask:' . $image . ';mask:' . $image;
+        }
+        $trailing = self::followsLinkText($svg, $element);
+        // The author's own mark on that side of the link keeps its place; the
+        // icon then goes inside the label.
+        $side = $trailing ? 'after' : 'before';
+        $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $side)['content']);
+        // In a line of text an icon stands where its own alignment puts it.
+        $align = 'middle';
+        if ( $this->sitsInLinkLine($svg, $element) ) {
+            $align = strtolower(trim($this->styleResolver->conditionalStyle()->declaredPresentation($svg, 'vertical-align')->resolvedValue()));
+            $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
+        }
+        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
+        $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes)), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
     }
 
-    /**
-     * The gap the source placed between a leading icon and its label, read
-     * from the nearest ancestor (up to the anchor) that declares one —
-     * commonly a flex wrapper's `gap`/`column-gap`. Falls back to a small
-     * default so a source that expressed the gap only as component internals
-     * (not CSS) still gets a readable, non-zero separation.
-     */
-    private function navigationLinkLeadingIconGap(DOMElement $svg): string
+    /** Whether all of a link's text comes before its icon. */
+    private static function followsLinkText(DOMElement $svg, DOMElement $anchor): bool
     {
+        for ( $node = $svg; $node !== $anchor && $node instanceof DOMElement; $node = $node->parentNode ) {
+            for ( $next = $node->nextSibling; null !== $next; $next = $next->nextSibling ) {
+                if ( '' !== trim($next->textContent ?? '') ) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether every shape of a drawing is painted in the text colour around it. */
+    private static function paintsOnlyInTextColor(DOMElement $svg, string $materialized): bool
+    {
+        $source = (string) $svg->ownerDocument?->saveHTML($svg);
+        if ( false === stripos($source, 'currentColor') || 1 !== preg_match('/^<svg\b[^>]*\sfill="/i', $materialized)
+            || 1 === preg_match('/<(?:image|style|mask|filter|text)\b|url\(/i', $materialized) ) {
+            return false;
+        }
+        preg_match_all('/(?:\s(?:fill|stroke)="|[";\s](?:fill|stroke):)\s*([^";]+)/i', $materialized, $paints);
+        return 1 === count(array_diff(array_unique(array_map(static fn (string $paint): string => strtolower(trim($paint)), $paints[1])), array( 'none', 'transparent' )));
+    }
+
+    /** Whether an icon is set in the link's own line of text, not in a flex or grid box. */
+    private function sitsInLinkLine(DOMElement $svg, DOMElement $anchor): bool
+    {
+        return $svg->parentNode === $anchor
+            && 1 !== preg_match('/(?:flex|grid)$/i', trim((string) ($this->styleResolver->resolvedPresentationDeclarations($anchor)['display'] ?? '')))
+            && 'block' !== ($this->styleResolver->resolvedPresentationDeclarations($svg)['display'] ?? '');
+    }
+
+    /**
+     * The space the source placed between an icon and its label: its own
+     * margin and the space character in a line of text, or the gap of the
+     * nearest ancestor (up to the anchor) that declares one. Falls back to a
+     * small default so a source that expressed the gap only as component
+     * internals (not CSS) still gets a readable, non-zero separation.
+     */
+    private function navigationLinkIconGap(DOMElement $svg, DOMElement $anchor, bool $trailing): string
+    {
+        $margin = trim((string) ($this->styleResolver->resolvedPresentationDeclarations($svg)[$trailing ? 'margin-left' : 'margin-right'] ?? ''));
+        $margin = 1 === preg_match('/^\d*\.?\d+[a-z]+$/i', $margin) && 0.0 !== (float) $margin ? $margin : '';
+        $beside = $trailing ? $svg->previousSibling : $svg->nextSibling;
+        $spaced = $beside instanceof \DOMText && 1 === preg_match($trailing ? '/\s$/' : '/^\s/', $beside->data);
+        if ( $spaced && $this->sitsInLinkLine($svg, $anchor) ) {
+            return '' === $margin ? '0.25em' : 'calc(0.25em + ' . $margin . ')';
+        }
+        if ( '' !== $margin ) return $margin;
         $node  = $svg->parentNode;
         $depth = 0;
         while ( $node instanceof DOMElement && $depth < 4 ) {

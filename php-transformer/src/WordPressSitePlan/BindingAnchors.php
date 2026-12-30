@@ -151,6 +151,47 @@ final class BindingAnchors
         return $detached ? null : $projection;
     }
 
+    /**
+     * Apply byte edits and move retained bindings as one operation. If any
+     * bound block cannot be re-anchored, leave both documents and bindings alone.
+     *
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<int,array<int,array{string,int}>> $edits Document index and original byte offset => [replacement, removed length].
+     * @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $records
+     */
+    public static function rewriteDocuments(array &$documents, array $edits, array &$declarations, array &$records): bool
+    {
+        $rewritten = $documents;
+        $before = $after = $bySource = array();
+        foreach ($edits as $index => $replacements) {
+            krsort($replacements);
+            $original = $markup = $documents[$index]['canonical_block_markup'];
+            foreach ($replacements as $offset => [$replacement, $length]) $markup = substr_replace($markup, $replacement, $offset, $length);
+            if ($original === $markup) continue;
+            $rewritten[$index]['canonical_block_markup'] = $markup;
+            $rewritten[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
+            $source = $documents[$index]['source_path'] ?? null;
+            if (null === $source) continue;
+            $before[$source] = $original;
+            $after[$source] = $markup;
+            $bySource[$source] = $replacements;
+        }
+        if (array() !== $before) {
+            $projection = self::reproject($declarations, $records, $before, $after, static function (string $source, int $offset, int $blockLength) use ($bySource): ?array {
+                $moved = $offset;
+                foreach ($bySource[$source] as $start => [$replacement, $length]) {
+                    if ($start < $offset + $blockLength && $start + $length > $offset) return null;
+                    if ($start <= $offset) $moved += strlen($replacement) - $length;
+                }
+                return array($source, $moved);
+            });
+            if (null === $projection) return false;
+            ['declarations' => $declarations, 'records' => $records] = $projection;
+        }
+        $documents = $rewritten;
+        return true;
+    }
+
     /** Rebase a binding only when the full block survives at the proven destination offset. */
     public static function atOffset(array $binding, BlockMarkupIndex $index, int $offset): ?array
     {

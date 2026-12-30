@@ -2135,8 +2135,8 @@ final class NavigationStyleProjector
      * Restore a navigation icon beside a label core/navigation-link kept.
      *
      * Unlike {@see self::navigationLinkIconRules()}'s icon-only replacement,
-     * the label stays visible; the icon is projected as a leading `::before`
-     * mark so the anchor reads icon-then-label like its source.
+     * the label stays visible; the icon is projected as a `::before` or
+     * `::after` mark so the anchor reads in its source's order.
      *
      * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
      *
@@ -2144,8 +2144,8 @@ final class NavigationStyleProjector
      */
     public function navigationLinkLeadingIconRules(string $serializedBlocks): array
     {
-        $prefix = 'blocks-engine-navigation-link-leading-icon-';
-        if ( ! str_contains($serializedBlocks, $prefix)
+        $prefix = '/^blocks-engine-navigation-link-(leading|trailing)(-label)?-icon-/';
+        if ( 1 !== preg_match('/blocks-engine-navigation-link-(?:leading|trailing)(?:-label)?-icon-/', $serializedBlocks)
             || ! preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s*(\{.*?\})\s*\/?-->/s', $serializedBlocks, $matches, PREG_SET_ORDER)
         ) {
             return array();
@@ -2159,7 +2159,7 @@ final class NavigationStyleProjector
             }
 
             foreach ( SourceDom::tokens((string) ($attrs['className'] ?? '')) as $class ) {
-                if ( ! str_starts_with($class, $prefix) ) {
+                if ( 1 !== preg_match($prefix, $class, $side) ) {
                     continue;
                 }
                 $declarations = $this->session->generatedSupportStylesheetState()->navigationLinkLeadingIcon($class);
@@ -2167,8 +2167,9 @@ final class NavigationStyleProjector
                     continue;
                 }
                 $content = '.wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
-                $rules[$class] = $content . '::before{' . $declarations . '}'
-                    . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $content . '::before');
+                $icon = $content . ( isset($side[2]) ? '>.wp-block-navigation-item__label' : '' ) . ( 'trailing' === $side[1] ? '::after' : '::before' );
+                $rules[$class] = $icon . '{' . $declarations . '}'
+                    . $this->session->generatedSupportStylesheetState()->navigationIconBoxRules($class, $icon);
             }
         }
 

@@ -80,6 +80,9 @@ final class AuthorStyleAnalysis
     private ?array $captureDevices = null;
     /** @var array<string, list<array{parsed: array<string, mixed>, weight: list<int>}>>|null */
     private ?array $typeSubjectSelectors = null;
+
+    /** @var array<string, true>|null */
+    private ?array $namedTypes = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
     private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
     private const READS_BEFORE = 1;
@@ -293,6 +296,7 @@ final class AuthorStyleAnalysis
         $this->captureOnlySelectors = null;
         $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
+        $this->namedTypes = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
         $this->observableIdentities = null;
@@ -696,6 +700,21 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->subjectVariantProperties[$key] = $properties;
+    }
+
+    /** Whether any author selector names this element type, at any place in it. */
+    public function namesType(string $tag): bool
+    {
+        if ( null === $this->namedTypes ) {
+            $this->namedTypes = array();
+            foreach ( $this->styleRules as $rule ) {
+                foreach ( (array) ( $rule['selectors'] ?? array() ) as $candidate ) {
+                    $parsed = CssSelectorMatcher::pseudoElementHost((string) ( $candidate['selector'] ?? '' ))['parsed'] ?? $candidate['parsed'] ?? array();
+                    foreach ( $parsed['type_spans'] ?? array() as $span ) $this->namedTypes[strtolower((string) $span['name'])] = true;
+                }
+            }
+        }
+        return isset($this->namedTypes[$tag]);
     }
 
     /**
