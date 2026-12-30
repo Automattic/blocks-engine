@@ -4206,6 +4206,17 @@ final class AuthorStylesheetProjector
             }
         }
         $rule = implode(',', $selectors) . '{' . implode(';', $box) . '}';
+        // The block editor gives the figure a box to select, so a rule that
+        // reaches the figure too would space the item twice there. The figure is
+        // the item in the canvas; keep the margin on it alone.
+        $margins = array_filter($declarations, static fn (string $property): bool => str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY);
+        if ( array() !== $margins ) {
+            $leaves = array_filter($selectors, static fn (string $selector): bool => 1 === preg_match('/>\s*img(?![\w-])[^>]*$/', (string) preg_replace('/\((?:[^()]++|(?R))*\)/', '', $selector)));
+            if ( array() !== $leaves && count($leaves) < count($selectors) ) {
+                $important = str_contains(strtolower(implode(' ', $margins)), '!important') ? '!important' : '';
+                $rule .= implode(',', array_map(static fn (string $selector): string => trim($selector) . ':where(.editor-styles-wrapper *)', $leaves)) . '{margin:0' . $important . '}';
+            }
+        }
         // A linked image's anchor, not the image, is the flex/grid item once
         // the figure is display:contents. Its automatic minimum size comes from
         // the image's natural size, so a `min-height:0` the author set to let
