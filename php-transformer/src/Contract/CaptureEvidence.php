@@ -319,6 +319,12 @@ final class CaptureEvidence
     public const TRANSFORM_TOGGLE_TRIGGER = 'data-blocks-engine-capture-transform-toggle-trigger';
     /** Marks the capture's transform-toggle script; the theme ships its own runtime. */
     public const TRANSFORM_TOGGLE_RUNTIME = 'data-blocks-engine-capture-transform-toggle-runtime';
+    /** JSON `{add, remove}`: the class tokens an element around a button and a text field gains and loses while the field is shown. */
+    public const FIELD_REVEAL = 'data-blocks-engine-capture-field-reveal';
+    /** Marks the button whose press shows and focuses that field. */
+    public const FIELD_REVEAL_TRIGGER = 'data-blocks-engine-capture-field-reveal-trigger';
+    /** Marks the capture's field-reveal script; the theme ships its own runtime. */
+    public const FIELD_REVEAL_RUNTIME = 'data-blocks-engine-capture-field-reveal-runtime';
     /** On a runtime-owned region's root: the id of its record in the runtime-owned-regions sidecar. */
     public const RUNTIME_OWNER = 'data-blocks-engine-capture-runtime-owner';
     /** On an inline JSON `<script>`: names the capture sidecar it carries. */
