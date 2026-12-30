@@ -305,6 +305,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs['overlayMenu'] = $this->responsive->overlayMenu($element, $navigationContext);
         if ( 'never' === $navigationAttrs['overlayMenu'] && ! $label instanceof DOMElement ) {
             $navigationAttrs = $this->responsive->withStackedBlockListLayout($navigationAttrs, $navigationSource, $listSource, $navigationContext);
+        } elseif ( 'mobile' === $navigationAttrs['overlayMenu'] && ! $label instanceof DOMElement
+            && array() === $navigationContext->session()->navigationProjectionState()->controlsForRoot($element) ) {
+            // A menu that collapses into Core's overlay only on small screens
+            // still renders its list inline above that breakpoint. A panel a
+            // toggle opens renders only in the overlay, which stacks its
+            // items itself.
+            $navigationAttrs = $this->responsive->withStackedBlockListLayout($navigationAttrs, $navigationSource, $listSource, $navigationContext, true);
         }
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
