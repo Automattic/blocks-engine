@@ -119,6 +119,39 @@ final class ContainerLinkColorOwnership
     }
 
     /**
+     * Records and returns the rest colour a list item whose only content is
+     * one link owns as its link colour control; '' when it owns none.
+     *
+     * Like a paragraph made from a link, the item's text is the link, so a
+     * rule that paints it through its own class (`.muted{color:#4b5563}`) is
+     * what the control stands for ({@see self::controllableRule()}). A rule
+     * for every link in a container around the list (`.footer a`) describes
+     * that container, so the item leaves it alone.
+     */
+    public function claimItemLink(DOMElement $item): string
+    {
+        $link = null;
+        foreach ( $item->childNodes as $child ) {
+            if ( $child instanceof DOMElement && null === $link && 'a' === strtolower($child->tagName) ) {
+                $link = $child;
+            } elseif ( $child instanceof DOMElement || ( XML_TEXT_NODE === $child->nodeType && '' !== trim((string) $child->textContent) ) ) {
+                return '';
+            }
+        }
+
+        $rule = null === $link ? null : $this->controllableRule($link);
+        if ( null === $rule ) {
+            return '';
+        }
+        $compounds = CssSelectorMatcher::parse($this->projections->sourceSelector($rule['selector']))['compounds'] ?? array();
+        if ( array() === $compounds || self::isBareLinkCompound($compounds[ count($compounds) - 1 ]) ) {
+            return '';
+        }
+
+        return $this->own(array( $link ), $rule['value']);
+    }
+
+    /**
      * Records and returns the link control of a heading or paragraph for the
      * links in its text (`.card .title a{color:#333}`), as the value of
      * `style.elements.link`; empty when it owns none.

@@ -782,7 +782,8 @@ final class SourceBlockAttributeProjector
 
     /**
      * A group whose links one rule paints through it, a paragraph made from a
-     * link, or a text block with links owns that colour as its link control
+     * link or a list item holding only one, or a text block with links owns
+     * that colour as its link control
      * ({@see ContainerLinkColorOwnership}).
      *
      * @param array<string, mixed> $attrs
@@ -791,10 +792,18 @@ final class SourceBlockAttributeProjector
     private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, string $sourceTagName, SourceBlockAttributeProjectionFacts $facts, SourceBlockAttributeProjectionContext $context): array
     {
         $carriedLink = 'core/paragraph' === $name && $facts->isInlineSourceElement && 'a' === $sourceTagName;
-        if ( ! in_array($name, array( 'core/group', 'core/heading', 'core/paragraph' ), true) || isset($attrs['style']['elements']['link']['color']['text']) ) {
+        if ( ! in_array($name, array( 'core/group', 'core/heading', 'core/paragraph', 'core/list-item' ), true) || isset($attrs['style']['elements']['link']['color']['text']) ) {
             return $attrs;
         }
         $ownership = new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections);
+        if ( 'core/list-item' === $name ) {
+            $color = $ownership->claimItemLink($sourceElement);
+            if ( '' !== $color ) {
+                $attrs['style']['elements']['link']['color']['text'] = $color;
+            }
+
+            return $attrs;
+        }
         if ( 'core/group' !== $name ) {
             $control = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claimTextLinks($sourceElement);
             if ( array() !== $control ) {
