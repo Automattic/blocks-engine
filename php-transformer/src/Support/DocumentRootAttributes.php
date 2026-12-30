@@ -51,6 +51,6 @@ final class DocumentRootAttributes
 
     public static function isSelectorAttribute(string $name): bool
     {
-        return CaptureEvidence::ACTION !== $name && SourceAttribute::isSelectorAttribute($name);
+        return ! in_array($name, CaptureEvidence::buttonActionAttributes(), true) && SourceAttribute::isSelectorAttribute($name);
     }
 }

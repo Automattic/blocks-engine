@@ -35,6 +35,10 @@ final class ButtonLabelInset
         'display', 'position', 'text-align', 'vertical-align', 'justify-content', 'flex', 'flex-grow',
         'margin', 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end',
     );
+    /** Declarations with which a flex or grid box places its items. */
+    public const ITEM_PLACEMENT_PROPERTIES = array(
+        'flex-direction', 'flex-flow', 'align-items', 'align-content', 'justify-items', 'justify-content', 'place-items', 'place-content',
+    );
     /** The margin collapses out through a control that does not contain it. */
     private const LEAKS = 'leaks';
     private const SIDES = array( 'top', 'right', 'bottom', 'left' );
@@ -173,6 +177,55 @@ final class ButtonLabelInset
         }
 
         return implode(';', array_filter(array( $text, $placement, $packing )));
+    }
+
+    /**
+     * Link declarations that place an icon, the whole label, where the first
+     * flex or grid box around it did; '' when no such box spans the link.
+     *
+     * @param array{tag: string, declarations: array<string, string>} $control
+     * @param list<array{tag: string, declarations: array<string, string>}> $boxes
+     */
+    public static function iconPlacement(array $control, array $boxes): string
+    {
+        $outer = self::keyword($control['declarations'], 'display', 'button' === $control['tag'] ? 'inline-block' : 'inline');
+        // An inline link has no box to fill, and a flex or grid one places its label itself.
+        if ( ! in_array($outer, array( 'block', 'inline-block', 'flow-root' ), true) ) return '';
+        $tall = true;
+        foreach ( $boxes as $box ) {
+            $declarations = $box['declarations'];
+            $display = self::keyword($declarations, 'display');
+            if ( 'contents' === $display ) continue;
+            $width = self::keyword($declarations, 'width');
+            $blockLevel = in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true)
+                || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) );
+            if ( '100%' !== $width && ! ( $blockLevel && in_array($width, array( '', 'auto' ), true) ) ) return '';
+            if ( ! in_array(self::keyword($declarations, 'position'), array( '', 'static', 'relative' ), true) ) return '';
+            $tall = $tall && '100%' === self::keyword($declarations, 'height');
+            if ( ! in_array($display, self::ITEM_CONTAINERS, true) ) continue;
+
+            $placement = array_filter(
+                array_map(static fn (string $value): string => CssValueInspector::withoutImportant($value), array_intersect_key($declarations, array_flip(self::ITEM_PLACEMENT_PROPERTIES))),
+                static fn (string $value): bool => 1 === preg_match('/^[a-z][a-z -]*$/i', $value)
+            );
+            $grid = str_ends_with($display, 'grid');
+            if ( ! $tall ) {
+                // The box is only as tall as the icon, so it stays at the top of the link.
+                $column = str_contains(( $placement['flex-direction'] ?? '' ) . ' ' . ( $placement['flex-flow'] ?? '' ), 'column');
+                $start = $grid ? array( 'align-items' => 'start', 'align-content' => 'start' ) : array( ( $column ? 'justify-content' : 'align-items' ) => 'start' );
+                // Last, so a `place-*` shorthand does not state the axis again.
+                $placement = array_diff_key($placement, $start, array( 'align-content' => true )) + $start;
+            }
+            if ( array() === array_diff_key($placement, array( 'flex-direction' => true, 'flex-flow' => true )) ) return '';
+            // An image stretches to the row's height where the icon's box did.
+            if ( ! $grid && ! isset($placement['align-items']) && ! isset($placement['place-items']) ) $placement['align-items'] = 'start';
+            $rule = 'display:' . ( 'inline-block' === $outer ? 'inline-' : '' ) . ( $grid ? 'grid' : 'flex' );
+            foreach ( $placement as $property => $value ) $rule .= ';' . $property . ':' . $value;
+
+            return $rule;
+        }
+
+        return '';
     }
 
     /**

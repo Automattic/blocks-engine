@@ -33,6 +33,9 @@ use WeakMap;
  */
 final class AuthorSelectorProjector
 {
+    /** Section tags whose element lowers to a paragraph when it holds only text. */
+    public const RETAGGED_SECTION_TAGS = array( 'article', 'aside', 'footer', 'header', 'section' );
+
     /**
      * Core's replacement for a dropped menu toggle, excluded from a type rule
      * the toggle shared with source elements that survive conversion.
@@ -2701,6 +2704,10 @@ final class AuthorSelectorProjector
                 if ( $value !== $heading ) {
                     $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
                 }
+            } elseif ( in_array(strtolower((string) $typeSpan['name']), self::RETAGGED_SECTION_TAGS, true)
+                && $context->emits(EngineMarker::subjectTagClass((string) $typeSpan['name'])) ) {
+                $section = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => ':is(' . $section . ',:where(.' . EngineMarker::subjectTagClass($section) . '))' );
             } elseif ( 'span' === strtolower((string) $typeSpan['name']) ) {
                 // Core's label span has no source identity. Even a dormant
                 // author rule (or an arm retained for unprojected subjects)
