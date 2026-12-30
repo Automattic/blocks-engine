@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
@@ -2678,17 +2679,19 @@ final class ShellExtraction
      * An inert holder opening the frame (no content, no paint) is page-owned
      * and stays where it is. A run made only of bare decorative boxes also
      * stays, so the frame's own child selectors still reach it. A layer in
-     * a mixed run selected through a child or sibling combinator stays with
-     * everything before it; only the suffix can fold into the header.
+     * a mixed run selected through a child or sibling combinator, or one a
+     * wrapper around the header would move or resize, stays with everything
+     * before it; only the suffix can fold into the header.
      *
      * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $declarations
      * @param list<string> $stylesheets
+     * @param array<int,array<string,mixed>> $assets The same stylesheets, as plan assets.
      * @return array{frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,parts:array<int,array<string,mixed>>}
      */
-    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations, array $stylesheets = array()): array
+    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations, array $stylesheets = array(), array $assets = array()): array
     {
         $unchanged = array('frames' => $frames, 'parts' => $parts);
         $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
@@ -2700,6 +2703,11 @@ final class ShellExtraction
         foreach ($parts as $index => $part) if ($index !== $partIndex && 1 === preg_match($reference, (string) ($part['canonical_block_markup'] ?? ''))) return $unchanged;
         // Bindings anchored in the part are positioned from its start.
         if (str_contains((string) json_encode($declarations), json_encode((string) $parts[$partIndex]['source_path']))) return $unchanged;
+        $boxIndex = false;
+        $boxRules = static function () use ($assets, &$boxIndex): ?array {
+            if (false === $boxIndex) $boxIndex = null === ($rules = MarkedRender::rules($assets, OutOfFlowSiblings::BOX_PROPERTIES)) ? null : CssSubjectIndex::build($rules);
+            return $boxIndex;
+        };
         $runs = array();
         foreach ($frames as $template => $frame) {
             if (!in_array($slug, $frame['shells'], true)) continue;
@@ -2739,7 +2747,7 @@ final class ShellExtraction
             if (array() !== $blocks && array() === array_filter($blocks, static fn(string $block): bool => !ShellCandidateDiscovery::hasEmptyContent($block) || 1 !== preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block))) return $unchanged;
             $run = implode('', $blocks);
             if ('' === $run || str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
-            $lastBound = self::lastPositionBoundRange($frame, $ranges, $positionSelectors ??= self::positionSelectors($stylesheets));
+            $lastBound = self::lastPositionBoundRange($frame, $found[0][0][1], $ranges, $positionSelectors ??= self::positionSelectors($stylesheets), $boxRules);
             if (null !== $lastBound) {
                 $ranges = array_slice($ranges, $lastBound + 1);
                 if (array() === $ranges) return $unchanged;
@@ -2789,19 +2797,22 @@ final class ShellExtraction
 
     /**
      * Find the last run layer whose root has position-dependent styling in
-     * its original frame. All earlier layers must stay to preserve order.
+     * its original frame, or another box inside the wrappers of the header.
+     * All earlier layers must stay to preserve order.
      *
      * @param array{opening:string,closing:string} $frame
+     * @param int $reference Offset of the header reference in the opening.
      * @param list<array{start:int,end:int}> $ranges
      * @param list<array<string,mixed>> $selectors
+     * @param \Closure(): ?array<string,mixed> $boxRules Index of the rules that place or size a box, null when unreadable.
      */
-    private static function lastPositionBoundRange(array $frame, array $ranges, array $selectors): ?int
+    private static function lastPositionBoundRange(array $frame, int $reference, array $ranges, array $selectors, \Closure $boxRules): ?int
     {
-        if (array() === $selectors) return null;
         $opening = $frame['opening'];
         $marker = 'data-blocks-engine-fold-range';
         while (str_contains($opening, $marker) || str_contains($frame['closing'], $marker)) $marker .= '-x';
         // Work backwards so inserting a marker never shifts unprocessed offsets.
+        $opening = substr_replace($opening, '<i ' . $marker . '-header=""></i>', $reference, 0);
         foreach (array_reverse($ranges, true) as $index => $range) {
             $block = substr($opening, $range['start'], $range['end'] - $range['start']);
             if (1 !== preg_match('/\A<!--.*?-->\s*<[a-zA-Z][a-zA-Z0-9-]*/s', $block, $tag)) continue;
@@ -2809,7 +2820,9 @@ final class ShellExtraction
         }
         $document = HtmlSerialization::parseDocument('<div class="wp-site-blocks">' . $opening . $frame['closing'] . '</div>');
         $lastBound = null;
-        foreach ((new \DOMXPath($document))->query('//*[@' . $marker . ']') ?: array() as $element) {
+        $xpath = new \DOMXPath($document);
+        $header = $xpath->query('//*[@' . $marker . '-header]')->item(0);
+        foreach ($xpath->query('//*[@' . $marker . ']') ?: array() as $element) {
             if (!$element instanceof \DOMElement) continue;
             foreach ($selectors as $selector) {
                 if (CssSelectorMatcher::matches($element, $selector, true)['matches']) {
@@ -2817,6 +2830,12 @@ final class ShellExtraction
                     break;
                 }
             }
+            // The wrappers around the header that the layer is outside of.
+            $wrappers = array();
+            for ($wrapper = $header?->parentNode; $wrapper instanceof \DOMElement && !$wrapper->isSameNode($element->parentNode); $wrapper = $wrapper->parentNode) $wrappers[] = $wrapper;
+            if (array() === $wrappers) continue;
+            $index = $boxRules();
+            if (null === $index || !OutOfFlowSiblings::keepsBox($element, $wrappers, $index)) $lastBound = max($lastBound ?? 0, (int) $element->getAttribute($marker));
         }
         return $lastBound;
     }

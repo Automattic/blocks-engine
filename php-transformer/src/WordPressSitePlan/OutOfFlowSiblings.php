@@ -44,6 +44,48 @@ final class OutOfFlowSiblings
     /** Declarations a new ancestor may carry without reaching a fixed descendant: they neither inherit nor contain. */
     private const ANCESTOR_SAFE = '/^(?:display|flex(?:-[a-z]+)?|order|(?:align|justify|place)-[a-z]+|(?:row-|column-)?gap|grid(?:-[a-z-]+)?|(?:min-|max-)?(?:width|height)|(?:margin|padding)(?:-[a-z-]+)?|box-sizing|background(?:-[a-z-]+)?|border(?:-[a-z-]+)?|outline(?:-[a-z-]+)?|box-shadow|overflow(?:-[xy])?|top|right|bottom|left|inset|scroll-behavior|transition(?:-[a-z-]+)?|animation-(?:duration|delay|iteration-count|timing-function|direction|fill-mode|play-state))$/';
 
+    /** Properties that place, size, contain or stack a box, or what it holds. */
+    public const BOX_PROPERTIES = '/^(?:display|position|top|right|bottom|left|inset|float|columns?(?:-[a-z]+)?|(?:min-|max-)?width|(?:max-)?height|overflow(?:-[xy])?|margin(?:-[a-z-]+)?|padding(?:-[a-z-]+)?|border(?:-(?:top|right|bottom|left))?(?:-width)?|transform|translate|rotate|scale|perspective|filter|(?:-webkit-)?backdrop-filter|contain|container(?:-type)?|content-visibility|will-change|zoom|z-index|opacity|isolation|mix-blend-mode|clip-path|mask(?:-image)?|visibility)$/';
+    /** Values of the other properties that leave a box as it was. */
+    private const NO_BOX_EFFECT = '/^(?:(?:0(?:px|r?em|%)?|auto|none|normal|visible)(?:\s+|$))+$/';
+
+    /**
+     * Whether a layer keeps its box when it moves into the wrappers beside it,
+     * to where the header is. A wrapper with a width, a margin, a padding or a
+     * place out of flow moves or resizes a layer in flow, and a fixed one with
+     * no inset on an axis, whose place comes from its parent. A fixed layer pinned on both
+     * axes answers only to a wrapper that contains or stacks it.
+     *
+     * @param list<DOMElement> $wrappers @param array<string,mixed> $index
+     */
+    public static function keepsBox(DOMElement $layer, array $wrappers, array $index): bool
+    {
+        if ('none' === self::winner($layer, $index, 'display')) return true;
+        $absolute = array() !== array_filter(self::declarations($layer, $index), static fn(array $declaration): bool => 'position' === $declaration['name'] && 'absolute' === $declaration['value']);
+        $pinned = 'fixed' === self::winner($layer, $index, 'position') && self::isPinned($layer, $index);
+        foreach ($wrappers as $wrapper) foreach (self::declarations($wrapper, $index) as ['name' => $name, 'value' => $value]) {
+            if (1 !== preg_match(self::BOX_PROPERTIES, $name)) continue;
+            $neutral = match ($name) {
+                'display' => in_array($value, array('block', 'flow-root', 'contents'), true),
+                'position' => 'static' === $value || ('relative' === $value && !$absolute && !$pinned),
+                'width', 'min-width', 'max-width' => in_array($value, array('auto', 'none', '0', '0px', '100%'), true),
+                'z-index' => 'auto' === $value,
+                'opacity' => 1.0 === (float) $value,
+                default => 1 === preg_match(self::NO_BOX_EFFECT, $value),
+            };
+            if ($neutral) continue;
+            if (!$pinned || 'position' === $name || 1 === preg_match(self::CONTAINING, $name)) return false;
+        }
+        return true;
+    }
+
+    /** Whether an inset on each axis places the element. @param array<string,mixed> $index */
+    private static function isPinned(DOMElement $element, array $index): bool
+    {
+        $inset = static fn(string $side): bool => !in_array(self::winner($element, $index, $side), array(null, 'auto'), true);
+        return ($inset('top') || $inset('bottom')) && ($inset('left') || $inset('right'));
+    }
+
     /**
      * @param array{leading:string,opening:string,content:string,closing:string,trailing:string} $segments Page markup split around the view frame.
      * @param array<string,string> $parts Template part markup by slug, for the references in the frame.
@@ -143,9 +185,7 @@ final class OutOfFlowSiblings
             if (!isset($before[$id], $after[$id])) return false;
             foreach ($rules as $rule) if (MarkedRender::matches($before[$id], $rule) !== MarkedRender::matches($after[$id], $rule)) return false;
         }
-        $insets = array();
-        foreach (array('top', 'right', 'bottom', 'left') as $side) $insets[$side] = !in_array(self::winner($element, $index, $side), array(null, 'auto'), true);
-        if (!($insets['top'] || $insets['bottom']) || !($insets['left'] || $insets['right'])) return false;
+        if (!self::isPinned($element, $index)) return false;
         $z = self::winner($element, $index, 'z-index');
         if (null === $z || 1 !== preg_match('/^\d+$/', $z) || (int) $z < 1) return false;
         // Tree order breaks z-index ties only: the chrome the element now
