@@ -267,13 +267,18 @@ final class SitePlanRun
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
             // Pages that share a column can wrap it differently.
-            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
-            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array());
+            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true, 'text' => true)), $observed['prose_columns'])) + $observed);
+            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array(), 'texts' => array());
             ++$shared[$key]['pages'];
             $shared[$key]['joined'][] = $document['source_path'];
             $observations[$document['source_path']] = $observed['prose_columns'];
+            $shared[$key]['texts'][] = end($observed['prose_columns'])['text'] ?? $document['source_path'];
             $carried[$document['source_path']] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
         }
+        // Text several pages repeat word for word (a sidebar beside a photo)
+        // is not their own: it sets the column only when no page has other text.
+        $own = array_filter($shared, static fn(array $candidate): bool => 1 === $candidate['pages'] || count(array_unique($candidate['texts'])) > 1);
+        $shared = array() === $own ? $shared : $own;
         // Text boxes may each carry their own width, so siblings can
         // disagree on their widest paragraph while every one of them sets
         // body text in a narrower column they share. Prefer the column the
@@ -519,7 +524,7 @@ final class SitePlanRun
             if (isset($part['content_hash'])) $part['content_hash'] = WordPressSitePlan::contentHash($bound);
         }
         unset($part);
-        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme']] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme']);
+        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $themeProjection['theme'], 'assets' => $assets] = $this->withRepeatedBlockStyles($pages, $parts, $frameParts, $assets, $shellDeclarations, $themeProjection['theme'], (string) json_encode(array($shellFrames['frames'] ?? array(), $documentChrome, $shellDeclarations, $runtimeEntityRecords)));
         $assetTargetCollisions = array();
         // Element markers some emitted markup still carries. A rule naming
         // any other marker names an element extraction replaced (one route's
@@ -707,7 +712,8 @@ final class SitePlanRun
         $assets = DynamicLinkWrapperSelectors::project($assets, $navigationMarkup);
         $assets = IntrinsicFeaturedImage::project($assets, $navigationMarkup);
         // Markup is final: an arm requiring a carrier no route has is dead.
-        $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        // Menus keep their markup in `block_markup`: their carriers count too.
+        $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')) . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Delivery is final too: an arm requiring a root class no document
         // loading its sheet carries is dead in that sheet.
         $assets = AbsentRouteSelectors::prune($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments));
@@ -1232,20 +1238,20 @@ final class SitePlanRun
         return $pages;
     }
     /**
-     * Moves block margins that repeat across a block type into theme.json
-     * block styles (RepeatedBlockStyles). It runs once shared chrome sits in
-     * its parts, so a part's blocks are read once, and before templates copy
-     * any markup. Parts lose values only when every route is engine-owned.
+     * States block styles that repeat once, in theme.json
+     * (RepeatedBlockStyles). It runs once shared chrome sits in its parts, so
+     * a part's blocks are read once, and before templates copy any markup.
      *
-     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:array<int,array<string,mixed>>,theme:array<string,mixed>}
+     * @param string $runtime What the theme renders besides those documents, encoded.
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:array<int,array<string,mixed>>,theme:array<string,mixed>,assets:array<int,array<string,mixed>>}
      */
-    private function withRepeatedBlockStyles(array $pages, array $parts, array $frameParts, array $assets, array $runtimeDeclarations, array $theme): array
+    private function withRepeatedBlockStyles(array $pages, array $parts, array $frameParts, array $assets, array $runtimeDeclarations, array $theme, string $runtime): array
     {
         $documents = array();
         foreach (array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts) as $set => $rows) {
             foreach ($rows as $index => $row) {
                 if (!is_string($row['canonical_block_markup'] ?? null)) continue;
-                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup'], 'strippable' => false);
+                $documents[$set . ':' . $index] = array('markup' => $row['canonical_block_markup'], 'shared' => 'pages' !== $set);
             }
         }
         $anchors = array();
@@ -1253,8 +1259,8 @@ final class SitePlanRun
             if ('search_block_markup' === $key && is_string($value)) $anchors[$value] = $value;
         });
         $surfaces = array_values(array_filter(array_column($this->surfaces, 'block_markup'), 'is_string'));
-        $hoisted = RepeatedBlockStyles::hoist($documents, $surfaces, $assets, array_values($anchors), $theme);
-        if (array() === $hoisted['blocks']) return array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $theme);
+        $hoisted = RepeatedBlockStyles::hoist($documents, $surfaces, $assets, array_values($anchors), $theme, $runtime);
+        if (array() === $hoisted['blocks']) return array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'theme' => $theme, 'assets' => $assets);
         $sets = array('pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts);
         foreach ($hoisted['markup'] as $key => $markup) {
             [$set, $index] = explode(':', $key, 2);
@@ -1262,7 +1268,7 @@ final class SitePlanRun
             if (isset($sets[$set][$index]['content_hash'])) $sets[$set][$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
         }
         $theme['styles']['blocks'] = array_replace_recursive($theme['styles']['blocks'] ?? array(), $hoisted['blocks']);
-        return array('pages' => $sets['pages'], 'parts' => $sets['parts'], 'frame_parts' => $sets['frame_parts'], 'theme' => $theme);
+        return array('pages' => $sets['pages'], 'parts' => $sets['parts'], 'frame_parts' => $sets['frame_parts'], 'theme' => $theme, 'assets' => $hoisted['assets']);
     }
 
     /**
@@ -1384,7 +1390,7 @@ final class SitePlanRun
         unset($shellFrames['pages']);
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
-        $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations'], $stylesheets);
+        $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations'], $stylesheets, $assets);
         $sharedBoxes = $shellFrames['shared_boxes'] ?? array();
         $shellFrames['frames'] = RouteFrameIdentities::withSharedBoxes($folded['frames'], $sharedBoxes);
         $parts = RouteFrameIdentities::withSharedBoxes($folded['parts'], $sharedBoxes);

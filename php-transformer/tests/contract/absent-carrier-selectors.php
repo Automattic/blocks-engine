@@ -4,6 +4,9 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AbsentCarrierSelectors;
 
@@ -76,6 +79,15 @@ $assert(str_contains($buttonSheets, ':where(.' . $neutral . ':not(.' . $neutral 
 foreach (array('-display-inline-block', '-display-block', '-display-inline-flex', '-display-inline-grid', '-display-inline-table', '-conditional-width', '-conditional-height') as $modifier) {
     $assert(isset(AbsentCarrierSelectors::CARRIERS[$neutral . $modifier]), 'Absent-carrier pruning knows the ' . $neutral . $modifier . ' modifier.');
     $assert(1 !== preg_match('/\.' . preg_quote($neutral . $modifier, '/') . '(?![\w-])/', $requiredSheets), 'Theme stylesheets ship no rule for the ' . $modifier . ' modifier no button carries.');
+}
+
+// A paragraph around inline content, a summary's text span and an image host
+// are carriers too: their arms go when no markup, menus included, holds one.
+$carriers = array(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS, SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS, DisclosureControlPresentation::SUMMARY_CONTENT_CARRIER_CLASS, ImageLowering::BACKGROUND_IMAGE_HOST_CLASS, 'blocks-engine-custom-host-image');
+foreach ($carriers as $carrier) {
+    $sheet = array(array('kind' => 'css', 'target_path' => 'a.css', 'content' => '.tip:hover,.tip :where(p.' . $carrier . ')>a:hover{color:red}.tip:not(.' . $carrier . '){margin:0}'));
+    $assert('.tip:hover{color:red}.tip:not(.' . $carrier . '){margin:0}' === AbsentCarrierSelectors::prune($sheet, '<p class="tip">Rye</p>')[0]['content'], 'An arm requiring the absent ' . $carrier . ' goes, the rest stays.');
+    $assert($sheet === AbsentCarrierSelectors::prune($sheet, '<p class="tip ' . $carrier . '"><a>Rye</a></p>'), 'A carried ' . $carrier . ' keeps its arm.');
 }
 
 echo "Absent carrier selectors passed\n";

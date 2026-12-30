@@ -258,7 +258,8 @@ final class CssRuleAnalyzer
      * strings, comments and functions; a segment without `:` is skipped.
      * Rules nested in the body are not its declarations and are skipped.
      * Names are trimmed and lowercased, except case-sensitive custom
-     * properties; values are trimmed.
+     * properties; values are trimmed. A declaration only old Internet Explorer
+     * reads is skipped, as browsers drop it.
      *
      * @return list<array{name: string, value: string}>
      */
@@ -277,9 +278,29 @@ final class CssRuleAnalyzer
                 continue;
             }
             $name = trim(substr($declaration, 0, $colon));
-            $declarations[] = array( 'name' => str_starts_with($name, '--') ? $name : strtolower($name), 'value' => trim(substr($declaration, $colon + 1)) );
+            $name = str_starts_with($name, '--') ? $name : strtolower($name);
+            $value = trim(substr($declaration, $colon + 1));
+            if ( self::isInternetExplorerHack($name, $value) ) {
+                continue;
+            }
+            $declarations[] = array( 'name' => $name, 'value' => $value );
         }
         return $declarations;
+    }
+
+    /**
+     * Whether the value ends in the `\9` or `\0` suffix (`width:auto\9`) that
+     * only old Internet Explorer ignored. The escape is part of the last token,
+     * so every other browser reads an unknown keyword or unit and drops the
+     * declaration. Properties that take an author-defined name accept any
+     * identifier, and a value with `var()` always parses; those are kept.
+     */
+    private static function isInternetExplorerHack(string $name, string $value): bool
+    {
+        return str_contains($value, '\\')
+            && 1 === preg_match('~\\\\[09]/?\s*(?:!\s*important\s*)?$~i', $value)
+            && 1 !== preg_match('/^(?:--|font(?:-family)?$|(?:-\w+-)?(?:animation|transition)|counter-|grid|list-style|will-change$|container|page$)|-name$/', $name)
+            && ! str_contains(strtolower($value), 'var(');
     }
 
     /**

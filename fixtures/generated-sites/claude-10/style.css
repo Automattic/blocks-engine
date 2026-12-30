@@ -1,0 +1,121 @@
+@font-face{font-family:"Hepta Slab";src:url(schriften/hepta-slab-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url(schriften/hanken-grotesk-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+
+:root{
+  --tinte:#17282d;
+  --kreide:#f7f9f8;
+  --wand:#8fabb1;
+  --petrol:#22505c;
+  --senf:#d3bf72;
+  --tanne:#2c4a39;
+  --rand:clamp(1.25rem,5vw,5rem);
+  --zinke:clamp(1.25rem,2.6vw,2.4rem);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:1.5rem}
+body{margin:0;background:var(--kreide);color:var(--tinte);font:400 1.0625rem/1.6 "Hanken Grotesk",system-ui,sans-serif}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3{font-family:"Hepta Slab",Georgia,serif;margin:0;text-wrap:balance;hyphens:manual}
+h1{font-weight:640;font-size:clamp(2.3rem,5.1vw,5rem);line-height:1.06;letter-spacing:-.025em}
+h2{font-weight:600;font-size:clamp(1.85rem,3.3vw,3.1rem);line-height:1.14;letter-spacing:-.02em}
+h3{font-weight:600;font-size:1.3rem;line-height:1.3}
+p{margin:0;text-wrap:pretty}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--tinte);outline-offset:3px}
+.sprung{position:absolute;left:-99rem}
+.sprung:focus{left:1rem;top:1rem;z-index:9;background:#fff;padding:.7rem 1rem}
+.knopf{display:inline-flex;align-items:center;min-height:3rem;padding:.6rem 1.35rem;border:0;background:var(--tinte);color:#fff;font:600 1.0625rem/1.2 "Hanken Grotesk",sans-serif;text-decoration:none;cursor:pointer}
+.knopf:hover{background:var(--petrol)}
+
+/* Kopf und Einstieg */
+.einstieg{position:relative;background:var(--wand);overflow:hidden}
+.kopf{position:relative;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 2rem;padding:1.4rem var(--rand)}
+.name{font:650 1.2rem/1.2 "Hepta Slab",serif;text-decoration:none;margin-right:auto}
+.kopf nav{display:flex;gap:1.6rem}
+.kopf nav a{text-decoration:none;font-weight:550;padding:.5rem 0}
+.kopf nav a:hover{text-decoration:underline}
+.buehne{position:absolute;inset:0}
+.buehne picture{position:absolute;inset:0}
+.buehne img{width:100%;height:100%;object-fit:cover;object-position:60% 100%}
+.offen{opacity:0;transition:opacity .45s ease}
+.ist-offen .offen{opacity:1}
+.titel{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;min-height:min(47vw,calc(100svh - 6rem));padding:clamp(1rem,2.4vw,2.5rem) var(--rand) calc(var(--zinke) + 2.6rem)}
+.titel h1{max-width:13.5em}
+.titel .text{max-width:19rem}
+.titel .text p{font-size:1.125rem;line-height:1.5;margin-bottom:1.4rem}
+.knoepfe{display:flex;flex-wrap:wrap;gap:.7rem}
+.tuer{min-height:3rem;padding:.5rem 1.2rem;border:2px solid var(--tinte);background:transparent;color:var(--tinte);font:600 1.0625rem/1.2 "Hanken Grotesk",sans-serif;cursor:pointer}
+.tuer:hover{background:var(--tinte);color:#fff}
+
+/* Schwalbenschwanz-Kante: die untere Fläche greift in die obere */
+.gezinkt::after{content:"";position:absolute;z-index:1;left:0;right:0;bottom:-1px;height:var(--zinke);background:var(--naechste,var(--kreide));
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' preserveAspectRatio='none'%3E%3Cpath d='M18 0H82L73 40H27Z'/%3E%3C/svg%3E") 0 0/calc(var(--zinke)*2.5) 100% round no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' preserveAspectRatio='none'%3E%3Cpath d='M18 0H82L73 40H27Z'/%3E%3C/svg%3E") 0 0/calc(var(--zinke)*2.5) 100% round no-repeat}
+
+/* Möbel */
+.moebel{padding:clamp(4rem,8vw,7.5rem) var(--rand)}
+.vorspann{display:grid;grid-template-columns:7fr 5fr;gap:1.5rem clamp(1.5rem,4vw,4rem);align-items:end;margin-bottom:clamp(2rem,4vw,3.5rem)}
+.vorspann p{max-width:34rem}
+.stuecke{display:grid;grid-template-columns:7fr 5fr;gap:clamp(2.5rem,5vw,4.5rem) clamp(1.5rem,4vw,4rem);align-items:start}
+.stueck{margin:0}
+.stueck img{width:100%;object-fit:cover}
+.stueck figcaption{padding-top:1.1rem;max-width:32rem}
+.stueck figcaption p{margin-top:.3rem}
+.spalte{display:grid;gap:clamp(2.5rem,5vw,4.5rem)}
+.spalte .schmal{width:78%;justify-self:end}
+
+/* Verbindung */
+.verbindung{display:grid;grid-template-columns:1fr 1fr;background:var(--petrol);color:#fff}
+.verbindung img{width:100%;height:100%;min-height:24rem;object-fit:cover}
+.verbindung div{align-self:center;padding:clamp(3rem,6vw,6rem) var(--rand)}
+.verbindung p{margin-top:1.3rem;max-width:33rem}
+
+/* Ablauf */
+.ablauf{position:relative;background:var(--senf);--naechste:var(--tanne);padding:clamp(4rem,8vw,7rem) var(--rand) calc(clamp(4rem,8vw,7rem) + var(--zinke))}
+.ablauf ol{list-style:none;counter-reset:s;margin:clamp(2rem,4vw,3.5rem) 0 0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:2rem clamp(1.25rem,3vw,3rem)}
+.ablauf li{counter-increment:s;border-top:2px solid var(--tinte);padding-top:1rem}
+.ablauf li::before{content:counter(s);display:block;font:600 2.4rem/1.1 "Hepta Slab",serif;margin-bottom:.9rem}
+.ablauf li p{margin-top:.4rem}
+
+/* Kontakt */
+.kontakt{background:var(--tanne);color:#fff;padding:clamp(4rem,8vw,7rem) var(--rand);display:grid;grid-template-columns:5fr 6fr;gap:3rem clamp(2rem,7vw,7rem)}
+.kontakt :focus-visible,.fuss :focus-visible{outline-color:#fff}
+.kontakt .einleitung{margin-top:1.2rem;max-width:30rem}
+.kontakt dl{margin:2.2rem 0 0;display:grid;grid-template-columns:auto 1fr;gap:.8rem 1.6rem}
+.kontakt dt{font-weight:650}
+.kontakt dd{margin:0}
+form{display:grid;gap:1.2rem;align-content:start}
+label{display:grid;gap:.35rem;font-weight:600}
+input,textarea{width:100%;font:400 1.0625rem/1.5 "Hanken Grotesk",sans-serif;color:var(--tinte);background:#fff;border:2px solid #fff;border-radius:0;padding:.7rem .85rem}
+textarea{min-height:9rem;resize:vertical}
+.kontakt .knopf{background:var(--senf);color:var(--tinte);justify-self:start}
+.kontakt .knopf:hover{background:#fff}
+.hinweis{font-size:.975rem}
+.fuss{background:var(--tanne);color:#fff;padding:1.5rem var(--rand) 2rem;display:flex;flex-wrap:wrap;gap:.5rem 2rem}
+.fuss span{margin-right:auto}
+
+/* Rechtliches */
+.recht{max-width:44rem;padding:clamp(2rem,6vw,5rem) var(--rand) 6rem;box-sizing:content-box}
+.recht h1{font-size:clamp(2rem,4vw,3.2rem);margin-bottom:2rem}
+.recht h2{font-size:1.35rem;letter-spacing:0;margin:2.2rem 0 .5rem}
+.schlicht{background:var(--wand)}
+
+@media (max-width:860px){
+  .einstieg{display:flex;flex-direction:column;background:#93afb5}
+  .titel{min-height:0;padding-bottom:0;gap:1.2rem}
+  .titel .text{max-width:30rem}
+  .buehne{position:relative;inset:auto;aspect-ratio:1000/900;margin-top:-1.5rem}
+  .buehne img{object-position:50% 100%;-webkit-mask:linear-gradient(transparent,#000 32%);mask:linear-gradient(transparent,#000 32%)}
+  .vorspann,.stuecke,.verbindung,.kontakt{grid-template-columns:1fr}
+  .spalte .schmal{width:100%}
+  .ablauf ol{grid-template-columns:1fr 1fr}
+}
+@media (max-width:520px){
+  .kopf nav{width:100%;gap:1.4rem}
+  .knoepfe .knopf,.knoepfe .tuer{padding-inline:.95rem}
+  .ablauf ol{grid-template-columns:1fr}
+  .kontakt dl{grid-template-columns:1fr;gap:0}
+  .kontakt dd{margin-bottom:1rem}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.offen{transition:none}}

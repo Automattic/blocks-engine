@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Projects — Stillform Architects</title>
+  <meta name="description" content="Projects from Stillform Architects, a design studio in Vancouver, British Columbia.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="main.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 36" fill="currentColor"><path d="M0 10 11 4v28H0zm14-2 11-6v30H14zm14-2 11-6v32H28z"/></svg>
+<span>Stillform Architects</span></a>
+  <nav aria-label="Main"><a href="index.html">Projects</a><button data-open="studio" aria-haspopup="dialog">Studio</button><button data-open="contact" aria-haspopup="dialog">Contact <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></button></nav>
+</header>
+<dialog id="studio" aria-labelledby="studio-title"><button type="button" class="close">Close <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 4 16 16M20 4 4 20"/></svg></button>
+  <h2 id="studio-title">Studio</h2>
+  <p class="lead">Stillform Architects is a Vancouver studio working on houses, galleries and places to gather across British Columbia.</p>
+  <p>We begin each project with a walk around the site. Where does the light fall in winter? Which trees can we build around? We carry those questions from the first sketch to the choice of wood, stone and glass.</p>
+  <a class="email inline" href="mailto:hello@stillform.example">hello@stillform.example <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></a>
+</dialog>
+<dialog id="contact" aria-labelledby="contact-title"><button type="button" class="close">Close <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 4 16 16M20 4 4 20"/></svg></button>
+  <h2 id="contact-title">Contact</h2>
+  <p class="lead">For new projects, press or general enquiries, write to the studio.</p>
+  <a class="email inline" href="mailto:hello@stillform.example">hello@stillform.example <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></a>
+  <p>Stillform Architects<br>Vancouver, British Columbia<br>Canada</p>
+</dialog>
+<main data-page="projects">
+  <section class="stage" aria-label="Selected projects" aria-roledescription="carousel">
+    <div aria-live="polite" aria-atomic="true">
+    <a class="slide" href="headland-house.html" data-slug="headland-house" >
+      <img src="images/headland-house.webp" alt="A low concrete and cedar home above the Pacific, framed by a shore pine." >
+      <div class="caption"><h1>Headland House</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    <a class="slide" href="west-gallery.html" data-slug="west-gallery" hidden>
+      <img src="images/west-gallery.webp" alt="A tall shadowed doorway in the pale plaster wall of a gallery." >
+      <div class="caption"><h1>West Gallery</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    <a class="slide" href="fir-cabin.html" data-slug="fir-cabin" hidden>
+      <img src="images/fir-cabin.webp" alt="Blackened timber cabin in a clearing among tall firs and ferns." >
+      <div class="caption"><h1>Fir Cabin</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    <a class="slide" href="garden-court.html" data-slug="garden-court" hidden>
+      <img src="images/garden-court.webp" alt="Sunlight filters through a small tree onto red brick courtyard walls." >
+      <div class="caption"><h1>Garden Court</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    <a class="slide" href="lake-boathouse.html" data-slug="lake-boathouse" hidden>
+      <img src="images/lake-boathouse.webp" alt="A silver timber boathouse stands on piles over still mountain water." >
+      <div class="caption"><h1>Lake Boathouse</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    <a class="slide" href="bench-winery.html" data-slug="bench-winery" hidden>
+      <img src="images/bench-winery.webp" alt="Rammed-earth walls and oak shutters face a hillside vineyard." >
+      <div class="caption"><h1>Bench Winery</h1><span class="visit">View project <svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></span></div>
+    </a>
+    </div>
+    <div class="controls">
+      <span class="count" aria-hidden="true"><span class="number">01</span><i></i>06</span>
+      <button class="step prev" aria-label="Previous project"><svg class="left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></button>
+      <button class="step forward" aria-label="Next project"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg></button>
+    </div>
+  </section>
+  <section class="strip" aria-label="Project index">
+    <div>
+      <button class="choice" aria-label="Preview Headland House" aria-pressed="true"><span><img src="images/headland-house.webp" alt=""></span></button>
+      <a class="label" href="headland-house.html">Headland House</a>
+    </div>
+    <div>
+      <button class="choice" aria-label="Preview West Gallery" aria-pressed="false"><span><img src="images/west-gallery.webp" alt=""></span></button>
+      <a class="label" href="west-gallery.html">West Gallery</a>
+    </div>
+    <div>
+      <button class="choice" aria-label="Preview Fir Cabin" aria-pressed="false"><span><img src="images/fir-cabin.webp" alt=""></span></button>
+      <a class="label" href="fir-cabin.html">Fir Cabin</a>
+    </div>
+    <div>
+      <button class="choice" aria-label="Preview Garden Court" aria-pressed="false"><span><img src="images/garden-court.webp" alt=""></span></button>
+      <a class="label" href="garden-court.html">Garden Court</a>
+    </div>
+    <div>
+      <button class="choice" aria-label="Preview Lake Boathouse" aria-pressed="false"><span><img src="images/lake-boathouse.webp" alt=""></span></button>
+      <a class="label" href="lake-boathouse.html">Lake Boathouse</a>
+    </div>
+    <div>
+      <button class="choice" aria-label="Preview Bench Winery" aria-pressed="false"><span><img src="images/bench-winery.webp" alt=""></span></button>
+      <a class="label" href="bench-winery.html">Bench Winery</a>
+    </div>
+  </section>
+</main>
+</body>
+</html>

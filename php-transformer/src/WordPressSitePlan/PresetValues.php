@@ -320,6 +320,23 @@ final class PresetValues
     }
 
     /**
+     * resolve() with the rule's own custom properties substituted first
+     * (`.x{--alpha:1;color:rgba(0,0,0,var(--alpha))}`): the rule sets them on
+     * every element it styles, so they are not root variables.
+     *
+     * @param list<array{0:string,1:string}> $declarations The rule's declarations.
+     */
+    public function resolveInRule(string $value, array $declarations): string
+    {
+        $own = array();
+        foreach ($declarations as [$name, $declared]) {
+            if (str_starts_with($name, '--') && !str_contains($declared, 'var(')) $own[$name] = trim((string) preg_replace('/!\s*important\s*$/i', '', $declared));
+        }
+        if (array() !== $own) $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,[^()]*)?\)/', static fn(array $match): string => $own[$match[1]] ?? $match[0], $value);
+        return $this->resolve($value);
+    }
+
+    /**
      * @param list<string> $ancestors
      * @param array<int,array<string,mixed>> $scopes
      * @param array<string,array<string,true>>|null $devices For a device stylesheet, the devices it

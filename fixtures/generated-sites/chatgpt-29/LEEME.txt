@@ -1,0 +1,12 @@
+ALHELÍ | Fotografía de bodas en Guadalajara, Jalisco
+
+Extrae la carpeta completa y abre index.html con tu navegador. El sitio funciona sin conexión y no necesita servidor. El ZIP contiene una web estática y no es un tema instalable de WordPress.
+
+Para personalizar
+• Sustituye el nombre provisional, la ubicación, la descripción y los servicios de ejemplo en index.html.
+• Cambia las fotos generadas con IA de imagenes/ por el portafolio real del estudio antes de publicar. Conserva los nombres de archivo o actualiza las rutas y las descripciones alt en index.html.
+• La galería muestra siete imágenes y las tres de portada. Usa las flechas, el teclado o desliza en una pantalla táctil. Escape cierra la galería.
+• Puedes ajustar colores, tipografía y encuadres en estilos.css. Las licencias de Cormorant Garamond y DM Sans están en fuentes/.
+• El formulario prepara un mensaje local que se puede copiar. No envía, guarda ni reserva fechas. Para permitir que el visitante abra su aplicación de correo con el mensaje preparado, completa correoEstudio al inicio de sitio.js. Para recibir consultas directamente en la web habrá que conectar un formulario a un servicio o a WordPress.
+
+No se ha creado ni publicado un sitio en WordPress.

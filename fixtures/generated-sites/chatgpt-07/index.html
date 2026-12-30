@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="See what’s on tap at Nightjar Brewing Co. and check the weekly hours for our East Vancouver taproom.">
+<title>Nightjar Brewing Co. — Brewery &amp; Taproom</title>
+<link rel="icon" href="images/nightjar.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="script.js"></script>
+</head>
+<body id="top">
+<!-- Design preview. The brewery identity, address, weekly hours, beer list and story are illustrative. -->
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+</svg>
+<a class="skip" href="#beers">Skip to beers</a>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top" aria-label="Nightjar Brewing Co. home"><img src="images/nightjar.svg" alt=""><span>Nightjar<small>Brewing Co.</small></span></a>
+    <nav id="links" aria-label="Main">
+      <a href="#beers">Our beers</a>
+      <a href="#taproom">Taproom</a>
+      <a href="#story">Our story</a>
+    </nav>
+    <a class="btn visit" href="#visit"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Visit us</a>
+    <button class="burger" aria-label="Open menu" aria-controls="links" aria-expanded="false" hidden><span></span><span></span></button>
+  </div>
+</header>
+<main>
+  <section class="hero" aria-labelledby="welcome">
+    <img class="scene" src="images/cheers.webp" fetchpriority="high" alt="Two frothy pints raised in the afternoon sun at the bar">
+    <div class="wrap">
+      <h1 id="welcome">Fresh beer.<br><span>Right here.</span></h1>
+      <p>Small-batch brewery &amp; taproom in East Vancouver, BC.</p>
+      <div class="actions">
+        <a class="btn" href="#beers">What’s on tap<svg class="icon down" aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a class="today" href="#hours"><svg class="icon" aria-hidden="true"><use href="#clock"/></svg><span>Taproom hours</span></a>
+      </div>
+    </div>
+  </section>
+  <section class="wrap beers" id="beers" aria-labelledby="tap">
+    <div class="row">
+      <h2 id="tap">On tap now<svg viewBox="0 0 40 40" aria-hidden="true"><path d="m3 21 4-20 7 2-8 19zm9 5L30 7l5 6-20 16zm6 7 20-4 1 7-21 1z"/></svg></h2>
+      <div class="filters" role="group" aria-label="Filter beers" hidden>
+        <button aria-pressed="true" data-filter="all">All beers</button>
+        <button aria-pressed="false" data-filter="regular">Year-round</button>
+        <button aria-pressed="false" data-filter="seasonal">Seasonal</button>
+      </div>
+    </div>
+    <p class="sr" aria-live="polite" id="result"></p>
+    <div class="board">
+      <details data-kind="regular">
+        <summary><img src="images/tap-0.webp" alt="Sunbeams over a mountain ridge"><span class="name">First Light</span><span class="style">Pilsner <b>4.8% ABV</b></span></summary>
+        <p>Golden and crisp, with a hint of fresh bread and a peppery snap from Saaz hops.</p><small>Year-round</small>
+      </details>
+      <details data-kind="regular">
+        <summary><img src="images/tap-1.webp" alt="A curling wave on the Pacific coast"><span class="name">High Water</span><span class="style">West Coast IPA <b>6.5% ABV</b></span></summary>
+        <p>Grapefruit peel up front, then pine resin and a long, dry bitterness.</p><small>Year-round</small>
+      </details>
+      <details data-kind="seasonal">
+        <summary><img src="images/tap-2.webp" alt="A bird in flight against a vermilion sky"><span class="name">Red Wing</span><span class="style">Amber ale <b>5.2% ABV</b></span></summary>
+        <p>Toasted malt and burnt sugar give this copper ale its warmth. A little orange zest cuts through the sweetness.</p><small>Seasonal</small>
+      </details>
+      <details data-kind="seasonal">
+        <summary><img src="images/tap-3.webp" alt="A crescent moon over a quiet lake"><span class="name">Nightfall</span><span class="style">Oatmeal stout <b>5.8% ABV</b></span></summary>
+        <p>Silky oats soften the dark roast. Look for cocoa and a little black cherry as the glass warms.</p><small>Seasonal</small>
+      </details>
+    </div>
+  </section>
+  <section class="room" id="taproom" aria-labelledby="title-room">
+    <div class="wrap split">
+      <div class="photo"><img src="images/taproom.webp" loading="lazy" alt="Friends gathered at the wooden taproom bar, with the brewery tanks behind them"></div>
+      <div class="info">
+        <h2 id="title-room">The taproom</h2>
+        <div id="hours">
+          <h3><svg class="icon" aria-hidden="true"><use href="#clock"/></svg>Opening hours</h3>
+          <!-- Day numbers use Sunday = 0. Today's hours come from this table. -->
+          <table aria-label="Weekly opening times in Vancouver">
+            <tbody>
+              <tr data-days="1"><th scope="row">Monday</th><td>Closed</td></tr>
+              <tr data-days="2 3 4"><th scope="row">Tuesday – Thursday</th><td>3 – 10 PM</td></tr>
+              <tr data-days="5"><th scope="row">Friday</th><td>2 – 11 PM</td></tr>
+              <tr data-days="6"><th scope="row">Saturday</th><td>Noon – 11 PM</td></tr>
+              <tr data-days="0"><th scope="row">Sunday</th><td>Noon – 8 PM</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="visit">
+          <h3><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Visit us</h3>
+          <address>1280 Nightjar Lane, East Vancouver, BC</address>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="story" class="wrap story" aria-labelledby="story-title">
+    <h2 id="story-title">Our story</h2>
+    <div><p>Nightjar started with two friends, a borrowed kettle and a standing invitation to our neighbours to try whatever we’d brewed that week.</p>
+    <p>These days, the kettle’s bigger and the neighbours have a bar to sit at. We still brew every batch just a few steps from the taps.</p></div>
+  </section>
+</main>
+<footer>
+  <div class="wrap row">
+    <a class="brand" href="#top" aria-label="Nightjar Brewing Co. home"><img src="images/nightjar.svg" alt=""><span>Nightjar<small>Brewing Co.</small></span></a>
+    <a href="#top">Back to top <svg class="icon up" aria-hidden="true"><use href="#arrow"/></svg></a>
+  </div>
+</footer>
+</body>
+</html>

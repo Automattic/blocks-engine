@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sella — Handmade Leather Bags</title>
+<meta name="description" content="Explore Sella’s handmade leather bags, from a roomy shoulder tote to a compact crossbody. See the details and get in touch with the maker.">
+<meta name="theme-color" content="#321c10">
+<link rel="icon" href="images/mark.svg">
+<link rel="stylesheet" href="style.css">
+<script src="gallery.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#collection">Skip to the collection</a>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="mark" viewBox="0 0 48 48">
+  <g transform="rotate(40 24 24)" fill="none" stroke="currentColor" stroke-width="1.7">
+   <rect x="14" y="1" width="20" height="30" rx="10"/>
+   <rect x="14" y="17" width="20" height="30" rx="10"/>
+   <rect x="18" y="5" width="12" height="22" rx="6"/>
+   <rect x="18" y="21" width="12" height="22" rx="6"/>
+  </g>
+ </symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-8-8 8 8-8 8"/></symbol>
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></symbol>
+</svg>
+<main>
+<section class="hero" aria-label="Featured bags" aria-roledescription="carousel">
+ <div class="photographs">
+  <img class="shown" src="images/marlow.webp" width="1881" height="836" fetchpriority="high" alt="The Marlow in chestnut, held by its rolled leather handles in the afternoon sun.">
+  <img src="images/ellis.webp" width="1881" height="836" aria-hidden="true" alt="The Ellis black leather tote carried by hand.">
+  <img src="images/luna.webp" width="1881" height="836" aria-hidden="true" alt="The crescent-shaped Luna in oxblood over an ivory blouse.">
+ </div>
+ <header>
+  <a class="brand" href="#top" aria-label="Sella home"><svg aria-hidden="true"><use href="#mark"/></svg>Sella</a>
+  <nav id="navigation" aria-label="Main"><a href="#collection">Collection</a><a href="#craft">The craft</a><a href="#care">Leather care</a></nav>
+  <a class="contact-link" href="#contact">Get in touch <svg class="icon up"><use href="#arrow"/></svg></a>
+  <button id="toggle" aria-label="Menu" aria-controls="navigation" aria-expanded="false"><span></span><span></span></button>
+ </header>
+ <div class="intro">
+  <p class="label">Handmade leather bags</p>
+  <h1>Made to be<br><em>carried.</em></h1>
+  <a href="#collection" class="cta">Explore the collection <svg class="icon down"><use href="#arrow"/></svg></a>
+ </div>
+ <div class="hero-bottom">
+  <div class="controls">
+   <button class="circle" aria-label="Previous featured bag" id="previous"><svg class="icon back"><use href="#arrow"/></svg></button>
+   <button class="circle" aria-label="Next featured bag" id="next"><svg class="icon"><use href="#arrow"/></svg></button>
+   <div class="counter" aria-hidden="true"><span id="position">01</span><div class="track"></div>03</div>
+  </div>
+  <button id="featured" aria-live="polite" aria-atomic="true" aria-haspopup="dialog"><span>The Marlow</span> <svg class="icon up"><use href="#arrow"/></svg></button>
+ </div>
+</section>
+<section class="collection padded" id="collection" aria-labelledby="collection-title">
+ <div class="row">
+  <h2 id="collection-title">The collection</h2>
+  <div class="filters" role="group" aria-label="Filter by carry style">
+   <button aria-pressed="true" data-show="all">All bags</button>
+   <button aria-pressed="false" data-show="hand">Handheld</button>
+   <button aria-pressed="false" data-show="shoulder">Shoulder</button>
+   <button aria-pressed="false" data-show="cross">Crossbody</button>
+  </div>
+ </div>
+ <p id="count" aria-live="polite" class="sr-only"></p>
+ <div class="bags">
+  <article data-style="hand">
+   <button class="bag" aria-haspopup="dialog">
+    <span class="tile"><img width="623" height="623" src="images/marlow-detail.webp" alt="Chestnut leather bowling bag with matching double handles and a zip top"></span>
+    <span class="title">The Marlow</span><span class="finish">Bowling bag · Chestnut</span>
+    <svg class="icon"><use href="#plus"/></svg>
+   </button>
+   <p hidden>A wide, curved zip lets you see right to the bottom. Two rolled handles sit close together in your hand, with leaf-shaped tabs stitched into the chestnut leather.</p>
+  </article>
+  <article data-style="shoulder hand">
+   <button class="bag" aria-haspopup="dialog">
+    <span class="tile"><img width="623" height="623" src="images/ellis-detail.webp" alt="Tall black leather tote with long, narrow straps"></span>
+    <span class="title">The Ellis</span><span class="finish">Tote · Black</span>
+    <svg class="icon"><use href="#plus"/></svg>
+   </button>
+   <p hidden>A deep tote for a book, a spare layer and the things you pick up on the way home. The long handles slip over a coat sleeve or rest in the crook of your arm.</p>
+  </article>
+  <article data-style="shoulder">
+   <button class="bag" aria-haspopup="dialog">
+    <span class="tile"><img width="623" height="623" src="images/luna-detail.webp" alt="Oxblood crescent bag with a short strap and brass fittings"></span>
+    <span class="title">The Luna</span><span class="finish">Shoulder bag · Oxblood</span>
+    <svg class="icon"><use href="#plus"/></svg>
+   </button>
+   <p hidden>The curve of the Luna tucks neatly under your arm. A single strap follows the crescent shape, with a small flash of brass at each end.</p>
+  </article>
+  <article data-style="cross">
+   <button class="bag" aria-haspopup="dialog">
+    <span class="tile"><img width="623" height="623" src="images/nori-detail.webp" alt="Small honey tan crossbody with a rounded flap and turn lock"></span>
+    <span class="title">The Nori</span><span class="finish">Crossbody · Honey</span>
+    <svg class="icon"><use href="#plus"/></svg>
+   </button>
+   <p hidden>A compact crossbody for days when you only need your keys, wallet and phone. A small turn lock fastens the curved flap, and a slender strap leaves both hands free.</p>
+  </article>
+ </div>
+</section>
+<section class="craft" id="craft" aria-labelledby="craft-title">
+ <img src="images/studio.webp" width="1536" height="1024" loading="lazy" alt="A maker marking the curved edge of a leather panel with an awl at a wooden bench.">
+ <div>
+  <p class="label">The craft</p>
+  <h2 id="craft-title">At the <em>workbench</em></h2>
+  <p>I start with the part of a bag you touch most. A handle should settle into your palm. A strap should lie flat on your shoulder, even over a thick coat.</p>
+  <p>Before I stitch the pieces together, I bend the leather and feel where it gives. That’s how I decide which part will form a soft curve and which will hold its shape.</p>
+  <a href="#contact" class="contact-link">Ask about a bag <svg class="icon up"><use href="#arrow"/></svg></a>
+ </div>
+</section>
+<section class="care padded" id="care" aria-labelledby="care-title">
+ <h2 id="care-title">Leather care</h2>
+ <div>
+ <details><summary>Everyday cleaning <svg class="icon"><use href="#plus"/></svg></summary><p>Use a soft, dry cloth to lift surface dust. For a stubborn mark, check with the maker before using a cleaner. Different finishes react differently to water and oils.</p></details>
+ <details><summary>After the rain <svg class="icon"><use href="#plus"/></svg></summary><p>Blot away drops with a clean cloth, then leave the bag to dry at room temperature. Keep it away from radiators and direct sunlight.</p></details>
+ <details><summary>Storing your bag <svg class="icon"><use href="#plus"/></svg></summary><p>Empty the pockets and loosely fill the bag with plain tissue paper to support its shape. Rest it upright in a breathable dust bag with the handles relaxed.</p></details>
+ </div>
+</section>
+</main>
+<footer class="padded" id="contact">
+ <svg class="seal" aria-hidden="true"><use href="#mark"/></svg>
+ <h2>Get in <em>touch</em></h2>
+ <p>For prices, availability or help choosing a bag, write to me at</p>
+ <a class="contact-link email" href="mailto:hello@sella.example">hello@sella.example <svg class="icon up"><use href="#arrow"/></svg></a>
+ <div class="base"><span>© Sella</span><a href="#top">Back to top <svg class="icon"><use href="#arrow"/></svg></a></div>
+</footer>
+<dialog id="detail" aria-labelledby="bag-title">
+ <button class="circle close" aria-label="Close details" autofocus><svg class="icon"><use href="#plus"/></svg></button>
+ <div class="inside">
+  <img width="623" height="623" alt="">
+  <div class="description">
+   <p class="label" id="bag-finish"></p>
+   <h2 id="bag-title"></h2>
+   <p id="bag-description"></p>
+   <a class="cta" id="ask">Ask about this bag <svg class="icon up"><use href="#arrow"/></svg></a>
+  </div>
+ </div>
+</dialog>
+</body>
+</html>

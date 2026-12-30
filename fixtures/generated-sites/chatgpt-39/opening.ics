@@ -1,0 +1,12 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Northlight Gallery//Still Tides//EN
+BEGIN:VEVENT
+UID:still-tides-20270507@northlight.example
+DTSTAMP:20261229T190000Z
+DTSTART:20270508T010000Z
+DTEND:20270508T030000Z
+SUMMARY:Still Tides — Opening reception with Elin Vale
+LOCATION:Northlight Gallery\, 28 Lantern Quay\, Vancouver\, BC
+END:VEVENT
+END:VCALENDAR

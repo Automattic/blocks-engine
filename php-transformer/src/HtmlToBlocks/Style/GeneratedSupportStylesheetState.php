@@ -555,6 +555,14 @@ final class GeneratedSupportStylesheetState
     }
 
     /** @var array<string, string> */
+    private array $navigationPanelBoxes = array();
+
+    public function registerNavigationPanelBox(string $className, string $box): void
+    {
+        $this->navigationPanelBoxes[$className] = $box;
+    }
+
+    /** @var array<string, string> */
     private array $navigationOpenSections = array();
 
     public function registerNavigationOpenSection(string $className, string $paint): void
@@ -689,7 +697,7 @@ final class GeneratedSupportStylesheetState
                 if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
                 if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
-                $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
+                if ( '' !== $geometry['glyph'] ) $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
             }
         }
         foreach ($this->navigationPanelPlacements as $className => $placement) {
@@ -705,6 +713,12 @@ final class GeneratedSupportStylesheetState
                 $item = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . '.current-menu-item';
                 $parts[] = $item . '>.wp-block-navigation__submenu-container{visibility:visible!important;opacity:1!important;width:auto!important;height:auto!important;min-width:200px;overflow:visible!important}';
                 if ('' !== $paint) $parts[] = $item . '{' . $paint . '}';
+            }
+        }
+        foreach ($this->navigationPanelBoxes as $className => $box) {
+            if (str_contains($serializedBlocks, $className)) {
+                // Closed, Core gives the panel no size; its box there would widen the page.
+                $parts[] = '.wp-block-navigation:not(:has(.is-menu-open)) .wp-block-navigation-item.' . $className . ':is(:hover,:focus-within,:has(>[aria-expanded="true"]),[class*="blocks-engine-navigation-section-open-"].current-menu-item)>.wp-block-navigation__submenu-container{' . $box . '}';
             }
         }
         foreach ($this->navigationSubmenuBackgrounds as $className => $color) {

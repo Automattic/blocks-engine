@@ -463,11 +463,14 @@ PHP;
         if (!$runtimeEmoji) $lines[] = self::SOURCE_NATIVE_EMOJI;
         self::serve($lines, $served, $units, 'native_emoji');
         // Core only retains theme.json variations registered for the block.
+        // Styles stated in a block's `css` (RepeatedBlockStyles) are registered
+        // so that the editor offers them by name.
         $lines[] = <<<'PHP'
 add_action( 'init', static function (): void {
     $theme = wp_json_file_decode( get_theme_file_path( 'theme.json' ), array( 'associative' => true ) );
     foreach ( $theme['styles']['blocks'] ?? array() as $block => $styles ) {
-        foreach ( $styles['variations'] ?? array() as $slug => $look ) {
+        preg_match_all( '/&\.is-style-([a-z0-9-]+)\{/', $styles['css'] ?? '', $named );
+        foreach ( array_merge( array_keys( $styles['variations'] ?? array() ), $named[1] ) as $slug ) {
             register_block_style( $block, array( 'name' => $slug, 'label' => ucwords( str_replace( '-', ' ', $slug ) ) ) );
         }
     }
@@ -768,7 +771,9 @@ PHP;
             if (in_array('post', array_column($scopes, 'kind'), true)) {
                 $lines[] = "        if ( 'post' === \$scope['kind'] && 'post' === \$post->post_type && \$scope['reconciliation_identity'] === get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ) ) { \$matches = true; break; }";
             }
-            $lines[] = "        if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) { \$matches = true; break; } }";
+            // The front page's path is empty, and so is the URI of a page that
+            // was never saved: only page_on_front names the front page.
+            $lines[] = "        if ( 'page' === \$scope['kind'] ) { \$identity = get_post_meta( \$post->ID, '_blocks_engine_reconciliation_identity', true ); if ( '' !== \$identity ? \$scope['reconciliation_identity'] === \$identity : 'page' === \$post->post_type && ( ( \$scope['front_page'] && (int) get_option( 'page_on_front' ) === (int) \$post->ID ) || ( '' !== \$scope['route_path'] && \$scope['route_path'] === trim( get_page_uri( \$post ), '/' ) ) ) ) { \$matches = true; break; } }";
             $lines[] = "    }";
             $lines[] = "    return \$matches;";
             $lines[] = "};";
@@ -804,16 +809,27 @@ PHP;
         if (array() !== $parts) {
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
-        // Decorative boxes must remain direct DOM children of their frame:
-        // display:contents alone cannot preserve child or sibling selectors.
+        // Decorative boxes, and chrome the source styles through its frame,
+        // must remain direct DOM children of that frame: display:contents
+        // alone cannot preserve child or sibling selectors.
         $unwrapped = array_column(array_filter($parts, static fn(array $part): bool => !empty($part['placement']['unwrap_frontend'])), 'slug');
+        $framed = array_values(array_diff(FrameChildParts::slugs($assets, $parts, $documents), $unwrapped));
+        array_push($unwrapped, ...$framed);
         if (array() !== $unwrapped) {
             $slugs = var_export($unwrapped, true);
             $lines[] = "add_filter( 'render_block_core/template-part', static function ( string \$content, array \$block ): string {";
             $lines[] = "    \$attrs = \$block['attrs'] ?? array();";
             $lines[] = "    if ( ! is_array( \$attrs ) || ! in_array( \$attrs['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$attrs['className'] ?? '' ) || 'div' !== ( \$attrs['tagName'] ?? '' ) ) return \$content;";
             $lines[] = "    if ( isset( \$attrs['theme'] ) && get_stylesheet() !== \$attrs['theme'] ) return \$content;";
-            $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            if (array() === $framed) {
+                $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            } else {
+                // An added landmark element is a wrapper too. The source's own
+                // box takes over its role.
+                $lines[] = '    if ( ! preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ) return $content;';
+                $lines[] = '    if ( ! preg_match( \'~^\\s*<(header|footer)\\s[^>]*\\bblocks-engine-shell-landmark\\b[^>]*>(.*)</\\1>\\s*$~sD\', $match[1], $landmark ) ) return $match[1];';
+                $lines[] = '    return preg_replace( \'~^\s*<div\b(?![^>]*\srole=)~\', \'$0 role="\' . ( \'header\' === $landmark[1] ? \'banner\' : \'contentinfo\' ) . \'"\', $landmark[2], 1 );';
+            }
             $lines[] = "}, 10, 2 );";
         }
         // A capture scopes a part's rules to the device document around it,
