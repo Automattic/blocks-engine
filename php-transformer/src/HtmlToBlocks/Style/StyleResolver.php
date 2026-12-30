@@ -2616,6 +2616,15 @@ final class StyleResolver implements ElementPresentationResolver
         );
     }
 
+    /** Whether an unconditional rule that needs an ancestor or position sets the property on the element, even to the value its own recipe gives it. */
+    public function contextRuleSets(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
+            if ( isset($rule['declarations'][$property]) && ! $this->isClassRecipeSelector((string) $rule['selector']) ) return true;
+        }
+        return false;
+    }
+
     /** Whether an unconditional rule gated to one captured device's document sets the property on the element. */
     public function deviceSheetSets(DOMElement $element, string $property): bool
     {
