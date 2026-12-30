@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -22,6 +23,72 @@ use DOMNode;
 /** Materializes source inline markup into content accepted by block RichText. */
 final class RichTextMaterializer implements RichTextMaterialization
 {
+    /** Presentation a RichText carrier states in its own style. */
+    private const INLINE_VISUAL_PROPERTIES = array(
+        '-webkit-background-clip',
+        '-webkit-text-fill-color',
+        'background',
+        'background-clip',
+        'background-color',
+        'background-image',
+        'border',
+        'border-bottom',
+        'border-color',
+        'border-left',
+        'border-radius',
+        'border-right',
+        'border-top',
+        // Utility CSS paints a border through longhands (`.border` is
+        // `border-style` + `border-width`) over a `border:0 solid` reset:
+        // the shorthand alone would carry the reset and drop the box.
+        'border-style',
+        'border-width',
+        'border-top-width',
+        'border-right-width',
+        'border-bottom-width',
+        'border-left-width',
+        'border-top-style',
+        'border-right-style',
+        'border-bottom-style',
+        'border-left-style',
+        'border-top-color',
+        'border-right-color',
+        'border-bottom-color',
+        'border-left-color',
+        'box-shadow',
+        'color',
+        'display',
+        // Keep pending shorthands (including var() and system fonts) intact.
+        // Filtering these loses all of their font resets and values; parsing
+        // them here would also change their ordering against longhands.
+        'font',
+        'font-family',
+        'font-size',
+        'font-style',
+        'font-weight',
+        'letter-spacing',
+        'line-height',
+        'height',
+        'max-height',
+        'max-width',
+        'margin',
+        'margin-bottom',
+        'margin-left',
+        'margin-right',
+        'margin-top',
+        'padding',
+        'padding-bottom',
+        'padding-left',
+        'padding-right',
+        'padding-top',
+        'place-items',
+        'text-decoration',
+        'text-transform',
+        'white-space',
+        'white-space-collapse',
+        'width',
+    );
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly SvgMaterializer $svgMaterializer,
@@ -383,6 +450,11 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $targetInline->removeAttribute('style');
             } else {
                 $targetInline->setAttribute('style', $style);
+                if ( '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS) && $this->rulesOutreachCarrierStyle($sourceInline) ) {
+                    // A styled span becomes a mark. A rule written for `span`
+                    // still reaches that mark by this tag class.
+                    $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
+                }
             }
         }
 
@@ -676,73 +748,30 @@ final class RichTextMaterializer implements RichTextMaterialization
             : array( 'vertical-align' => $value );
     }
 
+    /**
+     * Whether author rules style a span beyond what its carrier states in its
+     * own style: a position, an opacity, a drawn `::after`.
+     */
+    private function rulesOutreachCarrierStyle(DOMElement $span): bool
+    {
+        foreach ( array_keys($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($span, null)) as $property ) {
+            if ( ! str_starts_with($property, '--') && ! in_array($property, self::INLINE_VISUAL_PROPERTIES, true) ) {
+                return true;
+            }
+        }
+        $styles = $this->session->sourceStyleResolutionState();
+        foreach ( $styles->pseudoElementRules() as $rule ) {
+            if ( $styles->matches($span, (string) ($rule['selector'] ?? '')) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @return array<string, string> */
     public function inlineVisualDeclarations(DOMElement $element): array
     {
-        $allowed = array_flip(array(
-            '-webkit-background-clip',
-            '-webkit-text-fill-color',
-            'background',
-            'background-clip',
-            'background-color',
-            'background-image',
-            'border',
-            'border-bottom',
-            'border-color',
-            'border-left',
-            'border-radius',
-            'border-right',
-            'border-top',
-            // Utility CSS paints a border through longhands (`.border` is
-            // `border-style` + `border-width`) over a `border:0 solid` reset:
-            // the shorthand alone would carry the reset and drop the box.
-            'border-style',
-            'border-width',
-            'border-top-width',
-            'border-right-width',
-            'border-bottom-width',
-            'border-left-width',
-            'border-top-style',
-            'border-right-style',
-            'border-bottom-style',
-            'border-left-style',
-            'border-top-color',
-            'border-right-color',
-            'border-bottom-color',
-            'border-left-color',
-            'box-shadow',
-            'color',
-            'display',
-            // Keep pending shorthands (including var() and system fonts) intact.
-            // Filtering these loses all of their font resets and values; parsing
-            // them here would also change their ordering against longhands.
-            'font',
-            'font-family',
-            'font-size',
-            'font-style',
-            'font-weight',
-            'letter-spacing',
-            'line-height',
-            'height',
-            'max-height',
-            'max-width',
-            'margin',
-            'margin-bottom',
-            'margin-left',
-            'margin-right',
-            'margin-top',
-            'padding',
-            'padding-bottom',
-            'padding-left',
-            'padding-right',
-            'padding-top',
-            'place-items',
-            'text-decoration',
-            'text-transform',
-            'white-space',
-            'white-space-collapse',
-            'width',
-        ));
+        $allowed = array_flip(self::INLINE_VISUAL_PROPERTIES);
 
         $declarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element));
         if ( 'font' === strtolower($element->tagName) ) {
