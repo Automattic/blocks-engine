@@ -47,6 +47,13 @@ $assert(str_contains($markup, 'Welcome'), 'content after the copy stays');
 $unrelated = '.probe::before{left:0}.menu .tip:before{display:block}.row:hover .menu{left:0}.menu a:hover{display:block}.menu.menu:where(.row:hover *){display:block}';
 $assert(! $kept($compile($page($copy, $menu), $css . $unrelated, $nodes)), 'rules for generated boxes and other elements cannot open the copy');
 
+// A frame's document put in its place repeats the site's rules under a class
+// of the frame's box, so they reach nothing outside it.
+$scope = 'data-blocks-engine-capture-content-frame-f';
+$frame = static fn (string $content): string => '<div class="' . $scope . '" data-blocks-engine-node-id="f"><div class="data-blocks-engine-capture-frame-html"><div class="data-blocks-engine-capture-frame-body">' . $content . '</div></div></div>';
+$scoped = $css . ':where(.' . $scope . ') .probe{position:static;left:0}';
+$assert(! $kept($compile($page($copy, $menu . $frame('<p>Form</p>')), $scoped, $nodes + array('f' => array()))), 'rules of an inlined frame cannot open a copy outside it');
+
 $onCanvas = $nodes;
 $onCanvas['p']['viewports'] = array('mobile' => array('box' => array(-100, 0, 400, 30)));
 $partly = $nodes;
@@ -76,6 +83,8 @@ foreach (array(
     'a class that opens it while hovered' => array($page($copy, $menu), $css . '.probe.open:hover{left:0}', $nodes),
     'a state of any child of the row' => array($page($copy, $menu), $css . '.row:hover > div{left:0}', $nodes),
     'a breakpoint that opens it' => array($page($copy, $menu), $css . '@media(max-width:600px){.probe{left:0}}', $nodes),
+    'an ancestor state that opens it, set elsewhere now' => array($page($copy, $menu . $frame('<p>Form</p>') . '<div class="open">Open</div>'), $css . '.open .probe{left:0}', $nodes + array('f' => array())),
+    'a frame rule for a copy inside the frame' => array(str_replace(array('<main', '</main>'), array('<div class="' . $scope . '"><div class="data-blocks-engine-capture-frame-html"><main', '</main></div></div>'), $page($copy, $menu)), $css . ':where(.' . $scope . ') .probe.open{left:0}', $nodes),
     'a right-to-left document' => array($page($copy, $menu, ' dir="rtl"'), $css, $nodes),
     'a control inside' => array($page(str_replace('</div></div>', '</div><input type="text" name="q" data-blocks-engine-node-id="s2b"></div>', $copy), $menu), $css, $nodes + array('s2b' => array('box' => $off))),
     'an id another element refers to' => array($page(str_replace('class="probe"', 'class="probe" id="panel"', $copy), $menu . '<button aria-controls="panel">Menu</button>'), $css, $nodes),

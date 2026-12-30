@@ -338,6 +338,46 @@ final class AuthorStyleAnalysis
         $this->siblingPositions = null;
     }
 
+    /** @var array<string, true>|null Capture classes of the boxes that hold an inlined frame's document. */
+    private ?array $frameScopes = null;
+
+    /**
+     * The scopes of the inlined frames the element is not in. The capture
+     * writes a frame's own styles under a class of the frame's box, and no
+     * script moves that class, so they reach no element outside in any state.
+     *
+     * @return list<string>
+     */
+    public function otherFrameScopes(DOMElement $element): array
+    {
+        if ( null === $this->frameScopes ) {
+            $this->frameScopes = array();
+            foreach ( $this->sourceElementsByClass(CaptureEvidence::INLINED_FRAME_ROOT_CLASS) as $root ) {
+                if ( ! $root->parentNode instanceof DOMElement ) continue;
+                foreach ( SourceDom::classNames($root->parentNode) as $class ) {
+                    if ( str_starts_with($class, CaptureEvidence::ATTRIBUTE_PREFIX) ) $this->frameScopes[$class] = true;
+                }
+            }
+        }
+        $scopes = $this->frameScopes;
+        for ( $node = $element; array() !== $scopes && $node instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( SourceDom::classNames($node) as $class ) unset($scopes[$class]);
+        }
+        return array_map('strval', array_keys($scopes));
+    }
+
+    /**
+     * Whether a selector names only elements inside one of these scopes.
+     *
+     * @param list<string> $scopes {@see self::otherFrameScopes()}
+     */
+    public static function isScopedTo(string $selector, array $scopes): bool
+    {
+        return array() !== $scopes
+            && 1 === preg_match('/^\s*(?::where\(\s*\.([\w-]+)\s*\)|\.([\w-]+))(?:\s+|\s*>\s*)(?![>+~\s])/', $selector, $scope)
+            && in_array($scope[2] ?? $scope[1], $scopes, true);
+    }
+
     /** @return list<array<string, mixed>> */
     public function styleRules(): array
     {

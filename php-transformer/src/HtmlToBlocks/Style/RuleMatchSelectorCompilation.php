@@ -4,12 +4,14 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use DOMElement;
@@ -194,11 +196,20 @@ final class RuleMatchSelectorCompilation
             if ($identified) {
                 $this->elements[$id] = $element;
                 if ($inBody) $this->bodyIds[$id] = true;
-            } elseif ($inBody) {
+            } elseif ($inBody && ! self::isInInlinedFrame($element)) {
                 $this->unidentified[] = $element;
             }
         }
         return array_values(array_filter($all, static fn ($element): bool => $element instanceof DOMElement));
+    }
+
+    /** An inlined frame's document brings its own styles: in the source no rule of the page reached it. */
+    private static function isInInlinedFrame(DOMElement $element): bool
+    {
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            if (in_array(CaptureEvidence::INLINED_FRAME_ROOT_CLASS, SourceDom::classNames($node), true)) return true;
+        }
+        return false;
     }
 
     private static function contains(DOMElement $ancestor, DOMElement $element): bool
