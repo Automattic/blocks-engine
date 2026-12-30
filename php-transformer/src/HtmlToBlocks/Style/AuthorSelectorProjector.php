@@ -3434,7 +3434,10 @@ final class AuthorSelectorProjector
             $replacements = array(
                 (int) $parsed['rightmost_rewrite_end'] => array(
                     'end' => (int) $parsed['rightmost_rewrite_end'],
-                    'value' => '.wp-block-image' . $leafPath . $imageGuard,
+                    // On the figure itself the class only names the block: with
+                    // weight, `.slides img{opacity:0}` would outrank the
+                    // `.slides .shown{opacity:1}` it loses to in the source.
+                    'value' => ( $wrapperOnly ? ':where(.wp-block-image)' : '.wp-block-image' ) . $leafPath . $imageGuard,
                 ),
             );
             $rightmostType = $parsed['compounds'][count($parsed['compounds']) - 1]['type'] ?? null;
@@ -3464,7 +3467,9 @@ final class AuthorSelectorProjector
                 // The factory class is only a scope key, never a semantic
                 // subject. Replacing * with :where() keeps its zero weight
                 // and leaves the declaration on the same native image leaf.
-                $arm = str_replace('*.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
+                $arm = $wrapperOnly
+                    ? str_replace(':where(.wp-block-image)', ':where(.blocks-engine-image.wp-block-image)', $arm)
+                    : str_replace('*.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
                 if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
                     $arm = str_replace('.wp-block-image', ':where(.blocks-engine-image).wp-block-image', $arm);
                 }

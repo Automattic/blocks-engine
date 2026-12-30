@@ -23,4 +23,11 @@ foreach ( array( 'opacity' => array( '0', '1' ), 'visibility' => array( 'hidden'
     }
 }
 
+// Stacked slides: the figure owns the positioned box, so both rules move to it.
+// The `img` rule keeps its lower weight there and still loses.
+$css = implode('', array_column(( new HtmlTransformer() )->transform('<html><head><style>.slides img{position:absolute;opacity:0}.slides .shown{opacity:1}</style></head><body><main><h1>Shop</h1><div class="slides"><img src="a.png" width="400" height="300" alt="A"><img class="shown" src="b.png" width="400" height="300" alt="B"></div></main></body></html>')->toArray()['assets'], 'content'));
+if ( 1 !== preg_match('/([^{}]*)\{[^{}]*opacity:0[;}]/', $css, $hidden) || str_contains((string) preg_replace('/:where\([^()]*\)/', '', $hidden[1]), '.wp-block-image') ) {
+    throw new RuntimeException('The rule that hides the slides gained weight: ' . ( $hidden[1] ?? 'no rule' ));
+}
+
 echo "Image rule and class rule meet passed\n";
