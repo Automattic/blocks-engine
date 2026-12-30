@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -471,7 +472,7 @@ final class RouteStylesheetDeliveries
             $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
             if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
             $document = null === $sharedIndex ? new ExcludedGuardArms($markup . $common) : new ExcludedGuardArms($markup, $sharedIndex);
-            $loose = self::tokens(json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
+            $loose = self::tokens(self::rootMetadata($documentsBySource[$source]) . "\n" . ($entities[$source] ?? ''));
             foreach ($indexes as $index => $_) {
                 $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms((string) $assets[$index]['content']), array_diff_key($reliable[$index], $loose), $namedByScript, $generated);
                 ksort($excluded, SORT_STRING);
@@ -720,7 +721,7 @@ final class RouteStylesheetDeliveries
         $documents = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $carried = self::carriedClasses($assets, $documents, $shared, $owned);
         if (null === $carried) return $assets;
-        $roots = self::tokens((string) json_encode(array_column($documents, 'document_metadata'), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $roots = self::tokens(implode("\n", array_map(self::rootMetadata(...), $documents)));
         $stylesheets = $bytes = $targets = array();
         $partTargets = self::deliveryTargets($assets);
         foreach ($assets as $index => $asset) {
@@ -1084,7 +1085,7 @@ final class RouteStylesheetDeliveries
             $text .= "\n" . $asset['content'];
         }
         foreach ($documentsBySource as $document) {
-            $text .= "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $text .= "\n" . self::rootMetadata($document);
             $markups[] = (string) ($document['canonical_block_markup'] ?? '');
         }
         foreach ($markups as $markup) {
@@ -1093,6 +1094,22 @@ final class RouteStylesheetDeliveries
         }
         preg_match_all('/[\w-]+/', $text, $runs);
         return array_fill_keys($runs[0], true);
+    }
+
+    /**
+     * A document's metadata with the classes its `<html>` and `<body>` print:
+     * one WordPress prints too (`single`, `blog`) is selected through a marker
+     * the bootstrap adds beside it.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function rootMetadata(array $document): string
+    {
+        $metadata = $document['document_metadata'] ?? null;
+        foreach (array('root_attributes', 'body_attributes') as $field) {
+            if (is_array($metadata[$field] ?? null)) $metadata[$field] = SourceClassIdentity::projectRoot($metadata[$field]);
+        }
+        return (string) json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
@@ -1118,7 +1135,7 @@ final class RouteStylesheetDeliveries
         }
         $documents = $elsewhere = $markers = array();
         foreach ($documentsBySource as $source => $document) {
-            $metadata = (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $metadata = self::rootMetadata($document);
             // Of an archive only its root is known: other documents do not
             // carry its classes, and it keeps every authored arm itself.
             if (!is_string($document['canonical_block_markup'] ?? null)) {
@@ -1241,7 +1258,7 @@ final class RouteStylesheetDeliveries
                 $document['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '')
             );
             if (null === $rest) continue;
-            $rest .= "\n" . json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? '');
+            $rest .= "\n" . self::rootMetadata($document) . "\n" . ($entities[$source] ?? '');
             $elements[(string) $source] = array('sets' => $sets, 'loose' => self::tokens($rest));
         }
         return $elements;
