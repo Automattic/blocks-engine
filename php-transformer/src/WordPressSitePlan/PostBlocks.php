@@ -36,7 +36,17 @@ final class PostBlocks
         if (2 !== $level) {
             $attrs['level'] = $level;
         }
-        $className = self::preservedClassName($slice, array('wp-block-heading'));
+        // The heading's presets are the title's settings, not classes of its
+        // own: WordPress prints their classes, and the owner can change them.
+        $presetClasses = array('textColor' => 'has-%s-color', 'backgroundColor' => 'has-%s-background-color', 'fontFamily' => 'has-%s-font-family', 'fontSize' => 'has-%s-font-size');
+        $omit = array('wp-block-heading');
+        foreach (array_intersect_key($blockAttrs, $presetClasses) as $name => $slug) {
+            if (!is_string($slug) || '' === $slug) continue;
+            $attrs[$name] = $slug;
+            $omit[] = sprintf($presetClasses[$name], $slug);
+            if (str_ends_with($name, 'Color')) $omit[] = 'textColor' === $name ? 'has-text-color' : 'has-background';
+        }
+        $className = self::preservedClassName($slice, $omit);
         if (null !== $className) {
             $attrs['className'] = $className;
         }
