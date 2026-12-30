@@ -11,7 +11,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 
 // Only these four source rules trigger replay. The flex pair lowers to
 // media-text (with per-image markers); the presentation table lowers to cells.
-// The header menu lowers to core/navigation, without which nothing replays.
+// The header menu lowers to core/navigation, without which nothing replays. It
+// sits in the elements the rules name: a plan drops replay for any other.
 // Vary route links so staged workers cannot reuse an identical page receipt.
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
@@ -29,7 +30,7 @@ $compile = static function (int $pages, int $items): array {
             $cards .= '<div class="card" style="display:flex"><figure>' . $image . '</figure><div><h2>Card text</h2></div></div>';
             $menu .= '<li>' . $image . '</li>';
         }
-        $files[] = array('path' => 0 === $page ? 'index.html' : 'page-' . $page . '.html', 'content' => '<!doctype html><html><head><link rel="stylesheet" href="site.css"><link rel="stylesheet" href="menu.css"></head><body><header><nav><a href="/">Home</a><a href="/about/">About</a></nav></header><nav>' . $nav . '</nav><main><div class="list">' . $cards . '</div><table role="presentation"><tr><td><ul class="menu">' . $menu . '</ul></td><td><p>Cell text</p></td></tr></table></main></body></html>');
+        $files[] = array('path' => 0 === $page ? 'index.html' : 'page-' . $page . '.html', 'content' => '<!doctype html><html><head><link rel="stylesheet" href="site.css"><link rel="stylesheet" href="menu.css"></head><body><header class="list"><div class="card"><nav><a href="/">Home</a><a href="/about/">About</a></nav></div></header><nav>' . $nav . '</nav><main><div class="list">' . $cards . '</div><table role="presentation"><tr><td><ul class="menu">' . $menu . '</ul></td><td><p>Cell text</p></td></tr></table></main></body></html>');
     }
     $files[] = array('path' => 'icon.svg', 'content' => '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="20"><path d="M0 0h24v20H0z"/></svg>');
     $artifact = array('entrypoints' => array('index.html'), 'files' => $files);

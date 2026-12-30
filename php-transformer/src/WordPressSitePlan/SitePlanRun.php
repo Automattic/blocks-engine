@@ -707,6 +707,9 @@ final class SitePlanRun
         // never becomes matches nothing on any route. Menus keep their markup
         // in `block_markup`: their figures are emitted too.
         $assets = AbsentImageFigureSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        // Navigations and what holds them are final: an arm for a navigation
+        // no route has, or in an element that holds none, matches nothing.
+        $assets = AbsentNavigationHosts::prune($assets, array($pages, $parts, $templates, $syncedPatterns, $menus, $runtimeDeclarations, $runtimeEntityRecords), array($rootDocuments, array_column($pages, 'document_metadata'), array_column($parts, 'document_metadata')));
         // Carriers are final: a marker list naming most of a kind's carriers
         // is written through that kind's role class instead.
         $assets = CompleteMarkerLists::compact($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
