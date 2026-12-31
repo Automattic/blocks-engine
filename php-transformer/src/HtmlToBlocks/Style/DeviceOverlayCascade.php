@@ -44,6 +44,8 @@ final class DeviceOverlayCascade
     /** @var SplObjectStorage<DOMElement,array<string,string>> */
     private SplObjectStorage $styles;
     private DeviceDocumentCopies $copies;
+    /** @var array<string,string> The device whose stylesheets each baseline reads. */
+    private array $reading = array();
 
     public function __construct(private readonly SourceCascade $cascade, AuthorStyleAnalysis $author)
     {
@@ -77,9 +79,14 @@ final class DeviceOverlayCascade
                 'tablet' => 768.0,
                 default => StyleResolver::DESKTOP_REFERENCE_WIDTH,
             };
-            $baseline = ':' . $width;
-            $this->widths[$device] = $this->widths[$baseline] = $width;
-            $baselines[$baseline] ??= new CssSelectorMatchCache();
+            // The resting document at this width: with the default device's
+            // stylesheets, and with the ones a copy only this device shows reads.
+            $this->widths[$device] = $width;
+            foreach (array('desktop', $device) as $sheets) {
+                $baselines[$baseline = self::baseline($sheets, $width)] ??= new CssSelectorMatchCache();
+                $this->widths[$baseline] = $width;
+                $this->reading[$baseline] = $sheets;
+            }
         }
         $this->devices = $baselines + $this->devices;
         $rules = array();
@@ -101,6 +108,11 @@ final class DeviceOverlayCascade
         }
         $this->collection = CssSelectorMatchCache::uniqueCandidateCollection('device-overlay');
         $this->index = CssSubjectIndex::buildForSelectorLists($rules, fn(array $rule): array => array_map(fn(string $selector): array => $this->selectors[$selector], $rule['selectors']), attributeValues: true);
+    }
+
+    private static function baseline(string $sheets, float $width): string
+    {
+        return ':' . $sheets . ':' . $width;
     }
 
     /** @param SplObjectStorage<DOMElement,array<string,string>> $classes */
@@ -129,6 +141,26 @@ final class DeviceOverlayCascade
         return $this->differences[$element];
     }
 
+    /** Whether one device alone shows the element, and no rule there styles a border. */
+    public function soleDeviceStylesNoBorder(DOMElement $element): bool
+    {
+        if (array() === $this->devices) return false;
+        $this->resolve($element);
+        $showing = $this->showing($element);
+        if (1 !== count($showing)) return false;
+        foreach ($this->contexts[$element][$showing[0]]['values'] as $property => $value) {
+            if (1 === preg_match('/^border(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?(?:-style)?$/D', $property)
+                && !in_array(strtolower($value), array('none', 'hidden', '0'), true)) return false;
+        }
+        return true;
+    }
+
+    /** @return list<string> The captured devices that show the element. */
+    private function showing(DOMElement $element): array
+    {
+        return $this->copies->showing($element, array_values(array_filter(array_keys($this->devices), static fn(string $device): bool => !str_starts_with($device, ':'))));
+    }
+
     /** @return list<string> Custom properties whose computed values differed during analysis. */
     public function changingVariables(): array
     {
@@ -142,14 +174,11 @@ final class DeviceOverlayCascade
         $parent = $element->parentNode;
         if ($parent instanceof DOMElement) $this->resolve($parent);
         $contexts = $differences = array();
-        // An element one device alone shows has one value, whatever the others load.
-        $showing = $this->copies->showing($element, array_values(array_filter(array_keys($this->devices), static fn(string $device): bool => !str_starts_with($device, ':'))));
-        $compared = 1 < count($showing) ? $showing : array();
+        $showing = $this->showing($element);
         foreach ($this->devices as $device => $cache) {
             $inherited = $parent instanceof DOMElement ? $this->contexts[$parent][$device] : array('values' => array(), 'custom' => array());
             $style = $cache->attribute($element, 'style') ?? '';
-            // The resting document reads the default device's stylesheets.
-            $reading = str_starts_with($device, ':') ? 'desktop' : $device;
+            $reading = $this->reading[$device] ?? $device;
             $rules = array_values(array_filter(
                 $cache->styleRuleCandidates($element, $this->collection, $this->index),
                 static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true)
@@ -160,9 +189,12 @@ final class DeviceOverlayCascade
             $width = $this->widths[$device];
             $own = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($style));
             $contexts[$device] = self::computed($own, $inherited, !$parent instanceof DOMElement);
-            if (!in_array($device, $compared, true)) continue;
+            if (!in_array($device, $showing, true)) continue;
+            // An element one device alone shows has one value, whatever the
+            // others load, but its shared ancestors rest in another's classes.
+            $resting = self::baseline(1 < count($showing) ? 'desktop' : $device, $width);
             foreach (array('values', 'custom') as $kind) {
-                $base = $contexts[':' . $width][$kind];
+                $base = $contexts[$resting][$kind];
                 $replayed = $contexts[$device][$kind];
                 $changed = array_fill_keys(array_keys(array_diff_assoc($base, $replayed) + array_diff_assoc($replayed, $base)), true);
                 unset($changed['@root-size']);

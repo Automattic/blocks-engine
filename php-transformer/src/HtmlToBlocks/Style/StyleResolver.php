@@ -315,6 +315,12 @@ final class StyleResolver implements ElementPresentationResolver
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): ?string => isset($liveValues[$value]) ? null : $this->customProperties->resolve($value, $element)
         );
+        // Core draws a solid border for a saved width without a style.
+        if ( isset($mapped['style']['border']['width']) && ! isset($mapped['style']['border']['style'])
+            && $this->authorViewport->overlayChanges($element, 'border-style')
+            && $this->authorViewport->soleDeviceStylesNoBorder($element) ) {
+            $mapped['style']['border']['style'] = 'none';
+        }
         if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
             $mapped['style']['border']['width'] = '0px';
         }

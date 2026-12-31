@@ -54,6 +54,12 @@ final class AuthorViewportDeclarations
         return $this->overlay?->differing($element) ?? array();
     }
 
+    public function soleDeviceStylesNoBorder(DOMElement $element): bool
+    {
+        $this->overlayDifferences($element);
+        return $this->session->authorStyleAnalysis()->hasDeviceOverlay && true === $this->overlay?->soleDeviceStylesNoBorder($element);
+    }
+
     /** @return list<string> */
     public function overlayChangingVariables(): array
     {

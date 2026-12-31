@@ -122,4 +122,17 @@ $assert(!$sized($differs, 'Shared text'), 'A size another device sets in its own
 $assert($sized($differs, 'Label text'), 'A size no device changes still binds.');
 $assert($sized($page($gated('desktop mobile', '23px')), 'Shared text'), 'A stylesheet both devices load changes nothing.');
 
+// A phone-only copy inside an ancestor that rests in the desktop's classes.
+$border = static function (string $device) use ($attribute): string {
+    $html = '<!doctype html><html lang="en"><head><title>Notes</title><style>.wide .card{border-style:solid}</style></head><body><main>'
+        . '<section class="wide"' . $attribute(CaptureEvidence::DEVICE_CLASS, array('desktop' => 'wide', 'mobile' => 'narrow')) . '><p>Shared text</p>'
+        . '<article class="card" style="border-width:1px" ' . CaptureEvidence::DEVICE_ONLY . '="' . $device . '"><h2>Own title</h2><p>Own text</p></article></section></main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toWordPressSitePlanView()['wordpress_site_plan'];
+    if (1 !== preg_match('/<article[^>]*>/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match)) throw new RuntimeException('Expected the card.');
+    return 1 === preg_match('/border-style:([a-z]+)/', $match[0], $style) ? $style[1] : '';
+};
+// Core draws a solid border for a saved width without a style.
+$assert('none' === $border('mobile'), 'A phone-only copy does not draw a border only the desktop wrapper styles.');
+$assert('solid' === $border('desktop'), 'A desktop-only copy does.');
+
 echo "Ancestor device overlays retain source cascade ownership.\n";
