@@ -70,6 +70,6 @@ $hash = hash('sha256', json_encode($withoutDiagnostics($result), JSON_THROW_ON_E
 // the native submit's UA chrome in the presentation graph (stated as paint
 // values, not reverts), the input script's size attribute, and what each
 // wrapper holds besides controls. The hash covers the layout graph limits.
-$assert('f361a0a584139cc9412f457bca7b8c54a3b3a8bd27f700fbad1a3bb4b48c4ba5' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
+$assert('5722d749caeb176642c0d2996dc08ae11a4f2c5e5747827ca80aee1fb44e57a5' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
 fwrite(STDOUT, 'fixture layout graph bytes: ' . strlen(json_encode($layout, JSON_THROW_ON_ERROR)) . PHP_EOL);
 exit($failures ? 1 : 0);

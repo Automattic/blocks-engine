@@ -265,7 +265,8 @@ final class EngineSupportCss
             // carrier is an item instead: the container aligns that empty,
             // zero-width item, and the element starts at its edge (a centred
             // 20px icon 10px too far along). Boxless, the element is the
-            // container's own child again, in or out of flow.
+            // container's own child again, in or out of flow. An icon the
+            // author places in that container needs the same.
             $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
                 // In the editor canvas the carrier is the RichText root, which
                 // needs a box to take focus. That box repeats the container's

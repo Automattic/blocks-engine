@@ -10,6 +10,7 @@ a,label,input,button,summary{color:var(--ink)}
 input,button{background-color:var(--paper);font:inherit}
 button{background-color:transparent}
 .dark{color:#ffffff;background-color:#111111;padding:24px}
+.dark label{color:#ffffff}
 .dark button{background-color:#ffffff;color:#111111}
 </style></head><body>
 <nav><a href="#faq">Questions</a></nav>

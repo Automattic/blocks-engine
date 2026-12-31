@@ -956,7 +956,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
-            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
+            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements, $this->styleResolver),
              $capturedDialogConverter,
              new CapturedChoiceGroupConverter(
                  $this->session,

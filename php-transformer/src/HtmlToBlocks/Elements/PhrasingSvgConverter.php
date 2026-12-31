@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use DOMElement;
 
@@ -15,7 +16,8 @@ final class PhrasingSvgConverter implements ElementConverter
         private readonly SvgMaterializer $svgMaterializer,
         private readonly SourceBlockCreator $createBlock,
         /** Inert hidden storage belongs to the SVG converter, which drops it. */
-        private readonly InertElements $inertElements
+        private readonly InertElements $inertElements,
+        private readonly StyleResolver $styleResolver
     ) {
     }
 
@@ -35,7 +37,8 @@ final class PhrasingSvgConverter implements ElementConverter
 
         return ConversionOutcome::handled($this->createBlock->createBlock('core/paragraph', array(
             'content' => $imageMarkup,
-            'className' => SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS,
+            'className' => SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS
+                . ($this->styleResolver->conditionalStyle()->isPlacedLayoutItem($element) ? ' ' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS : ''),
         ), array(), $element));
     }
 }
