@@ -85,4 +85,24 @@ foreach (array('display:block', 'margin-top:11px', 'font-size:10px', 'color:#405
 $assert($declares($nested, 'font-size:22px'), 'The nested span keeps the size its own rule gives it');
 $assert(! $declares($caption, 'font-size:22px'), 'The caption does not take the nested span\'s size');
 
+// The class is on a text run and on a group. The group's link is reached by the
+// rule's own arm and by its button's: the host's arm for everything that is not
+// a carrier adds nothing, and is not a carrier arm.
+$html = '<style>.chips{margin:4px;display:inline-block}.chips a{padding:2px;background:#eee}.chips b{padding:3px}</style><main>'
+    . '<p>Filed under <span class="chips">Tea <b>x</b> <a href="/cake">Cake</a></span> today.</p>'
+    . '<section class="chips"><h2>More</h2><a href="/more">All</a> <b>z</b></section></main>';
+$result = (new HtmlTransformer())->transform($html)->toArray();
+$css = '';
+foreach ($result['assets'] as $asset) {
+    if ('author-css' === ($asset['source'] ?? '')) $css .= $asset['content'];
+}
+$dom = new DOMDocument();
+$dom->loadHTML('<?xml encoding="UTF-8"><body>' . $result['serialized_blocks'] . '</body>', LIBXML_NOERROR);
+$xpath = new DOMXPath($dom);
+$assert(1 === $xpath->query('//mark[contains(@class,"blocks-engine-role-richtext")]//a[@href="/cake"]')->length, 'The first chips element is a text run: ' . $result['serialized_blocks']);
+foreach (array('//a[@href="/cake"]' => 'padding:2px', '//a[@href="/more"]' => 'padding:2px', '//mark/b' => 'padding:3px', '//section//b' => 'padding:3px') as $path => $declaration) {
+    $assert($declares($xpath->query($path)->item(0), $declaration), "{$path} keeps {$declaration}");
+}
+$assert(! str_contains($css, '.chips:not(:where(.blocks-engine-role-richtext)) '), 'A descendant rule states no second arm for the host that is not a carrier: ' . $css);
+
 echo "RichText carrier descendant rules passed\n";
