@@ -15,6 +15,9 @@ use DOMElement;
  */
 final class DeviceDocumentCopies
 {
+    /** The look of a wrapper that only gives what it holds a place over the box around it ({@see self::paintsText()}). */
+    public const COVERING_BOX = 'position:absolute;inset:0';
+
     /** @var \WeakMap<DOMElement, array{showing: array<string, list<string>>, document: string|null}> */
     private \WeakMap $ancestry;
 
@@ -89,6 +92,47 @@ final class DeviceDocumentCopies
             $this->ancestry[$element]['showing'][$key] = $showing;
         }
         return $showing;
+    }
+
+    /**
+     * Whether a device can show anything in the element's text colour. It
+     * cannot where the element is a wrapper without classes or a look of its
+     * own there, and all it holds is hidden or fully transparent: a colour
+     * the device replaces on it is then no other look.
+     */
+    public function paintsText(DOMElement $element, string $device): bool
+    {
+        if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_INLINE) ) {
+            return true;
+        }
+        $style = $this->deviceInline($element, $device);
+        $classes = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        $classes = is_array($classes) ? $classes[$device] ?? null : $element->getAttribute('class');
+        if ( ( 'contents' !== ( $style['display'] ?? '' ) && array( 'position' => 'absolute', 'inset' => '0' ) !== $style ) || ! is_string($classes) || '' !== trim($classes) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( array() !== $this->showing($child, array( $device ))
+                    && ! ( is_numeric($opacity = $this->deviceInline($child, $device)['opacity'] ?? '') && 0.0 === (float) $opacity )
+                    && $this->paintsText($child, $device) ) {
+                    return true;
+                }
+            } elseif ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, string> The declarations of the inline style a device replaces the element's with. */
+    private function deviceInline(DOMElement $element, string $device): array
+    {
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        $style = is_array($record) ? $record[$device] ?? null : null;
+
+        return is_string($style) ? array_map(CssValueInspector::comparable(...), SourceDeclarations::parse($style)) : array();
     }
 
     private function documentDevice(DOMElement $element): ?string

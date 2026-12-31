@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentatio
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredInputBlockGenerator;
@@ -184,17 +185,14 @@ final class AuthoredFormControlBlockConverter
 
     /**
      * A label folded into its control's host is still the subject of rewritten
-     * `label` rules, so a state class needs the label marker beside it.
+     * `label` rules, so it carries the label marker those rules select.
      */
     private function foldedLabelClassName(DOMElement $label): string
     {
-        $projections = $this->session->authorSelectorProjectionState();
-        $className = SourceDom::attr($label, 'class');
-        if ( array() !== $projections->attributeStateProjectionMarkers($label->getNodePath() ?? '') ) {
-            $className = SourceDom::mergeClassNames($className, $projections->tagMarker('label'));
-        }
-
-        return $this->hostClassName($label, $className);
+        return $this->hostClassName($label, SourceDom::mergeClassNames(
+            SourceDom::attr($label, 'class'),
+            $this->session->authorSelectorProjectionState()->tagMarker('label')
+        ));
     }
 
     /**
@@ -277,6 +275,7 @@ final class AuthoredFormControlBlockConverter
             'size' => SourceDom::attr($select, 'size'),
             'dataAttributes' => $runtimeTarget || null !== $state ? $this->dataAttributes($select) : array(),
             'ariaLabel' => SourceDom::attr($select, 'aria-label'),
+            'ariaLabelledby' => SourceDom::attr($select, 'aria-labelledby'),
             'placeholder' => SourceDom::attr($select, 'placeholder'),
             'className' => SourceDom::attr($select, 'class'),
             'style' => SourceDom::attr($select, 'style'),
@@ -300,6 +299,10 @@ final class AuthoredFormControlBlockConverter
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredSelectBlockGenerator::class, $generator->definition($registry->namespace()));
         $markup = $generator->markup($attrs);
+        // The theme restores each device's own look on the select, as on any block.
+        foreach (array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS) as $evidence) {
+            if ($select->hasAttribute($evidence)) $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][$evidence] = $select->getAttribute($evidence);
+        }
         return array(
             'blockName' => $registry->blockName(AuthoredSelectBlockGenerator::LOCAL_NAME),
             'attrs' => $attrs,

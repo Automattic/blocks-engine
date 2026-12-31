@@ -74,7 +74,7 @@ $cases = array(
         (new AuthoredNativeFormBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-select' => array(
-        'cb6861256fa3b95af6de9bba7a545f70d794f44059959a5d829e3116a9ff92b0',
+        'b65d49f9a694ce95dbd1e9cfd4c278b856f8255922dd56271931e8dcaeeec3bc',
         (new AuthoredSelectBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-textarea' => array(

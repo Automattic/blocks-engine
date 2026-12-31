@@ -59,6 +59,8 @@ final class ClassPublisher
 
     private const ENGINE_IDENT = EngineMarker::EMITTED_IDENT;
 
+    private const SOURCE_CLASS = '-?[A-Za-z_][A-Za-z0-9_-]*';
+
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 
     /** A block delimiter or a start tag carrying a class attribute, in document order. */
@@ -148,6 +150,8 @@ final class ClassPublisher
                 if (isset($asset['payload_reference']) || is_string($asset['content_base64'] ?? null)) throw new InvalidArgumentException('A delivered stylesheet or script is not readable text, so what it names is unknown.');
                 continue;
             }
+            // A sheet the theme does not hold selects nothing.
+            if ('none' === ($asset['destination'] ?? null)) continue;
             if ('css' === $asset['kind']) $stylesheets[$index] = $asset['content'];
             else $scripts[$index] = $asset['content'];
         }
@@ -170,15 +174,19 @@ final class ClassPublisher
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
         $outsideMarkup = implode("\n", array_merge($sheets, array($runtimeText)));
         $predicates = self::predicates(ClassAttributeSelectorProjection::withoutEngineFree($outsideMarkup));
-        $guarded = array_values(array_filter(UnreferencedEngineClasses::predicates($outsideMarkup), static fn (array $predicate): bool => array() !== $predicate['excluded']));
+        $listPredicates = UnreferencedEngineClasses::predicates($outsideMarkup);
+        $guarded = array_values(array_filter($listPredicates, static fn (array $predicate): bool => array() !== $predicate['excluded']));
         $rewritableGuards = preg_match_all($guard, $outsideMarkup) === $publishedGuards;
         unset($outsideMarkup);
-        $pinned = self::idents((string) json_encode(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $contract = array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata'));
+        $pinned = self::idents((string) json_encode($contract, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Single-template slots replay route-owned HTML from protected post
         // metadata. Its stylesheet hooks must keep their original names.
         foreach ($plan['pages'] as $page) {
             $fragments = $page['metadata']['post_meta'][EntryContentTemplates::META] ?? null;
-            if (is_string($fragments)) $pinned += self::idents($fragments);
+            if (!is_string($fragments)) continue;
+            $contract[] = $fragments;
+            $pinned += self::idents($fragments);
         }
         // What block content carries.
         $occurrences = array();
@@ -186,6 +194,7 @@ final class ClassPublisher
         $taken = array();
         $listed = array();
         $outside = array();
+        $bare = array();
         $carriers = array();
         $element = 0;
         foreach ($markups as $markup) {
@@ -211,7 +220,8 @@ final class ClassPublisher
                     $occurrences[$token]['counts'][$semantic] = ($occurrences[$token]['counts'][$semantic] ?? 0) + 1;
                 }
             }
-            $outside += self::idents(self::withoutClassLists($markup));
+            $bare[] = $text = self::withoutClassLists($markup);
+            $outside += self::idents($text);
             $pinned += self::saveOwnedClasses($markup);
         }
         foreach ($cssClasses as $class => $_) {
@@ -227,7 +237,8 @@ final class ClassPublisher
             }
         }
         $referenced = $cssClasses + self::idents($runtimeText) + $outside + $pinned;
-        $drop = self::droppable($markups, array_diff_key($listed, $referenced));
+        $drop = self::droppable($markups, array_diff_key($listed, $referenced) + self::unusedSourceClasses($markups, $referenced, $predicates, array_merge($bare, array($bootstrap), $scripts, $contract)), $listPredicates);
+        unset($contract, $bare);
         $before = count($pinned);
         // Bound only the prefix in class names. Semantic naming and PHP
         // bootstrap function names still use the caller's full namespace.
@@ -478,9 +489,13 @@ final class ClassPublisher
      * that code. Renaming or dropping it in content alone would make the
      * stored markup disagree with save(), so it keeps its name.
      *
+     * Given $classes, the question is asked of those instead, in core blocks
+     * too: a core block's save() can write a class no engine name resembles.
+     *
+     * @param array<string,true>|null $classes
      * @return array<string,true>
      */
-    private static function saveOwnedClasses(string $markup): array
+    private static function saveOwnedClasses(string $markup, ?array $classes = null): array
     {
         if (!preg_match_all(self::MARKUP_EVENT, $markup, $events, PREG_SET_ORDER)) return array();
         $stack = array();
@@ -498,9 +513,9 @@ final class ClassPublisher
                 continue;
             }
             $block = end($stack);
-            if (false === $block || $block['core']) continue;
+            if (false === $block || (null === $classes && $block['core'])) continue;
             foreach (self::tokens(html_entity_decode($event[6], ENT_QUOTES | ENT_HTML5)) as $token) {
-                if (1 === preg_match(self::ENGINE_CLASS, $token) && !isset($block['supplied'][$token])) $owned[$token] = true;
+                if ((null === $classes ? 1 === preg_match(self::ENGINE_CLASS, $token) : isset($classes[$token])) && !isset($block['supplied'][$token])) $owned[$token] = true;
             }
         }
         return $owned;
@@ -584,23 +599,65 @@ final class ClassPublisher
 
     /**
      * Unreferenced classes whose removal leaves every carrier at least one
-     * class: an emptied class attribute could change what matches it.
+     * class, and a class list each class attribute predicate decides as
+     * before: an emptied or shortened attribute could change what matches it.
      *
      * @param array<string,string> $markups
      * @param array<string,true> $candidates
+     * @param list<array{operator:string,value:string,insensitive:bool,excluded:list<string>}> $predicates
      * @return array<string,true>
      */
-    private static function droppable(array $markups, array $candidates): array
+    private static function droppable(array $markups, array $candidates, array $predicates): array
     {
         if (array() === $candidates) return array();
+        $lists = array();
         foreach ($markups as $markup) {
             if (!preg_match_all(self::HTML_CLASS, $markup, $matches)) continue;
-            foreach ($matches[2] as $value) {
-                $tokens = self::tokens(html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
-                if (array() !== $tokens && array() === array_diff($tokens, array_keys($candidates))) foreach ($tokens as $token) unset($candidates[$token]);
-            }
+            foreach ($matches[2] as $value) $lists[$value] = true;
         }
+        do {
+            $before = count($candidates);
+            foreach (array_keys($lists) as $value) {
+                $list = html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5);
+                $tokens = self::tokens($list);
+                $kept = array_filter($tokens, static fn (string $token): bool => !isset($candidates[$token]));
+                if (count($kept) === count($tokens)) continue;
+                if (array() === $kept || !UnreferencedEngineClasses::sameMatches($predicates, $list, implode(' ', $kept))) foreach ($tokens as $token) unset($candidates[$token]);
+            }
+        } while (count($candidates) !== $before);
         return $candidates;
+    }
+
+    /**
+     * Classes the source gave a block that nothing the theme ships reads. A
+     * page builder names each element for its own editor and scripts; without
+     * them such a name only lengthens the block's list of classes.
+     *
+     * A class counts only where a block attribute holds it, so the block's
+     * comment and its saved HTML change together. One that WordPress or a
+     * block's save() can write itself stays, and so does a capture's own
+     * marker, which importers read in the stored markup.
+     *
+     * @param array<string,string> $markups
+     * @param array<string,true> $referenced
+     * @param list<string> $predicates Values class attribute predicates test.
+     * @param array<array-key,mixed> $readers What else ships and may name a class: markup outside its class lists (a style, an anchor, a runtime attribute), scripts, the bootstrap, runtime records.
+     * @return array<string,true>
+     */
+    private static function unusedSourceClasses(array $markups, array $referenced, array $predicates, array $readers): array
+    {
+        $unused = array();
+        foreach ($markups as $markup) foreach (BlockCommentClasses::values($markup) as $value) foreach (self::tokens($value) as $token) {
+            if (isset($unused[$token]) || isset($referenced[$token]) || str_starts_with($token, 'data-blocks-engine-') || 1 === preg_match(self::ENGINE_CLASS, $token) || 1 === preg_match(RouteStylesheetDeliveries::GENERATED_CLASS, $token)) continue;
+            if (1 === preg_match('/^' . self::SOURCE_CLASS . '$/D', $token) && !self::predicateNames($token, $predicates)) $unused[$token] = true;
+        }
+        if (array() === $unused) return array();
+        $unnamed = static function (string $text) use (&$unused): void {
+            if (array() !== $unused && preg_match_all('/' . self::SOURCE_CLASS . '/', $text, $names)) $unused = array_diff_key($unused, array_fill_keys($names[0], true));
+        };
+        foreach ($markups as $markup) $unused = array_diff_key($unused, self::saveOwnedClasses($markup, $unused));
+        foreach ($readers as $reader) foreach (is_array($reader) ? $reader : array($reader) as $value) $unnamed(is_string($value) ? $value : (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        return $unused;
     }
 
     /**
@@ -1121,8 +1178,10 @@ final class ClassPublisher
         $helpers = $rewritten !== $php;
         $rewritten = self::renamed($rewritten, $map);
         if (!$helpers || !str_starts_with($rewritten, "<?php\n")) return $rewritten;
-        $names = var_export($map, true);
-        $source = "function {$function}_published_class_names(): array {\n    static \$names = {$names};\n    return \$names;\n}\n"
+        $names = BootstrapData::literal($map);
+        // Read by the first block that asks for a published name.
+        $source = "function {$function}_published_class_table(): array {\n    return {$names};\n}\n"
+            . "function {$function}_published_class_names(): array {\n    static \$names;\n    return \$names ??= {$function}_published_class_table();\n}\n"
             . "function {$function}_published_class( string \$class ): string {\n    return {$function}_published_class_names()[ \$class ] ?? \$class;\n}\n";
         $source .= "function {$function}_has_engine_prefix( string \$class, string \$prefix ): bool {\n    foreach ( {$function}_published_class_names() as \$engine => \$published ) {\n        if ( \$class === \$published && str_starts_with( \$engine, \$prefix ) ) return true;\n    }\n    return str_starts_with( \$class, \$prefix );\n}\n"
             . "function {$function}_matches_engine_class( string \$pattern, string \$class ): bool {\n    foreach ( {$function}_published_class_names() as \$engine => \$published ) {\n        if ( \$class === \$published && preg_match( \$pattern, \$engine ) ) return true;\n    }\n    return 1 === preg_match( \$pattern, \$class );\n}\n";

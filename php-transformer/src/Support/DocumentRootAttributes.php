@@ -16,13 +16,12 @@ final class DocumentRootAttributes
 
     /**
      * Re-parent a body parsed on its own under an `<html>` carrying the source root attributes, so `:root` and `html` rules match the root rather than the body.
-     * The body regains its named selector attributes too, so rules scoped by them (`#site .page`) match as they do on the rendered body.
-     * Its `data-*` and `aria-*` predicates stay with the projection that owns root data state.
+     * The body regains its selector attributes too, so rules scoped by them (`#site .page`, `[data-season=winter] .field`) match as they do on the rendered body.
      */
     public static function restoreRoot(\DOMElement $body, string $html): void
     {
         $attributes = self::forDocument($html);
-        foreach ( array_intersect_key($attributes['body'], array_flip(SourceAttribute::SELECTOR_NAMES)) as $name => $value ) {
+        foreach ( $attributes['body'] as $name => $value ) {
             if ( ! $body->hasAttribute($name) ) $body->setAttribute($name, $value);
         }
         $root = $body->ownerDocument->createElement('html');

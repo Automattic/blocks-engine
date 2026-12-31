@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -57,8 +58,7 @@ final class SolidFillLayerLowering
         }
         $folded = 0;
         foreach ($folds as [$layer, $fill, $color]) {
-            $style = rtrim(trim($layer->getAttribute('style')), ';');
-            $layer->setAttribute('style', ('' === $style ? '' : $style . ';') . 'background-color:' . $color);
+            SourceDeclarations::addInline($layer, 'background-color:' . $color);
             while (null !== $layer->firstChild) $layer->removeChild($layer->firstChild);
             ++$folded;
         }

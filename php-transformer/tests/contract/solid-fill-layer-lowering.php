@@ -24,6 +24,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
 function sfl_assert(bool $condition, string $message): void
 {
@@ -36,7 +37,7 @@ function sfl_assert(bool $condition, string $message): void
 /**
  * @param array<string, array<string, mixed>> $overrides Per node id, merged over the proven case.
  */
-$compile = static function (array $overrides = array(), string $css = '', string $extra = '', bool $evidence = true): string {
+$compile = static function (array $overrides = array(), string $css = '', string $extra = '', bool $evidence = true, string $attributes = ''): string {
     $box = array(40, 0, 600, 200);
     $fill = array('box' => $box, 'styles' => array('position' => 'relative', 'overflow-x' => 'clip', 'overflow-y' => 'clip', 'background-color' => 'color(srgb 0.894118 0.94902 0.831373)'));
     $nodes = array(
@@ -52,7 +53,7 @@ $compile = static function (array $overrides = array(), string $css = '', string
         . '.fill{--tint:#e4f2d4;position:relative;width:100%;height:100%;overflow:clip;background-color:var(--tint)}'
         . 'p{margin:0;position:relative}' . $css
         . '</style></head><body>'
-        . '<section class="box" data-blocks-engine-node-id="s"><div class="layer" data-blocks-engine-node-id="l">'
+        . '<section class="box" data-blocks-engine-node-id="s"><div class="layer"' . $attributes . ' data-blocks-engine-node-id="l">'
         . '<div id="bg-1" class="fill" data-blocks-engine-node-id="f"></div></div>'
         . '<p data-blocks-engine-node-id="p">Quality care</p></section>' . $extra . '</body></html>';
     $files = array(array('path' => 'index.html', 'kind' => 'html', 'content' => $html));
@@ -83,6 +84,12 @@ sfl_assert($folded($blank), 'a blank, paint-free generated box should not keep t
 // An ancestor `:has()` rule whose match does not depend on the fill does not keep it.
 $unrelatedHas = $compile(array(), 'section:has(>input){outline:1px solid red}.box:has(:focus-visible){outline:2px solid blue}');
 sfl_assert($folded($unrelatedHas), 'a `:has()` rule the fill does not decide should not keep the fill: ' . $unrelatedHas);
+
+// A device whose inline style replaces the layer's shows the colour too.
+$replaced = $compile(array(), '', '', true, ' style="direction:ltr" ' . CaptureEvidence::DEVICE_INLINE . '="{&quot;mobile&quot;:&quot;&quot;}"');
+sfl_assert($folded($replaced), 'a layer with a style per device should still take the colour: ' . $replaced);
+$attrs = 1 === preg_match('/<!-- wp:group (\{"className":"layer\b.*?\}) -->/', $replaced, $match) ? json_decode($match[1], true) : array();
+sfl_assert('{"mobile":"background-color:rgb(228, 242, 212)"}' === ($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE] ?? null), 'every device\'s style should state the colour: ' . $replaced);
 
 // 2. Anything the fold cannot prove keeps the fill.
 $cases = array(

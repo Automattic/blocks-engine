@@ -914,6 +914,9 @@ final class SitePlanRun
         // alike is written once, ahead of each of them.
         ['assets' => $assets, 'writes' => $assetWrites, 'leads' => $leadAssets] = RouteSharedRules::separate($assets, $assetWrites);
         $tokens = array_merge($tokens, $this->tokens($leadAssets));
+        // So are the editor's rules: short parts need no file of their own.
+        ['assets' => $assets, 'writes' => $assetWrites, 'joined' => $joinedAssets, 'parts' => $joinedParts] = EditorStaticStateAssets::join($assets, $assetWrites);
+        $tokens = array_merge(array_values(array_filter($tokens, static fn(array $token): bool => !isset($joinedParts[$token['target_path'] ?? '']))), $this->tokens($joinedAssets));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);

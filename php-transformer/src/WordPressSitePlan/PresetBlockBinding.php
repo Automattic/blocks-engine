@@ -85,7 +85,7 @@ final class PresetBlockBinding
     }
 
     /**
-     * @param bool $colorsOnly Provider-owned readable blocks keep their typography, spacing and borders.
+     * @param bool $colorsOnly Skip general typography and layout binding in provider-owned readable blocks.
      * @return array{0:string,1:int,2:int,3:string}|null New delimiter, tag offsets in the source markup, and the new tag.
      */
     public function bindBlock(string $name, string $json, string $markup, int $after, bool $colorsOnly = false): ?array
@@ -154,9 +154,30 @@ final class PresetBlockBinding
             if ($bindWrapperOrLink || in_array($name, self::TYPOGRAPHY_BLOCKS, true)) $this->bindTypography($d, $blocked);
             if ($bindWrapperOrLink) $this->bindSpacing($d, $blocked);
         }
+        if ($colorsOnly && in_array($name, self::WRAPPER_BLOCKS, true)) $this->bindReadableFontFamily($d);
         if (0 === $d->bound) return null;
         [$delimiter, $boundTag] = $this->boundBlock($d, $authoredKeys);
         return array($delimiter, $tagStart, $tagEnd, str_replace($html, $boundTag, $source));
+    }
+
+    /** Keep the provider's inline cascade slot and the complete fallback stack. */
+    private function bindReadableFontFamily(PresetBlockDraft $d): void
+    {
+        $family = $d->style->typography->fontFamily ?? null;
+        if (!is_string($family) || isset($d->attributes->fontFamily)) return;
+        $stack = PresetValues::withoutImportant($family);
+        foreach ($this->system->fontFamilies as $preset) {
+            // A quoted family name and an unquoted generic keyword need
+            // not render alike; compare the CSS, not just the family names.
+            if ($preset['fontFamily'] !== $stack) continue;
+            if (!$this->cascade->safe('font-family', $d->tokens, array(), true, false, $reason, true)) return;
+            // The provider can write the attribute value directly into CSS.
+            $variable = 'var(--wp--preset--font-family--' . $preset['slug'] . ')' . (PresetValues::isImportant($family) ? ' !important' : '');
+            if (!PresetValues::replaceDeclaration($d->declarations, 'font-family', $family, $variable)) return;
+            $d->style->typography->fontFamily = $variable;
+            ++$d->bound;
+            return;
+        }
     }
 
     /**
@@ -324,6 +345,17 @@ final class PresetBlockBinding
                     continue;
                 }
                 $reason ??= 'inconsistent_source';
+            }
+            if (!$safe && 'style_selector' === $reason && null !== $slug && is_string($literal)
+                && null === CssColor::lightDark($literal) && $slug === $this->values->matchValuePresetSlug('color', $literal)
+                && PresetMarkup::attribute($html, 'style') === PresetValues::declarationText($d->declarations)
+                && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true)
+                && $this->values->inlinePreset($style->color, $key, 'color', $slug, $d->declarations, $property, $literal)) {
+                // A selector that reads the declaration's presence still sees
+                // it in the same inline slot. A reader of its value (or an
+                // unproven literal) must keep the original declaration.
+                ++$d->bound;
+                continue;
             }
             if (!$safe) {
                 $this->tally->refuse($reason);
