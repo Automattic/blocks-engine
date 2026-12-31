@@ -506,6 +506,9 @@ PHP;
         if (self::markupContains($documents, 'blocksEngineLinkClass')) {
             $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$classes = \$block['attrs']['metadata']['blocksEngineLinkClass'] ?? ''; if ( ! is_string( \$classes ) || '' === \$classes ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) foreach ( preg_split( '/\\s+/', \$classes ) ?: array() as \$class ) \$tag->add_class( \$class ); return \$tag->get_updated_html(); }, 10, 2 );";
         }
+        if (self::markupContains($documents, 'blocksEngineTitleWrappers')) {
+            $lines[] = "add_filter( 'render_block_core/post-title', static function ( string \$content, array \$block ): string { \$wrappers = \$block['attrs']['metadata']['blocksEngineTitleWrappers'] ?? null; if ( ! is_array( \$wrappers ) || ! is_string( \$wrappers[0] ?? null ) || ! is_string( \$wrappers[1] ?? null ) ) return \$content; return preg_replace_callback( '~(<a\\b[^>]*>)(.*)(</a>)~s', static fn ( array \$link ): string => \$link[1] . wp_kses_post( \$wrappers[0] . \$link[2] . \$wrappers[1] ) . \$link[3], \$content, 1 ) ?? \$content; }, 10, 2 );";
+        }
         self::serve($lines, $served, $units, 'post_title_link_class');
         if (self::rendersAccordionIcons($documents)) {
             $lines[] = self::ACCORDION_ICON_RENDERER;

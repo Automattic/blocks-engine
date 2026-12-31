@@ -15,14 +15,14 @@ $posts = array(
     'pike' => array('Pike', 'fish', 21, '/media/pike.png', 0), 'carp' => array('Carp', 'fish', 22, null, 0), 'eel' => array('Eel', 'fish', 23, '/media/eel.png', 0),
 );
 $day = 28;
-$css = '.card{width:300px;background:#eee}.box{height:120px;background-color:#ccd}.none .title{margin-top:-60px}.thumb{height:120px;background-size:cover}.labels a{color:#a00}.comments a{color:#0a0}';
+$css = '.card{width:300px;background:#eee}.box{height:120px;background-color:#ccd}.none .title{margin-top:-60px}.thumb{height:120px;background-size:cover}.labels a{color:#a00}.comments a{color:#0a0}.snippet{display:block;height:48px}';
 $cards = $files = array();
 foreach ($posts as $slug => [$title, $label, $number, $picture, $comments]) {
     if (null !== $picture) $css .= ".thumb-$number{background-image:url($picture)}";
     if (str_starts_with((string) $picture, '/')) $files[ltrim($picture, '/')] = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==') . $slug;
     $row = '<span class="term"><a href="/tag/' . $label . '/" rel="tag">' . ucfirst($label) . '</a></span>';
     $date = sprintf('2026-05-%02d', $day--);
-    $cards[$label][] = '<article class="item"><div class="card post-' . $number . ' ' . (null === $picture ? 'none' : 'pictured') . '"><div class="box"><div class="thumb thumb-' . $number . '"></div></div><div class="copy"><h3 class="title"><a href="/notes/' . $slug . '/">' . $title . '</a></h3>'
+    $cards[$label][] = '<article class="item"><div class="card post-' . $number . ' ' . (null === $picture ? 'none' : 'pictured') . '"><div class="box"><div class="thumb thumb-' . $number . '"></div></div><div class="copy"><h3 class="title"><a href="/notes/' . $slug . '/"><span class="snippet">' . $title . '</span></a></h3>'
         . '<p class="labels"><span class="more" style="display:none" aria-hidden="true"><a href="/notes/' . $slug . '/">+0</a></span>' . $row . '</p>'
         . '<p class="comments"><a href="/notes/' . $slug . '/#comments"><b>' . $comments . '</b></a></p></div></div></article>';
     $files["notes/$slug/index.html"] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $date . 'T12:00:00Z"></head><body><main><h1>' . $title . '</h1><img src="/media/icon.png" alt=""><p>All about the ' . $slug . ' this year.</p><p class="labels">' . $row . '</p></main></body></html>';
@@ -46,6 +46,8 @@ $check(!str_contains($tag, 'Older notes'), 'A new tag does not get the pager of 
 $check(1 === substr_count($tag, '<!-- wp:post-featured-image ') && 1 === substr_count($tag, '<!-- wp:post-terms '), 'The card shows each post\'s own picture and tags.', $tag);
 $check(!preg_match('/(?:post|thumb)-\d\d|(?:Trees|Fish)<|href="\/notes\//', $tag), 'The card names no single post, tag or picture.', $tag);
 $check(str_contains($tag, 'href="#blocks-engine-archive-post-comments"'), 'The comment link follows the listed post.', $tag);
+
+$check(1 === preg_match('/"blocksEngineTitleWrappers":\["\\\\u003c(mark|span) class=\\\\u0022snippet/', $tag), 'The title keeps the box the source set around its text.', $tag);
 
 preg_match_all('/"blocksEngineWithoutPicture":\{"class":"([^"]*)"/', $tag, $boxes);
 $classes = implode(' ', $boxes[1]);
