@@ -2061,7 +2061,10 @@ final class AuthorSelectorProjector
         if ( $inlineLayoutCarriers ) {
             $subject = substr($selector, (int) $parsed['rightmost_compound_span']['start']);
             $groupCarrier = $this->matchesEmittedMarkup($subject . ':where(.wp-block-group)', $context);
-            if ( $groupCarrier || $this->matchesEmittedMarkup($selector, $context) ) {
+            // An ancestor lowered to another tag (`figcaption span`) answers the
+            // arm as it is emitted, with that ancestor's marker.
+            $emitted = $this->rewriteSourceTagTypes($selector, $parsed, $context);
+            if ( $groupCarrier || $this->matchesEmittedMarkup($selector, $context) || ( $emitted !== $selector && $this->matchesEmittedMarkup($emitted, $context) ) ) {
                 $hasNonProjected = true;
             }
         }
