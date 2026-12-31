@@ -1412,19 +1412,27 @@ final class EngineSupportCss
         $editorRules = '' !== $editorCss
             ? array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, $editorCss))
             : array();
-        $prefixes = preg_quote(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, '/') . '|' . preg_quote(EngineMarker::DEVICE_HIDE_CLASS_PREFIX, '/');
+        $prefixes = implode('|', array_map(static fn (string $prefix): string => preg_quote($prefix, '/'), array(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, EngineMarker::DEVICE_HIDE_CLASS_PREFIX, EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX)));
         if (! preg_match_all('/(?<![\\w-])(' . $prefixes . ')([a-z][a-z0-9_-]{0,63})(?![\\w-])/', $serializedBlocks, $matches, PREG_SET_ORDER)) {
             return $editorRules;
         }
         $selected = CaptureEvidence::SELECTED_DOCUMENT;
         $selectors = array();
+        $unfolded = array();
         foreach ($matches as [, $prefix, $profile]) {
             $class = '.' . $prefix . $profile;
             $isDefault = 'desktop' === $profile;
-            if (EngineMarker::DEVICE_ONLY_CLASS_PREFIX === $prefix) {
-                $selectors[] = 'html[' . $selected . ']:not([' . $selected . '="' . $profile . '"]) ' . $class;
+            if (EngineMarker::DEVICE_HIDE_CLASS_PREFIX !== $prefix) {
+                $elsewhere = array('html[' . $selected . ']:not([' . $selected . '="' . $profile . '"]) ' . $class);
                 if (! $isDefault) {
-                    $selectors[] = 'html:not([' . $selected . ']) ' . $class;
+                    $elsewhere[] = 'html:not([' . $selected . ']) ' . $class;
+                }
+                foreach ($elsewhere as $selector) {
+                    // Without its toggle the section is plain content, whose
+                    // own box is the only one around it.
+                    if (EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX === $prefix) $unfolded[] = $selector . '::details-content';
+                    // The summary's own presentation shows it with importance too.
+                    $selectors[] = $selector . (EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX === $prefix ? '.wp-block-details' . $class . '>summary' : '');
                 }
             } else {
                 $selectors[] = 'html[' . $selected . '="' . $profile . '"] ' . $class;
@@ -1435,7 +1443,13 @@ final class EngineSupportCss
         }
         $selectors = array_values(array_unique($selectors));
         sort($selectors);
-        return array_merge($editorRules, array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $selectors) . '{display:none!important}')));
+        $rules = array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $selectors) . '{display:none!important}'));
+        if (array() !== $unfolded) {
+            $unfolded = array_values(array_unique($unfolded));
+            sort($unfolded);
+            $rules[] = new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $unfolded) . '{display:contents!important}');
+        }
+        return array_merge($editorRules, $rules);
     }
 
     public function socialLinkCss(string $serializedBlocks): array

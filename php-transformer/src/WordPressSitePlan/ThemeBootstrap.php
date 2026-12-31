@@ -519,6 +519,10 @@ PHP;
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
+        if (self::markupContains($documents, DeviceDisclosureRuntime::KEY)) {
+            $lines[] = DeviceDisclosureRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'device_disclosures');
         if (self::markupContains($documents, 'blocksEngineInlineSvg')) {
             $lines[] = InlineSvgImageRuntime::source();
         }
