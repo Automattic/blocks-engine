@@ -249,6 +249,9 @@ jobs:
       - name: Verify a captured button reveals its panel's items by class
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-class-disclosure-browser.mjs
+      - name: Verify the layer behind an opened panel
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-backdrop-browser.mjs
 
       - name: Verify a captured button shows and focuses a field already in the page
         working-directory: php-transformer

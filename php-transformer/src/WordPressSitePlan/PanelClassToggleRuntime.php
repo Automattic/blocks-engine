@@ -46,12 +46,24 @@ function replayPanelClassToggles() {
         while (labels.length === 2 && !label && walker.nextNode()) if (text(walker.currentNode.nodeValue) === labels[open ? 1 : 0]) label = walker.currentNode;
         button.setAttribute('aria-controls', toggle.panel);
         button.setAttribute('aria-expanded', String(open));
+        // A layer that comes over the whole window with the panel takes the
+        // presses meant for the page behind it, and closes the panel.
+        const layers = display ? [...target.querySelectorAll('.blocks-engine-empty-visual-group')].filter(layer => !panel.contains(layer) && !button.contains(layer)) : [];
+        const covers = layer => {
+            const box = layer.getBoundingClientRect();
+            return getComputedStyle(layer).position === 'fixed' && box.x <= 0 && box.y <= 0 && box.right >= document.documentElement.clientWidth && box.bottom >= document.documentElement.clientHeight;
+        };
+        for (const layer of layers) layer.addEventListener('click', event => { if (open && event.target === layer) button.click(); });
         button.addEventListener('click', () => {
             open = !open;
             target.classList.remove(...(open ? toggle.closed : toggle.open));
             target.classList.add(...(open ? toggle.open : toggle.closed));
             if (display && open) panel.style.setProperty('display', display, 'important');
             else if (display) panel.style.removeProperty('display');
+            for (const layer of layers) {
+                if (open && covers(layer)) layer.style.setProperty('pointer-events', 'auto', 'important');
+                else layer.style.removeProperty('pointer-events');
+            }
             button.setAttribute('aria-expanded', String(open));
             if (label) label.nodeValue = labels[open ? 1 : 0];
         });
