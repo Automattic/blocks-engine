@@ -50,6 +50,8 @@ final class AbsentCarrierSelectors
         'blocks-engine-layout-child-button-display-inline-table' => 'blocks-engine-layout-child-button-display-inline-table',
     );
 
+    private const UNHELD_PAIR = 'blocks-engine-unheld-featured-image-';
+
     /** Pseudo-classes whose single argument the subject must itself match. */
     private const REQUIRED_ARGUMENT = array( 'is', 'where', 'matches', '-webkit-any', '-moz-any' );
 
@@ -64,16 +66,41 @@ final class AbsentCarrierSelectors
         foreach (self::CARRIERS as $class => $evidence) {
             if (!str_contains($markup, $evidence)) $absent[] = preg_quote($class, '/');
         }
-        if (array() === $absent) return $assets;
+        $unheld = self::unheldByFeaturedImages($markup);
+        if (array() === $absent && array() === $unheld) return $assets;
+        // One class stands for each pair while arms are read: it weighs the same.
+        if (array() !== $unheld) $absent[] = self::UNHELD_PAIR . '\d+';
         $pattern = '/(?<!\\\\)\.(?:' . implode('|', $absent) . ')(?![\w\\\\-])/';
         foreach ($assets as &$asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference'])) continue;
-            $content = self::withoutArmsRequiring($asset['content'], $pattern);
+            $content = self::withoutArmsRequiring(array() === $unheld ? $asset['content'] : strtr($asset['content'], $unheld), $pattern);
+            // An arm that only excludes a pair stays, in its own spelling.
+            if (array() !== $unheld) $content = strtr($content, array_flip($unheld));
             if ($content === $asset['content']) continue;
             $asset = CompiledAssets::withRewrittenTextContent($asset, $content);
         }
         unset($asset);
         return $assets;
+    }
+
+    /**
+     * Projection restates a figure rule for a listing card's featured image as
+     * `.wp-block-post-featured-image:where(.carrier)`. Once a site lists posts
+     * with their pictures the block exists, but the rules of every other image
+     * (an icon in the header) still name a carrier none of these blocks has.
+     *
+     * @return array<string,string> Spelling no emitted featured image matches => the class that stands for it.
+     */
+    private static function unheldByFeaturedImages(string $markup): array
+    {
+        $block = self::CARRIERS['wp-block-post-featured-image'];
+        if (!str_contains($markup, $block) || preg_match_all('/' . preg_quote($block, '/') . '(?![\w-])(?:(?!-->).)*-->/s', $markup, $blocks) !== substr_count($markup, $block)) return array();
+        $held = implode('', $blocks[0]);
+        $unheld = array();
+        foreach (self::CARRIERS as $class => $evidence) {
+            if ($evidence === $class && !str_contains($held, $class)) $unheld['.wp-block-post-featured-image:where(.' . $class . ')'] = '.' . self::UNHELD_PAIR . count($unheld);
+        }
+        return $unheld;
     }
 
     /**
