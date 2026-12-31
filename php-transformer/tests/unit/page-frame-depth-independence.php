@@ -67,6 +67,12 @@ $cases = array(
         'depths' => array(5, 18),
         'native' => array('frame', 'edge'),
     ),
+    'folding own wrappers cannot meet the budget with the frame still present' => array(
+        'pages' => array($frame($deep(2)), $frame($nest('own', 2, $deep(18)))),
+        'shells' => array(0, 0),
+        'depths' => array(5, 23),
+        'native' => array('frame', 'edge'),
+    ),
     'own wrappers within the budget once the frame is not counted' => array(
         'pages' => array($frame($deep(2)), $frame($nest('own', 4, $deep(14)))),
         'shells' => array(0, 0),
