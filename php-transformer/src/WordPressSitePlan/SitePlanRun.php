@@ -389,7 +389,8 @@ final class SitePlanRun
             $plan = ClassPublisher::publish($plan, $namespace);
             $timer?->progress('compose.site_plan.class_publisher', 1, 1);
         }
-        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
+        $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
+        $plan['plan_identity'] ??= WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
     }
@@ -410,6 +411,8 @@ final class SitePlanRun
     private function assembled(): array
     {
         $data = $this->data;
+        // Reprojection from a terminal result measures bindings again on its own documents.
+        $data['diagnostics'] = array_values(array_filter($data['diagnostics'], static fn (array $diagnostic): bool => !in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true)));
         $documents = $this->initialDocuments;
         $assets = $this->initialAssets;
         $tokens = $this->initialTokens;
