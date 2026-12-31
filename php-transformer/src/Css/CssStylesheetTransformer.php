@@ -146,7 +146,8 @@ final class CssStylesheetTransformer
      * conditional groups repeats: the later copy wins wherever the earlier
      * one would, so the cascade is unchanged. Nor does it keep a style rule
      * a later one restates in full ({@see withoutDominatedUnits()}), nor a
-     * style rule that declares nothing ({@see withoutEmptyStyleRules()}).
+     * style rule that declares nothing ({@see withoutEmptyStyleRules()}), nor a
+     * layer statement that orders nothing ({@see withoutRepeatedLayerStatements()}).
      * Malformed input is returned unchanged.
      */
     public function compactStylesheet(string $css): string
@@ -158,7 +159,36 @@ final class CssStylesheetTransformer
         $units = array();
         $this->collectTreeUnits($tree, -1, array(), $units);
         unset($tree);
-        return $this->serializeRuleUnits($this->withoutDominatedUnits($this->withoutEarlierDuplicates(array($this->withoutEmptyStyleRules($units)))));
+        return $this->serializeRuleUnits($this->withoutDominatedUnits($this->withoutEarlierDuplicates(array($this->withoutRepeatedLayerStatements($this->withoutEmptyStyleRules($units))))));
+    }
+
+    /**
+     * The units without `@layer a, b;` statements whose every layer an earlier
+     * unit already named: a layer takes its order from its first name, so the
+     * statement changes nothing. Sheets joined from many sources each bring
+     * one. A name inside a conditional group may never be reached, so it does
+     * not stand in for a later statement.
+     *
+     * @param list<array{context: list<string>, text: string, dedupable: bool}> $units
+     * @return list<array{context: list<string>, text: string, dedupable: bool}>
+     */
+    private function withoutRepeatedLayerStatements(array $units): array
+    {
+        $ordered = array();
+        $kept = array();
+        foreach ( $units as $unit ) {
+            $names = self::layerNames($unit);
+            if ( array() !== $names ) {
+                if ( 1 === preg_match('/^\s*@layer\s[^{}\/]+;\s*$/i', $unit['text']) && array() === array_diff($names, $ordered) ) {
+                    continue;
+                }
+                if ( array() === array_filter($unit['context'], static fn(string $prelude): bool => 'layer' !== self::atRuleName($prelude)) ) {
+                    array_push($ordered, ...$names);
+                }
+            }
+            $kept[] = $unit;
+        }
+        return $kept;
     }
 
     /**
