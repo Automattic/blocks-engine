@@ -72,10 +72,17 @@ final class ChromeJournal
         $resolvedUrls = array_values(array_unique($resolvedUrls));
         sort($resolvedUrls);
         unset($options['author_stylesheet_assets'], $options['static_css'], $options['stylesheet_payloads'], $options['asset_metadata']);
+        // What a box tree observed is numbers and used styles: only its own
+        // fields can name the page, and it has too many nodes to read each.
+        $trees = array();
+        foreach (array($options['box_tree'] ?? null, ...array_values(is_array($options['state_box_trees'] ?? null) ? $options['state_box_trees'] : array())) as $tree) {
+            $trees[] = is_array($tree) ? array_map(static fn (mixed $value): mixed => $value === $page ? "\0page" : $value, $tree) : $tree;
+        }
+        unset($options['box_tree'], $options['state_box_trees']);
         array_walk_recursive($options, static function (mixed &$value) use ($page): void {
             if ($value === $page) $value = "\0page";
         });
-        $this->pageDigest = hash('sha256', serialize(array($options, $resolvedUrls)));
+        $this->pageDigest = hash('sha256', serialize(array($options, $trees, $resolvedUrls)));
     }
 
     private readonly string $pageDigest;
