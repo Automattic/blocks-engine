@@ -34,6 +34,14 @@ $assert(1 === preg_match($editor('\.rule[^{}+]*\{[^{}]*margin:0 80px 18px'), $cs
 $assert(0 === preg_match($editor('\.text'), $css), 'a child rule for another block is not repeated', $css);
 $assert(0 === preg_match($editor('\.rule[^{}]*\+'), $css), 'a sibling of the empty Group is not reached through its element', $css);
 
+// Only a container that holds an empty Group needs the copy: a `*` child rule
+// of another container matches the Group's name, not its place. A state the
+// container is not in yet still counts.
+[, $css] = $compile('<style>.grid{display:grid}.grid>*{margin:0 80px 18px}.grid:hover>*{opacity:.9}.md\:list>*{margin-right:8px}.md\:grid>.rule{height:5px}.rule{background:#333}</style><section class="grid md:grid"><h2>Title</h2><div class="rule"></div><p>Text</p></section><section class="md:list"><h2>More</h2><p>Text</p></section>');
+$copies = static fn (string $declaration): int => preg_match('/editor-styles-wrapper\)[^{}]*__placeholder[^{}]*\{[^{}]*' . preg_quote($declaration, '/') . '/', $css);
+$assert(1 === $copies('margin:0 80px 18px') && 1 === $copies('opacity:.9') && 1 === $copies('height:5px'), 'rules of the container that holds the empty Group cross the editor element', $css);
+$assert(0 === $copies('margin-right:8px'), 'a rule of a container without an empty Group is not repeated', $css);
+
 // The element is one more step between a container and its empty child, so a
 // rule for the container's grandchildren must not take it for a child.
 [, $css] = $compile('<style>.row{display:flex}.row>*>*{margin-top:4px}@media(max-width:600px){.row>div>div{margin-top:2px}}.row>.cell>*{margin-top:3px}</style><section class="row"><div class="cell"><div class="text">Text</div><div style="height:5px;background:#333"></div></div><div style="height:5px;background:#333"></div></section>');
