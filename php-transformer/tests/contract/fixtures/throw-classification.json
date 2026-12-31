@@ -2555,10 +2555,6 @@
         "class": "integrity",
         "count": 1
       },
-      "InvalidArgumentException('WordPress site plan runtime binding resolved anchor is detached from its source document.')": {
-        "class": "integrity",
-        "count": 1
-      },
       "InvalidArgumentException('WordPress site plan resolution requires a valid theme_uri.')": {
         "class": "integrity",
         "count": 1

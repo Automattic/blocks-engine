@@ -49,7 +49,7 @@ final class RuntimeDeclarations
      *
      * @return array<int,array<string,mixed>>
      */
-    public static function normalizeList(mixed $raw, bool $enforceByteLimits = true): array
+    public static function normalizeList(mixed $raw, bool $enforceByteLimits = true, bool $resolved = false): array
     {
         if (!is_array($raw) || !array_is_list($raw) || count($raw) > self::MAX_DECLARATIONS) throw new InvalidArgumentException('Runtime declarations must be a bounded ordered collection.');
 
@@ -87,7 +87,7 @@ final class RuntimeDeclarations
                 if ('entity_collection' === $kind && 'forms' === $name && 'generic/forms/v1' === ($payload['schema'] ?? null)) foreach ($payload['entities'] ?? array() as $entity) if (is_array($entity) && isset($entity['layout_graph'])) { if (!is_array($entity['layout_graph'])) throw new InvalidArgumentException("Runtime declaration {$index} form layout graph must be an object."); FormLayoutGraphBuilder::assertValid($entity['layout_graph']); }
                 if ('entity_collection' === $kind && 'forms' === $name && 'generic/forms/v1' === ($payload['schema'] ?? null)) foreach ($payload['entities'] ?? array() as $entity) if (is_array($entity) && isset($entity['presentation_graph'])) { if (!is_array($entity['presentation_graph'])) throw new InvalidArgumentException("Runtime declaration {$index} form presentation graph must be an object."); FormPresentationGraphBuilder::assertValid($entity['presentation_graph']); }
                 if ('entity_collection' === $kind && 'forms' === $name && 'generic/forms/v1' === ($payload['schema'] ?? null)) foreach ($payload['entities'] ?? array() as $entity) if (is_array($entity) && isset($entity['steps'])) { if (!is_array($entity['steps']) || !is_array($entity['layout_graph'] ?? null)) throw new InvalidArgumentException("Runtime declaration {$index} form steps require an object and their layout graph."); FormStepTrackDetector::assertValid($entity['steps'], $entity['layout_graph']); }
-                if ('entity_collection' === $kind && 'external_metrics' === $name && 'generic/external-metric/v1' === ($payload['schema'] ?? null)) self::assertExternalMetricPayload($payload, $index);
+                if ('entity_collection' === $kind && 'external_metrics' === $name && 'generic/external-metric/v1' === ($payload['schema'] ?? null)) self::assertExternalMetricPayload($payload, $index, $resolved);
             }
             if (ThemePreferenceOwnership::DECLARATION_KIND === $kind && ThemePreferenceOwnership::DECLARATION_TYPE === $name) {
                 $normalized['payload'] = ThemePreferenceOwnership::normalizePayload($normalized['payload'] ?? null, $sourcePath);
@@ -153,7 +153,7 @@ final class RuntimeDeclarations
     private static function isHash(mixed $value): bool { return is_string($value) && 1 === preg_match('/^[a-f0-9]{64}$/', $value); }
 
     /** @param array<string,mixed> $payload */
-    private static function assertExternalMetricPayload(array $payload, int $index): void
+    private static function assertExternalMetricPayload(array $payload, int $index, bool $resolved): void
     {
         $entities = $payload['entities'] ?? null;
         if (!is_array($entities) || !array_is_list($entities) || array() === $entities || count($entities) > self::MAX_DECLARATIONS) throw new InvalidArgumentException("Runtime declaration {$index} external metrics require a bounded non-empty entity list.");
@@ -182,6 +182,8 @@ final class RuntimeDeclarations
             } elseif (!is_string($provenance['author'] ?? null) || '' === trim($provenance['author']) || strlen($provenance['author']) > 255 || !is_string($provenance['source_relationship'] ?? null) || '' === trim($provenance['source_relationship']) || strlen($provenance['source_relationship']) > 1000) throw new InvalidArgumentException("Runtime declaration {$index} external metric operator mapping is incomplete.");
             if (!is_array($entity['fallback'] ?? null) || !is_string($entity['fallback']['text'] ?? null) || strlen($entity['fallback']['text']) > 4096 || !self::isHash($entity['fallback']['hash'] ?? null) || hash('sha256', $entity['fallback']['text']) !== $entity['fallback']['hash']) throw new InvalidArgumentException("Runtime declaration {$index} external metric captured fallback is invalid.");
             $bindings = $entity['bindings'] ?? null;
+            // The approved canonical metric had an anchor; only resolution can omit it.
+            if ($resolved && array() === $bindings) continue;
             if (!is_array($bindings) || !array_is_list($bindings) || 1 !== count($bindings)) throw new InvalidArgumentException("Runtime declaration {$index} external metric requires one native text-leaf binding.");
             $binding = $bindings[0];
             if (!is_array($binding)) throw new InvalidArgumentException("Runtime declaration {$index} external metric native text-leaf binding is invalid.");
@@ -294,9 +296,9 @@ final class RuntimeDeclarations
     }
 
     /** @param array<int,mixed> $declarations */
-    public static function assertNormalized(array $declarations, bool $enforceByteLimits = true): void
+    public static function assertNormalized(array $declarations, bool $enforceByteLimits = true, bool $resolved = false): void
     {
-        if ($declarations !== self::normalizeList($declarations, $enforceByteLimits)) throw new InvalidArgumentException('Runtime declarations are not canonically normalized or have stale hashes.');
+        if ($declarations !== self::normalizeList($declarations, $enforceByteLimits, $resolved)) throw new InvalidArgumentException('Runtime declarations are not canonically normalized or have stale hashes.');
     }
 
     /**
