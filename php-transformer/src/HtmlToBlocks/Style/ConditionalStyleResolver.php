@@ -58,6 +58,37 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether the author places this element inside a flex or grid parent, at
+     * any viewport. A generated box around it would be the layout's item
+     * instead, and the placement would do nothing.
+     */
+    public function isPlacedLayoutItem(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement
+            || array() === array_intersect($this->valuesAtAnyViewport($parent, array( 'display' )), array( 'flex', 'inline-flex', 'grid', 'inline-grid' )) ) {
+            return false;
+        }
+
+        return array() !== $this->valuesAtAnyViewport($element, array_merge(
+            ($this->inlineGeometry)()->gridItemPlacementProperties(),
+            array( 'align-self', 'justify-self', 'place-self', 'order' )
+        )) || in_array('auto', $this->valuesAtAnyViewport($element, array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' )), true);
+    }
+
+    /**
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    private function valuesAtAnyViewport(DOMElement $element, array $properties): array
+    {
+        $values = array_merge(array(), ...array_values($this->authorDeclaredValuesAtAnyViewport($element, $properties)));
+        $values = array_merge($values, array_values(array_intersect_key(($this->structuralPresentationDeclarations)($element), array_flip($properties))));
+
+        return array_values(array_filter(array_map(static fn ($value): string => CssValueInspector::comparable((string) $value), $values)));
+    }
+
+    /**
      * Whether a media-conditional author rule restates this element's
      * `grid-template-columns`, so a track list otherwise exactly expressible
      * as native `columnCount` grid layout (issue #2139 step 1) has a
