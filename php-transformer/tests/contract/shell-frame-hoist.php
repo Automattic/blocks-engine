@@ -66,7 +66,8 @@ $assert(!str_contains($fallbackTemplates['front-page'] ?? '', 'wp:template-part'
 // A popup that a button in the content opens mounts at the end of its document,
 // after the footer. It is that route's content: neither its form nor its markup
 // keeps the route from the shared page template. A popup the footer bar opens
-// belongs to the frame.
+// belongs to the frame. A popup can hold a main of its own (a side cart), which
+// is not the page's main.
 $popup = static fn (string $key, string $body): string => '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="' . $key . '" data-blocks-engine-capture-dialog-panel="' . $key . '">' . $body . '</div>';
 $trigger = static fn (string $key, string $label): string => '<button id="open-' . $key . '" type="button" data-blocks-engine-capture-disclosure-label="' . $label . '" data-blocks-engine-capture-dialog-trigger="' . $key . '" aria-controls="' . $key . '" aria-haspopup="dialog">' . $label . '</button>';
 $form = '<form action="/join" method="post"><label for="email">Email</label><input id="email" type="email" name="email"><button type="submit">Send</button></form>';
@@ -77,6 +78,7 @@ $popupPages = array(
     'index' => array($scoped('Home', '<p>Welcome</p>'), array($hours)),
     'about' => array($scoped('About', '<p>Who we are</p>'), array($hours)),
     'team' => array($scoped('Team', $trigger('join', 'Join') . $popup('join', $form)), array($hours, $probe('join', 'Join', $form))),
+    'shop' => array($scoped('Shop', $trigger('cart', 'Cart') . $popup('cart', '<main class="cart" style="padding:24px"><p>Your cart is empty</p></main>')), array($hours, $probe('cart', 'Cart', '<main class="cart" style="padding:24px"><p>Your cart is empty</p></main>'))),
     'work' => array($scoped('Work', $trigger('filter', 'Filter') . $popup('filter', '<p>Newest first</p>')), array($hours, $probe('filter', 'Filter', '<p>Newest first</p>'))),
 );
 $files = $routes = $states = array();
@@ -94,7 +96,7 @@ $popupTemplates = ThemeTemplates::rendered($popups);
 $assert(array() === preg_grep('/^page-/', array_map('strval', array_keys($popupTemplates))), 'No route with a popup gets a template of its own: ' . implode(', ', array_keys($popupTemplates)));
 $assert(str_contains($popupTemplates['page'], '"slug":"header"') && str_contains($popupTemplates['page'], '"slug":"footer"'), 'The page template holds the shared header and footer.');
 $assert(1 === substr_count($popupTemplates['page'], '"blocksEngineDialog"') && str_contains($popupTemplates['page'], 'Open daily'), 'The popup that the footer bar opens stays in the template.');
-$own = array('home' => array(), 'about' => array(), 'team' => array('open-join', 'Send'), 'work' => array('open-filter', 'Newest first'));
+$own = array('home' => array(), 'about' => array(), 'team' => array('open-join', 'Send'), 'shop' => array('open-cart', 'Your cart is empty'), 'work' => array('open-filter', 'Newest first'));
 foreach ($popups['pages'] as $page) {
     $markup = $page['canonical_block_markup'];
     $assert(!str_contains($markup, 'masthead') && !str_contains($markup, 'colophon') && !str_contains($markup, 'wp:template-part') && !str_contains($markup, 'Open daily'), $page['slug'] . ' content holds no chrome.');

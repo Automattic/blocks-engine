@@ -2991,14 +2991,24 @@ final class ShellExtraction
         // A main that encloses the content gap is the page frame: a masthead
         // as its first child or a page-final footer as its last stays in that
         // main, which moves with them into the template. A main beside the
-        // gap would leave the content outside its own landmark.
-        foreach ($nodes as $node) if ('group' === $node['name'] && 1 === preg_match('/"tagName":"main"/', $node['attributes']) && ($node['end'] <= $start || $node['offset'] >= $end)) return null;
+        // gap would leave the content outside its own landmark. A closed popup
+        // (a side cart) can hold a main of its own, which is never the page's.
+        foreach ($nodes as $id => $node) if ('group' === $node['name'] && 1 === preg_match('/"tagName":"main"/', $node['attributes']) && ($node['end'] <= $start || $node['offset'] >= $end) && !self::isInCapturedModalDialog($markup, $nodes, $id)) return null;
         // A frame belongs to one captured device document. When the shells sit
         // in one of several device documents, the others are page content, not
         // chrome around it.
         preg_match_all('/' . '(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')' . '(?:":"|=")([^"]+)"/', $opening . $closing, $documents);
         if (count(array_unique($documents[1])) > 1) return null;
         return array('opening' => $opening, 'closing' => $closing, 'content' => $content) + ($routeFooter ? array('route_footer' => true) : array());
+    }
+
+    /** @param array<int,array{name:string,attributes:string,offset:int,end:int,parent:?int,children:array<int,int>}> $nodes */
+    private static function isInCapturedModalDialog(string $markup, array $nodes, int $id): bool
+    {
+        for ($up = $id; null !== $up; $up = $nodes[$up]['parent']) {
+            if (ShellCandidateDiscovery::isCapturedModalDialogBlock(substr($markup, $nodes[$up]['offset'], $nodes[$up]['end'] - $nodes[$up]['offset']))) return true;
+        }
+        return false;
     }
 
     /**
