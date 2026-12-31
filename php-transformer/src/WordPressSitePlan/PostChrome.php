@@ -169,7 +169,11 @@ final class PostChrome
             $default = PostBlocks::sourceAttributes(substr($markup, $range['offset'], $range['length']))['metadata'][RenderMetadataVocabulary::COMMENT_AREA] ?? null;
             if (!is_bool($default)) continue;
             $box = $index->parent($range);
-            if (null === $box || 1 !== count($index->children($box))) $box = $range;
+            if (null === $box || (1 !== count($index->children($box)) && !in_array(
+                RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS,
+                preg_split('/\s+/', (string) (PostBlocks::sourceAttributes(substr($markup, $box['offset'], $box['length']))['className'] ?? '')) ?: array(),
+                true
+            ))) $box = $range;
             $areas[] = array('offset' => $box['offset'], 'length' => $box['length'], 'default' => $default);
         }
         return $areas;

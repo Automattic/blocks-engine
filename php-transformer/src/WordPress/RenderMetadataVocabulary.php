@@ -22,6 +22,9 @@ final class RenderMetadataVocabulary
     /** Marks the comments area that stands for a captured comment composer; true in the default device's copy. The theme renders one area per post. */
     public const COMMENT_AREA = 'blocksEngineCommentArea';
 
+    /** The source composer box with an initially visible launch control. */
+    public const COMMENT_LAUNCHER_CLASS = 'comment-composer-launcher';
+
     /** Block metadata listing the preset-capable properties the source's own inline style declares and another device's style drops. Preset binding never gives them a preset class, which would outlive the swap; nothing renders it. */
     public const DEVICE_DROPPED_INLINE = 'blocksEngineDeviceDroppedInline';
 
