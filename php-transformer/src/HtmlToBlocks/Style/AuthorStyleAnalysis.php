@@ -53,6 +53,9 @@ final class AuthorStyleAnalysis
     private ?CssSelectorMatchCache $selectorMatchCache;
     /** @var list<array<string, mixed>> */
     private array $styleRules = array();
+
+    /** @var list<array<string, mixed>> Author rules before pruning against desktop classes. */
+    private array $unprunedStyleRules = array();
     /** @var list<array<string, mixed>>|null */
     private ?array $stateStyleRules = null;
     /** @var list<string>|null */
@@ -324,13 +327,15 @@ final class AuthorStyleAnalysis
      * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
      * @param array<string, list<array{0: string, 1: array<string, mixed>}>> $swappedClassRules {@see self::rulesNamingSwappedClasses()}
      * @param list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> $latentColorRules {@see self::rulesColoringOtherStates()}
+     * @param list<array<string, mixed>>|null $unprunedRules Rules before pruning against the source DOM.
      */
-    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array()): void
+    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array(), ?array $unprunedRules = null): void
     {
         $this->latentColorRules = $latentColorRules;
         $this->neighbourReadingSelectors = null;
         $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
+        $this->unprunedStyleRules = $unprunedRules ?? $rules;
         $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
@@ -739,14 +744,16 @@ final class AuthorStyleAnalysis
      * Whole author rules in source order whose subjects could name the element.
      * Unlike the projection index, retain all conditions and unsupported selectors.
      * Use value keys only when the caller matches the selectors as authored.
+     * An alternate matcher can see classes absent from the source DOM, so it
+     * must read the rules from before selector pruning.
      *
      * @return list<array<string, mixed>>
      */
-    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false): array
+    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false, ?CssSelectorMatchCache $matches = null): array
     {
-        $mode = (int) $attributeValues;
+        $mode = (null !== $matches ? 2 : 0) + (int) $attributeValues;
         $index = $this->subjectRuleCandidateIndexes[$mode] ??= CssSubjectIndex::buildForSelectorLists(
-            $this->styleRules,
+            null !== $matches ? $this->unprunedStyleRules : $this->styleRules,
             static fn (array $rule): array => array_map(
                 static fn (array $selector): array => $selector['parsed'] ?? array(),
                 $rule['selectors']
@@ -754,7 +761,7 @@ final class AuthorStyleAnalysis
             $attributeValues
         );
         $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
-        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
+        return ($matches ?? $this->selectorMatchCache())->styleRuleCandidates($element, $collection, $index);
     }
 
     /** @var array<string, array<string, mixed>> Properties by element key. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -270,6 +271,87 @@ final class AuthorViewportDeclarations
             $this->propertiesOfSwappedClasses($element, $properties),
             $this->propertiesDifferingByDeviceSheet($element, $properties)
         )));
+    }
+
+    /**
+     * Prove a resting text colour is the same when each captured device supplies
+     * both its own stylesheet and its own classes. Testing a phone stylesheet
+     * against the desktop classes can instead see no colour declaration at all.
+     */
+    public function sharedSwappedTextColor(DOMElement $element, string $resting): ?string
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if (!is_array($devices) || count($devices) < 2 || $devices !== array_filter($devices, 'is_string')) return null;
+        $expected = CssColor::parse($resting);
+        if (null === $expected || null !== CssColor::lightDark($resting)) return null;
+        $analysis = $this->session->authorStyleAnalysis();
+        foreach (array_unique(array_merge(array_keys($devices), $analysis->captureDevices())) as $device) {
+            $matches = new CssSelectorMatchCache();
+            for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+                // A device-specific inline declaration could change a token
+                // or the colour itself. Leave that cascade to the stylesheet.
+                if ($node->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return null;
+                $swapped = AuthorStyleAnalysis::swappedClasses($node);
+                if (!$swapped) continue;
+                $record = json_decode($node->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+                if (!isset($record[$device])) return null;
+                $classes = array_merge(array_diff(SourceDom::classNames($node), $swapped), SourceDom::tokens($record[$device]));
+                $matches->assumeAttribute($node, 'class', implode(' ', array_unique($classes)));
+            }
+            $color = $this->deviceColorDeclaration($element, 'color', $device, $matches);
+            if (null === $color || '' === $color || CssValueInspector::isImportant($color)) return null;
+            $uncertain = false;
+            $steps = 128;
+            $resolve = function (DOMElement $start, string $value, array $reading = array()) use (&$resolve, &$uncertain, &$steps, $device, $matches): ?string {
+                return CssVariableExpander::expand($value, function (string $name) use ($start, $reading, &$resolve, &$uncertain, &$steps, $device, $matches): ?string {
+                    if ($uncertain || --$steps < 0 || isset($reading[$name])) {
+                        $uncertain = true;
+                        return null;
+                    }
+                    for ($node = $start; $node instanceof DOMElement; $node = $node->parentNode) {
+                        $declared = $this->deviceColorDeclaration($node, $name, $device, $matches);
+                        if (null === $declared) {
+                            $uncertain = true;
+                            return null;
+                        }
+                        $declared = CssValueInspector::withoutImportant($declared);
+                        if ('' === $declared || in_array(strtolower($declared), array('inherit', 'unset'), true)) continue;
+                        if ('initial' === strtolower($declared)) return null;
+                        if (in_array(strtolower($declared), array('revert', 'revert-layer'), true)) {
+                            $uncertain = true;
+                            return null;
+                        }
+                        return $resolve($node, $declared, $reading + array($name => true));
+                    }
+                    return null;
+                });
+            };
+            $resolved = $resolve($element, $color);
+            if ($uncertain || null === $resolved || null !== CssColor::lightDark($resolved) || CssColor::parse($resolved) !== $expected) return null;
+        }
+        return $resting;
+    }
+
+    /** Null when the declaration can vary beyond the device's resting rules. */
+    private function deviceColorDeclaration(DOMElement $element, string $property, string $device, CssSelectorMatchCache $matches): ?string
+    {
+        $rules = array();
+        foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($element, attributeValues: true, matches: $matches) as $rule) {
+            if (!isset($rule['declarations'][$property]) || ( !empty($rule['capture_devices']) && !in_array($device, $rule['capture_devices'], true) )) continue;
+            $selectors = array();
+            foreach ($rule['selectors'] as $record) {
+                $selector = $record['selector'];
+                $state = StyleResolver::selectorCarriesPseudoState($selector);
+                $match = $matches->matches($element, $selector, $record['parsed'], $state);
+                if (!$match['matches']) continue;
+                if ($state || !empty($rule['conditions'])) return null;
+                $selectors[] = $selector;
+            }
+            if (array() !== $selectors) {
+                $rules[] = array_replace($rule, array('selectors' => $selectors, 'conditions' => array()));
+            }
+        }
+        return $this->cascade->declarationsAtViewport($element, array($property), $rules, static fn (string $selector): bool => true)[$property] ?? '';
     }
 
     /**
