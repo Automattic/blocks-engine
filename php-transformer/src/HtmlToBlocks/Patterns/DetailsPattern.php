@@ -201,6 +201,7 @@ final class DetailsPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @param callable(DOMElement): string $innerHtml
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param (callable(DOMElement, DOMElement, bool): string)|null $summaryMarker The marker of the toggle, its header, and whether the panel precedes them.
      * @param (callable(\DOMNode): array<int, array<string, mixed>>)|null $convertSibling Lowers content beside the disclosure.
      * @param (callable(DOMElement, DOMElement, DOMElement): bool)|null $panelRendered Whether the capture painted the panel wherever it painted its toggle.
      * @param (callable(DOMElement): bool)|null $startsHidden Whether the source keeps an element undisplayed.
@@ -292,7 +293,9 @@ final class DetailsPattern implements PatternRecognizerInterface
 
         // Unlike an accordion heading, details has no separate icon slot. Keep
         // the whole trigger, with safe styling hooks on core's content carrier.
-        $marker = null !== $summaryMarker ? $summaryMarker($toggle, $header) : '';
+        // core/details always saves its summary first. A toggle the source
+        // places after its panel is put back below it by the marker's rules.
+        $marker = null !== $summaryMarker ? $summaryMarker($toggle, $header, self::precedes($panelBranch, $header)) : '';
         $attrs = $hasSiblings ? array() : $presentationAttributes($element);
         $attrs['summary'] = $this->summaryContentCarrier($toggle, $summaryHtml, '' !== $marker);
         if ( '' !== $marker ) {
@@ -310,6 +313,16 @@ final class DetailsPattern implements PatternRecognizerInterface
         return $hasSiblings
             ? $createBlock('core/group', $presentationAttributes($element), array( ...$before, $details, ...$after ), $element)
             : $details;
+    }
+
+    /** Whether an element comes before one of its siblings. */
+    private static function precedes(DOMElement $element, DOMElement $sibling): bool
+    {
+        for ( $node = $element->nextSibling; null !== $node; $node = $node->nextSibling ) {
+            if ( $node->isSameNode($sibling) ) return true;
+        }
+
+        return false;
     }
 
     /** Whether a wrapper around the panel also holds content the panel does not. */

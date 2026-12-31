@@ -124,6 +124,9 @@ final class AuthorStyleAnalysis
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
 
+    /** @var array<string, bool> {@see movesInState()} */
+    private array $movingStates = array();
+
     /** Elements tested against position- and neighbour-reading selectors by {@see positionalParents()} and {@see isUnreadByOtherElements()}; exposed for a performance test. */
     public static int $neighbourCandidateReads = 0;
     /** @var list<array{0: list<string>, 1: list<string>}>|null */
@@ -189,6 +192,18 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+
+    /**
+     * Whether an author rule that tests a state, given as the start of its
+     * selector (`[aria-expanded`), could turn, move or fade something.
+     */
+    public function movesInState(string $selector): bool
+    {
+        return $this->movingStates[$selector] ??= str_contains($this->combinedCss, $selector)
+            // A failed match proves nothing, so it counts as one.
+            && 0 !== preg_match('/' . preg_quote($selector, '/') . '(?![\w-])[^{}]*\{[^{}]*(?:transform|rotate|translate|scale|opacity|transition|--[\w-]+\s*:)/i', $this->combinedCss);
+    }
+
     /** The authored sheets as the editor canvas applies them. */
     public function canvasCss(): string
     {
