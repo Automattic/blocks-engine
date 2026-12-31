@@ -44,6 +44,16 @@ final class DeviceOverlayCascade
     /** @var SplObjectStorage<DOMElement,array<string,string>> */
     private SplObjectStorage $styles;
     private DeviceDocumentCopies $copies;
+    /** The document as captured, read by every baseline. */
+    private CssSelectorMatchCache $captured;
+    /** @var array<string,true> Selectors a replayed class or style can change. */
+    private array $swapped = array();
+    /** @var SplObjectStorage<DOMElement,true> Elements with a record of their own. */
+    private SplObjectStorage $replayed;
+    /** @var SplObjectStorage<DOMElement,array<string,array<string,string>>> */
+    private SplObjectStorage $declarations;
+    /** @var SplObjectStorage<DOMElement,array<string,array{0:string,1:array<string,mixed>}>> What each resolved context came from. */
+    private SplObjectStorage $sources;
     /** @var array<string,string> The device whose stylesheets each baseline reads. */
     private array $reading = array();
 
@@ -53,6 +63,9 @@ final class DeviceOverlayCascade
         $this->differences = new SplObjectStorage();
         $this->styles = new SplObjectStorage();
         $this->copies = new DeviceDocumentCopies();
+        $this->replayed = new SplObjectStorage();
+        $this->declarations = new SplObjectStorage();
+        $this->sources = new SplObjectStorage();
         $classes = new SplObjectStorage();
         $body = $author->sourceBody();
         $elements = $body->getElementsByTagName('*');
@@ -62,7 +75,7 @@ final class DeviceOverlayCascade
         // A record lists only the devices that differ from the captured one.
         $this->devices['desktop'] ??= new CssSelectorMatchCache();
 
-        $captured = new CssSelectorMatchCache();
+        $captured = $this->captured = new CssSelectorMatchCache();
         foreach ($this->devices as $device => $cache) {
             $replaces = false;
             foreach ($classes as $element) {
@@ -100,24 +113,40 @@ final class DeviceOverlayCascade
         }
         $this->devices = $baselines + $this->devices;
         $rules = array();
+        $tokens = array();
+        foreach ($classes as $element) $tokens += array_fill_keys(AuthorStyleAnalysis::swappedClasses($element) ?? array(), true);
         foreach ($author->overlayStyleRules() as $rule) {
             $selectors = array();
+            $swapped = false;
             foreach ($rule['selectors'] as $selector) {
                 $text = $selector['selector'];
                 if (!$selector['parsed']['supported'] || StyleResolver::selectorCarriesPseudoState($text)) continue;
                 $selectors[] = $text;
                 $this->selectors[$text] = $selector['parsed'];
+                if (!isset($this->swapped[$text]) && self::readsReplay($text, $tokens)) $this->swapped[$text] = true;
+                $swapped = $swapped || isset($this->swapped[$text]);
             }
             if (array() !== $selectors) $rules[] = array(
                 'selectors' => $selectors,
                 'declarations' => $rule['declarations'],
                 'conditions' => $rule['conditions'] ?? array(),
                 'layer' => $rule['layer'] ?? null,
+                'swapped' => $swapped,
                 'devices' => $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array(),
             );
         }
         $this->collection = CssSelectorMatchCache::uniqueCandidateCollection('device-overlay');
         $this->index = CssSubjectIndex::buildForSelectorLists($rules, fn(array $rule): array => array_map(fn(string $selector): array => $this->selectors[$selector], $rule['selectors']), attributeValues: true);
+    }
+
+    /** @param array<array-key,true> $tokens */
+    private static function readsReplay(string $selector, array $tokens): bool
+    {
+        // An escaped name may spell a class another way, so it counts as one.
+        if (str_contains($selector, '\\') || 1 === preg_match('/\[\s*(?:class|style)\b/i', $selector)) return true;
+        preg_match_all('/\.([\w\-\x80-\xff]+)/', $selector, $names);
+        foreach ($names[1] as $name) if (isset($tokens[$name])) return true;
+        return false;
     }
 
     private static function baseline(string $sheets, float $width): string
@@ -132,6 +161,7 @@ final class DeviceOverlayCascade
             if (!$element->hasAttribute($attribute)) continue;
             $record = json_decode($element->getAttribute($attribute), true);
             if (!is_array($record)) continue;
+            $this->replayed[$element] = true;
             $record = array_filter($record, 'is_string');
             if (CaptureEvidence::DEVICE_CLASS === $attribute) $classes[$element] = $record;
             else $this->styles[$element] = $record;
@@ -188,6 +218,7 @@ final class DeviceOverlayCascade
             if ($this->restsAsCaptured($device, $resting)) continue;
             $base = $this->context($element, $resting);
             $replayed = $this->context($element, $device);
+            if ($base === $replayed) continue;
             foreach (array('values', 'custom') as $kind) {
                 $changed = array_fill_keys(array_keys(array_diff_assoc($base[$kind], $replayed[$kind]) + array_diff_assoc($replayed[$kind], $base[$kind])), true);
                 unset($changed['@root-size']);
@@ -216,19 +247,51 @@ final class DeviceOverlayCascade
         if (isset($known[$view])) return $known[$view];
         $parent = $element->parentNode;
         $inherited = $parent instanceof DOMElement ? $this->context($parent, $view) : array('values' => array(), 'custom' => array());
-        $cache = $this->devices[$view];
-        $reading = $this->reading[$view] ?? $view;
-        $rules = array_filter(
-            $cache->styleRuleCandidates($element, $this->collection, $this->index),
-            static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true)
-        );
-        $matches = fn(string $selector): bool => $cache->matches($element, $selector, $this->selectors[$selector])['matches'];
-        // Hold media conditions constant: this comparison isolates the
-        // overlay, not responsive styles already owned by media queries.
-        $own = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $this->widths[$view], inlineOverride: SourceDeclarations::parse($cache->attribute($element, 'style') ?? ''));
-        $known[$view] = self::computed($own, $inherited, !$parent instanceof DOMElement);
+        [$key, $own] = $this->own($element, $view);
+        // Views that apply the same rules to the same inherited values agree.
+        foreach ($this->sources[$element] ?? array() as $other => [$otherKey, $otherInherited]) {
+            if ($otherKey === $key && $otherInherited === $inherited) $known[$view] = $known[$other];
+        }
+        $known[$view] ??= self::computed($own, $inherited, !$parent instanceof DOMElement);
         $this->contexts[$element] = $known;
+        $this->sources[$element] = array($view => array($key, $inherited)) + ($this->sources[$element] ?? array());
         return $known[$view];
+    }
+
+    /**
+     * The element's own declarations in a view, and a key naming what they
+     * depend on: most elements have the same ones in every view.
+     *
+     * @return array{0:string,1:array<string,string>}
+     */
+    private function own(DOMElement $element, string $view): array
+    {
+        $cache = $this->devices[$view];
+        $replayed = isset($this->replayed[$element]) && $cache !== $this->captured;
+        $rules = ($replayed ? $cache : $this->captured)->styleRuleCandidates($element, $this->collection, $this->index);
+        $gated = $conditional = false;
+        $swapped = $replayed;
+        foreach ($rules as $rule) {
+            $gated = $gated || array() !== $rule['devices'];
+            $conditional = $conditional || array() !== $rule['conditions'];
+            $swapped = $swapped || ($rule['swapped'] && $cache !== $this->captured);
+        }
+        $reading = $this->reading[$view] ?? $view;
+        $width = $this->widths[$view];
+        $key = ($swapped ? $view : '') . '|' . ($gated ? $reading : '') . '|' . ($conditional ? $width : '');
+        $known = $this->declarations[$element] ?? array();
+        if (!isset($known[$key])) {
+            if ($gated) $rules = array_filter($rules, static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true));
+            $matches = function (string $selector) use ($element, $cache, $replayed): bool {
+                $reader = $replayed || isset($this->swapped[$selector]) ? $cache : $this->captured;
+                return $reader->matches($element, $selector, $this->selectors[$selector])['matches'];
+            };
+            // Hold media conditions constant: this comparison isolates the
+            // overlay, not responsive styles already owned by media queries.
+            $known[$key] = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($cache->attribute($element, 'style') ?? ''));
+            $this->declarations[$element] = $known;
+        }
+        return array($key, $known[$key]);
     }
 
     /**
