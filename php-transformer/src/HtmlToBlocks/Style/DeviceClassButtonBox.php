@@ -13,18 +13,16 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
- * Block-axis sizes and padding that a button takes only with another device's
- * classes.
+ * Block-axis sizes that a layout-neutral button takes only with another
+ * device's classes.
  *
- * The capture overlay swaps those classes in at runtime, on the core/button
- * wrapper. The source matches no such rule at rest, so the rule has no link
- * arm and stays on the wrapper. A layout-neutral wrapper generates no box, so
- * the value must also reach the link inside it.
+ * AuthorSelectorProjector gives the rule its link arm. A neutral link that
+ * states no height at rest also carries an important `height:auto` reset, so
+ * the device's own height has to be restated against it.
  */
 final class DeviceClassButtonBox
 {
     private const PROPERTIES = array( 'height', 'min-height', 'max-height', 'block-size', 'min-block-size', 'max-block-size' );
-    private const PADDING = array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-block-start', 'padding-block-end', 'padding-inline', 'padding-inline-start', 'padding-inline-end' );
 
     /** @var array<string, true> Classes some element has only on another device. */
     private array $deviceOnlyClasses = array();
@@ -72,7 +70,7 @@ final class DeviceClassButtonBox
         }
         $sizes = array_filter(
             CssRuleAnalyzer::declarationList($body),
-            static fn (array $declaration): bool => in_array($declaration['name'], array_merge(self::PROPERTIES, self::PADDING), true)
+            static fn (array $declaration): bool => in_array($declaration['name'], self::PROPERTIES, true)
         );
         if ( array() === $sizes ) {
             return '';
@@ -98,14 +96,6 @@ final class DeviceClassButtonBox
         if ( array() !== $heights ) {
             $css .= $this->rule($arms, $neutral . ':not(' . $neutral . '-author-height):not(' . $neutral . '-conditional-height)', $heights, true);
         }
-        // The resting padding is restated with extra weight for a block that
-        // sets none of its own (AuthorStylesheetProjector). The device's
-        // padding takes the same weight, so the source order decides as before.
-        $padding = array_filter($sizes, static fn (array $declaration): bool => in_array($declaration['name'], self::PADDING, true));
-        if ( array() !== $padding ) {
-            $role = '.blocks-engine-role-control';
-            $css .= $this->rule($arms, $neutral, $padding, false, $role . $role, ':not([style*="padding"])');
-        }
         return $css;
     }
 
@@ -116,7 +106,7 @@ final class DeviceClassButtonBox
         if ( array() === array_intersect_key(array_fill_keys($named, true), $this->deviceOnlyClasses) ) {
             return false;
         }
-        $resting = $this->selectors->matchingSourceElements($selector, $parsed, $this->context);
+        $resting = $this->selectors->restingSourceElements($selector, $parsed, $this->context);
         foreach ( $this->controls as $control ) {
             if ( ! in_array($control, $resting, true) && ($this->deviceMatches->matches($control, $selector, $parsed, true)['matches'] ?? false) ) {
                 return true;
@@ -151,9 +141,9 @@ final class DeviceClassButtonBox
      * @param list<string> $arms
      * @param array<array-key, array{name: string, value: string}> $declarations
      */
-    private function rule(array $arms, string $wrapper, array $declarations, bool $important, string $weight = '', string $guard = ''): string
+    private function rule(array $arms, string $wrapper, array $declarations, bool $important): string
     {
-        $link = ':where(' . $wrapper . ')' . $weight . $this->selectors->buttonLinkTarget($this->context) . $guard;
+        $link = ':where(' . $wrapper . ')' . $this->selectors->buttonLinkTarget($this->context);
         $body = array_map(
             static fn (array $declaration): string => $declaration['name'] . ':'
                 . ($important ? CssValueInspector::withoutImportant($declaration['value']) . '!important' : $declaration['value']),

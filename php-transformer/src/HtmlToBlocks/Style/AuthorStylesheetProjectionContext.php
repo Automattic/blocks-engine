@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEvidenceState;
@@ -21,6 +22,8 @@ final class AuthorStylesheetProjectionContext
     private ?array $restingPanelClasses = null;
     /** @var list<string>|null */
     private ?array $swappedDeviceClasses = null;
+    /** @var array{controls: list<\DOMElement>, classes: array<array-key, true>, matches: CssSelectorMatchCache}|null */
+    private ?array $deviceControls = null;
 
     /** @var array<string, bool> Text => whether the emitted markup holds it. */
     private array $emitted = array();
@@ -86,6 +89,33 @@ final class AuthorStylesheetProjectionContext
         return $this->restingPanelClasses ??= $this->emits(CapturedPanelClassProjector::ATTRIBUTE)
             ? CapturedPanelClassProjector::restingClasses($this->authorStyles->sourceBody())
             : array();
+    }
+
+    /**
+     * Links and buttons whose classes another captured device changes, and the
+     * classes only such a device gives them.
+     *
+     * @return array{controls: list<\DOMElement>, classes: array<array-key, true>, matches: CssSelectorMatchCache}
+     */
+    public function deviceControls(): array
+    {
+        if ( null === $this->deviceControls ) {
+            $controls = $classes = array();
+            // Matches a control as if it had the classes of all its devices.
+            $matches = new CssSelectorMatchCache();
+            if ( $this->emits(CaptureEvidence::DEVICE_CLASS) ) {
+                foreach ( $this->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
+                    if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) continue;
+                    $added = array_values(array_diff(AuthorStyleAnalysis::swappedClasses($element) ?? array(), SourceDom::classNames($element)));
+                    if ( array() === $added || '' === $this->selectorProjections->controlMarker($this->authorStyles->sourcePath($element)) ) continue;
+                    $matches->assumeClasses($element, $added);
+                    $controls[] = $element;
+                    $classes += array_fill_keys($added, true);
+                }
+            }
+            $this->deviceControls = array( 'controls' => $controls, 'classes' => $classes, 'matches' => $matches );
+        }
+        return $this->deviceControls;
     }
 
     /**

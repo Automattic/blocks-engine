@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
@@ -594,7 +595,11 @@ final class GeneratedBlockStyleProjector
                 // While the control shows, a neutralized wrapper stays boxless:
                 // the link is the source item and owns its flex and grid sizing.
                 $shown = $participation->neutralizeButtonsWrapper() ? 'contents' : 'block';
-                $selector = '.' . $marker . '.' . $marker . '.wp-block-buttons:has(>.' . $marker . '.wp-block-button:only-child)';
+                // Classes another device lacks can be what hides the control here.
+                $live = $this->styleResolver->authorViewport->overlayChanges($sourceControl, 'display')
+                    ? array_values(array_intersect(AuthorStyleAnalysis::swappedClasses($sourceControl) ?? array(), SourceDom::classNames($sourceControl)))
+                    : array();
+                $selector = '.' . $marker . '.' . $marker . '.wp-block-buttons:has(>.' . $marker . '.wp-block-button' . CssIdent::compoundClassSelector($live) . ':only-child)';
                 foreach ( $displayRules as $conditions => $properties ) {
                     if ( ! isset($properties['display']) ) continue;
                     $hidden = 'none' === CssValueInspector::comparable($properties['display']);
