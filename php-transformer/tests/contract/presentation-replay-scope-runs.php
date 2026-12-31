@@ -31,9 +31,10 @@ foreach (eval('return ' . $rows[1] . ';') as $row) {
     $assert(3 === count($row) && 'assets/shared.css' === $row[0] && hash('sha256', 'shared') === $row[1], 'A file row carries only what every occurrence of the file shares: path, whole content hash and flags.');
 }
 
-$start = strpos($bootstrap, '$blocks_engine_presentation_scopes_rows');
+$start = strpos($bootstrap, '$blocks_engine_presentation_styles');
 $end = strpos($bootstrap, '$blocks_engine_presentation_matches', $start);
 eval(substr($bootstrap, $start, $end - $start));
+$blocks_engine_presentation_sequence = $blocks_engine_presentation_styles();
 $assert(6 === count($blocks_engine_presentation_sequence), 'The replay loop expands the run to one style per scope.');
 foreach ($blocks_engine_presentation_sequence as $index => $style) {
     $assert(array($scopes[$index]) === $style['scopes'] && 'assets/shared.css' === $style['target_path'], 'Expanded style ' . $index . ' keeps its scope and resource in order.');
