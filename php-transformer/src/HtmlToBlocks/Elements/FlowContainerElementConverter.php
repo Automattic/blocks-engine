@@ -200,10 +200,9 @@ final class FlowContainerElementConverter implements ElementConverter
         }
 
         $this->formDispatcher->capturePseudoFormFallback($element, $fallbacks);
-        $block = $this->context->recognizePatterns($element, $fallbacks, array( TabsPattern::class ));
-        if ( null !== $block ) {
-            $this->session->rememberNativeTabControls($element);
-            return ConversionOutcome::handled($block);
+        $tabs = $this->tabsClaim($element, $fallbacks);
+        if ( null !== $tabs ) {
+            return $tabs;
         }
         if ( 'div' === $tagName && 0 === SourceDom::childElementCount($element) && '' === trim($element->textContent)
             && ! $this->runtimeIslands->isRuntimeDomTarget($element)
@@ -680,7 +679,16 @@ final class FlowContainerElementConverter implements ElementConverter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function semanticPatternClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
+    public function tabsClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
+    {
+        $block = $this->context->recognizePatterns($element, $fallbacks, array(TabsPattern::class));
+        if (null === $block) return null;
+        $this->session->rememberNativeTabControls($element);
+        return ConversionOutcome::handled($block);
+    }
+
+    /** @param array<int, array<string, mixed>> $fallbacks */
+    public function semanticPatternClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
     {
         $accordion = $this->accordionClaim($element, $fallbacks);
         if ( null !== $accordion ) {
@@ -705,7 +713,7 @@ final class FlowContainerElementConverter implements ElementConverter
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
-    private function navigationClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
+    public function navigationClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
     {
         if ( $this->shouldDeferNavigationPatternToChildren($element)
             || ( ! $this->navigationPattern->discovery->claimsBeforeAuthorOwnedLayout($element)

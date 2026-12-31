@@ -131,7 +131,35 @@ final class RichTextElementConverter implements ElementConverter
         ), array_merge(null === $text ? array() : array($text), $decorations));
     }
 
-    /** @return array<string, mixed>|null */
+    /**
+     * A layout slot may replace exactly one source element, not its surrounding box.
+     * @param array<string,mixed> $block
+     */
+    public function keepsSourceElement(DOMElement $source, array $block): bool
+    {
+        if (!in_array($block['blockName'], array('core/heading', 'core/paragraph', 'core/list', 'core/quote', 'core/image', 'core/preformatted', 'core/separator'), true)
+            || !empty($block['attrs']['wrappers'])) {
+            return false;
+        }
+        $html = $this->runtime->renderStaticBlock($block);
+        $document = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseFragment('<body>' . $html . '</body>');
+        $body = $document->getElementsByTagName('body')->item(0);
+        $saved = $body?->firstElementChild;
+        if (!$saved instanceof DOMElement || $saved->tagName !== $source->tagName || $body->childElementCount !== 1
+            || trim($body->textContent) !== trim($saved->textContent)) {
+            return false;
+        }
+        $classes = static fn (DOMElement $element): array => preg_split('/\s+/', trim($element->getAttribute('class')), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        foreach (array($source, $saved) as $element) {
+            foreach ($element->attributes as $attribute) {
+                if ('class' !== $attribute->name && $saved->getAttribute($attribute->name) !== $source->getAttribute($attribute->name)) return false;
+            }
+        }
+        return array() === array_diff($classes($source), $classes($saved))
+            && SourceDom::innerHtmlPreservingWhitespace($saved) === SourceDom::innerHtmlPreservingWhitespace($source);
+    }
+
+    /** @return array<string,mixed>|null */
     private function convertHeading(DOMElement $element, int $level): ?array
     {
         $target         = $this->richTextMaterializer->blockFragmentTarget($element);

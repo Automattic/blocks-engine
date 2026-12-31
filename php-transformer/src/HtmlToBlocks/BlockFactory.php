@@ -131,7 +131,7 @@ final class BlockFactory
         // Generated/custom blocks own their save implementation. The core
         // factory cannot regenerate it from attributes; retain its literal
         // fragments and child slots rather than replacing them with ''.
-        if ( ! str_starts_with($name, 'core/') ) {
+        if ( ! str_starts_with($name, 'core/') || ('core/html' === $name && (array() !== $innerBlocks || !empty($block['_authored_html_layout']))) ) {
             $rebuilt['innerHTML'] = $block['innerHTML'] ?? '';
             $rebuilt['innerContent'] = $block['innerContent'] ?? array();
         }

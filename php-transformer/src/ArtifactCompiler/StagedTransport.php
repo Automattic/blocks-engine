@@ -251,7 +251,7 @@ trait StagedTransport
 
     private function preparedPageCompiler(?ChromeJournalStore $chromeJournals = null): self
     {
-        $compiler = new self(beforeDocumentTransform: $this->beforeDocumentTransform);
+        $compiler = new self(beforeDocumentTransform: $this->beforeDocumentTransform, layout: $this->layout);
         $compiler->pages->chromeJournals = $chromeJournals ?? new MemoryChromeJournalStore();
         $compiler->pages->cssRuleTrees = $this->pages->cssRuleTrees;
         $compiler->pages->htmlTransformerAnalysisCache = $this->pages->htmlTransformerAnalysisCache ?? new HtmlTransformerAnalysisCache();
@@ -1335,7 +1335,7 @@ trait StagedTransport
             // Shared plans name shared text by reference and selector evidence by
             // shared file path; workers from before that change must reject them.
             'shared_text' => 'references',
-        );
+        ) + ('html' === $this->layout ? array('layout' => 'html') : array());
     }
 
     /** @param mixed $options */

@@ -66,7 +66,7 @@ final class CoreHtmlFallbackEvidence
         foreach ($blocks as $index => $block) {
             if (!is_array($block)) continue;
             $blockPath = $path . '.' . $index;
-            if ('core/html' === ($block['blockName'] ?? null)) {
+            if ('core/html' === ($block['blockName'] ?? null) && empty($block['_authored_html_layout']) && empty($block['innerBlocks'])) {
                 $source = self::sourceForPath($provenance, $blockPath);
                 $fallback = $fallbacks[(string) ($source['selector'] ?? '')][0] ?? array();
                 $fragment = (string) ($source['source_fragment'] ?? '');

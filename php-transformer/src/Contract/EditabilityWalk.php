@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\Contract;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /** One pass over a block tree, accumulating the editability metrics and signals EditabilityReport assembles. */
 final class EditabilityWalk
@@ -41,7 +42,7 @@ final class EditabilityWalk
     }
 
     /** @param array<int,mixed> $blocks @param array<int,int> $path */
-    public function walk(array $blocks, int $depth, array $path): void
+    public function walk(array $blocks, int $depth, array $path, bool $insideHtmlLayout = false): void
     {
         foreach ($blocks as $index => $block) {
             if (!is_array($block)) continue;
@@ -85,7 +86,11 @@ final class EditabilityWalk
             } else {
                 $this->metrics['content_block_count']++;
             }
-            if ('core/html' === $name || 'core/freeform' === $name || isset($this->rawHtmlBlockNames[$name])) {
+            $htmlLayout = 'core/html' === $name && (!empty($block['_authored_html_layout']) || array() !== $innerBlocks);
+            if ($htmlLayout) {
+                $this->metrics['html_layout_block_count'] = ($this->metrics['html_layout_block_count'] ?? 0) + 1;
+                $this->signals[] = $this->signal('html_layout_block', $blockPath, $name);
+            } elseif ('core/html' === $name || 'core/freeform' === $name || isset($this->rawHtmlBlockNames[$name])) {
                 $this->metrics['raw_html_block_count']++;
                 $this->signals[] = $this->signal('raw_html_block', $blockPath, $name);
             }
@@ -115,8 +120,30 @@ final class EditabilityWalk
                 ), static fn(mixed $value): bool => is_bool($value) || is_int($value) || '' !== $value);
             }
             $this->inspectAttributes($attrs, $name, $blockPath, $this->provenanceByBlockPath[implode('.', $blockPath)] ?? array());
-            if (array() !== $innerBlocks) $this->walk($innerBlocks, $depth + 1, $blockPath);
+            if ($htmlLayout || $insideHtmlLayout) $this->countLayoutContent($block, $name);
+            if (array() !== $innerBlocks) $this->walk($innerBlocks, $depth + 1, $blockPath, $htmlLayout || $insideHtmlLayout);
         }
+    }
+
+    /** Count content in this block's own saved pieces, not in its child slots. */
+    private function countLayoutContent(array $block, string $name): void
+    {
+        $html = ArrayField::string($block, 'innerHTML');
+        $body = HtmlSerialization::parseFragment('<body>' . $html . '</body>')->getElementsByTagName('body')->item(0);
+        if (null === $body) return;
+        $xpath = new \DOMXPath($body->ownerDocument);
+        $visible = 'not(ancestor-or-self::*[@hidden or self::script or self::style or self::template or self::svg])';
+        $text = '';
+        foreach ($xpath->query('.//text()[' . $visible . ']', $body) ?: array() as $node) $text .= $node->textContent;
+        $chars = mb_strlen(preg_replace('/\s+/u', '', $text) ?? '', 'UTF-8');
+        $images = $xpath->query('.//img[' . $visible . ']', $body);
+        $pictures = false === $images ? 0 : $images->length;
+        $this->metrics['html_layout_text_characters'] = ($this->metrics['html_layout_text_characters'] ?? 0) + $chars;
+        $this->metrics['html_layout_picture_count'] = ($this->metrics['html_layout_picture_count'] ?? 0) + $pictures;
+        $this->metrics['html_layout_editable_text_characters'] = ($this->metrics['html_layout_editable_text_characters'] ?? 0)
+            + (isset(self::RICH_TEXT_ATTRIBUTES[$name]) || 'core/preformatted' === $name ? $chars : 0);
+        $this->metrics['html_layout_editable_picture_count'] = ($this->metrics['html_layout_editable_picture_count'] ?? 0)
+            + ('core/image' === $name ? $pictures : 0);
     }
 
     private function isWrapper(string $name): bool

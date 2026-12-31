@@ -962,7 +962,7 @@ final class SitePlanRun
         $tokens = array_merge($tokens, $this->tokens($withheld));
         $plan = array(
             'schema' => WordPressSitePlan::SCHEMA,
-            'source' => array('schema' => $this->compiled['schema'] ?? null, 'source_hash' => $this->compiled['source_hash'] ?? null, 'entry_path' => $this->compiled['entry_path'] ?? null, 'provenance' => $data['provenance'], 'source_documents' => TemplateSurfaces::sourceCatalog($this->compiled['pages'] ?? array())),
+            'source' => array('schema' => $this->compiled['schema'] ?? null, 'source_hash' => $this->compiled['source_hash'] ?? null, 'entry_path' => $this->compiled['entry_path'] ?? null, 'provenance' => $data['provenance'], 'source_documents' => TemplateSurfaces::sourceCatalog($this->compiled['pages'] ?? array())) + ('html' === ($this->compiled['layout'] ?? null) ? array('layout' => 'html') : array()),
             'pages' => $pages,
             'templates' => $templates,
             'template_parts' => $parts,

@@ -998,9 +998,11 @@ final class Runtime
     }
 
     /**
+     * Render saved markup only, without running WordPress render hooks.
+     *
      * @param array<string, mixed> $block
      */
-    private function renderStaticBlock(array $block): string
+    public function renderStaticBlock(array $block): string
     {
         $innerContent = $block['innerContent'] ?? null;
         $innerBlocks  = $block['innerBlocks'] ?? array();
