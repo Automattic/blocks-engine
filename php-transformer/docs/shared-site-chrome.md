@@ -11,7 +11,9 @@ Generated shell references mark Core's transport element with
 `blocks-engine-shell-transport`. Frontend support CSS gives that transport
 `display: contents`, with zero added specificity. The source header/footer
 inside the part remains unchanged, including its tag and sticky/fixed rules.
-The editor retains Core's selection element. Generated PHP no longer strips
+The editor retains Core's selection element, whose own box lets clicks through:
+in a pinned layer it can cover the page. A click on the part's outermost blocks
+selects the part (`EditorShellTransportRuntime`). Generated PHP no longer strips
 outer HTML using a slug allowlist.
 
 A headingless, footer-only page can also move its wrapper chain to the
