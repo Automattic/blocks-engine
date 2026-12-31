@@ -72,5 +72,22 @@ foreach (array(
     $assert(1 === substr_count($markup, '{"className":"captured-dialog-closed-content"}') && 1 === substr_count($markup, '{"className":"captured-dialog-open-content"}'), "a different {$difference} keeps both states", $markup);
 }
 
+// Deep snapshots stay editable too: each keeps its state envelope and its
+// panel as Groups, never as a generated shell.
+$snapshot = static function (string $title): string {
+    $layers = '';
+    for ($level = 1; $level <= 17; ++$level) $layers .= '<section class="note-layer-' . $level . '"><p>Layer ' . $level . '</p>';
+    return '<div class="note-panel blocks-engine-source-div-panel-1"><h3 id="note-title">' . $title . '</h3>' . $layers . '<p>Paper or email.</p>' . str_repeat('</section>', 17) . '</div>';
+};
+[$markup, $dialog] = $compile($snapshot('Write a note'), $snapshot('Send a note'));
+$assert(!str_contains($markup, 'layout-shell'), 'a deep dialog holds no generated shell', $markup);
+foreach (array('closed' => 'Write a note', 'open' => 'Send a note') as $state => $title) {
+    $envelope = $dialog['innerBlocks']['closed' === $state ? 0 : 1] ?? array();
+    $panel = $envelope['innerBlocks'][0] ?? array();
+    $assert('core/group' === ($envelope['blockName'] ?? null) && str_contains($envelope['attrs']['className'] ?? '', 'captured-dialog-' . $state . '-content')
+        && 'core/group' === ($panel['blockName'] ?? null) && str_contains($panel['attrs']['className'] ?? '', 'note-panel')
+        && 'core/heading' === ($panel['innerBlocks'][0]['blockName'] ?? null) && str_contains($panel['innerBlocks'][0]['innerHTML'] ?? '', $title), "the deep {$state} snapshot stays editable Groups inside its state envelope", $markup);
+}
+
 if (0 !== $failures) exit(1);
 echo "captured-dialog-single-state-copy: ok\n";

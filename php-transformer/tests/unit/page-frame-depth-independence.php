@@ -60,6 +60,16 @@ $cases = array(
         'shells' => array(0, 0),
         'depths' => array(6, 13),
     ),
+    'boxes with different attributes are no shared frame, against the wrapper ratio' => array(
+        'pages' => array($frame($deep(2)), str_replace('frame shade', 'other shade', $frame($visual, 1))),
+        'shells' => array(0, 1),
+        'depths' => array(5, 9),
+    ),
+    'a page compiled alone has no shared frame, against the wrapper ratio' => array(
+        'pages' => array($frame($visual, 1)),
+        'shells' => array(1),
+        'depths' => array(9),
+    ),
     'deep own wrappers' => array(
         'pages' => array($frame($deep(2)), $frame($nest('own', 6, $deep(14)))),
         'shells' => array(0, 0),

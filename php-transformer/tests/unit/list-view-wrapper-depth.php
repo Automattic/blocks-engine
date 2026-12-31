@@ -65,4 +65,14 @@ foreach (array('ancestor', 'branch', 'sibling') as $prefix) {
 if (2 !== substr_count($result['serialized_blocks'], '<!-- wp:paragraph')) {
     throw new RuntimeException('Both branches must retain native editable paragraphs.');
 }
+// A run around a branching Group that is deeper than the reported depth limit:
+// the run, the branching Group and its branch all stay Groups.
+$html = '<p>Fresh bread</p>';
+for ($i = 18; $i > 0; --$i) $html = '<div id="shelf-' . $i . '">' . $html . '</div>';
+$html = '<div id="display-shelves"><p>Today’s selection</p>' . $html . '</div>';
+for ($i = 4; $i > 0; --$i) $html = '<div id="case-' . $i . '">' . $html . '</div>';
+$result = (new HtmlTransformer())->transform($html)->toArray();
+if (str_contains($result['serialized_blocks'], '/layout-shell ') || 24 !== $height($result['blocks'])) {
+    throw new RuntimeException('A run around a deep branching Group must stay native: ' . $result['serialized_blocks']);
+}
 echo "list-view-wrapper-depth: passed\n";
