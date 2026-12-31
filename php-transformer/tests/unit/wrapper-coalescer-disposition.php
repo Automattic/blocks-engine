@@ -55,7 +55,7 @@ $elementFrom = static function (string $html): DOMElement {
  * @param array<int,string> $runtimeDomSelectors
  * @param array<string, Closure> $overrides
  */
-$makeCoalescer = static function (array $runtimeDomSelectors = array(), array $overrides = array()) use ($elementFrom): WrapperCoalescer {
+$makeCoalescer = static function (array $runtimeDomSelectors = array(), array $overrides = array(), array $selectors = array(), ?HtmlTransformerSession &$session = null) use ($elementFrom): WrapperCoalescer {
     $runtime = new Runtime();
     $session = new HtmlTransformerSession($runtime, new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription(new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier(), new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer()));
 
@@ -69,6 +69,11 @@ $makeCoalescer = static function (array $runtimeDomSelectors = array(), array $o
         throw new RuntimeException('No source body parsed');
     }
     $session->installAuthorStyleAnalysis(new AuthorStyleAnalysis('', '', array(), $sourceBody));
+    $session->authorStyleAnalysis()->installStyleRules(array_map(static fn (string $selector, int $order): array => array(
+        'order' => $order,
+        'selectors' => array(array('selector' => $selector, 'parsed' => \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::parse($selector))),
+        'declarations' => array('color' => 'red'),
+    ), $selectors, array_keys($selectors)));
     $session->installLayoutGeometryState(new LayoutGeometryState());
 
     $sourceElementClassifier = new SourceElementClassifier();
@@ -223,5 +228,21 @@ if ( array() !== $failures ) {
 $wideWrapper = $elementFrom('<div><div>' . str_repeat('<span>Copy</span>', 128) . '</div></div>');
 if ($plain->selectorMatchingSurvivesWrapperCoalescing($wideWrapper, $wideWrapper->firstElementChild)) {
     throw new RuntimeException('A selector-survival proof outside its element budget must preserve the wrapper.');
+}
+// An element below the fold keeps its attributes and siblings: only a rule
+// that can read a folded box above it is matched against it, before and after.
+$links = '';
+$rules = array();
+for ($i = 0; $i < 40; ++$i) {
+    $links .= '<a class="link-' . $i . '">Copy</a>';
+    array_push($rules, '.link-' . $i, 'section .link-' . $i);
+}
+$card = $elementFrom('<section><div class="card"><div class="meta">' . $links . '</div></div></section>')->firstElementChild;
+$coalescer = $makeCoalescer(array(), array(), $rules, $session);
+if (!$coalescer->selectorMatchingSurvivesWrapperCoalescing($card, $card->firstElementChild, true)) throw new RuntimeException('Rules that name no folded box survive the fold.');
+$matches = $session->sourceStyleResolutionState()->selectorMatchCache->matchExecutions;
+if ($matches > 40 * 6) throw new RuntimeException('A fold must not match every rule against every element below it: ' . $matches);
+foreach (array('.card > .meta > .link-3', '.card .meta .link-3', ':is(.card .meta) .link-3', 'section > div > div > a') as $rule) {
+    if ($makeCoalescer(array(), array(), array_merge($rules, array($rule)))->selectorMatchingSurvivesWrapperCoalescing($card, $card->firstElementChild, true)) throw new RuntimeException('A rule that reads both boxes above an element must keep them: ' . $rule);
 }
 echo 'Wrapper coalescer disposition tests: ' . $assertions . " passed\n";
