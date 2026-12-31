@@ -243,6 +243,17 @@ final class SourceDeclarations
         return $base;
     }
 
+    /**
+     * Whether a style states a property itself or through `margin` or `padding`.
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function declares(array $declarations, string $property): bool
+    {
+        return isset($declarations[$property])
+            || ( 1 === preg_match('/^(margin|padding)-(?:top|right|bottom|left)$/', $property, $match) && isset($declarations[$match[1]]) );
+    }
+
     public static function isAllReset(string $value): bool
     {
         $value = strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', $value) ?? $value));

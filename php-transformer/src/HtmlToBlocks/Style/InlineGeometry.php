@@ -585,7 +585,7 @@ final class InlineGeometry
 
         if (null !== $this->deviceOverlayChanges) {
             foreach (array_keys($geometry) as $property) {
-                if (!isset($declarations[$property]) && ($this->deviceOverlayChanges)($element, $property)) unset($geometry[$property]);
+                if (!SourceDeclarations::declares($declarations, $property) && ($this->deviceOverlayChanges)($element, $property)) unset($geometry[$property]);
             }
         }
         $this->capAbsoluteWidthToContainingBlock($element, $geometry);
@@ -631,7 +631,7 @@ final class InlineGeometry
         foreach ($geometry as $property => $value) {
             // Device runtimes replace the inline style after load. A promoted
             // important carrier would freeze the default document's geometry.
-            if ( isset($deviceProperties[$property]) ) {
+            if ( SourceDeclarations::declares($deviceProperties, $property) ) {
                 $normalPriorityDeclarations[] = $property . ':' . $value;
                 $normalPriorityOverrides[] = $property;
                 continue;
@@ -764,8 +764,11 @@ final class InlineGeometry
         $dropped = array();
         foreach ( $deviceStyles as $device => $style ) {
             if ( ! is_string($style) || 1 !== preg_match('/^[a-z][a-z0-9_-]{0,63}$/', (string) $device) ) continue;
-            foreach ( array_diff_key(array_intersect_key($geometry, $declarations), SourceDeclarations::parse($style)) as $property => $_value ) {
-                $dropped[ $property ][] = (string) $device;
+            $declaredThere = SourceDeclarations::parse($style);
+            foreach ( array_keys($geometry) as $property ) {
+                if ( SourceDeclarations::declares($declarations, $property) && ! SourceDeclarations::declares($declaredThere, $property) ) {
+                    $dropped[ $property ][] = (string) $device;
+                }
             }
         }
 
