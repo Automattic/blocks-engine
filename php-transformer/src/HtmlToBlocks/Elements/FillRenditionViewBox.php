@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use DOMElement;
 
 /**
@@ -28,12 +29,18 @@ use DOMElement;
  * natural size) state; where they are absent the declaration is invalid and
  * the image stays the plain cover crop. Where the box keeps the captured
  * aspect the result is that same crop.
+ *
+ * The declared size of the original is only a claim, and the capture may hold
+ * the whole original instead of a crop. A crop has the shape of the box it was
+ * cut for, so a file unlike every box the host was captured at is taken as it
+ * is: a frame of another shape would letterbox it.
  */
 final class FillRenditionViewBox
 {
     public function __construct(
         private readonly HtmlTransformerSession $session,
-        private readonly StyleResolver $styleResolver
+        private readonly StyleResolver $styleResolver,
+        private readonly ImageUrlResolver $imageUrls
     ) {
     }
 
@@ -44,8 +51,8 @@ final class FillRenditionViewBox
      */
     public function carrierClass(DOMElement $host, DOMElement $image): ?string
     {
-        $original = self::centeredFillOriginal($host);
-        if (null === $original || ! $this->coversItsBox($image)) {
+        $original = self::centeredFillOriginal($host->getAttribute('data-image-info'));
+        if (null === $original || ! $this->coversItsBox($image) || $this->fitsNoCapturedBox($host, $image)) {
             return null;
         }
         $ratio = self::number($original[0]) . ' / ' . self::number($original[1]);
@@ -67,13 +74,14 @@ final class FillRenditionViewBox
     }
 
     /**
-     * The original's size when the host declares a centered `fill` of it.
+     * The original's size when the host's `data-image-info` declares a
+     * centered `fill` of it.
      *
      * @return array{0: float, 1: float}|null
      */
-    private static function centeredFillOriginal(DOMElement $host): ?array
+    public static function centeredFillOriginal(string $imageInfo): ?array
     {
-        $info = json_decode(trim($host->getAttribute('data-image-info')), true);
+        $info = json_decode(trim($imageInfo), true);
         if (! is_array($info) || ! is_array($info['imageData'] ?? null)) {
             return null;
         }
@@ -103,6 +111,17 @@ final class FillRenditionViewBox
             return null;
         }
         return array((float) $width, (float) $height);
+    }
+
+    /**
+     * Whether the image file is known to have another shape than the host's
+     * box at every captured viewport, so it is no crop cut for that box.
+     */
+    private function fitsNoCapturedBox(DOMElement $host, DOMElement $image): bool
+    {
+        $boxes = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($host);
+
+        return null !== $boxes && false === $this->imageUrls->matchesAnyRenderedShape($this->imageUrls->sourceUrl($image), $boxes);
     }
 
     /** Whether the image is a centered cover crop sized to its whole box. */

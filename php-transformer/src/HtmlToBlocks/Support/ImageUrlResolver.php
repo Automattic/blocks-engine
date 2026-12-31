@@ -152,6 +152,22 @@ final class ImageUrlResolver
     }
 
     /**
+     * Whether the image file has the shape of one of these boxes, or null when
+     * its size is unknown.
+     *
+     * @param list<array{viewport: float, width: float, height: float}> $boxes
+     */
+    public function matchesAnyRenderedShape(string $url, array $boxes): ?bool
+    {
+        $ratio = $this->intrinsicAspectRatio($url);
+        if ( null === $ratio ) return null;
+        foreach ( $boxes as $box ) {
+            if ( self::matchesRenderedShape($ratio, array( $box )) ) return true;
+        }
+        return false;
+    }
+
+    /**
      * Rewrite every source image's `src` to its resolved source URL.
      *
      * Uses a static node set: indexed iteration of a live DOMNodeList can
