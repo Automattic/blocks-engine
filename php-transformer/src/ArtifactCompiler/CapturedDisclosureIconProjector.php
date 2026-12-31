@@ -33,8 +33,9 @@ final class CapturedDisclosureIconProjector
         foreach ($report['pages'] as $page) {
             $index = $routes->pathIndex($routes->path((string) ($page['sourceUrl'] ?? '')));
             if (null === $index || ! str_contains((string) $files[$index]['content'], CaptureEvidence::COMPONENT_DISCLOSURE . '=')) continue;
-            $observed = self::observedIcons($page['components'] ?? array());
-            $classes = self::observedClasses($page['components'] ?? array());
+            $controls = self::observedControls($page['components'] ?? array());
+            $observed = self::observedIcons($controls);
+            $classes = self::observedClasses($controls);
             if (array() === $observed && array() === $classes) continue;
             $document = HtmlSerialization::parseDocument((string) $files[$index]['content']);
             $attached = false;
@@ -64,12 +65,13 @@ final class CapturedDisclosureIconProjector
      * control shows in one state and by the icon's position in it. Controls
      * that look the same and disagree about the other state prove nothing.
      *
+     * @param list<array{closed: DOMElement, open: DOMElement}> $observedControls
      * @return array<string, array<int, string>>
      */
-    private static function observedIcons(mixed $components): array
+    private static function observedIcons(array $observedControls): array
     {
         $observed = array();
-        foreach (self::observedControls($components) as $controls) {
+        foreach ($observedControls as $controls) {
             foreach (array(false, true) as $open) {
                 $shown = SvgDisclosureIndicator::svgs($controls[$open ? 'open' : 'closed']);
                 $other = SvgDisclosureIndicator::svgs($controls[$open ? 'closed' : 'open']);
@@ -90,13 +92,14 @@ final class CapturedDisclosureIconProjector
      * what the closed control shows. A press also focuses the control: a class
      * named for that belongs to the focus, which leaves while the panel stays.
      *
+     * @param list<array{closed: DOMElement, open: DOMElement}> $observedControls
      * @return array<string, array{open: list<string>, focus: list<string>}>
      */
-    private static function observedClasses(mixed $components): array
+    private static function observedClasses(array $observedControls): array
     {
         $observed = array();
-        foreach (self::observedControls($components) as $controls) {
-            $gained = array_values(array_diff(SourceDom::tokens($controls['open']->getAttribute('class')), SourceDom::tokens($controls['closed']->getAttribute('class'))));
+        foreach ($observedControls as $controls) {
+            $gained = array_values(array_diff(SourceDom::tokens($controls['open']->getAttribute('class')), SourceDom::tokens($controls['closed']->getAttribute('class')), array('')));
             $focus = array_values(preg_grep('/(?:^|[-_])focus(?:ed)?(?:$|[-_])/i', $gained) ?: array());
             $observed[self::key($controls['closed'], false)][] = array('open' => array_values(array_diff($gained, $focus)), 'focus' => $focus);
         }

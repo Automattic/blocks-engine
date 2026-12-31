@@ -1352,6 +1352,12 @@ final class StyleResolver implements ElementPresentationResolver
         return $families;
     }
 
+    /** {@see AuthorStyleAnalysis::movesInState()} */
+    public function movesInState(string $selector): bool
+    {
+        return $this->session->authorStyleAnalysis()->movesInState($selector);
+    }
+
     /** {@see AuthorStyleAnalysis::mayTakeOtherTextColor()} */
     public function mayTakeOtherTextColor(DOMElement $element, string $color): bool
     {

@@ -9,6 +9,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedDisclosureIcon;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\BlockValidityValidator;
 
 $failures = 0;
@@ -21,10 +23,10 @@ $assert = static function (bool $condition, string $message, string $detail) use
 $button = static fn (bool $open, string $gained = ''): string => '<button type="button" class="toggle' . $gained . '" aria-label="' . ($open ? 'less' : 'more') . '" aria-expanded="' . ($open ? 'true' : 'false') . '" ' . CaptureEvidence::COMPONENT_DISCLOSURE . '="0"><span><svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor"><path d="M2 5l8 8 8-8z"/></svg></span></button>';
 $panel = '<div class="collapse"><span id="t" role="button" style="display:none" aria-expanded="false" aria-controls="p"></span><div id="p" role="region" aria-labelledby="t" style="height:0;overflow:hidden"><ul><li>Answer by mail</li></ul></div></div>';
 /** @return array{string, string, string} Block markup, stylesheet and block validity. */
-$compile = static function (string $content, string $gained) use ($button): array {
+$compile = static function (string $content, string $gained, string $turned = '.toggle.turned') use ($button): array {
     $url = 'https://example.test/plans/';
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => array(
-        'website/index.html' => '<!doctype html><html><head><style>.plan{color:#333}.toggle{display:flex;padding:0;border:0;background:transparent;color:#333}.toggle.turned svg{transform:rotate(180deg)}.toggle.btn--focus,.toggle:hover{opacity:var(--dim,.7)}</style></head><body><main><h1>Plans</h1><div class="plan">' . $content . '</div></main></body></html>',
+        'website/index.html' => '<!doctype html><html><head><style>.plan{color:#333}.toggle{display:flex;padding:0;border:0;background:transparent;color:#333}' . $turned . ' svg{transform:rotate(180deg)}.toggle.btn--focus,.toggle:hover{opacity:var(--dim,.7)}</style></head><body><main><h1>Plans</h1><div class="plan">' . $content . '</div></main></body></html>',
         'capture-receipt.json' => (string) json_encode(array('schema' => CaptureEvidence::CAPTURE_RECEIPT_SCHEMA, 'routes' => array(array('url' => $url, 'path' => 'website/index.html')))),
         'interaction-states.json' => (string) json_encode(array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_V2_SCHEMA, 'pages' => array(array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_V2_SCHEMA, 'sourceUrl' => $url, 'components' => array(array(
             'kind' => 'disclosure', 'status' => 'captured', 'initial' => 'closed', 'selector' => 'body > button', 'panel' => 'body > div',
@@ -59,6 +61,19 @@ $assert(! str_contains($rule($css, '[open]>summary :is(svg,img)'), '.7'), 'the o
 // A toggle above its panel that gains no classes gets none of it.
 [, $plain] = $compile('<div class="head">' . $button(false) . '</div>' . $panel, '');
 $assert(! str_contains($plain, '>summary{order:1}') && ! str_contains($plain, 'summary:focus>') && '' === $rule($plain, '[open]>summary :is(svg,img)'), 'a toggle above its panel stays as it is', $plain);
+
+// Nor does it need a class: a rule may turn the arrow by the button's own state.
+[, $stated] = $compile('<div class="head">' . $button(false) . '</div>' . $panel, '', '.toggle[aria-expanded="true"]');
+$assert(str_contains($rule($stated, '[open]>summary :is(svg,img)'), 'transform:rotate(180deg)'), 'the open section turns an arrow its state turns', $stated);
+
+// Only a control the capture saw gain classes is held as one. Reading the
+// states of every other toggle costs style work and finds nothing.
+$body = HtmlSerialization::parseDocument('<body><button id="plain">more</button><button id="recorded">more</button></body>')->getElementsByTagName('body')->item(0);
+[$other, $recorded] = iterator_to_array($body->getElementsByTagName('button'));
+CapturedDisclosureIcon::attachStateClasses($recorded, array('turned'), array());
+$held = CapturedDisclosureIcon::detachStateClasses($body);
+$assert(1 === count($held) && ! isset($held[$other]) && array('open' => array('turned'), 'focus' => array()) === ($held[$recorded] ?? null), 'only the recorded toggle has state classes', count($held) . ' elements held');
+$assert(1 === $recorded->attributes->length, 'the recorded classes leave the page', $recorded->ownerDocument->saveHTML($recorded));
 
 if ($failures > 0) exit(1);
 echo "Disclosure toggle below its panel: ok\n";

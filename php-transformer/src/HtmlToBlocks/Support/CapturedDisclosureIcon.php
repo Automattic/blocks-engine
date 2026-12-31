@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
+use DOMXPath;
 use SplObjectStorage;
 
 /**
@@ -45,18 +46,30 @@ final class CapturedDisclosureIcon
     {
         /** @var SplObjectStorage<DOMElement, array{open: list<string>, focus: list<string>}> $controls */
         $controls = new SplObjectStorage();
-        foreach ( $root->getElementsByTagName('*') as $element ) {
+        $document = $root->ownerDocument;
+        if ( null === $document ) return $controls;
+        // Few pages hold any: find them in one query, not by reading every element.
+        $held = ( new DOMXPath($document) )->query('descendant::*[@' . self::CLASS_ATTRIBUTE_PREFIX . 'open or @' . self::CLASS_ATTRIBUTE_PREFIX . 'focus]', $root);
+        foreach ( $held ?: array() as $element ) {
+            if ( ! $element instanceof DOMElement ) continue;
             $classes = array(
-                'open' => array_values(SourceDom::tokens($element->getAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'open'))),
-                'focus' => array_values(SourceDom::tokens($element->getAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'focus'))),
+                'open' => self::stateClasses($element, 'open'),
+                'focus' => self::stateClasses($element, 'focus'),
             );
-            if ( array() !== array_merge(...array_values($classes)) ) {
-                $controls[ $element ] = $classes;
-                self::removeStateClasses($element);
-            }
+            self::removeStateClasses($element);
+            if ( array() !== $classes['open'] || array() !== $classes['focus'] ) $controls[ $element ] = $classes;
         }
 
         return $controls;
+    }
+
+    /** @return list<string> */
+    private static function stateClasses(DOMElement $element, string $state): array
+    {
+        $classes = trim($element->getAttribute(self::CLASS_ATTRIBUTE_PREFIX . $state));
+
+        // An absent attribute is no class, where tokens('') is one empty class.
+        return '' === $classes ? array() : array_values(SourceDom::tokens($classes));
     }
 
     private static function removeStateClasses(DOMElement $element): bool
