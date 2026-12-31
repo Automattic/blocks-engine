@@ -734,7 +734,9 @@ final class SourceElementClassifier
         // fallback must be a known image type (a raster or SVG, which
         // core/image renders alike) and explicit types must match it.
         $replayable = '' !== $imageType;
-        for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+        // A custom element may choose its picture's file itself, but it did not
+        // write the sources the capture gave an image for its devices.
+        for ( $parent = $element->hasAttribute(CaptureEvidence::DEVICE_SOURCES) ? null : $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( str_contains($parent->tagName, '-') ) {
                 $replayable = false;
             }

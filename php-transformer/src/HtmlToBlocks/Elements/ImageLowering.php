@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElemen
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -1224,6 +1225,10 @@ final class ImageLowering
         }
 
         $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture, null === $observedWidths);
+        $selection = array_merge($selection, DeviceImageSources::selection($image, fn (string $url): string => $this->imageUrls->resolvedAssetUrl($url)));
+        if ( isset($selection['sources']) ) {
+            $selection += array( 'src' => (string) $attrs['url'] );
+        }
         $deviceInline = self::deviceImageStyles($image);
         if ( '' !== $deviceInline ) {
             $selection += array( 'src' => (string) $attrs['url'] );
@@ -1393,7 +1398,8 @@ final class ImageLowering
         ), static fn (string $value): bool => '' !== $value);
         if ( $picture instanceof DOMElement ) {
             $selection['image'] = array();
-            foreach ( array('class', 'style', 'id') as $name ) {
+            // The figure carries what the source gave a plain image.
+            foreach ( $picture->hasAttribute(CaptureEvidence::DEVICE_SOURCES) ? array() : array('class', 'style', 'id') as $name ) {
                 if ( $image->hasAttribute($name) ) {
                     $selection['image'][$name] = SourceDom::attr($image, $name);
                 }
@@ -1402,6 +1408,9 @@ final class ImageLowering
             // The figure already carries the identity of a picture it stands
             // in for; restoring it on the picture would apply its rules twice.
             foreach ( $pictureIsFigure ? array() : $picture->attributes as $attribute ) {
+                if ( CaptureEvidence::DEVICE_SOURCES === $attribute->name ) {
+                    continue;
+                }
                 if ( in_array($attribute->name, array('class', 'style', 'id', 'title', 'dir', 'lang', 'hidden', 'role'), true) || str_starts_with($attribute->name, 'aria-') || str_starts_with($attribute->name, 'data-') ) {
                     $selection['picture'][$attribute->name] = $attribute->value;
                 }
@@ -1767,6 +1776,10 @@ final class ImageLowering
     /** Whether author CSS can address the picture as a box of its own. */
     private function pictureCarriesIdentity(DOMElement $picture): bool
     {
+        // The capture wrote this picture around a plain image, which has the identity.
+        if ( $picture->hasAttribute(CaptureEvidence::DEVICE_SOURCES) ) {
+            return false;
+        }
         foreach ( array( 'class', 'id', 'style' ) as $name ) {
             if ( '' !== trim(SourceDom::attr($picture, $name)) ) {
                 return true;
