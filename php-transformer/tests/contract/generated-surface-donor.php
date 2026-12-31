@@ -26,6 +26,7 @@ function add_action(string $hook, mixed $callback, int $priority = 10, int $argu
 function remove_action(string $hook, string $callback, int $priority = 10): void {}
 function apply_filters(string $hook, mixed $value): mixed { return $value; }
 function is_singular(?string $type = null): bool { return in_array(request('kind'), array('post', 'page'), true) && (null === $type || $type === request('kind')); }
+function is_page(): bool { return 'page' === request('kind'); }
 function is_front_page(): bool { return 'front' === request('kind'); }
 function is_category(): bool { return 'category' === request('kind'); }
 function is_tag(): bool { return false; }
@@ -35,6 +36,7 @@ function is_date(): bool { return false; }
 function get_queried_object(): object { return (object) array('taxonomy' => 'category', 'slug' => 'uncaptured'); }
 function get_queried_object_id(): int { return is_singular() ? 7 : 0; }
 function get_term_link(object $term): string { return '/category/' . $term->slug . '/'; }
+function get_permalink(mixed $id = 0): string { return '/' . request('path') . '/'; }
 function wp_make_link_relative(string $url): string { return $url; }
 function get_post_type(int $id): string { return request('kind'); }
 function get_post_meta(int $id, string $key, bool $single): string { return request('identity'); }
@@ -43,7 +45,10 @@ function get_page_template_slug(int $id): string { return request('template'); }
 function get_option(string $name): int { return 0; }
 function get_theme_file_uri(string $path): string { return $path; }
 function get_current_screen(): WP_Screen { return new WP_Screen(); }
-function wp_should_load_block_editor_scripts_and_styles(): bool { return false; }
+function wp_should_load_block_editor_scripts_and_styles(): bool { return $GLOBALS['outer_editor'] ?? false; }
+function wp_get_global_styles(): array { return array(); }
+function _wp_array_get(array $value, array $path): mixed { return null; }
+function wp_parse_url(string $url, int $component = -1): mixed { return parse_url($url, $component); }
 function wp_enqueue_style(string $handle, string|false $path = '', mixed ...$rest): void { if (is_string($path) && '' !== $path) $GLOBALS['styles'][] = $path; }
 function wp_register_style(mixed ...$arguments): void {}
 function wp_add_inline_style(mixed ...$arguments): void {}
@@ -149,5 +154,23 @@ $deviceSheet = static fn(string $source): array => array('kind' => 'css', 'conte
 $identities = array_column($plan['pages'], 'reconciliation_identity', 'source_path');
 $assert($identities['first.html'] === $donors($plan['assets'])['post'], 'The first of equally typical posts is the donor.');
 $assert($identities['second.html'] === $donors(array_merge($plan['assets'], array($deviceSheet('first.html'))))['post'], 'A document with device-selected styles is never a donor.');
+
+// A base font no captured text shows goes back to captured documents alone. A
+// view that borrows a document's design reads the theme's text, and WordPress's
+// own editor screen, outside the canvas, keeps its font.
+$text = static fn(string $slug): string => '<!doctype html><html><head><title>' . $slug . '</title><link rel="stylesheet" href="/site.css"></head><body><header><p>Publication</p></header><main><h1>' . $slug . '</h1><p>A first paragraph of text about ' . $slug . '.</p></main></body></html>';
+$files = array(array('path' => 'site.css', 'content' => 'body{font-family:Georgia,serif;font-size:10px}p{font-family:Verdana,sans-serif;font-size:18px}'));
+foreach (array('index' => 'page', 'about' => 'page', 'first' => 'post') as $slug => $type) $files[] = array('path' => $slug . '.html', 'metadata' => array('post_type' => $type), 'content' => $text($slug));
+$plan = $load($files);
+$identities = array_column($plan['pages'], 'reconciliation_identity', 'source_path');
+$contents = array_column($plan['assets'], 'content', 'target_path');
+$based = static fn(array $view): bool => array() !== array_filter($view['styles'], static fn(string $path): bool => str_starts_with((string) ($contents[$path] ?? ''), 'body:not('));
+foreach (array('about' => 'page', 'first' => 'post') as $slug => $kind) {
+    $assert($based($render($imported($slug, $kind))) && $based($editor($imported($slug, $kind))), "The imported $slug keeps the source's base text.");
+    $assert(!$based($editor(array('kind' => $kind, 'path' => 'fresh'))), "The editor gives a new $kind the theme's text.");
+}
+foreach ($views as $name => [$request]) $assert(!$based($render($request)), "A $name reads the theme's text.");
+$GLOBALS['outer_editor'] = true;
+$assert(!$based($editor($imported('about', 'page'))), 'The base text stays out of the editor screen around the canvas.');
 
 fwrite(STDOUT, "generated-surface-donor: ok\n");

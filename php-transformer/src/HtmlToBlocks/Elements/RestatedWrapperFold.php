@@ -2784,10 +2784,12 @@ final class RestatedWrapperFold
     }
 
     /**
+     * What an element offers a compound, as {@see CssSelectorMatcher::requiredTokens()} names it.
+     *
      * @param array<string, true> $also
      * @return array<string, true>
      */
-    private static function carriedTokens(DOMElement $element, array $also = array()): array
+    public static function carriedTokens(DOMElement $element, array $also = array()): array
     {
         $tokens = $also + array('<' . strtolower($element->tagName) => true);
         foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $tokens['.' . $class] = true;
