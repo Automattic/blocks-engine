@@ -73,10 +73,8 @@ foreach (array(2, 1) as $index => $places) {
     $markup = $repeating[$index]['canonical_block_markup'];
     if ($places !== substr_count($markup, '"slug":"article-chrome"') || str_contains($markup, 'Recipes for every season')) $fail("{$repeating[$index]['slug']} must reference the menu part at all {$places} places");
 }
-try {
-    ThemeTemplates::assertPartBound($repeatedParts[0], array('templates' => $repeating, 'template_parts' => $repeatedParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array());
-} catch (InvalidArgumentException $exception) {
-    $fail('a part referenced at each repeated place stays validly bound: ' . $exception->getMessage());
+if (array() !== ThemeTemplates::partBindingMismatches($repeatedParts[0], array('templates' => $repeating, 'template_parts' => $repeatedParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array())) {
+    $fail('a part referenced at each repeated place stays validly bound');
 }
 // Captured pages can share a box with an article that the template for new
 // pages never held. The part binds the templates it was taken from only.
@@ -90,10 +88,8 @@ $newPageParts = $newPageTheme = array();
 $pageFrame = array('page' => array('opening' => '<!-- wp:group {"className":"page"} --><div class="wp-block-group page">', 'closing' => $menu . '</div><!-- /wp:group -->', 'shells' => array()));
 ThemeTemplates::shareArticleChrome($withNewPage, $newPageParts, array('single-post-article-0123456789ab' => true), $newPageTheme, array(), array(), $pageFrame);
 if (array($menu) !== array_column($newPageParts, 'canonical_block_markup')) $fail('the page and the article share the menu box');
-try {
-    ThemeTemplates::assertPartBound($newPageParts[0], array('templates' => $withNewPage, 'template_parts' => $newPageParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array());
-} catch (InvalidArgumentException $exception) {
-    $fail('a box the new-page template never held stays validly bound: ' . $exception->getMessage());
+if (array() !== ThemeTemplates::partBindingMismatches($newPageParts[0], array('templates' => $withNewPage, 'template_parts' => $newPageParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array())) {
+    $fail('a box the new-page template never held stays validly bound');
 }
 // Two different article layouts repeat one modestly sized group. Its two
 // references cost less than the duplicate, but the net savings are smaller
@@ -161,10 +157,8 @@ foreach (array('blocks-engine-shell-transport' => array(), 'paper-transport' => 
     $note = array('slug' => 'footer-note', 'area' => 'footer', 'placement' => array('kind' => 'inline_shared_shell'), 'canonical_block_markup' => '<!-- wp:paragraph --><p>Note</p><!-- /wp:paragraph -->');
     $holder = array('slug' => 'article-chrome', 'area' => 'uncategorized', 'placement' => array('kind' => 'shared_template_content', 'template_slugs' => array('single'), 'unwrap_frontend' => true), 'canonical_block_markup' => '<!-- wp:group --><div class="wp-block-group">' . $reference('footer-note', $class) . '</div><!-- /wp:group -->');
     $bound = $published + array('templates' => array(array('slug' => 'single', 'shell_frame' => array('footer-note'), 'canonical_block_markup' => $reference('article-chrome', $class))), 'template_parts' => array($note, $holder), 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array());
-    try {
-        foreach (array($note, $holder) as $part) ThemeTemplates::assertPartBound($part, $bound, array());
-    } catch (InvalidArgumentException $exception) {
-        $fail("a shell referenced inside shared chrome binds its template with {$class}: " . $exception->getMessage());
+    foreach (array($note, $holder) as $part) {
+        if (array() !== ThemeTemplates::partBindingMismatches($part, $bound, array())) $fail("a shell referenced inside shared chrome binds its template with {$class}");
     }
 }
 echo "shared-article-chrome: passed\n";

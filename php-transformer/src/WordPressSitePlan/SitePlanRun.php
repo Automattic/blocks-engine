@@ -389,7 +389,8 @@ final class SitePlanRun
             $plan = ClassPublisher::publish($plan, $namespace);
             $timer?->progress('compose.site_plan.class_publisher', 1, 1);
         }
-        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
+        $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
+        $plan['plan_identity'] ??= WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
     }
@@ -410,6 +411,8 @@ final class SitePlanRun
     private function assembled(): array
     {
         $data = $this->data;
+        // Reprojection from a terminal result measures bindings again on its own documents.
+        $data['diagnostics'] = array_values(array_filter($data['diagnostics'], static fn (array $diagnostic): bool => !in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true)));
         $documents = $this->initialDocuments;
         $assets = $this->initialAssets;
         $tokens = $this->initialTokens;
@@ -602,6 +605,7 @@ final class SitePlanRun
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
         $this->listings->useCardGeometry(ListingCardFlow::geometry($assets));
+        $this->listings->useButtonLineHeight(ButtonLineHeight::collect($assets));
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         // A post whose article frame becomes its own route template still

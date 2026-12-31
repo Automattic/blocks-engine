@@ -38,14 +38,17 @@ $seller = (string) $result['pages'][0]['canonical_block_markup'];
 $assert(2 === substr_count($seller, '"slug":"footer-content"'), 'Each authored footer on the archive references the shared content.');
 
 $templates = array_map(static fn (array $page): array => array('slug' => 'page-' . $page['slug'], 'source_path' => $page['source_path'], 'shell_frame' => array('footer-content'), 'canonical_block_markup' => $page['canonical_block_markup']), $result['pages']);
-ThemeTemplates::assertPartBound($part, array('templates' => $templates, 'pages' => array(), 'taxonomy_entities' => array(), 'author_entities' => array()), array());
+$plan = array('templates' => $templates, 'pages' => array(), 'taxonomy_entities' => array(), 'author_entities' => array());
+$assert(array() === ThemeTemplates::partBindingMismatches($part, $plan, array()), 'One reference per authored footer matches placement.');
 
-$templates[0]['canonical_block_markup'] .= '<!-- wp:template-part {"slug":"footer-content","area":"footer"} /-->';
-try {
-    ThemeTemplates::assertPartBound($part, array('templates' => $templates, 'pages' => array(), 'taxonomy_entities' => array(), 'author_entities' => array()), array());
-    $assert(false, 'A reference beyond the authored footers is still rejected.');
-} catch (InvalidArgumentException $exception) {
-    $assert(str_contains($exception->getMessage(), 'binding is invalid'), 'The extra reference fails the binding proof.');
-}
+$plan['templates'][0]['canonical_block_markup'] .= '<!-- wp:template-part {"slug":"footer-content","area":"footer"} /-->';
+$assert(array(array(
+    'template_slug' => 'page-seller',
+    'part_slug' => 'footer-content',
+    'area' => 'footer',
+    'reference_count' => 3,
+    'allowed_reference_count' => 2,
+    'expected' => true,
+)) === ThemeTemplates::partBindingMismatches($part, $plan, array()), 'A reference beyond the authored footers is reported.');
 
 echo "Footer content multiple footers contract passed.\n";

@@ -83,7 +83,7 @@ final class InheritedLinkColors
             $key = self::ungated($color['selector']) . ($color['layered'] ? '@layer' : '');
             if (isset($seen[$key])) continue;
             $seen[$key] = true;
-            $subject = PresetCascade::subjectCompound($color['selector']);
+            $subject = PresetCascade::subjectCompound(self::ungated($color['selector']));
             if (CssStylesheetTransformer::namesPseudoElement($subject)) continue;
             $reachable = array();
             foreach ($links as $class => $group) {
@@ -149,8 +149,6 @@ final class InheritedLinkColors
     /** The arm without the zero-weight gates that name the documents it applies to. */
     private static function ungated(string $selector): string
     {
-        $route = static fn(string $arm): string => DocumentRootContext::routeGate($arm)['selector'] ?? $arm;
-        // Either gate can come first.
-        return $route(EngineMarker::withoutDeviceDocumentGate($route(trim($selector))));
+        return DocumentRootContext::withoutRouteGates(EngineMarker::withoutDeviceDocumentGate($selector));
     }
 }

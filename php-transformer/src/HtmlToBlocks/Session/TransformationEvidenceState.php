@@ -106,6 +106,20 @@ final class TransformationEvidenceState
         return $this->formControlEchoTexts;
     }
 
+    /** @var list<\DOMElement> Submit controls of the forms left to a form provider. */
+    private array $providerFormSubmits = array();
+
+    public function recordProviderFormSubmit(\DOMElement $control): void
+    {
+        $this->providerFormSubmits[] = $control;
+    }
+
+    /** @return list<\DOMElement> */
+    public function providerFormSubmits(): array
+    {
+        return $this->providerFormSubmits;
+    }
+
     /** @param array<string, mixed> $finding */
     public function recordFrozenHiddenState(array $finding): void
     {

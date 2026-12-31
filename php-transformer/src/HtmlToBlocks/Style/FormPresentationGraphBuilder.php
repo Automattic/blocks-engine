@@ -753,7 +753,7 @@ final class FormPresentationGraphBuilder
                     }
                 }
                 $styles = $this->styles($matched['base'], $element, null, $customPropertyAnalysis['rules'], true);
-                $provenance = $this->provenance($matched['base'], null);
+                $provenance = array_merge($this->provenance($matched['base'], null), $this->provenance(self::inlineVariableFacts($matched['base'], $element), null));
                 $conditional = $this->effectiveConditional($matched['conditional'], $matched['base']);
                 foreach ($matched['base'] as $property => $fact) {
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
@@ -3236,6 +3236,28 @@ final class FormPresentationGraphBuilder
     public function matchedMemoHits(): int
     {
         return $this->matchedMemoHits;
+    }
+
+    /**
+     * The facts whose value reads a custom property the element's own `style`
+     * attribute sets. The rule alone does not carry such a value: without that
+     * attribute it paints nothing, so the attribute owns the value too.
+     *
+     * @param array<string, array<string, mixed>> $facts
+     * @return array<string, array<string, mixed>>
+     */
+    private static function inlineVariableFacts(array $facts, DOMElement $element): array
+    {
+        $inline = $element->getAttribute('style');
+        $names = array_column(CssRuleAnalyzer::declarations($inline, array( '--*' )), 'name');
+        $owned = array();
+        foreach ( array() === $names ? array() : $facts as $property => $fact ) {
+            preg_match_all('/var\(\s*(--[^\s,)]+)/i', $fact['value'], $read);
+            if ( '[style]' !== $fact['selector'] && array() !== array_intersect($read[1], $names) ) {
+                $owned[$property] = array( 'path' => 'inline-style', 'hash' => hash('sha256', $inline), 'selector' => '[style]' ) + $fact;
+            }
+        }
+        return $owned;
     }
 
     /** @param list<array<string, mixed>> $rules */
