@@ -330,19 +330,13 @@ final class AuthorViewportDeclarations
         if (null === $expected || null !== CssColor::lightDark($resting)) return null;
         $analysis = $this->session->authorStyleAnalysis();
         foreach (array_unique(array_merge(array_keys($devices), $analysis->captureDevices())) as $device) {
-            $matches = new CssSelectorMatchCache();
+            // A device-specific inline declaration could change a token
+            // or the colour itself. Leave that cascade to the stylesheet.
             for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
-                // A device-specific inline declaration could change a token
-                // or the colour itself. Leave that cascade to the stylesheet.
                 if ($node->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return null;
-                $swapped = AuthorStyleAnalysis::swappedClasses($node);
-                if (!$swapped) continue;
-                $record = json_decode($node->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
-                if (!isset($record[$device])) return null;
-                $classes = array_merge(array_diff(SourceDom::classNames($node), $swapped), SourceDom::tokens($record[$device]));
-                $matches->assumeAttribute($node, 'class', implode(' ', array_unique($classes)));
             }
-            $color = $this->deviceColorDeclaration($element, 'color', $device, $matches);
+            $matches = self::matchesWithDeviceClasses($element, (string) $device);
+            $color = $this->deviceRestingDeclaration($element, 'color', $device, $matches);
             if (null === $color || '' === $color || CssValueInspector::isImportant($color)) return null;
             $uncertain = false;
             $steps = 128;
@@ -353,7 +347,7 @@ final class AuthorViewportDeclarations
                         return null;
                     }
                     for ($node = $start; $node instanceof DOMElement; $node = $node->parentNode) {
-                        $declared = $this->deviceColorDeclaration($node, $name, $device, $matches);
+                        $declared = $this->deviceRestingDeclaration($node, $name, $device, $matches);
                         if (null === $declared) {
                             $uncertain = true;
                             return null;
@@ -376,8 +370,48 @@ final class AuthorViewportDeclarations
         return $resting;
     }
 
+    /**
+     * Prove that the winning font family is the resting one with each captured
+     * device's own stylesheet and classes. A rule for a class only one device
+     * has (`.title.compact{font:14px serif}`) may name another family and lose
+     * to a later rule. A family read from a custom property is left to the
+     * stylesheet.
+     */
+    public function keepsFontFamilyAcrossSwappedClasses(DOMElement $element, string $family): bool
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if (!is_array($devices) || count($devices) < 2 || $devices !== array_filter($devices, 'is_string') || $this->overlayChanges($element, 'font-family')) return false;
+        foreach (array_unique(array_merge(array_keys($devices), $this->session->authorStyleAnalysis()->captureDevices())) as $device) {
+            $matches = self::matchesWithDeviceClasses($element, (string) $device);
+            // A shorthand that still reads a token has no family of its own.
+            if ('' !== $this->deviceRestingDeclaration($element, 'font', $device, $matches)) return false;
+            $declared = $this->deviceRestingDeclaration($element, 'font-family', $device, $matches);
+            if (null === $declared || str_contains($declared, 'var(') || CssValueInspector::comparable($declared) !== CssValueInspector::comparable($family)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Selector matches with the classes one captured device gives the element
+     * and those around it. The capture replay leaves the served classes on a
+     * device the record does not name.
+     */
+    private static function matchesWithDeviceClasses(DOMElement $element, string $device): CssSelectorMatchCache
+    {
+        $matches = new CssSelectorMatchCache();
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $swapped = AuthorStyleAnalysis::swappedClasses($node);
+            if (!$swapped) continue;
+            $record = json_decode($node->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+            if (!isset($record[$device])) continue;
+            $classes = array_merge(array_diff(SourceDom::classNames($node), $swapped), SourceDom::tokens($record[$device]));
+            $matches->assumeAttribute($node, 'class', implode(' ', array_unique($classes)));
+        }
+        return $matches;
+    }
+
     /** Null when the declaration can vary beyond the device's resting rules. */
-    private function deviceColorDeclaration(DOMElement $element, string $property, string $device, CssSelectorMatchCache $matches): ?string
+    private function deviceRestingDeclaration(DOMElement $element, string $property, string $device, CssSelectorMatchCache $matches): ?string
     {
         $rules = array();
         foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($element, attributeValues: true, matches: $matches) as $rule) {

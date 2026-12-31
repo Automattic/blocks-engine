@@ -175,8 +175,12 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             // A link that lays nothing out and scopes no author
                             // rule leaves its destination to core/image, as it
                             // does for a link straight around the host.
-                            if ( '' !== $href && ! $this->linkPresentsContents($anchor, array( ...$boxes, $host, $image )) ) {
-                                $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
+                            // A link that is a box of its own keeps that box as
+                            // a group around the linked image.
+                            if ( '' !== $href ) {
+                                $media = $this->linkPresentsContents($anchor, array( ...$boxes, $host, $image ))
+                                    ? $this->boxedLinkedHostImageBlock($anchor, $boxes, $host, $image)
+                                    : $this->customImageHosts->nativeImageThroughBoxes($boxes, $host, $image, $anchor);
                                 if ( null !== $media ) {
                                     return $media;
                                 }
@@ -471,14 +475,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
      */
     private function linkSizesRatioBox(DOMElement $anchor, DOMElement $box): bool
     {
-        $displays = fn (DOMElement $element): array => array_map(
-            CssValueInspector::comparable(...),
-            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
-        );
-        $parent = $anchor->parentNode;
-        $blockLevel = array() !== array_diff($displays($anchor), array( 'inline', 'contents', 'none' ))
-            || ( $parent instanceof DOMElement && array() !== preg_grep('/(?:^|-)(?:flex|grid)$/', $displays($parent)) );
-        if ( ! $blockLevel ) {
+        if ( ! $this->isBlockLevelLink($anchor) ) {
             return false;
         }
         foreach ( $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($box) as $property => $value ) {
@@ -488,6 +485,18 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
 
         return false;
+    }
+
+    /** Whether the link is laid out as a block at any viewport, by its own display or as a flex or grid item. */
+    private function isBlockLevelLink(DOMElement $anchor): bool
+    {
+        $displays = fn (DOMElement $element): array => array_map(
+            CssValueInspector::comparable(...),
+            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+        );
+        $parent = $anchor->parentNode;
+        return array() !== array_diff($displays($anchor), array( 'inline', 'contents', 'none' ))
+            || ( $parent instanceof DOMElement && array() !== preg_grep('/(?:^|-)(?:flex|grid)$/', $displays($parent)) );
     }
 
     /**
@@ -550,8 +559,37 @@ final class AnchorLowering implements ButtonLinkLeftovers
      */
     private function framedLinkedImageBoxBlock(DOMElement $anchor, DOMElement $image, DOMElement $box): ?array
     {
-        $children = array( $this->imageLowering->convertImage($image, $box) );
-        if ( null === $children[0] || ! $this->linkWrapperPropagator->propagateLinkWrapper($children, $this->imageLinkPropagationAttributes($anchor, $image)) ) {
+        return $this->linkBoxGroup($anchor, $image, $this->imageLowering->convertImage($image, $box));
+    }
+
+    /**
+     * Lower `a.link > box... > host > img` where the link is laid out as a
+     * block, as {@see framedLinkedImageBoxBlock()} does without a host: a
+     * core/group is the link's box, the boxes and the host stay groups inside
+     * it, and core/image carries the destination.
+     *
+     * @param list<DOMElement> $boxes Outermost first.
+     * @return array<string, mixed>|null
+     */
+    private function boxedLinkedHostImageBlock(DOMElement $anchor, array $boxes, DOMElement $host, DOMElement $image): ?array
+    {
+        if ( ! $this->isBlockLevelLink($anchor) ) {
+            return null;
+        }
+
+        return $this->linkBoxGroup($anchor, $image, $this->customImageHosts->nativeImageThroughBoxes($boxes, $host, $image));
+    }
+
+    /**
+     * The link's box as a core/group around its image, which takes the link.
+     *
+     * @param array<string, mixed>|null $media
+     * @return array<string, mixed>|null
+     */
+    private function linkBoxGroup(DOMElement $anchor, DOMElement $image, ?array $media): ?array
+    {
+        $children = array( $media );
+        if ( null === $media || ! $this->linkWrapperPropagator->propagateLinkWrapper($children, $this->imageLinkPropagationAttributes($anchor, $image)) ) {
             return null;
         }
 
