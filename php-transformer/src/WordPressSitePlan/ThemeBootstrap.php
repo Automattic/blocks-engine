@@ -758,6 +758,7 @@ PHP;
             }
             // The enqueue's version is the whole content hash: editor evidence
             // identifies each generated sheet by that hash in its URL.
+            $capturedBase = in_array(true, array_column($files, 'captured_base'), true);
             $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0) | ($file['captured_base'] ? 4 : 0)), $files);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
             $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
@@ -767,10 +768,10 @@ PHP;
             // functions.php runs in the global scope: only $entry, $style and
             // $scope are borrowed there.
             $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( array_chunk( $entry[0], 2 ) as $style ) foreach ( (array) $entry[1] as $scope ) {';
-            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 ), 'captured_base' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 4 ), 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
+            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 )" . ($capturedBase ? ", 'captured_base' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 4 )" : '') . ", 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
             $lines[] = '}';
             $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor, string \$donor = '' ): bool {";
-            if (array() !== $donors) $lines[] = "    if ( '' !== \$donor && \$style['captured_base'] ) return false;";
+            if ($capturedBase && array() !== $donors) $lines[] = "    if ( '' !== \$donor && \$style['captured_base'] ) return false;";
             $lines[] = "    \$matches = \$site_editor; if ( ! \$matches && \$post instanceof WP_Post ) foreach ( \$style['scopes'] as \$scope ) {";
             $lines[] = "        if ( 'wp_template_part' === \$post->post_type && in_array( basename( (string) \$post->post_name ), \$style['template_part_slugs'], true ) ) { \$matches = true; break; }";
             $lines[] = "        if ( 'global' === \$scope['kind'] ) { \$matches = true; break; }";
