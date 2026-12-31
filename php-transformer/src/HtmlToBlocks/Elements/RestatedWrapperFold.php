@@ -524,12 +524,50 @@ final class RestatedWrapperFold
         foreach (self::boxDeclarations($reached, $wrapper) as [$name, $value]) {
             // Every device's own inline style beats a plain rule.
             if (count($styles) === ($swapped[$name] ?? 0) && ! isset($important[$name])) continue;
-            if ($fontSwapped && ! $this->isUnresolvedToken($name) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $value)) return $name;
+            if ($fontSwapped && ! $this->isUnresolvedToken($name) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $value) && ! $this->statesInheritedFontSize($wrapper, $child, (string) $value)) return $name;
             foreach (array_keys($swapped) as $property) {
                 if (self::covers($name, $property) || self::covers($property, $name)) return $name;
             }
         }
         return null;
+    }
+
+    /**
+     * Whether the child's own font size is, on every device, the one the
+     * wrapper inherits: both are the same inline pixels, and nothing between
+     * states another. An `em` of the wrapper is then the child's.
+     */
+    private function statesInheritedFontSize(DOMElement $wrapper, DOMElement $child, string $value): bool
+    {
+        if (1 === preg_match('/\d(?:ex|ch|cap|ic|lh)\b/i', $value)) return false;
+        $sizes = static function (DOMElement $element): ?array {
+            $styles = $element->hasAttribute(CaptureEvidence::DEVICE_INLINE) ? json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true) : array();
+            if (! is_array($styles)) return null;
+            $own = SourceDom::attr($element, 'style');
+            return array_map(static function (string $device) use ($styles, $own): string {
+                $style = SourceDeclarations::parse(is_string($styles[$device] ?? null) ? $styles[$device] : $own);
+                return isset($style['font']) ? 'font' : self::plainValue((string) ($style['font-size'] ?? ''));
+            }, array('desktop' => 'desktop', 'tablet' => 'tablet', 'mobile' => 'mobile'));
+        };
+        $own = $sizes($child);
+        if (null === $own || array() !== preg_grep('/^[\d.]+px$/', $own, PREG_GREP_INVERT)) return false;
+        foreach (array('font', 'font-size') as $property) {
+            foreach ($this->matched($child, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) if (CssValueInspector::isImportant((string) ($entry['declarations'][$property] ?? ''))) return false;
+        }
+        for ($element = $wrapper; $element instanceof DOMElement; $element = $element->parentNode) {
+            $stated = array_diff(array_column(array_merge($this->declared($element, 'font'), $this->declared($element, 'font-size')), 0), array('inherit', 'unset'));
+            $inherited = $sizes($element);
+            if (null === $inherited) return false;
+            if (array('') === array_values(array_unique($inherited))) {
+                if (array() !== $stated) return false;
+                continue;
+            }
+            foreach ($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+                foreach (array('font', 'font-size') as $property) if (CssValueInspector::isImportant((string) ($entry['declarations'][$property] ?? ''))) return false;
+            }
+            return $own === $inherited;
+        }
+        return false;
     }
 
     /**
@@ -1254,7 +1292,7 @@ final class RestatedWrapperFold
                 }
                 // A relative length was resolved against the wrapper's font;
                 // on a child with its own font size it would resolve against that.
-                if (1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value) && ($fontSized || ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence))) {
+                if (1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value) && ($fontSized || ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence)) && ! $this->statesInheritedFontSize($wrapper, $child, $value)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':relative');
                 }
                 // Box sizing the child computes alike whichever declaration
@@ -1996,6 +2034,8 @@ final class RestatedWrapperFold
      *   that resolves to the child's captured used value. A rule inside an
      *   `@container` block declaring it refuses: its query cannot be read
      *   per viewport;
+     *   Nor is any width read where the child always states the property
+     *   itself ({@see self::alwaysStatesItself()});
      * - every wrapper rule declaring the property declares nothing else that
      *   sets it (a shorthand beside a longhand), so it can be split out;
      * - nothing else inherited the wrapper's value: its descendants inherit
@@ -2017,7 +2057,7 @@ final class RestatedWrapperFold
         $used = $evidence->usedValues($child, $property);
         $fontSizes = $evidence->usedValues($child, 'font-size');
         if (null === $widths || null === $used || array() === $used || null === $fontSizes) return false;
-        foreach ($widths as $viewport => $width) {
+        foreach ($this->alwaysStatesItself($property, $child, $childRules, $widths, $used, $fontSizes) ? array() : $widths as $viewport => $width) {
             $own = $this->cascadedValue($property, $child, $childRules, $width, true);
             if (null === $own || '' === $own) return false;
             $own = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->customProperties->resolveAtViewport($own, $child, $width)));
@@ -2048,6 +2088,40 @@ final class RestatedWrapperFold
         if ($generatedBoxes && ! $evidence->generatedBoxesAreEmpty($wrapper)) return false;
         foreach ($selectors as $selector) $this->exclusions[$selector][$property] = true;
         return array() !== $selectors;
+    }
+
+    /**
+     * Whether, on every device and at every width, a rule of the child states
+     * the font property in a value of its own: it never took the parent's.
+     * A line height also has to be the one that was captured.
+     *
+     * @param array<string, array<string, mixed>> $childRules
+     * @param array<string, float> $widths
+     * @param array<string, string> $used
+     * @param array<string, string> $fontSizes
+     */
+    private function alwaysStatesItself(string $property, DOMElement $child, array $childRules, array $widths, array $used, array $fontSizes): bool
+    {
+        if (! in_array($property, array('font-family', 'font-weight', 'font-style', 'line-height'), true)) return false;
+        $devices = array('desktop', 'tablet', 'mobile');
+        foreach (self::boxDeclarations($childRules, $child) as [$name, $value]) {
+            if (('all' === $name || $name === $property || 'font' === $name) && 1 === preg_match('/^(?:inherit|unset|revert|revert-layer|bolder|lighter)$/', $value)) return false;
+        }
+        foreach ($childRules as $entry) {
+            $order = (int) $entry['rule_order'];
+            $value = (string) ($entry['declarations']['font'] ?? $entry['declarations'][$property] ?? '');
+            if ('' === $value || ! self::isPlainSelector((string) $entry['selector']) || ! $this->isUnconditional($order) || isset($this->rulesByOrder()[$order]['layer'])) continue;
+            // A `var()` nothing sets would leave the parent's value.
+            foreach ($widths as $viewport => $width) {
+                $resolved = trim($this->styleResolver?->customProperties->resolveAtViewport($value, $child, $width) ?? '');
+                if ('' === $resolved || str_contains($resolved, 'var(')) continue 2;
+                if ('line-height' !== $property) continue;
+                if (isset($entry['declarations']['font'])) $resolved = 1 === preg_match('/\/\s*([\w.%]+)/', $resolved, $height) ? $height[1] : 'normal';
+                if (! self::resolvesToUsedValue($property, self::plainValue($resolved), (string) ($used[$viewport] ?? ''), (string) ($fontSizes[$viewport] ?? ''))) return false;
+            }
+            $devices = array_diff($devices, $this->devicesOf($order));
+        }
+        return array() === $devices;
     }
 
     /**
