@@ -32,7 +32,9 @@ final class SourceAttributeSubjects
             $shape['not'] = array();
             $subject = array_replace($parsed, array('compounds' => array($shape), 'combinators' => array()));
             $owners = 0;
-            foreach ($authorStyles->selectorCandidates($subject) as $element) {
+            // Candidate pools hold body descendants only.
+            $body = $authorStyles->sourceBody();
+            foreach (array_filter(array($body->ownerDocument?->documentElement, $body, ...$authorStyles->selectorCandidates($subject))) as $element) {
                 if (!CssSelectorMatcher::matches($element, $subject)['matches']) continue;
                 ++$owners;
                 if (!in_array(strtolower($element->tagName), array('html', 'body'), true)
