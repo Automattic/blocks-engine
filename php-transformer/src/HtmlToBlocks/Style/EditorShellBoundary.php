@@ -4,9 +4,12 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorInnerBlocksLayer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /**
@@ -159,11 +162,12 @@ final class EditorShellBoundary
     /**
      * `$selector` with its last child step also crossing the unadorned element
      * the editor renders around an empty Group, or null when its subject is no
-     * emitted empty Group reached by a child step.
+     * emitted empty Group reached by a child step, or none whose parent can be
+     * the container before that step.
      */
     public static function emptyGroupSelector(string $selector, string $markup): ?string
     {
-        $step = self::emptyGroupStep($selector, $markup);
+        $step = self::emptyGroupStep($selector, $markup, true);
         return null === $step ? null : self::EDITOR_SCOPE . ' ' . $step[0] . '>:where(' . self::EMPTY_GROUP_LAYER . '):where(:has(>.wp-block-group__placeholder))>' . $step[1];
     }
 
@@ -185,11 +189,12 @@ final class EditorShellBoundary
 
     /**
      * What stands before and after the last child step of `$selector`, or null
-     * when its subject is no emitted empty Group reached by a child step.
+     * when its subject is no emitted empty Group reached by a child step. With
+     * `$inContainer`, the Group's own parent must be able to be the container.
      *
      * @return array{0: string, 1: string}|null
      */
-    private static function emptyGroupStep(string $selector, string $markup): ?array
+    private static function emptyGroupStep(string $selector, string $markup, bool $inContainer = false): ?array
     {
         $selector = trim($selector);
         if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
@@ -216,7 +221,11 @@ final class EditorShellBoundary
         }
         $subject = trim(substr($selector, $step + 1));
         $parsed = CssSelectorMatcher::parse($subject);
+        $container = $inContainer ? CssSelectorCompoundInspector::rightmost(CssSelectorMatcher::parse(trim(substr($selector, 0, $step)))['compounds'] ?? array()) : array();
         foreach ( self::emptyGroups($markup) as $element ) {
+            if ( ! self::canBeContainer($element->parentNode, $container) ) {
+                continue;
+            }
             $match = CssSelectorMatcher::matches($element, $parsed);
             if ( $match['supported'] && $match['matches'] ) {
                 return array( trim(substr($selector, 0, $step)), $subject );
@@ -226,7 +235,30 @@ final class EditorShellBoundary
     }
 
     /**
-     * One element per distinct id and class list among the emitted empty Groups.
+     * Whether a Group's emitted parent has the classes and ids a container
+     * compound requires. The rest of the compound can come and go with a state
+     * (`[open]`, `:hover`), and a Group without a parent in this markup can
+     * stand in any container.
+     *
+     * @param array<string, mixed> $container
+     */
+    private static function canBeContainer(?\DOMNode $parent, array $container): bool
+    {
+        if ( ! $parent instanceof \DOMElement || in_array(strtolower($parent->tagName), array( 'html', 'body' ), true) ) {
+            return true;
+        }
+        $classes = SourceDom::tokens($parent->getAttribute('class'));
+        foreach ( $container['ids'] ?? array() as $id ) {
+            if ( $id !== $parent->getAttribute('id') && ! in_array(EngineMarker::editorAnchorClass((string) $id), $classes, true) ) {
+                return false;
+            }
+        }
+        return array() === array_diff($container['classes'] ?? array(), $classes);
+    }
+
+    /**
+     * One element per distinct id and class list among the emitted empty
+     * Groups, for each distinct parent.
      *
      * @return array<string, \DOMElement>
      */
@@ -237,7 +269,10 @@ final class EditorShellBoundary
         if ( ! isset($cache[ $hash ]) ) {
             $groups = array();
             foreach ( ( new \DOMXPath(HtmlSerialization::parseDocument($markup)) )->query('//*[contains(concat(" ", normalize-space(@class), " "), " ' . HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS . ' ")]') ?: array() as $element ) {
-                if ( $element instanceof \DOMElement ) $groups[ $element->getAttribute('id') . ' ' . $element->getAttribute('class') ] = $element;
+                if ( $element instanceof \DOMElement ) {
+                    $parent = $element->parentNode instanceof \DOMElement ? $element->parentNode : null;
+                    $groups[ $element->getAttribute('id') . ' ' . $element->getAttribute('class') . '<' . $parent?->tagName . ' ' . $parent?->getAttribute('id') . ' ' . $parent?->getAttribute('class') ] = $element;
+                }
             }
             $cache = array( $hash => $groups );
         }
