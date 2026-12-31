@@ -350,6 +350,8 @@ final class InlineContentElementConverter implements ElementConverter
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS);
             }
         }
+        // A retained inline in a structural list item has a carrier too;
+        // supplying its source element does not make the carrier's strut safe.
         if ($this->isBlockifiedInlineItem($element)) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
         }

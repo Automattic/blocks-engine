@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\AnchorLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
@@ -195,6 +196,12 @@ final class EngineSupportCss
             // The list and its items have no box here, so core's flex anchors would
             // stack in the source row. Authored displays still win.
             $parts[] = ':root .blocks-engine-social-source-row:where(.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . ')>:where(.wp-social-link)>a{display:inline}';
+        }
+        if ( str_contains($serializedBlocks, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS) ) {
+            // Keep the anchor's source box (including flex/grid participation),
+            // but give RichText a selectable root in the editor.
+            $parts[] = self::inlineLayoutCarrierBoxCss(AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS, $serializedBlocks)
+                . "\n" . ':where(.editor-styles-wrapper p.' . AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS . '[contenteditable]){display:block}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             // The paragraph stands for inline source content: an inline

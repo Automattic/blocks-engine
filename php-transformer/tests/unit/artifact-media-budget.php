@@ -84,6 +84,17 @@ $assert(42 === count($withinBudget['files']) && 0 === $withinBudget['rejected_co
 $overBudget = $fileBudget(array('max_files' => 1, 'max_media_files' => 10));
 $assert(11 === count($overBudget['files']) && 31 === $overBudget['rejected_count'] && in_array('media_file_limit_exceeded', array_column($overBudget['diagnostics'], 'code'), true), 'Reference-backed media is bounded by its own file budget.');
 
+$mixed = (new ArtifactNormalizer())->normalize(array(
+    'entrypoint' => 'index.html',
+    'compiler_limits' => array('max_files' => 2, 'max_media_files' => 1),
+    'files' => array(
+        array('path' => 'index.html', 'content' => '<img src="poster.png" alt="Poster">'),
+        array('path' => 'fonts/NOTICE.txt', 'payload_reference' => $reference('notice', 32)),
+        array('path' => 'poster.png', 'payload_reference' => $reference('poster', 128)),
+    ),
+));
+$assert(0 === $mixed['rejected_count'] && in_array('poster.png', array_column($mixed['files'], 'path'), true), 'A referenced text notice does not spend the image budget.');
+
 $shared = (new ArtifactCompiler())->prepareShared($mediaArtifact, $reader);
 $assert(array('index') === $reader->reads, 'Staged preparation reads only the text payload it parses.');
 $page = (new ArtifactCompiler())->preparePage($mediaArtifact, $shared, 'index.html', $reader);
