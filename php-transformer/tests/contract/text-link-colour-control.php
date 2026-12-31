@@ -78,4 +78,29 @@ foreach (array('#5a0f5a' => 'rgb(90, 15, 90)', '#0b1c10' => 'rgb(11, 28, 16)') a
     unlink($file);
     if (!str_contains($dom, '>rgb(90, 15, 90) ' . $expected . '</pre>')) $fail("The wrapper must keep its colour and the link show $link: " . strstr($dom, '<pre'));
 }
+// A loose link's semantic span keeps its own box and interaction styles.
+// A resting rule on that span should yield to a link colour set on its
+// synthetic paragraph, but an explicitly coloured run should keep its colour.
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><meta charset="utf-8"><title>Workshop</title><style>'
+        . '.roster{--ink:97,51,102}.roster .label{display:block;color:rgb(var(--ink))}.roster .label:hover{color:#178249}'
+        . '</style></head><body><main><div class="roster"><div><a href="/guide"><span class="label" title="Coordinator">Mara</span></a></div>'
+        . '<div><a href="/hours"><span class="label" title="Reception" style="color:#a74f23">Tess</span></a></div></div></main></body></html>',
+)))->toArray();
+$sheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+$markup = preg_replace('/<!--.*?-->/s', '', $result['serialized_blocks']);
+$file = HeadlessChrome::tempDirectory() . '/links-' . bin2hex(random_bytes(6)) . '.html';
+try {
+    file_put_contents($file, '<!doctype html><style>.probe a:where(:not(.wp-element-button)){color:#0b1c10}</style><style>' . $sheet . '</style>' . $markup
+        . '<script>const runs=[...document.querySelectorAll("p.blocks-engine-synthetic-paragraph>a>span.label[title]")];'
+        . 'const colors=()=>runs.map(run=>getComputedStyle(run).color).join(" "); const before=colors();'
+        . 'for(const run of runs){const block=run.closest("p");block.classList.add("probe","has-text-color","has-link-color");block.style.color="#0b1c10";}'
+        . 'document.body.innerHTML="<pre id=measurement>"+before+" / "+colors()+"</pre>";</script>');
+    $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+} finally {
+    unlink($file);
+}
+if (!str_contains($dom, '>rgb(97, 51, 102) rgb(167, 79, 35) / rgb(11, 28, 16) rgb(167, 79, 35)</pre>')) {
+    throw new RuntimeException('An edited loose link must recolour its stylesheet-painted label, without changing the authored inline colour: ' . strstr($dom, '<pre'));
+}
 echo "Text link colour control passed\n";
