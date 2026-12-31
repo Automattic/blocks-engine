@@ -256,7 +256,9 @@ jobs:
 
       - name: Verify a captured menu opens beside its button and a tap follows no link
         working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dropdown-trigger-anchor-browser.mjs
+        run: |
+          php tests/unit/captured-dropdown-trigger-anchor.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dropdown-trigger-anchor-browser.mjs
 
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer
