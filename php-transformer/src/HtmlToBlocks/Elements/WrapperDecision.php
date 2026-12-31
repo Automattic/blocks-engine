@@ -986,11 +986,12 @@ final class WrapperDecision
      * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
+     * @param bool $listItem The wrapper is a list item and stays one: its paragraph becomes the item's text.
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
      */
-    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
+    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false, bool $listItem = false): array
     {
-        return $evidence->withStandIns(fn (): array => $this->restatedWrapperFoldOn($wrapper, $childBlock, $evidence, $identity, $prove, $isDocumentEdge, $linkRestated));
+        return $evidence->withStandIns(fn (): array => $this->restatedWrapperFoldOn($wrapper, $childBlock, $evidence, $identity, $prove, $isDocumentEdge, $linkRestated, $listItem));
     }
 
     /**
@@ -1001,7 +1002,7 @@ final class WrapperDecision
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
      */
-    private function restatedWrapperFoldOn(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated): array
+    private function restatedWrapperFoldOn(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated, bool $listItem): array
     {
         $sourceChild = null;
         $attrs = array();
@@ -1055,7 +1056,7 @@ final class WrapperDecision
             }
             return $carriesNothing = true;
         };
-        $movedTag = $linkRestated ? '' : $this->movedSectionTag($wrapper, $childBlock);
+        $movedTag = $listItem ? strtolower($wrapper->tagName) : ($linkRestated ? '' : $this->movedSectionTag($wrapper, $childBlock));
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
             // A span takes part when it is an inline box around one block: the group
@@ -1182,13 +1183,13 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, $listItem, &$detail): bool {
                 if ($inlineShell()) return false;
                 // The declaration proof decides whether a box of one item dissolves.
                 $item = $this->signals->soleElementChildOf($wrapper);
                 if ($item instanceof DOMElement && ($evidence->isColumnOfOneBlock($wrapper, $item) || $evidence->isFilledByOneItem($wrapper, $item))) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
-                    if ('block' === $display) continue;
+                    if ('block' === $display || ($listItem && 'list-item' === $display)) continue;
                     // Hidden, it is laid out as the peer that is shown.
                     if ('none' === $display) {
                         $child = $this->signals->soleElementChildOf($wrapper);

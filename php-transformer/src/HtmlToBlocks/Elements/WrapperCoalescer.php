@@ -707,6 +707,60 @@ final class WrapperCoalescer
      */
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
+        $decision = $this->restatedDecision($element, $childBlock);
+        return null === $decision ? null : $this->restated($element, $childBlock, $decision);
+    }
+
+    /**
+     * List items holding one paragraph each, as that paragraph with its
+     * item's classes, or null unless every one can be: the item is then the
+     * box its text is written in. `marker` is what the list's bullets or
+     * numbers have to state to look the same.
+     *
+     * @param list<array{0: DOMElement, 1: array<string, mixed>}> $items Each item with the paragraph block it lowered to.
+     * @return array{items: list<array<string, mixed>>, marker: array<string, string>}|null
+     */
+    public function textItems(array $items): ?array
+    {
+        $decisions = array();
+        $marker = null;
+        foreach ($items as [$item, $paragraph]) {
+            $text = $this->soleElementChildOf($item);
+            if (null === $text || 'p' !== strtolower($text->tagName)) return null;
+            // A box a rule generates in the paragraph would stand in the item itself.
+            foreach ($this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule) {
+                if (isset($rule['declarations']['content']) && $this->session->sourceStyleResolutionState()->matches($text, $rule['selector'])) return null;
+            }
+            // The item has no margins of the browser's own, as a paragraph does.
+            foreach (array('margin-top', 'margin-bottom') as $margin) {
+                if (array() !== array_diff($this->session->boxTreeWrapperEvidence()->usedValues($text, $margin) ?? array(''), array('0px'))) return null;
+            }
+            $styles = ($this->listMarkers ??= new ListMarkerEvidence($this->session, $this->styleResolver))->markerStyles($item, $text);
+            if (null === $styles || $styles !== ($marker ??= $styles) || null !== $this->decision()->neighbourRules($item, $paragraph)) return null;
+            $preflight = $this->decision()->preflight($item, $paragraph);
+            $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
+            if (null !== $preflight && ! $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $item, $paragraph, $this->restatedIdentity)) return null;
+            $decision = $this->restatedDecision($item, $paragraph, true);
+            if (null === $decision || ! $decision['source_child']?->isSameNode($text)) return null;
+            $decisions[] = $decision;
+        }
+        $blocks = array();
+        foreach ($items as $index => [$item, $paragraph]) {
+            $blocks[] = FoldedWrapperLanguage::carry($item, $this->withFoldedClassTextStyles($item, $paragraph, self::withoutAuthoredRuntimeStateClasses($item, $this->restated($item, $paragraph, $decisions[$index])) ?? $paragraph));
+        }
+        return array('items' => $blocks, 'marker' => $marker ?? array());
+    }
+
+    private ?ListMarkerEvidence $listMarkers = null;
+
+    /**
+     * The proven fold of the wrapper into its child's block, or null.
+     *
+     * @param array<string, mixed> $childBlock
+     * @return array<string, mixed>|null {@see WrapperDecision::restatedWrapperFold()}
+     */
+    private function restatedDecision(DOMElement $element, array $childBlock, bool $listItem = false): ?array
+    {
         $linkCarriers = $this->restatedLinkCarriers;
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
@@ -722,11 +776,24 @@ final class WrapperCoalescer
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
             },
-            array() !== $linkCarriers
+            array() !== $linkCarriers,
+            $listItem
         );
-        $disposition = $decision['disposition'];
+        return $decision['disposition']->isFold() && $decision['source_child'] instanceof DOMElement ? $decision : null;
+    }
+
+    /**
+     * The child's block with what the wrapper brings to it.
+     *
+     * @param array<string, mixed> $childBlock
+     * @param array<string, mixed> $decision {@see self::restatedDecision()}
+     * @return array<string, mixed>
+     */
+    private function restated(DOMElement $element, array $childBlock, array $decision): array
+    {
+        $linkCarriers = $this->restatedLinkCarriers;
+        $evidence = $this->session->boxTreeWrapperEvidence();
         $sourceChild = $decision['source_child'];
-        if (! $disposition->isFold() || ! $sourceChild instanceof DOMElement) return null;
         // Nothing to restate: the wrapper drops and the child stays as built,
         // so a binding that replaces it still finds its own markup.
         if ($decision['restates_nothing']) return $childBlock;
@@ -786,7 +853,7 @@ final class WrapperCoalescer
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
-        if ('' !== $decision['moved_tag']) $childAttrs['tagName'] = $decision['moved_tag'];
+        if ('' !== $decision['moved_tag'] && 'core/group' === ($childBlock['blockName'] ?? null)) $childAttrs['tagName'] = $decision['moved_tag'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
         $wrapperId = trim(SourceDom::attr($element, 'id'));
