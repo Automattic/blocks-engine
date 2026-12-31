@@ -24,6 +24,11 @@ final class HiddenStateResolver
 {
     private ?ClosedStateNormalizer $closedStateNormalizer = null;
 
+    /** @var array<string, array<string, string>> Inline rest values by emitted marker. */
+    private array $inlineCheckedRestCandidates = array();
+
+    private ?bool $hasCheckedStyles = null;
+
     /** @var \WeakMap<\DOMDocument, array<string, bool>>|null */
     private ?\WeakMap $repairsOpeningKeptHidden = null;
 
@@ -96,6 +101,7 @@ final class HiddenStateResolver
     {
         $normalized = $this->openedState($element, $declarations);
         if ( array() !== $normalized['stripped'] ) {
+            $this->rememberInlineCheckedRest($element, $normalized['stripped']);
             $this->session->transformationEvidenceState()->recordFrozenHiddenState(array(
                 'tag'          => strtolower($element->tagName),
                 'selector'     => SourceDom::elementSelector($element),
@@ -107,6 +113,34 @@ final class HiddenStateResolver
         }
 
         return $normalized['declarations'];
+    }
+
+    /** @param list<string> $stripped */
+    private function rememberInlineCheckedRest(DOMElement $element, array $stripped): void
+    {
+        if ('' === SourceDom::attr($element, 'style')) {
+            return;
+        }
+        $this->hasCheckedStyles ??= false !== stripos($this->session->authorStyleAnalysis()->combinedCss(), ':checked');
+        if (!$this->hasCheckedStyles) {
+            return;
+        }
+
+        $inline = SourceDeclarations::inline($element);
+        foreach ($stripped as $declaration) {
+            [$property, $rest] = explode(':', $declaration, 2);
+            // A stylesheet cannot override an authored inline !important.
+            if (!in_array($property, array('display', 'visibility', 'opacity'), true) || !isset($inline[$property]) || CssValueInspector::isImportant($inline[$property])) {
+                continue;
+            }
+            $value = CssValueInspector::declared($inline, $property);
+            if ($rest !== $value && !('opacity' === $property && is_numeric($value) && 0.0 === (float) $value)) {
+                continue;
+            }
+            // A class shared with an inert copy cannot identify the inline owner.
+            $marker = $this->session->authorSelectorProjectionState()->ensureSemanticMarker(SourceDom::sourceElementIdentity($element));
+            $this->inlineCheckedRestCandidates[$marker][$property] = $rest;
+        }
     }
 
     /**
@@ -620,7 +654,7 @@ final class HiddenStateResolver
             },
             $this->session->transformationEvidenceState()->frozenHiddenStateFindings()
         ));
-        if (array() === $rules || false === stripos($authorCss, ':checked') || !str_contains($markup, '<input')) {
+        if ((array() === $rules && array() === $this->inlineCheckedRestCandidates) || false === stripos($authorCss, ':checked') || !str_contains($markup, '<input')) {
             return $rules;
         }
 
@@ -630,7 +664,8 @@ final class HiddenStateResolver
     /**
      * Check projected selectors against emitted markup: a source input can be
      * discarded or moved by lowering. Only suppress repairs for properties a
-     * surviving native control can actually reveal.
+     * surviving native control can actually reveal, and restore stripped inline
+     * values when the checked rule could override them in the source.
      *
      * @param list<string> $rules
      * @return list<string>
@@ -673,7 +708,8 @@ REGEX;
                         continue;
                     }
                     foreach ($properties as $property => $_) {
-                        $reveals[spl_object_id($element)][$property][$possible] = true;
+                        $reveals[spl_object_id($element)][$property][$possible] = CssValueInspector::isImportant($state[$property])
+                            ? $selector : ($reveals[spl_object_id($element)][$property][$possible] ?? null);
                     }
                 }
             }
@@ -705,6 +741,21 @@ REGEX;
             }
             foreach ($bySelector as $target => $declarations) {
                 $filtered[] = $target . '{' . implode(';', $declarations) . '}';
+            }
+        }
+        foreach ($this->inlineCheckedRestCandidates as $marker => $rest) {
+            $checked = array();
+            foreach ($elements->matching(CssSelectorMatcher::parse('.' . $marker)) as $element) {
+                foreach (array_keys($rest) as $property) {
+                    $checked[$property] = ($checked[$property] ?? array()) + array_filter($reveals[spl_object_id($element)][$property] ?? array());
+                }
+            }
+            foreach ($checked as $property => $selectors) {
+                if (array() !== $selectors) {
+                    // Beat normal author declarations at rest, but yield even
+                    // to a zero-specificity !important checked selector.
+                    $filtered[] = ':where(.' . $marker . ':not(' . implode(',', $selectors) . ')){' . $property . ':' . $rest[$property] . '!important}';
+                }
             }
         }
         return $filtered;

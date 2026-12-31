@@ -7,6 +7,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $checkbox = '<input type="checkbox" id="pick"><label for="pick">Add it</label>';
 $answer = '<p class="answer">It is in</p>';
+$inlineDisplay = '<p class="answer" style="display:none">It is in</p>';
+$convertedNav = '<nav aria-label="Main"><input type="checkbox" id="menu-toggle"><ul><li class="menu-mobile">'
+    . '<label for="menu-toggle">Menu</label><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></li></ul></nav>';
 $cases = array(
     'adjacent label' => array(
         '.pick{position:absolute;opacity:0}label .answer,input:checked + label .off{display:none}input:checked + label .answer{display:inline}',
@@ -32,9 +35,41 @@ $cases = array(
     'script only' => array('.answer{opacity:0}', $answer . '<script>document.querySelector(".answer").style.opacity = 1;</script>', 'opacity:0', '', 0),
     'checkbox dropped by navigation conversion' => array(
         '.answer{display:none}.widget:has(#menu-toggle:checked) .answer{display:block}',
-        '<nav aria-label="Main"><input type="checkbox" id="menu-toggle"><ul><li class="menu-mobile">'
-        . '<label for="menu-toggle">Menu</label><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></li></ul></nav>' . $checkbox . $answer,
-        'display:none', '', 1,
+        $convertedNav . $checkbox . $answer, 'display:none', '', 1,
+    ),
+    'inline display with general sibling' => array(
+        '.pick:checked ~ .answer{display:block!important}', str_replace('<input ', '<input class="pick" ', $checkbox) . $inlineDisplay,
+        'display:none', 'display:block', 1, 'inline' => true,
+    ),
+    'inline display with zero-specificity checked reveal' => array(
+        ':where(input:checked ~ .answer){display:block!important}', $checkbox . $inlineDisplay,
+        'display:none', 'display:block', 1, 'inline' => true,
+    ),
+    'inline visibility with general sibling' => array(
+        'input:checked ~ .answer{visibility:visible!important;color:green}',
+        $checkbox . '<p class="answer" style="visibility:hidden">It is in</p>',
+        'visibility:hidden', 'visibility:visible', 1, 'inline' => true,
+    ),
+    'inline opacity with has' => array(
+        '.widget:has(:checked) .answer{opacity:1!important}', $checkbox . '<p class="answer" style="opacity:0">It is in</p>',
+        'opacity:0', 'opacity:1', 1, 'inline' => true,
+    ),
+    'inline display shared with a hover-only copy' => array(
+        '.widget:has(input:checked) .live .answer{display:block!important}.inert:hover .answer{display:block}',
+        $checkbox . '<div class="live">' . $inlineDisplay . '</div><div class="inert"><p class="answer" style="display:none">Hover answer</p></div>',
+        'display:none', 'display:block', 1, true, 'inline' => true,
+    ),
+    'inline display with hover only and an unrelated checked rule' => array(
+        '.widget:hover .answer{display:block}input:checked ~ .other{display:block!important}', $checkbox . $inlineDisplay,
+        'display:none', '', 1, 'inline' => true,
+    ),
+    'inline opacity with a script only' => array(
+        '', '<p class="answer" style="opacity:0">It is in</p><script>document.querySelector(".answer").style.opacity = 1;</script>',
+        'opacity:0', '', 0, 'inline' => true,
+    ),
+    'inline display with a dropped checkbox' => array(
+        '.widget:has(#menu-toggle:checked) .answer{display:block!important}', $convertedNav . $checkbox . $inlineDisplay,
+        'display:none', '', 1, 'inline' => true,
     ),
 );
 
@@ -43,6 +78,7 @@ $failures = array();
 foreach ($cases as $name => $case) {
     [$css, $body, $rest, $open, $inputs] = $case;
     $sharedClass = $case[5] ?? false;
+    $inline = $case['inline'] ?? false;
     $html = '<!doctype html><style>' . $css . '</style><main><h1>Sample</h1><div class="widget">' . $body . '</div></main>';
     $result = (new HtmlTransformer())->transform($html, array('static_site' => true))->toArray();
     $markup = $result['serialized_blocks'];
@@ -60,6 +96,16 @@ foreach ($cases as $name => $case) {
         $failures[] = "$name: the authored resting and checked declarations must survive";
     }
     foreach ($repairsBySheet as $sheet => $sheetCss) {
+        if ($inline) {
+            $restPattern = '/:where\(\.(blocks-engine-semantic-[\w-]+):not\([^{}]*:checked[^{}]*\)\)\{' . preg_quote($rest, '/') . '!important\}/';
+            $hasRest = preg_match($restPattern, $sheetCss, $restMatch);
+            if ('' !== $open && (!$hasRest || !preg_match('/<p class="[^"]*\b' . preg_quote($restMatch[1], '/') . '\b[^"]*">It is in/', $markup))) {
+                $failures[] = "$name: $sheet must restore the inline resting declaration on the live copy";
+            }
+            if (('' === $open && $hasRest) || ($sharedClass && preg_match_all($restPattern, $sheetCss) > 1)) {
+                $failures[] = "$name: $sheet must not restore the hiding on an inert copy";
+            }
+        }
         if (('' === $open) !== str_contains($sheetCss, ':root .answer{' . $repairs[$rest] . '}')) {
             $failures[] = "$name: unexpected $sheet closed-state repair for $rest";
         }
