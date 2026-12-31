@@ -403,6 +403,9 @@ final class CaptureEvidence
     /** Per-device class tokens retained on native block roots for overlay replay. */
     public const DEVICE_CLASS = 'data-blocks-engine-capture-device-class';
 
+    /** On `<picture>`: the capture wrote its sources, each the files one device showed the image from. */
+    public const DEVICE_SOURCES = 'data-blocks-engine-capture-device-sources';
+
     /** Marker on the capture's device-selection bootstrap `<script>` in `<head>`; without it, default-device stylesheets are activated. */
     public const DEVICE_SELECTION = 'data-blocks-engine-capture-device-selection';
 
