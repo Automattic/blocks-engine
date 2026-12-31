@@ -124,6 +124,9 @@ final class ButtonsPattern
 
         $text = $this->buttonText($anchor, $buttons->richTextInnerHtml($anchor), $buttons);
         if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) && ! $this->coreButtonHoldsNamedLink($anchor, $buttons) ) {
+            if ( $this->canHostPlainNamedLinkInParagraph($anchor, $buttons) ) {
+                return null;
+            }
             // A named graphic that cannot lower to a RichText image (an author
             // web font, for one, needs the page document) keeps its source SVG
             // rather than leaving the link empty.
@@ -1014,6 +1017,26 @@ final class ButtonsPattern
         }
 
         return $artwork === substr_count(strtolower($text), '<img');
+    }
+
+    /** A text-only link can keep its name and authored class on a RichText anchor. */
+    private function canHostPlainNamedLinkInParagraph(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( '' === UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true) ) {
+            return false;
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( XML_TEXT_NODE !== $child->nodeType ) {
+                return false;
+            }
+        }
+        foreach ( $anchor->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'href', 'target', 'rel', 'title', 'aria-label', 'id', 'class', BoxTree::NODE_ATTRIBUTE ), true) ) {
+                return false;
+            }
+        }
+
+        return '' !== trim($anchor->textContent);
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool
