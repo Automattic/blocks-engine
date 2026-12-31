@@ -13,16 +13,18 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
- * Block-axis sizes that a button takes only with another device's classes.
+ * Block-axis sizes and padding that a button takes only with another device's
+ * classes.
  *
  * The capture overlay swaps those classes in at runtime, on the core/button
  * wrapper. The source matches no such rule at rest, so the rule has no link
  * arm and stays on the wrapper. A layout-neutral wrapper generates no box, so
- * the size must also reach the link inside it.
+ * the value must also reach the link inside it.
  */
-final class DeviceClassButtonHeight
+final class DeviceClassButtonBox
 {
     private const PROPERTIES = array( 'height', 'min-height', 'max-height', 'block-size', 'min-block-size', 'max-block-size' );
+    private const PADDING = array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-block-start', 'padding-block-end', 'padding-inline', 'padding-inline-start', 'padding-inline-end' );
 
     /** @var array<string, true> Classes some element has only on another device. */
     private array $deviceOnlyClasses = array();
@@ -70,7 +72,7 @@ final class DeviceClassButtonHeight
         }
         $sizes = array_filter(
             CssRuleAnalyzer::declarationList($body),
-            static fn (array $declaration): bool => in_array($declaration['name'], self::PROPERTIES, true)
+            static fn (array $declaration): bool => in_array($declaration['name'], array_merge(self::PROPERTIES, self::PADDING), true)
         );
         if ( array() === $sizes ) {
             return '';
@@ -95,6 +97,14 @@ final class DeviceClassButtonHeight
         $heights = array_filter($sizes, static fn (array $declaration): bool => in_array($declaration['name'], array( 'height', 'block-size' ), true));
         if ( array() !== $heights ) {
             $css .= $this->rule($arms, $neutral . ':not(' . $neutral . '-author-height):not(' . $neutral . '-conditional-height)', $heights, true);
+        }
+        // The resting padding is restated with extra weight for a block that
+        // sets none of its own (AuthorStylesheetProjector). The device's
+        // padding takes the same weight, so the source order decides as before.
+        $padding = array_filter($sizes, static fn (array $declaration): bool => in_array($declaration['name'], self::PADDING, true));
+        if ( array() !== $padding ) {
+            $role = '.blocks-engine-role-control';
+            $css .= $this->rule($arms, $neutral, $padding, false, $role . $role, ':not([style*="padding"])');
         }
         return $css;
     }
@@ -141,9 +151,9 @@ final class DeviceClassButtonHeight
      * @param list<string> $arms
      * @param array<array-key, array{name: string, value: string}> $declarations
      */
-    private function rule(array $arms, string $wrapper, array $declarations, bool $important): string
+    private function rule(array $arms, string $wrapper, array $declarations, bool $important, string $weight = '', string $guard = ''): string
     {
-        $link = ':where(' . $wrapper . ')' . $this->selectors->buttonLinkTarget($this->context);
+        $link = ':where(' . $wrapper . ')' . $weight . $this->selectors->buttonLinkTarget($this->context) . $guard;
         $body = array_map(
             static fn (array $declaration): string => $declaration['name'] . ':'
                 . ($important ? CssValueInspector::withoutImportant($declaration['value']) . '!important' : $declaration['value']),
