@@ -77,6 +77,18 @@ final class DocumentRootContext
     }
 
     /**
+     * A selector without its route gates. Route-variant scoping puts one in
+     * front of an arm (routeGate()) or on its subject (`a:where(:root.be-rs-… *)`,
+     * `.rich:where(:root.be-rs-…,:root.be-rs-… *)`). They have no weight, and
+     * block markup on its own has no document root for them to match.
+     */
+    public static function withoutRouteGates(string $selector): string
+    {
+        $classes = '\((?:\.be-rs?-[0-9a-f]+\s*,?\s*)+\)';
+        return trim((string) preg_replace('/:where\((:root(?:\.be-rs?(?:-[0-9a-f]+)?(?![\w-])(?::not' . $classes . ')?|:(?:is|not)' . $classes . '))(?:,\1)?(?: \*)?\)/', '', $selector));
+    }
+
+    /**
      * Whether arms with these route gates (routeGate(), null for an ungated
      * arm) together reach every document: an ungated arm does, and negated
      * gates do when every route they all leave out is named by a positive

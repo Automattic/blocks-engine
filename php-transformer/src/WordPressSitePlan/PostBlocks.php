@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
@@ -51,8 +52,28 @@ final class PostBlocks
             $attrs['className'] = $className;
         }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) if ('a' === ($node['name'] ?? '') && is_string($node['attributes']['class'] ?? null)) $attrs['metadata']['blocksEngineLinkClass'] = $node['attributes']['class'];
+        $wrappers = $linked ? self::linkedTextWrappers($slice) : array();
+        if (array() !== $wrappers) $attrs['metadata']['blocksEngineTitleWrappers'] = $wrappers;
         self::keepBlockVisibility($attrs, $blockAttrs);
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
+    }
+
+    /**
+     * The inline boxes the source set around a linked title's whole text (a
+     * fixed-height snippet): their opening and closing tags. WordPress prints
+     * the text bare in the link.
+     *
+     * @return array{}|array{string,string}
+     */
+    private static function linkedTextWrappers(string $slice): array
+    {
+        if (1 !== preg_match('~<a\b[^>]*>\s*((?:<(?:mark|span)\b[^>]*>\s*)+)[^<]+(.*?)</a>~s', $slice, $link) || '' !== trim(strip_tags($link[2]))) return array();
+        preg_match_all('~<(mark|span)\b[^>]*>~', $link[1], $tags);
+        $classes = '';
+        foreach ($tags[0] as $tag) $classes .= ' ' . (HtmlTagScanner::attributes($tag)['class'] ?? '');
+        // A wrapper without a class of the source is lowering's own.
+        if (!preg_grep('/^(?!blocks-engine-|be-|has-|is-|wp-)/', preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY) ?: array())) return array();
+        return array(implode('', $tags[0]), '</' . implode('></', array_reverse($tags[1])) . '>');
     }
 
     /** @param array<string,mixed> $post The viewed post, whose own date a labelled date element must name. */

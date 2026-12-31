@@ -22,6 +22,8 @@ $check = static function (string $label, string $wide, string $narrow, string $n
         'narrow.css' => $narrow,
         'bold.woff2' => 'bold',
         'full.woff2' => 'full',
+        'medium.woff2' => 'medium',
+        'other.woff2' => 'other',
         'subset.woff2' => 'subset',
     )))->toArray();
     $plan = (new WordPressSitePlan())->fromCompilerResult($result);
@@ -48,6 +50,10 @@ $full = '@font-face{font-family:Neutral;font-weight:400;src:url(full.woff2)}';
 $subset = '@font-face{font-family:Neutral;font-weight:400;src:url(subset.woff2);unicode-range:U+0391-03A1}';
 $check('different faces per width', $full, $subset, '(max-width:600px)', array(), array('base.css' => '', 'narrow.css' => '(max-width:600px)', 'wide.css' => '(min-width:601px)'));
 $check('the same faces at every width', $full, $full, '(max-width:600px)', array('bold.woff2', 'full.woff2'), array());
+$medium = '@font-face{font-family:Neutral;font-weight:500;src:url(medium.woff2)}';
+$check('the same faces listed in another order', $full . $medium, $medium . $full, '(max-width:600px)', array('bold.woff2', 'medium.woff2', 'full.woff2'), array());
+$other = '@font-face{font-family:Neutral;font-weight:400;src:url(other.woff2)}';
+$check('the same files with another winner per width', $full . $other, $other . $full, '(max-width:600px)', array(), array('base.css' => '', 'narrow.css' => '(max-width:600px)', 'wide.css' => '(min-width:601px)'));
 $check('the same faces with a gap between the widths', $full, $full, '(max-width:400px)', array(), array('base.css' => '', 'narrow.css' => '(max-width:400px)', 'wide.css' => '(min-width:601px)'));
 
 if (0 < $failures) exit(1);

@@ -1530,6 +1530,24 @@ final class WrapperCoalescer
         return trim($selector);
     }
 
+    /**
+     * Whether a compound left of the selector's subject can stand for an
+     * element carrying some of these tokens.
+     *
+     * @param array<string, mixed> $parsed
+     * @param array<string, true> $tokens
+     */
+    private static function canReadAncestor(array $parsed, array $tokens): bool
+    {
+        foreach (CssSelectorMatcher::relativeRequirements($parsed) ?? array(array()) as $required) {
+            foreach ($required as $alternatives) {
+                if (array() === array_intersect_key($tokens, array_fill_keys($alternatives, true))) continue 2;
+            }
+            return true;
+        }
+        return false;
+    }
+
     public function selectorMatchingSurvivesWrapperCoalescing(DOMElement $element, DOMElement $child, bool $exact = false, ?string $restatedTag = null): bool
     {
         if ($this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['total'] > 4096) return false;
@@ -1575,9 +1593,15 @@ final class WrapperCoalescer
             );
         }
 
+        // A descendant keeps its attributes, siblings and content. Only a rule
+        // that can read a folded box as its ancestor can match it differently.
+        $promotedTag = $restatedTag ?? $this->transferableGroupTag(strtolower($element->tagName));
+        $foldTokens = null === $promotedTag ? array() : array('<' . $promotedTag => true);
+        foreach ( $chain as $node ) $foldTokens = RestatedWrapperFold::carriedTokens($node, $foldTokens);
         $descendantMatchesBefore = array();
+        $relatedCandidates = array_filter($beforeCandidates, static fn (array $selector): bool => self::canReadAncestor($selector['parsed'], $foldTokens));
         foreach ( $descendants as $index => $node ) {
-            foreach ( $beforeCandidates as $selector ) {
+            foreach ( $relatedCandidates as $selector ) {
                 $descendantMatchesBefore[$index][$selector['key']] = $selector['parsed']['supported']
                     && $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($node, $selector['selector'], $selector['parsed'], true)['matches'];
             }
@@ -1588,7 +1612,6 @@ final class WrapperCoalescer
         $mergedClass = SourceDom::mergeClassNames(...$chainClasses);
         $childParent = $child->parentNode;
         $childNextSibling = $child->nextSibling;
-        $promotedTag = $restatedTag ?? $this->transferableGroupTag(strtolower($element->tagName));
         $standIn = null;
         $matchNode = $child;
         if ( null !== $promotedTag && $promotedTag !== strtolower($child->tagName) && $child->ownerDocument instanceof DOMDocument ) {
@@ -1630,8 +1653,9 @@ final class WrapperCoalescer
             }
         }
 
+        $relatedCandidates = $survives ? array_filter($candidates, static fn (array $selector): bool => self::canReadAncestor($selector['parsed'], $foldTokens)) : array();
         foreach ($survives ? $descendants : array() as $index => $node) {
-            foreach ( $candidates as $key => $selector ) {
+            foreach ( $relatedCandidates as $key => $selector ) {
                 $matchesAfter = $selector['parsed']['supported']
                     && $temporarySelectorCache->matches($node, $selector['selector'], $selector['parsed'], true)['matches'];
                 if ( ($descendantMatchesBefore[$index][$key] ?? false) !== $matchesAfter ) {

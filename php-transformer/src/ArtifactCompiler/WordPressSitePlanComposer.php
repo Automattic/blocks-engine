@@ -25,7 +25,7 @@ final class WordPressSitePlanComposer
     {
         $data = $envelope->toArray();
         $sourceReports = $data['source_reports'];
-        $diagnostics = $data['diagnostics'];
+        $diagnostics = array_values(array_filter($data['diagnostics'], static fn (array $diagnostic): bool => !in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true)));
         $metrics = $data['metrics'];
         $status = $data['status'];
         $editabilityPolicy = ArrayField::array($sourceReports, 'editability_policy');
@@ -46,6 +46,9 @@ final class WordPressSitePlanComposer
                 $editabilityReport = (new EditabilityReport())->withDesignSystem($editabilityReport, is_array($wordpressSitePlan['theme']['design_system'] ?? null) ? $wordpressSitePlan['theme']['design_system'] : array());
                 $editabilityReport = (new EditabilityReport())->withContentOnlySections($editabilityReport, $wordpressSitePlan['pages']);
                 $sourceReports['editability_report'] = $editabilityReport;
+                foreach ($wordpressSitePlan['diagnostics'] as $diagnostic) {
+                    if (in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true)) $diagnostics[] = $diagnostic;
+                }
             } catch (DocumentIdentityException $exception) {
                 foreach ( $exception->diagnostics() as $identityDiagnostic ) {
                     $diagnostics[] = array_merge($identityDiagnostic, array('source' => ArtifactCompiler::class));

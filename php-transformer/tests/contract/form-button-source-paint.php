@@ -66,6 +66,9 @@ $assert(1 === preg_match('/background:var\(--wp--preset--color--[a-z0-9-]+,#3a6e
 $assert(1 === preg_match('/background:var\(--wp--preset--color--[a-z0-9-]+,#f3efe9\)/', $css), 'The ghost paint ships through a palette preset with the source literal as fallback.');
 
 $preflight = (string) preg_replace('/<\/style>/u', "button,[type=\"button\"],[type=\"submit\"]{-webkit-appearance:button;background-color:transparent;background-image:none}\nbutton{color:#004488}\n</style>", $source, 1);
+// Without a filled button on the page no shared look replaces the authored
+// element default.
+$preflight = str_replace('style="width:100%;', 'style="background:transparent;width:100%;', $preflight);
 $themeJson = null;
 foreach ($compile($preflight)['source_reports']['wordpress_site_plan']['writes'] ?? array() as $write) {
     if ('theme.json' === ($write['target_path'] ?? null)) {
