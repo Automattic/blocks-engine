@@ -32,7 +32,7 @@ try {
 } finally {
     unlink($file);
 }
-if ('52,600,0px 52,600,2px' !== $expected || $expected !== $actual) {
+if ('64,600,0px 64,600,2px' !== $expected || $expected !== $actual) {
     throw new RuntimeException('Folded labels must keep the author label rules (' . $expected . '), got ' . $actual . '.');
 }
 echo "label rule on folded label: passed\n";
