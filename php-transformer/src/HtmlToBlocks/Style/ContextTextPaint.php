@@ -345,8 +345,9 @@ final class ContextTextPaint
     /**
      * Whether the group wraps text no text element holds
      * (`<div><div><span>12 €</span></div></div>`), which imports as synthetic
-     * paragraphs. An icon or a select beside the text is not that text: the
-     * icon takes no text paint, and the select keeps the paint it had.
+     * paragraphs. An icon, a select or an empty link beside the text is not
+     * that text: the icon takes no text paint, the select keeps the paint it
+     * had, and the link (a fade or a click area over the text) has no text.
      */
     private static function wrapsLooseText(DOMElement $sourceElement): bool
     {
@@ -358,7 +359,8 @@ final class ContextTextPaint
         while ( null !== ( $element = array_pop($pending) ) ) {
             $text = $text || SourceDom::hasDirectText($element);
             foreach ( $element->childNodes as $child ) {
-                if ( ! $child instanceof DOMElement || in_array(strtolower($child->tagName), array( 'svg', 'img', 'select' ), true) ) {
+                if ( ! $child instanceof DOMElement || in_array(strtolower($child->tagName), array( 'svg', 'img', 'select' ), true)
+                    || ( 'a' === strtolower($child->tagName) && null === $child->firstElementChild && '' === trim($child->textContent) ) ) {
                     continue;
                 }
                 if ( ! in_array(strtolower($child->tagName), array( 'div', 'span' ), true) ) {
