@@ -3556,6 +3556,21 @@ final class RestatedWrapperFold
         return $forms[$truth];
     }
 
+    /**
+     * Whether the selector needs a shadow host (`:host`, `:host(.x) .y`): in
+     * a page's own stylesheet that is no element, so the rule reaches nothing
+     * with or without the wrapper. One inside a function (`:not(:host)`) says
+     * something else.
+     */
+    private static function reachesShadowHostOnly(string $selector): bool
+    {
+        if (! str_contains($selector, ':host')) return false;
+        do {
+            $selector = (string) preg_replace('/\([^()]*\)|\[[^\[\]]*\]/', '', $selector, -1, $replaced);
+        } while ($replaced > 0);
+        return 1 === preg_match('/:host(?:-context)?(?![\w-])/i', $selector);
+    }
+
     /** @return array<string, list<array<string, mixed>>> */
     private function tokenSelectors(): array
     {
@@ -3564,6 +3579,7 @@ final class RestatedWrapperFold
         foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
             foreach ($rule['selectors'] as $selectorIndex => $selector) {
                 $text = (string) $selector['selector'];
+                if (self::reachesShadowHostOnly($text)) continue;
                 $tokens = array();
                 if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $text, $matches, PREG_SET_ORDER)) {
                     foreach ($matches as $match) $tokens[] = $match[1] . stripslashes($match[2]);
