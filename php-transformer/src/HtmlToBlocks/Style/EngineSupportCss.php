@@ -132,6 +132,11 @@ final class EngineSupportCss
     public function beforeAuthorCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, RichTextMaterializer::CONDITIONAL_MARK_PAINT_CLASS) ) {
+            // Neutralize UA mark paint without competing with projected rules
+            // or an editor's inline color.
+            $parts[] = ':where(mark.' . RichTextMaterializer::CONDITIONAL_MARK_PAINT_CLASS . '){background-color:transparent;color:inherit}';
+        }
         if ( str_contains($serializedBlocks, FormFieldFrame::INLINE_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . FormFieldFrame::INLINE_CLASS . '){display:inline}';

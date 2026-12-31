@@ -23,6 +23,8 @@ use DOMNode;
 /** Materializes source inline markup into content accepted by block RichText. */
 final class RichTextMaterializer implements RichTextMaterialization
 {
+    public const CONDITIONAL_MARK_PAINT_CLASS = 'blocks-engine-conditional-mark-paint';
+
     /** Presentation a RichText carrier states in its own style. */
     private const INLINE_VISUAL_PROPERTIES = array(
         '-webkit-background-clip',
@@ -460,8 +462,21 @@ final class RichTextMaterializer implements RichTextMaterialization
             // A styled span becomes a mark. A rule written for `span` still
             // reaches that mark by this tag class, also for a value left to
             // the stylesheet because a width changes it.
-            if ( array() !== $declarations && '' === $marker && 'span' === strtolower($targetInline->tagName) && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS)
-                && $this->becomesMark($targetInline)
+            $canLowerSpan = '' === $marker && 'span' === strtolower($targetInline->tagName) && $this->becomesMark($targetInline);
+            if ( $canLowerSpan && array() !== array_diff_key(
+                $this->styleResolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($sourceInline, array( 'color', 'background', 'background-color', 'font', 'font-weight' )),
+                $projected
+            ) ) {
+                // A property declared only in a media query isn't in $projected.
+                // The subject tag lets its rule reach the mark, and tells the
+                // late normalizer not to restate the mark's defaults inline.
+                $targetInline->setAttribute('class', SourceDom::mergeClassNames(
+                    SourceDom::attr($targetInline, 'class'),
+                    EngineMarker::SUBJECT_BASE_CLASS,
+                    EngineMarker::subjectTagClass('span'),
+                    self::CONDITIONAL_MARK_PAINT_CLASS
+                ));
+            } elseif ( array() !== $declarations && $canLowerSpan && ! SourceDom::hasClass($targetInline, EngineMarker::SUBJECT_BASE_CLASS)
                 && ( array() !== array_diff_key($projected, $inline) || $this->rulesOutreachCarrierStyle($sourceInline) ) ) {
                 $targetInline->setAttribute('class', SourceDom::mergeClassNames($targetInline->getAttribute('class'), EngineMarker::SUBJECT_BASE_CLASS . ' ' . EngineMarker::subjectTagClass('span')));
                 // Undo the browser's own mark paint where the source has none.
