@@ -751,6 +751,15 @@ final class WrapperCoalescer
             $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
             foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
         }
+        // A rule that would now reach inside the child, a level below what it
+        // reached, stays out of it.
+        $sparedClass = '';
+        if (array() !== $decision['spared']) {
+            $sparedClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-spared:' . json_encode($decision['spared'], JSON_UNESCAPED_SLASHES));
+            $moved = array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element));
+            if ('' !== $decision['moved_id']) $moved[] = '#' . $decision['moved_id'];
+            foreach ($decision['spared'] as $selector) $projections->spareInsideRestated($selector, $sparedClass, $moved);
+        }
         // The wrapper never shrank below its child. The child, now the flex
         // item, has a width it would shrink below.
         $rigidClass = '';
@@ -770,7 +779,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $sparedClass, $rigidClass)), ...$linkCarriers);
         if ('core/buttons' === ($childBlock['blockName'] ?? null) && in_array('width', array_merge(...array_values($decision['exclusions'])), true)) {
             foreach (SourceDom::tokens((string) $childAttrs['className']) as $class) $this->session->generatedSupportStylesheetState()->releaseButtonsBlockWidth($class);
         }

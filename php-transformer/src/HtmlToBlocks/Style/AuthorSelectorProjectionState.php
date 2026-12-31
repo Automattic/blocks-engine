@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Closure;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -807,6 +808,74 @@ final class AuthorSelectorProjectionState
             }
         }
         return self::restatedExclusionGuard(array_keys($markers));
+    }
+
+    /**
+     * The markers of folded children that do not stand for their wrapper in
+     * an authored selector, with the classes and id they took from it. The
+     * selector reaches inside them through its restated arms only.
+     *
+     * @var array<string, array<string, list<string>>> selector => marker => tokens
+     */
+    private array $restatedSparedInside = array();
+
+    /** @param list<string> $tokens `.class` and `#id` */
+    public function spareInsideRestated(string $selector, string $marker, array $tokens): void
+    {
+        $this->restatedSparedInside[self::restatedSelectorKey($selector)][$marker] = $tokens;
+    }
+
+    public function sparesInsideRestated(string $selector): bool
+    {
+        return array() !== $this->restatedSparedInside && isset($this->restatedSparedInside[self::restatedSelectorKey($selector)]);
+    }
+
+    /** The authored selector, kept out of the folded children it must reach nothing inside of. */
+    public function withoutSparedInside(string $selector): string
+    {
+        if ( array() === $this->restatedSparedInside ) {
+            return $selector;
+        }
+        $markers = $this->restatedSparedInside[self::restatedSelectorKey($selector)] ?? array();
+        return array() === $markers ? $selector : (self::sparingSelector($selector, $markers) ?? $selector);
+    }
+
+    /**
+     * `.box > * > a` as `.box:where(:not(.marker)) > * > a`: no marked element
+     * is the `.box` of the selector, which weighs what it did. Null when no
+     * compound left of the subject names a token, or one is read sideways.
+     *
+     * @param array<string, list<string>> $markers Tokens (`.class`, `#id`) by marker class.
+     */
+    public static function sparingSelector(string $selector, array $markers): ?string
+    {
+        $tokenized = CssSelectorTokenizer::tokenize(trim($selector));
+        if ( ! $tokenized['supported'] || array() !== array_diff(array_map('trim', $tokenized['combinators']), array( '', '>' )) ) {
+            return null;
+        }
+        $compounds = $tokenized['compounds'];
+        $sparing = false;
+        $text = '';
+        foreach ( $compounds as $index => $compound ) {
+            $spared = array();
+            foreach ( $index === count($compounds) - 1 ? array() : $markers as $marker => $tokens ) {
+                foreach ( $tokens as $token ) {
+                    if ( 1 === preg_match('/' . preg_quote($token, '/') . '(?![\w-])/', $compound) ) {
+                        $spared['.' . $marker] = true;
+                    }
+                }
+            }
+            if ( array() !== $spared ) {
+                $sparing = true;
+                $compound .= ':where(:not(' . implode(',', array_keys($spared)) . '))';
+            }
+            $text .= $compound;
+            if ( isset($tokenized['combinators'][$index]) ) {
+                $text .= '>' === trim($tokenized['combinators'][$index]) ? ' > ' : ' ';
+            }
+        }
+
+        return $sparing ? $text : null;
     }
 
     private static function restatedSelectorKey(string $selector): string

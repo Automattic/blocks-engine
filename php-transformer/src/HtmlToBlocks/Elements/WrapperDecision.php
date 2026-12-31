@@ -983,10 +983,10 @@ final class WrapperDecision
      * nothing (`restates_nothing`), so it folds into a child that cannot take
      * a class or that a binding replaces, which comes back unchanged.
      *
-     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
-     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
      */
     public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
@@ -1200,7 +1200,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
         $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_tag' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_tag' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'spared' => array(), 'restates_nothing' => false);
         };
         // The first refusal decides; the guards after it run for the ledger
         // only (#8254), as in firstRefusal(), and what the decision returns
@@ -1238,7 +1238,7 @@ final class WrapperDecision
         }
         // Restating nothing leaves no carrier for wrapper geometry or for the
         // selector arms that would name the child.
-        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'] || array() !== $proven()['exclusions'])) {
+        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'] || array() !== $proven()['exclusions'] || array() !== $proven()['spared'])) {
             return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : (array() !== $proven()['arms'] ? 'selector_arms' : 'declaration_exclusions')));
         }
 
@@ -1253,6 +1253,7 @@ final class WrapperDecision
             'attrs' => $attrs,
             'arms' => $proven()['arms'],
             'exclusions' => $proven()['exclusions'],
+            'spared' => $proven()['spared'],
             'restates_nothing' => $restatesNothing,
         );
     }

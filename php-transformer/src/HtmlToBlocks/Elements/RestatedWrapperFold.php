@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
@@ -328,8 +329,9 @@ final class RestatedWrapperFold
      * @param bool $rulesCompiled Every rule that could tell the wrapper is there is compiled: skip the selector-survival checks.
      * @param string $movedTag The sectioning tag the child's group takes over from the wrapper, or ''.
      * @param bool $linkRestated The wrapper is a link its content now carries: the child takes the class naming its source tag, which its type rules are projected to.
-     * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
+     * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}
      *     `exclusions` lists, by wrapper selector, the properties that selector's rule must not apply to the folded child.
+     *     `spared` lists the selectors that reach nothing inside the folded child except through their arms.
      */
     public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false, bool $linkRestated = false, string $movedTag = ''): array
     {
@@ -361,6 +363,7 @@ final class RestatedWrapperFold
             $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated, null, $movedTag);
             if (null !== $unsatisfied['failure']) return $unsatisfied;
             foreach ($unsatisfied['arms'] as $selector => $arms) $satisfied['arms'][$selector] = array_values(array_unique(array_merge($satisfied['arms'][$selector] ?? array(), $arms)));
+            $satisfied['spared'] = array_values(array_unique(array_merge($satisfied['spared'], $unsatisfied['spared'])));
             foreach ($unsatisfied['exclusions'] as $selector => $properties) $satisfied['exclusions'][$selector] = array_values(array_unique(array_merge($satisfied['exclusions'][$selector] ?? array(), $properties)));
             return $satisfied;
         } finally {
@@ -540,7 +543,7 @@ final class RestatedWrapperFold
     /**
      * @param array<string, string> $movedAttributes
      * @param array<string, string> $projectedAttributes
-     * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
+     * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}
      */
     private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false, bool $linkRestated = false, ?array $only = null, string $movedTag = ''): array
     {
@@ -562,7 +565,7 @@ final class RestatedWrapperFold
             $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
             $tokenIndex = $this->subjectIndex($tokenEntries);
             return $this->unprovenDeclarationFailure($this->matched($wrapper, $before, $tokenIndex), $this->matched($child, $before, $tokenIndex), $wrapper, $child, $evidence)
-                ?? array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => $this->exclusionList());
+                ?? array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => $this->exclusionList(), 'spared' => array());
         }
 
         // Every rule that names a moved token, matchable or not.
@@ -775,12 +778,19 @@ final class RestatedWrapperFold
                 // the projection matches the rules of that tag by it.
                 if (! isset($childAfter[$key]) && ! ($survivor !== $child && $this->matchesAsSourceTag((string) $entry['selector'], strtolower($child->tagName), $survivor, $after))) $lost[] = array($survivor, $entry);
             }
+            $spared = array();
             foreach ($descendants as $index => $node) {
                 foreach ($descendantsAfter[$index] as $key => $entry) {
-                    if (! isset($descendantsBefore[$index][$key]) && ! $this->restatesUsedValues($entry, $node, $evidence)) return $this->refusedBy($entry, 'gained:' . $entry['selector']);
+                    if (isset($descendantsBefore[$index][$key]) || isset($spared[(string) $entry['selector']]) || $this->restatesUsedValues($entry, $node, $evidence)) continue;
+                    if (isset($variants[$key]) || ! $this->canSpareInside($entry, $survivor, $tokens, $descendants, $descendantsBefore, $descendantsAfter)) return $this->refusedBy($entry, 'gained:' . $entry['selector']);
+                    $spared[(string) $entry['selector']] = true;
                 }
                 foreach ($descendantsBefore[$index] as $key => $entry) {
-                    if (! isset($descendantsAfter[$index][$key])) $lost[] = array($node, $entry);
+                    if (isset($descendantsAfter[$index][$key])) continue;
+                    // An inner fold's box is spared in the output, not in the
+                    // document read here: an arm could reach what is spared.
+                    if ($collapsed && $this->session->authorSelectorProjectionState()->sparesInsideRestated((string) $entry['selector'])) return $this->refusedBy($entry, 'spared:' . $entry['selector']);
+                    $lost[] = array($node, $entry);
                 }
             }
             foreach ($outside as $index => $node) {
@@ -851,7 +861,7 @@ final class RestatedWrapperFold
                 if (null === $value) $child->removeAttribute($name); else $child->setAttribute($name, $value);
             }
         }
-        if (null !== $only) return array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => array());
+        if (null !== $only) return array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => array(), 'spared' => array());
         foreach ($arms as $key => $selectorArms) {
             foreach (array_keys($selectorArms) as $arm) {
                 if ($this->matchesInSourceDocument($arm, $tokens, $wrapper)) return self::failure(self::SELECTOR_MATCH_CHANGED, 'arm:' . $arm);
@@ -863,7 +873,7 @@ final class RestatedWrapperFold
             $selector = trim((string) $entriesByKey[$key]['selector']);
             $armsBySelector[$selector] = array_values(array_unique(array_merge($armsBySelector[$selector] ?? array(), array_keys($selectorArms))));
         }
-        return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList());
+        return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList(), 'spared' => array_keys($spared));
     }
 
     /** Puts an element of another tag, with the child's attributes and content, in the child's place. */
@@ -906,7 +916,7 @@ final class RestatedWrapperFold
      * rule is read first when the next fold of the page is proven.
      *
      * @param array<string, mixed> $entry
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}
      */
     private function refusedBy(array $entry, string $detail): array
     {
@@ -922,7 +932,7 @@ final class RestatedWrapperFold
      *
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function unprovenDeclarationFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -937,6 +947,45 @@ final class RestatedWrapperFold
         return $failure;
     }
 
+    /**
+     * Whether a rule that would come to reach something inside the folded
+     * child can be kept out of it: the child is a line of text, and it does
+     * not when the child no longer stands for the wrapper. Whatever the rule
+     * reached there, it reaches through an arm after the fold.
+     *
+     * @param array<string, mixed> $entry
+     * @param array<string, true> $tokens What the child takes over from the wrapper.
+     * @param list<DOMElement> $descendants
+     * @param array<int, array<string, array<string, mixed>>> $before What matches each element inside, by selector key.
+     * @param array<int, array<string, array<string, mixed>>> $after
+     */
+    private function canSpareInside(array $entry, DOMElement $child, array $tokens, array $descendants, array $before, array $after): bool
+    {
+        if (1 !== preg_match('/^(?:h[1-6]|p)$/i', $child->tagName) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) return false;
+        $key = (string) $entry['key'];
+        foreach ($before as $index => $matched) {
+            if (isset($matched[$key], $after[$index][$key])) return false;
+        }
+        $spared = AuthorSelectorProjectionState::sparingSelector((string) $entry['selector'], array(self::SPARED_PROBE => array_map('strval', array_keys($tokens))));
+        if (null === $spared) return false;
+        $spared = $this->elementSelector($spared);
+        $parsed = $this->parsed($spared);
+        if (! $parsed['supported']) return false;
+        $class = $child->getAttribute('class');
+        $child->setAttribute('class', $class . ' ' . self::SPARED_PROBE);
+        try {
+            foreach ($descendants as $index => $node) {
+                if (isset($after[$index][$key]) && CssSelectorMatcher::matches($node, $parsed)['matches']) return false;
+            }
+        } finally {
+            $child->setAttribute('class', $class);
+        }
+        return true;
+    }
+
+    /** Stands for the marker of the folded child while the fold is proven. */
+    private const SPARED_PROBE = 'blocks-engine-spared-probe';
+
     /** @return array<string, list<string>> */
     private function exclusionList(): array
     {
@@ -949,7 +998,7 @@ final class RestatedWrapperFold
      *
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function declarationFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -1182,7 +1231,7 @@ final class RestatedWrapperFold
      *
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function insetFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -1294,7 +1343,7 @@ final class RestatedWrapperFold
      *
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function insetContainerFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -1654,7 +1703,7 @@ final class RestatedWrapperFold
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
      * @param array<string, bool> $sharedRules
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function transparentFailure(array $wrapperRules, array $childRules, array $sharedRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -1701,7 +1750,7 @@ final class RestatedWrapperFold
      *   or a flex item property, which only now would start to apply;
      * - an image in the child has no margin that could move the child.
      *
-     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null
      */
     private function rigidFlexItemFailure(DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
@@ -1715,7 +1764,7 @@ final class RestatedWrapperFold
         return null;
     }
 
-    /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null */
+    /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>}|null */
     private function rigidFlexItemRulesFailure(DOMElement $parent, DOMElement $wrapper, DOMElement $child): ?array
     {
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
@@ -3123,9 +3172,9 @@ final class RestatedWrapperFold
         return 1 !== preg_match('/[.#:\[]/', (string) preg_replace('/:not\(\s*\)/i', '', (string) $rest));
     }
 
-    /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} */
+    /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>} */
     private static function failure(string $failure, string $detail): array
     {
-        return array('failure' => $failure, 'detail' => $detail, 'arms' => array(), 'exclusions' => array());
+        return array('failure' => $failure, 'detail' => $detail, 'arms' => array(), 'exclusions' => array(), 'spared' => array());
     }
 }
