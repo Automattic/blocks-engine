@@ -63,7 +63,9 @@ foreach (array(false, true) as $baseBindsFooter) {
         'taxonomy_entities' => array(),
         'author_entities' => array(),
     );
-    ThemeTemplates::assertPartBound($part, $plan, array($derived => true));
+    if (array() !== ThemeTemplates::partBindingMismatches($part, $plan, array($derived => true))) {
+        throw new RuntimeException('The derived article and its base must place the footer where expected.');
+    }
     $field = $baseBindsFooter ? 'template_slugs' : 'excluded_template_slugs';
     if (!in_array($derived, $part['placement'][$field] ?? array(), true)) {
         throw new RuntimeException('The derived article must inherit the base template footer placement in ' . $field . '.');
