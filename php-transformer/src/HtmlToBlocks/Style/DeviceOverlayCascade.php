@@ -60,17 +60,25 @@ final class DeviceOverlayCascade
         for ($element = $body; $element instanceof DOMElement; $element = $element->parentNode) $this->record($element, $classes);
         if (array() === $this->devices) return;
 
+        $captured = new CssSelectorMatchCache();
         foreach ($this->devices as $device => $cache) {
+            $replaces = false;
             foreach ($classes as $element) {
                 $record = $classes[$element];
                 if (!isset($record[$device])) continue;
                 $recorded = array_merge(...array_map(SourceDom::tokens(...), array_values($record)));
                 $kept = array_diff(SourceDom::classNames($element), $recorded);
-                $cache->assumeAttribute($element, 'class', implode(' ', array_merge($kept, SourceDom::tokens($record[$device]))));
+                $replayed = array_merge($kept, SourceDom::tokens($record[$device]));
+                $cache->assumeAttribute($element, 'class', implode(' ', $replayed));
+                $replaces = $replaces || array() !== array_diff($replayed, SourceDom::classNames($element)) || array() !== array_diff(SourceDom::classNames($element), $replayed);
             }
             foreach ($this->styles as $element) {
-                if (isset($this->styles[$element][$device])) $cache->assumeAttribute($element, 'style', $this->styles[$element][$device]);
+                if (!isset($this->styles[$element][$device])) continue;
+                $cache->assumeAttribute($element, 'style', $this->styles[$element][$device]);
+                $replaces = $replaces || SourceDeclarations::parse($this->styles[$element][$device]) !== SourceDeclarations::inline($element);
             }
+            // A device the document was captured on needs no replay of its own.
+            if (!$replaces) $this->devices[$device] = $captured;
         }
         $baselines = array();
         foreach ($this->devices as $device => $_) {
@@ -83,7 +91,7 @@ final class DeviceOverlayCascade
             // stylesheets, and with the ones a copy only this device shows reads.
             $this->widths[$device] = $width;
             foreach (array('desktop', $device) as $sheets) {
-                $baselines[$baseline = self::baseline($sheets, $width)] ??= new CssSelectorMatchCache();
+                $baselines[$baseline = self::baseline($sheets, $width)] = $captured;
                 $this->widths[$baseline] = $width;
                 $this->reading[$baseline] = $sheets;
             }
@@ -145,10 +153,9 @@ final class DeviceOverlayCascade
     public function soleDeviceStylesNoBorder(DOMElement $element): bool
     {
         if (array() === $this->devices) return false;
-        $this->resolve($element);
         $showing = $this->showing($element);
         if (1 !== count($showing)) return false;
-        foreach ($this->contexts[$element][$showing[0]]['values'] as $property => $value) {
+        foreach ($this->context($element, $showing[0])['values'] as $property => $value) {
             if (1 === preg_match('/^border(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?(?:-style)?$/D', $property)
                 && !in_array(strtolower($value), array('none', 'hidden', '0'), true)) return false;
         }
@@ -167,43 +174,59 @@ final class DeviceOverlayCascade
         return array_keys($this->changingVariables);
     }
 
-    /** Resolve a parent at most once, even when conversion visits children first. */
     private function resolve(DOMElement $element): void
     {
-        if (isset($this->contexts[$element])) return;
-        $parent = $element->parentNode;
-        if ($parent instanceof DOMElement) $this->resolve($parent);
-        $contexts = $differences = array();
+        if (isset($this->differences[$element])) return;
+        $differences = array();
         $showing = $this->showing($element);
-        foreach ($this->devices as $device => $cache) {
-            $inherited = $parent instanceof DOMElement ? $this->contexts[$parent][$device] : array('values' => array(), 'custom' => array());
-            $style = $cache->attribute($element, 'style') ?? '';
-            $reading = $this->reading[$device] ?? $device;
-            $rules = array_values(array_filter(
-                $cache->styleRuleCandidates($element, $this->collection, $this->index),
-                static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true)
-            ));
-            $matches = fn(string $selector): bool => $cache->matches($element, $selector, $this->selectors[$selector])['matches'];
-            // Hold media conditions constant: this comparison isolates the
-            // overlay, not responsive styles already owned by media queries.
-            $width = $this->widths[$device];
-            $own = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($style));
-            $contexts[$device] = self::computed($own, $inherited, !$parent instanceof DOMElement);
-            if (!in_array($device, $showing, true)) continue;
+        foreach ($showing as $device) {
             // An element one device alone shows has one value, whatever the
             // others load, but its shared ancestors rest in another's classes.
-            $resting = self::baseline(1 < count($showing) ? 'desktop' : $device, $width);
+            $resting = self::baseline(1 < count($showing) ? 'desktop' : $device, $this->widths[$device]);
+            if ($this->restsAsCaptured($device, $resting)) continue;
+            $base = $this->context($element, $resting);
+            $replayed = $this->context($element, $device);
             foreach (array('values', 'custom') as $kind) {
-                $base = $contexts[$resting][$kind];
-                $replayed = $contexts[$device][$kind];
-                $changed = array_fill_keys(array_keys(array_diff_assoc($base, $replayed) + array_diff_assoc($replayed, $base)), true);
+                $changed = array_fill_keys(array_keys(array_diff_assoc($base[$kind], $replayed[$kind]) + array_diff_assoc($replayed[$kind], $base[$kind])), true);
                 unset($changed['@root-size']);
                 $differences += $changed;
                 if ('custom' === $kind) $this->changingVariables += $changed;
             }
         }
-        $this->contexts[$element] = $contexts;
         $this->differences[$element] = $differences;
+    }
+
+    /** Whether a device's replay leaves the resting document as it is. */
+    private function restsAsCaptured(string $device, string $baseline): bool
+    {
+        return $this->devices[$device] === $this->devices[$baseline] && ($this->reading[$device] ?? $device) === $this->reading[$baseline];
+    }
+
+    /**
+     * An element's resolved values on a device or in a baseline, each resolved
+     * at most once and only when a comparison or a child asks for it.
+     *
+     * @return array{values:array<string,string>,custom:array<string,string>}
+     */
+    private function context(DOMElement $element, string $view): array
+    {
+        $known = $this->contexts[$element] ?? array();
+        if (isset($known[$view])) return $known[$view];
+        $parent = $element->parentNode;
+        $inherited = $parent instanceof DOMElement ? $this->context($parent, $view) : array('values' => array(), 'custom' => array());
+        $cache = $this->devices[$view];
+        $reading = $this->reading[$view] ?? $view;
+        $rules = array_filter(
+            $cache->styleRuleCandidates($element, $this->collection, $this->index),
+            static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true)
+        );
+        $matches = fn(string $selector): bool => $cache->matches($element, $selector, $this->selectors[$selector])['matches'];
+        // Hold media conditions constant: this comparison isolates the
+        // overlay, not responsive styles already owned by media queries.
+        $own = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $this->widths[$view], inlineOverride: SourceDeclarations::parse($cache->attribute($element, 'style') ?? ''));
+        $known[$view] = self::computed($own, $inherited, !$parent instanceof DOMElement);
+        $this->contexts[$element] = $known;
+        return $known[$view];
     }
 
     /**
