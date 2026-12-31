@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -164,6 +165,12 @@ final class ContextTextPaint
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
         if ( '' !== $everyWidthColor ) {
             $declarations['color'] = $everyWidthColor;
+        } elseif ( ($paragraph || 'core/heading' === $name) && isset($wanted['color'], $resting['color']) && ! isset($declarations['color'])
+            && $sourceElement->hasAttribute(CaptureEvidence::DEVICE_CLASS)
+            && ! $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($sourceElement, $resting['color']) ) {
+            $color = $this->styleResolver->customProperties->resolve($resting['color'], $sourceElement);
+            $shared = $this->styleResolver->authorViewport->sharedSwappedTextColor($sourceElement, $color);
+            if (null !== $shared) $declarations['color'] = $shared;
         }
         // variesFontFamily() read the same family at every breakpoint.
         if ( isset($wanted['font-family']) ) {

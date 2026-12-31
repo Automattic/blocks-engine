@@ -90,4 +90,35 @@ $found = $colors(
 );
 $assert(array('Bread everywhere' => null) === $found, 'A colour the devices disagree on is not frozen into the block. Got: ' . json_encode($found));
 
+// A shared heading takes a different class and stylesheet on the phone.
+// Its colour comes from an inherited alias, while its size remains responsive.
+$heading = static function (string $phoneInk) use ($sheet, $gate): array {
+    $head = $sheet('desktop', $gate('desktop') . '.wide-title{color:var(--title-ink);font-size:32px}' . $gate('desktop') . '.form-copy{--paint:#793852}')
+        . $sheet('mobile', $gate('desktop') . '.small-title{color:var(--title-ink);font-size:20px}' . $gate('desktop') . '.form-copy{--paint:' . $phoneInk . '}');
+    $classes = htmlspecialchars('{"desktop":"wide-title","mobile":"small-title"}', ENT_QUOTES);
+    $body = '<div data-blocks-engine-capture-device-document="desktop" class="data-blocks-engine-capture-desktop-document"><main>'
+        . '<div class="form-copy" style="--title-ink:var(--paint)"><form method="post"><h2 class="wide-title" data-blocks-engine-capture-device-class="' . $classes . '"><span class="title-run"><span>Our menu</span></span></h2><label>Email <input type="email" name="email"></label><button type="submit">Join</button></form></div></main></div>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<!doctype html><html lang="en"><head><title>Bakery</title>' . $head . '</head><body>' . $body . '</body></html>',
+    )))->toArray();
+    $form = current(array_filter($result['fallbacks'], static fn (array $finding): bool => 'html_form_fallback' === ($finding['diagnostic_code'] ?? null)));
+    $walk = static function (array $blocks) use (&$walk): ?array {
+        foreach ($blocks as $block) {
+            if ('core/heading' === $block['blockName'] && str_contains($block['attrs']['content'] ?? '', 'Our menu')) return $block;
+            $heading = $walk($block['innerBlocks'] ?? array());
+            if (null !== $heading) return $heading;
+        }
+        return null;
+    };
+    $block = $walk($form['readable_blocks'] ?? array());
+    if (null === $block) throw new RuntimeException('Expected a native heading in the readable form.');
+    return $block;
+};
+$varied = $heading('#297542');
+$assert(!isset($varied['attrs']['style']['color']['text']), 'A phone stylesheet that changes the inherited token must still own its colour.');
+$shared = $heading('#793852');
+$style = $shared['attrs']['style'] ?? array();
+$assert('#793852' === ($style['color']['text'] ?? null) && !isset($style['typography']['fontSize']), 'The heading must own its invariant colour without freezing the size: ' . json_encode($style));
+$assert(str_contains($shared['innerHTML'], 'color:#793852'), 'The readable form heading also renders the block-owned colour.');
+
 echo "device-document-text-style-ownership: ok\n";
