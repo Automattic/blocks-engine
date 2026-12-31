@@ -32,9 +32,12 @@ final class SourceAttributeSubjects
             $shape['not'] = array();
             $subject = array_replace($parsed, array('compounds' => array($shape), 'combinators' => array()));
             $owners = 0;
-            // Candidate pools hold body descendants only.
+            $candidates = $authorStyles->selectorCandidates($subject);
+            // Candidate pools hold body descendants only. A state the body does
+            // not carry yet keeps its marker projection.
             $body = $authorStyles->sourceBody();
-            foreach (array_filter(array($body->ownerDocument?->documentElement, $body, ...$authorStyles->selectorCandidates($subject))) as $element) {
+            if (array() === array_filter($names, static fn (string $name): bool => !$body->hasAttribute($name))) $candidates[] = $body;
+            foreach ($candidates as $element) {
                 if (!CssSelectorMatcher::matches($element, $subject)['matches']) continue;
                 ++$owners;
                 if (!in_array(strtolower($element->tagName), array('html', 'body'), true)
