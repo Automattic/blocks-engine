@@ -990,6 +990,19 @@ final class WrapperDecision
      */
     public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
+        return $evidence->withStandIns(fn (): array => $this->restatedWrapperFoldOn($wrapper, $childBlock, $evidence, $identity, $prove, $isDocumentEdge, $linkRestated));
+    }
+
+    /**
+     * {@see self::restatedWrapperFold()}, with stand-ins read where an opened state was not observed.
+     *
+     * @param array<string, mixed> $childBlock
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>} $prove
+     * @param Closure(DOMElement): bool $isDocumentEdge
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
+     */
+    private function restatedWrapperFoldOn(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated): array
+    {
         $sourceChild = null;
         $attrs = array();
         $proof = null;
@@ -1287,6 +1300,7 @@ final class WrapperDecision
             RestatedWrapperFold::CHILD_RELATIVE_TO_WRAPPER,
             RestatedWrapperFold::DEVICE_CLASS_READS_WRAPPER,
             RestatedWrapperFold::DEVICE_STYLE_READS_WRAPPER,
+            RestatedWrapperFold::UNOBSERVED_VIEWPORT,
         );
     }
 
@@ -1580,6 +1594,7 @@ final class WrapperDecision
                 RestatedWrapperFold::CHILD_RELATIVE_TO_WRAPPER => self::STAGE_RESTATEMENT,
                 RestatedWrapperFold::DEVICE_CLASS_READS_WRAPPER => self::STAGE_IDENTITY,
                 RestatedWrapperFold::DEVICE_STYLE_READS_WRAPPER => self::STAGE_IDENTITY,
+                RestatedWrapperFold::UNOBSERVED_VIEWPORT => self::STAGE_GEOMETRY,
                 'anchor_not_restatable' => self::STAGE_IDENTITY,
                 'restatement_not_proven' => self::STAGE_RESTATEMENT,
             ),
