@@ -17,17 +17,34 @@ async function main() {
     return;
   }
 
-  const result = runFigmaFixtureMatrixBench({ args: process.argv.slice(2) });
+  const result = measureFixtureMatrix(options);
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  if ((result.metrics.failed_fixture_count || 0) > 0 || result.metadata.matrix_exit_code !== 0) {
+  const failure = matrixFailure(result);
+  if (failure) {
+    process.stderr.write(`${failure}\n`);
     process.exitCode = result.metadata.matrix_exit_code || 1;
   }
 }
 
 export default function runFigmaFixtureMatrixBench(context = {}) {
-  const args = Array.isArray(context.args) ? context.args : [];
-  const options = parseOptions(args);
-  const outputDir = path.resolve(options.outputDir || process.env.FIGMA_FIXTURE_MATRIX_OUTPUT_DIR || path.join(process.env.HOMEBOY_ARTIFACT_ROOT || os.tmpdir(), `figma-transformer-fixture-matrix-bench-${Date.now()}`));
+  const result = measureFixtureMatrix(parseOptions(Array.isArray(context.args) ? context.args : []));
+  const failure = matrixFailure(result);
+  if (failure) {
+    throw new Error(failure);
+  }
+  return result;
+}
+
+function matrixFailure({ metrics, metadata }) {
+  const { fixture_count: count, failed_fixture_count: failed } = metrics;
+  if (count > 0 && failed === 0 && metadata.matrix_exit_code === 0) {
+    return null;
+  }
+  return `Figma fixture matrix failed: ${failed} failed fixture(s) out of ${count}, PHP exit ${metadata.matrix_exit_code}. Fixture statuses: ${JSON.stringify(metadata.fixture_statuses)}. See ${metadata.matrix_summary}.`;
+}
+
+function measureFixtureMatrix(options) {
+  const outputDir = path.resolve(options.outputDir || process.env.FIGMA_FIXTURE_MATRIX_OUTPUT_DIR || path.join(process.env.HOMEBOY_WORKLOAD_ARTIFACT_DIR || process.env.HOMEBOY_ARTIFACT_ROOT || os.tmpdir(), `figma-transformer-fixture-matrix-bench-${Date.now()}`));
   const matrixArgs = buildMatrixArgs(options, outputDir);
   const startedAt = process.hrtime.bigint();
   const runtime = spawnSync('php', [matrixScript, ...matrixArgs], {
@@ -38,7 +55,7 @@ export default function runFigmaFixtureMatrixBench(context = {}) {
   });
   const wallDurationMs = Number((process.hrtime.bigint() - startedAt) / 1000000n);
   const summaryPath = path.join(outputDir, 'summary.json');
-  const summary = readJson(summaryPath) || parseLastJsonObject(runtime.stdout) || {};
+  const summary = parseLastJsonObject(runtime.stdout);
 
   if (!summary || !Array.isArray(summary.fixtures)) {
     throw new Error(`Figma fixture matrix did not produce a readable summary at ${summaryPath}. stderr: ${runtime.stderr || '<empty>'}`);
@@ -161,10 +178,11 @@ function summarizeBench(summary, runtime) {
 }
 
 function artifactMap(summary, summaryPath) {
-  const artifacts = {
-    summary: { path: summaryPath },
-    output_dir: { path: String(summary.output_dir || path.dirname(summaryPath)) },
-  };
+  const artifacts = {};
+  if (fs.existsSync(summaryPath)) {
+    artifacts.summary = { path: summaryPath };
+    artifacts.output_dir = { path: String(summary.output_dir || path.dirname(summaryPath)) };
+  }
   for (const fixture of summary.fixtures || []) {
     const id = metricId(fixture.id || path.basename(String(fixture.path || 'fixture')));
     for (const [key, value] of Object.entries({
@@ -172,7 +190,7 @@ function artifactMap(summary, summaryPath) {
       [`fixture_${id}_result`]: fixture.result_path,
       [`fixture_${id}_artifact_dir`]: fixture.artifact_dir,
     })) {
-      if (typeof value === 'string' && value) {
+      if (typeof value === 'string' && fs.existsSync(value)) {
         artifacts[key] = { path: value };
       }
     }
@@ -249,14 +267,6 @@ function metricId(value) {
 
 function unique(values) {
   return [...new Set(values)];
-}
-
-function readJson(filePath) {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
 }
 
 function parseLastJsonObject(text) {
