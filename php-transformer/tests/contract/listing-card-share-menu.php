@@ -28,7 +28,7 @@ foreach (array('button', 'control-box', 'mismatched-control-box') as $form) {
         $cards .= '<article><h2><a href="' . $href . '">' . $title . '</a></h2><div>' . $share . '<p>' . $body . '</p></div></article>';
         $files[ltrim($href, '/') . 'index.html'] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="2026-05-02T12:00:00Z"><meta name="description" content="' . $body . '"></head><body><main><h1>' . $title . '</h1>' . $share . '<p>' . $body . '</p><p>Additional survey findings.</p><a rel="tag" href="/tag/field-notes/">Field Notes</a></main></body></html>';
     }
-    $files['tag/field-notes/index.html'] = '<main><h1>Field Notes</h1><section>' . $cards . '</section></main>';
+    $files['tag/field-notes/index.html'] = '<style>button,input{line-height:1.15}</style><main><h1>Field Notes</h1><section>' . $cards . '</section></main>';
     $result = (new ArtifactCompiler())->compile(array('class_namespace' => 'journal', 'entrypoint' => 'index.html', 'files' => $files));
     $plan = $result->toWordPressSitePlanView()['wordpress_site_plan'];
     $template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
@@ -44,8 +44,8 @@ foreach (array('button', 'control-box', 'mismatched-control-box') as $form) {
         if (!str_contains($source, 'blocksEngineControlBox') || !str_contains($source, 'blocksEngineDialog') || str_contains($source, '<button')) {
             throw new RuntimeException('The fixture must lower to a control-box trigger with an adopted dialog, not a button.');
         }
-        if (!preg_match('~<summary aria-label="Share">[^<]*(?:(?!</summary>).)*<img\b~s', $template)) {
-            throw new RuntimeException('The control-box disclosure must render its labelled artwork in the summary.');
+        if (!preg_match('~<summary aria-label="Share" style="line-height:1.15">[^<]*(?:(?!</summary>).)*<img\b~s', $template)) {
+            throw new RuntimeException('The control-box disclosure must render its labelled artwork in the summary, with the line height of the site’s buttons.');
         }
         $document = new DOMDocument();
         @$document->loadHTML($template . '<details class="wp-block-details"><summary>Ordinary disclosure</summary></details>');

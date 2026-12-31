@@ -84,6 +84,13 @@ final class ListingQueryLoops
         $this->classBackgrounds = $classBackgrounds;
     }
 
+    private ?string $buttonLineHeight = null;
+
+    public function useButtonLineHeight(?string $lineHeight): void
+    {
+        $this->buttonLineHeight = $lineHeight;
+    }
+
     /** @var array<string,array<string,string>> */
     private array $cardGeometry = array();
 
@@ -1314,6 +1321,9 @@ final class ListingQueryLoops
             return $this->fullArticleTemplate($documentIndex, $cards);
         }
         $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards) + $this->perCardClasses($transformed['markup'], $markup, $cards));
+        if (null !== $this->buttonLineHeight && str_contains($template, 'blocks-engine-listing-share')) {
+            $template = preg_replace('~<summary aria-label="[^"]*"(?=>)~', '$0 style="line-height:' . $this->buttonLineHeight . '"', $template) ?? $template;
+        }
         if (null !== $authored && str_contains($template, 'blocksEngineListingExcerpt')) {
             $this->authoredExcerpts += $authored['excerpts'];
             foreach ($excerptOverrides as $source => $text) $fields[$source][ListingExcerptProjection::META_KEY] = $text;

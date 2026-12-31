@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -12,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogC
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Closure;
 use DOMElement;
 
@@ -603,12 +605,12 @@ final class HiddenStateResolver
     }
 
     /** @return list<string> */
-    public function closedStateRepairCssRules(): array
+    public function closedStateRepairCssRules(string $markup, string $authorCss): array
     {
         // A block that prints its own id carries the source's id as a class.
         $released = $this->session->authorSelectorProjectionState()->releasedIds();
 
-        return $this->closedStateNormalizer()->repairRules(array_map(
+        $rules = $this->closedStateNormalizer()->repairRules(array_map(
             static function (array $finding) use ($released): array {
                 $id = ltrim((string) ($finding['editor_selector'] ?? ''), '#');
                 if ( isset($released[$id]) && '#' . $id === $finding['editor_selector'] ) {
@@ -618,6 +620,94 @@ final class HiddenStateResolver
             },
             $this->session->transformationEvidenceState()->frozenHiddenStateFindings()
         ));
+        if (array() === $rules || false === stripos($authorCss, ':checked') || !str_contains($markup, '<input')) {
+            return $rules;
+        }
+
+        return $this->keepLiveCheckedReveals($rules, $markup, $authorCss);
+    }
+
+    /**
+     * Check projected selectors against emitted markup: a source input can be
+     * discarded or moved by lowering. Only suppress repairs for properties a
+     * surviving native control can actually reveal.
+     *
+     * @param list<string> $rules
+     * @return list<string>
+     */
+    private function keepLiveCheckedReveals(array $rules, string $markup, string $authorCss): array
+    {
+        $document = HtmlSerialization::parseDocument($markup);
+        $elements = new CssElementCandidateIndex($document->getElementsByTagName('*'));
+        $reveals = array();
+        (new CssStylesheetTransformer())->visitStyleRules($authorCss, function (string $prelude, string $body, array $conditions) use ($elements, &$reveals): void {
+            // A reveal available only at some viewports (or in print) cannot
+            // replace an unconditional fallback.
+            if (false === stripos($prelude, ':checked') || array_filter($conditions, static fn (string $condition): bool => !str_starts_with(strtolower($condition), '@layer '))) {
+                return;
+            }
+            $state = SourceDeclarations::parse($body);
+            $opacity = CssValueInspector::declared($state, 'opacity');
+            $properties = array_filter(array(
+                'display' => $this->isVisibleDisplay($state['display'] ?? ''),
+                'visibility' => 'visible' === CssValueInspector::declared($state, 'visibility'),
+                'opacity' => is_numeric($opacity) && 0.0 < (float) $opacity,
+            ));
+            if (array() === $properties) {
+                return;
+            }
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                // A structural match in both substitutions is not evidence of
+                // a checked reveal (e.g. a negation or a matching :is() arm).
+                $pattern = <<<'REGEX'
+~\[(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]"'])*\](*SKIP)(*F)|(?<![:\\]):checked(?![\w-])~i
+REGEX;
+                $possible = preg_replace($pattern, ':is(input[type=checkbox],input[type=radio])', $selector, -1, $count);
+                if (1 !== $count || null === $possible) {
+                    continue;
+                }
+                $impossible = (string) preg_replace($pattern, ':not(*)', $selector);
+                $withoutControl = CssSelectorMatcher::parse($impossible);
+                foreach ($elements->matching(CssSelectorMatcher::parse($possible)) as $element) {
+                    if (CssSelectorMatcher::matches($element, $withoutControl, false, $elements->cache)['matches']) {
+                        continue;
+                    }
+                    foreach ($properties as $property => $_) {
+                        $reveals[spl_object_id($element)][$property][$possible] = true;
+                    }
+                }
+            }
+        });
+        if (array() === $reveals) {
+            return $rules;
+        }
+
+        $filtered = array();
+        foreach ($rules as $rule) {
+            [$selector, $body] = explode('{', $rule, 2);
+            $matches = $elements->matching(CssSelectorMatcher::parse($selector));
+            $bySelector = array();
+            foreach (SourceDeclarations::parse(rtrim($body, '}')) as $property => $value) {
+                // The entrance transform reset is emitted only with an opacity repair.
+                $revealedProperty = 'transform' === $property ? 'opacity' : $property;
+                $guards = array();
+                $kept = 0;
+                foreach ($matches as $element) {
+                    $live = $reveals[spl_object_id($element)][$revealedProperty] ?? array();
+                    $guards += $live;
+                    $kept += (int) (array() === $live);
+                }
+                if (array() !== $guards && 0 === $kept) {
+                    continue;
+                }
+                $target = array() === $guards ? $selector : $selector . ':where(:not(' . implode(',', array_keys($guards)) . '))';
+                $bySelector[$target][] = $property . ':' . $value;
+            }
+            foreach ($bySelector as $target => $declarations) {
+                $filtered[] = $target . '{' . implode(';', $declarations) . '}';
+            }
+        }
+        return $filtered;
     }
 
     public function collectEditorHiddenStateFindings(DOMElement $body): void
