@@ -435,6 +435,23 @@ final class AuthorSelectorProjector
         return false;
     }
 
+    /**
+     * The given classes a selector names on an ancestor of its subject. A
+     * sibling is not around the subject.
+     *
+     * @param array<string, mixed> $parsed
+     * @param list<string> $classes
+     * @return list<string>
+     */
+    private static function ancestorClasses(array $parsed, array $classes): array
+    {
+        $found = array();
+        foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+            if ( in_array($parsed['combinators'][$index] ?? '', array( ' ', '>' ), true) ) array_push($found, ...array_intersect($classes, array_map('strval', $compound['classes'] ?? array())));
+        }
+        return array_values(array_unique($found));
+    }
+
     /** An arm that applies only where its subject also matches $condition, at no weight. */
     private static function withCondition(string $arm, string $condition): string
     {
@@ -3136,6 +3153,11 @@ final class AuthorSelectorProjector
         foreach ( array_unique(array_intersect($swapped, array_map('strval', $rightmost['classes'] ?? array()))) as $class ) {
             $name = CssIdent::compoundClassSelector(array($class));
             $target .= ':where(' . $name . ',:has(>' . $name . '))';
+        }
+        // The target drops what stands around the control. A class of it that
+        // some device lacks stays a condition, at no weight.
+        foreach ( self::ancestorClasses($parsed, $swapped) as $class ) {
+            $target .= ':where(' . CssIdent::compoundClassSelector(array($class)) . ' *)';
         }
         return $target . $this->selectorSpecificityShims($parsed, $context) . ($wrapper ? ':where(.wp-block-buttons)' : $this->buttonLinkTarget($context)) . $suffix;
     }
