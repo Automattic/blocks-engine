@@ -519,7 +519,7 @@ PHP;
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
-        if (self::markupContains($documents, DeviceDisclosureRuntime::KEY)) {
+        if (self::markupContains($documents, RenderMetadataVocabulary::DEVICE_DISCLOSURE)) {
             $lines[] = DeviceDisclosureRuntime::source();
         }
         self::serve($lines, $served, $units, 'device_disclosures');

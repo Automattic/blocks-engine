@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DeviceDisclosureRuntime;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 final class DetailsPattern implements PatternRecognizerInterface
@@ -322,7 +322,7 @@ final class DetailsPattern implements PatternRecognizerInterface
             // closes it on the device whose toggle says it starts closed.
             if ( ! isset($attrs['showContent']) ) {
                 $attrs['showContent'] = 'desktop' !== $device ? true : '';
-                $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( DeviceDisclosureRuntime::KEY => $device ));
+                $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( RenderMetadataVocabulary::DEVICE_DISCLOSURE => $device ));
             }
         }
 
