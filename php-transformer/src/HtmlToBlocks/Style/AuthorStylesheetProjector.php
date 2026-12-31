@@ -1147,13 +1147,8 @@ final class AuthorStylesheetProjector
         $body = $imagePlacement['body'];
         if ( '' !== $imagePlacement['rules'] ) {
             $declarations = array_diff_key($declarations, $imagePlacement['owned']);
-            // Placement has already been emitted on the image leaf, with the
-            // synthetic figure excluded. Do not replay fixed margins on the
-            // wrapper as well. Horizontal auto margins still center a sized
-            // figure (the leaf cannot position its parent in normal flow).
-            $margins = array_intersect_key($margins, $declarations) + array_filter($margins, static fn (string $value, string $property): bool =>
-                in_array($property, array('margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end'), true)
-                && 'auto' === trim(str_replace('!important', '', $value)), ARRAY_FILTER_USE_BOTH);
+            // The rule's other subjects keep their margins below, on the box
+            // a rule that reaches no image gives them.
         }
         $svgImagePrelude = $this->projectAuthorImageSelectorPrelude($prelude, $context, 'svg', $declarations);
         // A positioned subject that moved to the synthetic figure makes that
@@ -1250,11 +1245,12 @@ final class AuthorStylesheetProjector
         foreach ( $margins as $property => $value ) {
             $marginPrelude = $this->marginSelectorPrelude($prelude, $context);
             // The SVG image leaf owns its margins, auto centering included.
-            if ( isset($svgLeaf['owned'][$property]) || (isset($imagePlacement['owned'][$property]) && 1 !== preg_match('/\bauto\b/i', $value)) ) {
+            if ( isset($svgLeaf['owned'][$property]) || (isset($imagePlacement['owned'][$property]) && ! self::isHorizontalAutoMargin($property, $value)) ) {
                 // The leaf placement projection already spaces the image.
-                // Keep non-auto margins off its synthetic wrapper; real source
-                // boxes retain them. Auto margins can still center a wrapper
-                // whose authored width owns the source image box.
+                // Keep its margins off its synthetic wrapper; real source
+                // boxes retain them. Horizontal auto margins can still center
+                // a wrapper whose authored width owns the source image box
+                // (the leaf cannot position its parent in normal flow).
                 $marginPrelude = implode(',', array_map(
                     static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
                         ? rtrim($selector) . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))'
@@ -3227,8 +3223,18 @@ final class AuthorStylesheetProjector
         return implode(';', $collapsed);
     }
 
+    private static function isHorizontalAutoMargin(string $property, string $value): bool
+    {
+        return in_array($property, array('margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end'), true)
+            && 'auto' === strtolower(trim(str_replace('!important', '', $value)));
+    }
+
     private static function canMatchSyntheticImageFigure(string $selector): bool
     {
+        // A button's blocks are never that figure.
+        if ( 1 === preg_match('/:where\(\.wp-block-button(?:s|__link)?\)[^\s>+~]*$/', rtrim($selector)) ) {
+            return false;
+        }
         // A pseudo-element subject is generated content, never the wrapper
         // element; a pseudo-class after it is invalid outside user-action
         // states and would void the whole selector list in some engines.
@@ -3303,14 +3309,10 @@ final class AuthorStylesheetProjector
         $guard = static fn (array $selectors): array => array_map(static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
             ? rtrim($selector) . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))'
             : rtrim($selector), $selectors);
-        // The rule's other subjects keep their margins: like every authored
-        // margin, they need the class tier that outranks Core's flow resets.
-        $margins = array_filter($placement, static fn (string $property): bool => 'margin' === $property || str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
-        $others = array_diff_key($placement, $margins);
+        // The caller emits the other subjects' margins with every other margin:
+        // a button's belong on its wrapper, whether or not the page has images.
+        $others = array_filter($placement, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
         $originalRules = '';
-        if ( array() !== $margins ) {
-            $originalRules .= implode(',', $guard($this->marginShimmedSelectors(array_map('trim', $original), $context))) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($margins) . '}';
-        }
         if ( array() !== $others ) {
             $originalRules .= implode(',', $guard($original)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($others) . '}';
         }
