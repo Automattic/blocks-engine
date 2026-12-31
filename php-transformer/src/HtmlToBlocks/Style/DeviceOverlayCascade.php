@@ -52,12 +52,14 @@ final class DeviceOverlayCascade
     private SplObjectStorage $replayed;
     /** @var SplObjectStorage<DOMElement,array<string,array<string,string>>> */
     private SplObjectStorage $declarations;
+    /** @var SplObjectStorage<DOMElement,list<array<string,mixed>>> */
+    private SplObjectStorage $applicable;
     /** @var SplObjectStorage<DOMElement,array<string,array{0:string,1:array<string,mixed>}>> What each resolved context came from. */
     private SplObjectStorage $sources;
     /** @var array<string,string> The device whose stylesheets each baseline reads. */
     private array $reading = array();
 
-    public function __construct(private readonly SourceCascade $cascade, AuthorStyleAnalysis $author)
+    public function __construct(private readonly SourceCascade $cascade, AuthorStyleAnalysis $author, CssSelectorMatchCache $captured)
     {
         $this->contexts = new SplObjectStorage();
         $this->differences = new SplObjectStorage();
@@ -65,6 +67,7 @@ final class DeviceOverlayCascade
         $this->copies = new DeviceDocumentCopies();
         $this->replayed = new SplObjectStorage();
         $this->declarations = new SplObjectStorage();
+        $this->applicable = new SplObjectStorage();
         $this->sources = new SplObjectStorage();
         $classes = new SplObjectStorage();
         $body = $author->sourceBody();
@@ -75,7 +78,7 @@ final class DeviceOverlayCascade
         // A record lists only the devices that differ from the captured one.
         $this->devices['desktop'] ??= new CssSelectorMatchCache();
 
-        $captured = $this->captured = new CssSelectorMatchCache();
+        $this->captured = $captured;
         foreach ($this->devices as $device => $cache) {
             $replaces = false;
             foreach ($classes as $element) {
@@ -259,6 +262,26 @@ final class DeviceOverlayCascade
     }
 
     /**
+     * The rules that match the captured element, and those a replay around it
+     * can change. Views then only weigh these, not every candidate again.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function applicable(DOMElement $element): array
+    {
+        if (isset($this->applicable[$element])) return $this->applicable[$element];
+        $rules = array();
+        foreach ($this->captured->styleRuleCandidates($element, $this->collection, $this->index) as $rule) {
+            if (!$rule['swapped']) {
+                $rule['selectors'] = array_values(array_filter($rule['selectors'], fn(string $selector): bool => $this->captured->matches($element, $selector, $this->selectors[$selector])['matches']));
+                if (array() === $rule['selectors']) continue;
+            }
+            $rules[] = $rule;
+        }
+        return $this->applicable[$element] = $rules;
+    }
+
+    /**
      * The element's own declarations in a view, and a key naming what they
      * depend on: most elements have the same ones in every view.
      *
@@ -268,7 +291,9 @@ final class DeviceOverlayCascade
     {
         $cache = $this->devices[$view];
         $replayed = isset($this->replayed[$element]) && $cache !== $this->captured;
-        $rules = ($replayed ? $cache : $this->captured)->styleRuleCandidates($element, $this->collection, $this->index);
+        $rules = $replayed
+            ? $cache->styleRuleCandidates($element, $this->collection, $this->index)
+            : $this->applicable($element);
         $gated = $conditional = false;
         $swapped = $replayed;
         foreach ($rules as $rule) {
@@ -282,10 +307,8 @@ final class DeviceOverlayCascade
         $known = $this->declarations[$element] ?? array();
         if (!isset($known[$key])) {
             if ($gated) $rules = array_filter($rules, static fn(array $rule): bool => array() === $rule['devices'] || in_array($reading, $rule['devices'], true));
-            $matches = function (string $selector) use ($element, $cache, $replayed): bool {
-                $reader = $replayed || isset($this->swapped[$selector]) ? $cache : $this->captured;
-                return $reader->matches($element, $selector, $this->selectors[$selector])['matches'];
-            };
+            $matches = fn(string $selector): bool => ($replayed || isset($this->swapped[$selector]) ? $cache : $this->captured)
+                ->matches($element, $selector, $this->selectors[$selector])['matches'];
             // Hold media conditions constant: this comparison isolates the
             // overlay, not responsive styles already owned by media queries.
             $known[$key] = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($cache->attribute($element, 'style') ?? ''));
@@ -313,13 +336,15 @@ final class DeviceOverlayCascade
         };
         // Custom properties substitute where defined, before inheritance.
         foreach (array_keys($local) as $name) {
-            $resolved = CssVariableExpander::expand('var(' . $name . ')', $lookup);
+            $value = $lookup($name);
+            $resolved = null === $value || !str_contains($value, 'var(') ? $value : CssVariableExpander::expand('var(' . $name . ')', $lookup);
             if (null === $resolved) unset($custom[$name]);
             else $custom[$name] = $resolved;
         }
         $values = array_intersect_key($parent['values'], self::INHERITED);
         foreach (array_diff_key($own, $local) as $name => $value) {
-            $resolved = CssVariableExpander::expand(CssValueInspector::withoutImportant($value), static fn(string $key): ?string => $custom[$key] ?? null);
+            $value = CssValueInspector::withoutImportant($value);
+            $resolved = !str_contains($value, 'var(') ? $value : CssVariableExpander::expand($value, static fn(string $key): ?string => $custom[$key] ?? null);
             $entries = 'font' === $name ? CssFontShorthand::expand($resolved ?? '') + array_fill_keys(array('font-size', 'font-family', 'font-weight', 'font-style', 'line-height'), $resolved ?? 'unset') : array($name => $resolved ?? 'unset');
             foreach ($entries as $property => $entry) {
                 if ('inherit' === $entry || ('unset' === $entry && isset(self::INHERITED[$property])) || ('color' === $property && 'currentcolor' === strtolower($entry))) {

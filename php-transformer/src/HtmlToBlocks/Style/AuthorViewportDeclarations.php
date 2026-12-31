@@ -49,7 +49,7 @@ final class AuthorViewportDeclarations
         if (!$author->hasDeviceOverlay) return array();
         if ($author !== $this->overlaySource) {
             $this->overlaySource = $author;
-            $this->overlay = new DeviceOverlayCascade($this->cascade, $author);
+            $this->overlay = new DeviceOverlayCascade($this->cascade, $author, $this->session->sourceStyleResolutionState()->selectorMatchCache);
         }
         return $this->overlay?->differing($element) ?? array();
     }
