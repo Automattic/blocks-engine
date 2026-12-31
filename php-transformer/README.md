@@ -216,6 +216,8 @@ if ('failed' === $result['status']) {
 
 The artifact compiler accepts loose generated-site bundles and normalizes them into an explicit result envelope. Safe HTML entries are compiled through `HtmlTransformer` into native serialized block markup, Markdown falls back to `core/html` when a Markdown adapter is not loaded, and MDX support is partial: source documents are preserved while imports and JSX component references are exposed as inspectable metadata and warnings.
 
+`new ArtifactCompiler(layout: 'html')` keeps page layout in `core/html` with native inner blocks in source order. Use it with WordPress 7.1 or later. The default, `layout: 'native'`, retains the existing output and receipt format. Use the same layout option during shared preparation, page compilation and composition; receipts from different layout modes are not interchangeable. The HTML mode uses the existing source sanitization policy and keeps template parts and declared post/archive documents on the native path.
+
 Unsupported or unsafe artifact inputs are reported through diagnostics instead of hidden best-effort behavior. Empty, absolute, or root-escaping paths are rejected; oversized files are ignored according to the source report limits; and a bundle with neither an HTML entry nor source documents fails with `missing_entry_html`.
 
 ## WordPress Site Plans

@@ -86,7 +86,8 @@ final class ArtifactPageCompiler
         private readonly ArtifactAssets $assets,
         private readonly ArtifactStylesheets $stylesheets,
         private readonly bool $cacheHtmlAnalysis,
-        private readonly ?\Closure $beforeDocumentTransform
+        private readonly ?\Closure $beforeDocumentTransform,
+        private readonly string $layout = 'native'
     ) {
         $this->cssRuleTrees = new CssRuleTreeCache();
     }
@@ -245,7 +246,22 @@ final class ArtifactPageCompiler
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
         $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
-        $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
+        $layoutOptions = array();
+        if ('html' === $this->layout && 'artifact-shared-shell' !== $sourceScope) {
+            $file = array();
+            foreach ($files as $candidate) {
+                if ($sourcePath === ($candidate['path'] ?? null)) {
+                    $file = $candidate;
+                    break;
+                }
+            }
+            if (!HtmlFragmentIncludes::isTemplatePartFile($file)
+                && !isset($file['metadata']['template_surface'])
+                && 'page' === ($file['metadata']['post_type'] ?? 'page')) {
+                $layoutOptions['layout'] = 'html';
+            }
+        }
+        $transformOptions = array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
             'native_document_context'   => true,
@@ -292,7 +308,9 @@ final class ArtifactPageCompiler
             'box_tree'                   => $boxTrees->forSource($files, $sourcePath, $this->localBoxTrees),
             // Only a projected dialog carries the ids of an opened state.
             'state_box_trees'            => str_contains($html, BoxTree::NODE_ATTRIBUTE) ? CapturedInteractionReport::stateBoxTrees($files) : array(),
-        ));
+        );
+        if (array() !== $layoutOptions) $transformOptions += $layoutOptions;
+        $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), $transformOptions);
         $blockCompilationOutput = $result->blockCompilationOutput;
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
             throw new \LogicException('HTML compilation must provide BlockCompilationOutput.');

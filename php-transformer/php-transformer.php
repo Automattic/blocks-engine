@@ -119,8 +119,8 @@ function blocks_engine_php_transformer_convert_format(string $content, string $f
  */
 function blocks_engine_php_transformer_compile_artifact(array $artifact, array $options = array()): array
 {
-    return ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )
-        ->compile($artifact, $options)
+    return ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler(layout: $options['layout'] ?? 'native') )
+        ->compile($artifact)
         ->toArray();
 }
 

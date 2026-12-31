@@ -49,7 +49,8 @@ final class CoreHtmlIslandReducer
             }
 
             $name = ArrayField::string($block, 'blockName');
-            if (in_array($name, array('core/html', 'core/freeform'), true)) {
+            if (in_array($name, array('core/html', 'core/freeform'), true)
+                && empty($block['_authored_html_layout']) && empty($block['innerBlocks'])) {
                 $html = is_string($block['attrs']['content'] ?? null)
                     ? $block['attrs']['content']
                     : (ArrayField::string($block, 'innerHTML'));

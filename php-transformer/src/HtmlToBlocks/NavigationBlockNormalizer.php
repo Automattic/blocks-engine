@@ -220,7 +220,7 @@ final class NavigationBlockNormalizer
                     $childSeen,
                     $sourceProvenance,
                     $sourceBaseHiddenStates,
-                    $preserveDisclosureNavigation || $this->isNativeDisclosure($block) || $this->isDialogShell($block),
+                    $preserveDisclosureNavigation || !empty($block['_authored_html_layout']) || $this->isNativeDisclosure($block) || $this->isDialogShell($block),
                     $limits
                 );
                 $block = $this->reconcileInnerContentChildPlaceholders($block);

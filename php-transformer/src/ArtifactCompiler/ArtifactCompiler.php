@@ -80,16 +80,20 @@ final class ArtifactCompiler
     public function __construct(
         bool $cacheHtmlAnalysis = true,
         int $stylesheetSelectorBudget = CssStylesheetChunker::MAX_SELECTOR_RECORDS,
-        private readonly ?\Closure $beforeDocumentTransform = null
+        private readonly ?\Closure $beforeDocumentTransform = null,
+        private readonly string $layout = 'native'
     )
     {
+        if (!in_array($layout, array('native', 'html'), true)) {
+            throw new \InvalidArgumentException('Compiler layout must be native or html.');
+        }
         $this->runtimeScriptEvidenceAnalyzer = new RuntimeScriptEvidenceAnalyzer();
         $fileIndex = new ArtifactFileIndex();
         $this->runtimeSelectors = new RuntimeScriptSelectors($this->runtimeScriptEvidenceAnalyzer, $fileIndex);
         $this->runtimeDeclarationPromotion = new RuntimeDeclarationPromotion();
         $this->stylesheets = new ArtifactStylesheets($fileIndex, $stylesheetSelectorBudget);
         $this->assets = new ArtifactAssets($fileIndex, $this->runtimeScriptEvidenceAnalyzer, $this->stylesheets);
-        $this->pages = new ArtifactPageCompiler($fileIndex, $this->runtimeSelectors, $this->assets, $this->stylesheets, $cacheHtmlAnalysis, $beforeDocumentTransform);
+        $this->pages = new ArtifactPageCompiler($fileIndex, $this->runtimeSelectors, $this->assets, $this->stylesheets, $cacheHtmlAnalysis, $beforeDocumentTransform, $layout);
         $this->reports = new ArtifactReports($this->pages, $this->stylesheets, new DocumentTitles());
     }
 
@@ -472,6 +476,7 @@ final class ArtifactCompiler
         // The theme's class namespace: the site plan publishes engine classes in it.
         $classNamespace = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher::namespaceSlug($artifact['class_namespace'] ?? null);
         if (null !== $classNamespace) $compiledSite['class_namespace'] = $classNamespace;
+        if ('html' === $this->layout) $compiledSite['layout'] = 'html';
         $sourceReports['compiled_site'] = $compiledSite;
         $identityFailures = DocumentIdentity::compiledSiteFailures($compiledSite);
         foreach ( DocumentIdentity::diagnostics($identityFailures) as $identityDiagnostic ) {

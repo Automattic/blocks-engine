@@ -410,7 +410,9 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             }
 
             if ( 'core/html' === ($block['blockName'] ?? '') ) {
-                $content = is_array($block['attrs'] ?? null) && is_scalar($block['attrs']['content'] ?? null) ? (string) $block['attrs']['content'] : '';
+                $content = is_array($block['attrs'] ?? null) && is_scalar($block['attrs']['content'] ?? null)
+                    ? (string) $block['attrs']['content']
+                    : ((!empty($block['_authored_html_layout']) || !empty($block['innerBlocks'])) ? (string) ($block['innerHTML'] ?? '') : '');
                 $element = $this->preservedHtmlRootElement($content);
                 if ( $element instanceof DOMElement && $this->shouldRecordRuntimeHtmlSubtreeIsland($element) ) {
                     $targets = $this->runtimeTargetsInSubtree($element, 8);
