@@ -510,6 +510,9 @@ final class ArtifactNormalizer
         $mime = strtolower((string) ($file['mime_type'] ?? $file['type'] ?? ''));
         if ('image/svg+xml' === $mime || str_ends_with(strtolower((string) ($file['path'] ?? '')), '.svg')) return false;
         $extension = strtolower(pathinfo((string) ($file['path'] ?? ''), PATHINFO_EXTENSION));
+        // A companion text file consumes the source budget even when the
+        // producer omits its MIME type. It is copied, not parsed as source.
+        if ('' === $mime && 'txt' === $extension) $mime = 'text/plain';
         return !str_starts_with($mime, 'text/')
             && !in_array($mime, self::REFERENCE_TEXT_MIME_TYPES, true)
             && !in_array($extension, self::REFERENCE_TEXT_EXTENSIONS, true);

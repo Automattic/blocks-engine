@@ -42,4 +42,15 @@ if ('#d98282' !== $markColor($match[1])) throw new RuntimeException('The colour 
 if (!str_contains($match[1], 'role="none"')) throw new RuntimeException('The colour mark must not announce itself as highlighted text.');
 if (!str_contains($markup, '<i>Plain run</i>')) throw new RuntimeException('A run no rule paints keeps no colour mark.');
 if (!str_contains($markup, '<em>Varied run</em>')) throw new RuntimeException('A run whose colour a breakpoint varies keeps it in the stylesheet.');
-echo "Blockified flex item run colour ownership passed.\n";
+// Keeping a list item's source binding must not lose the blockification
+// marker. In normal flow the same element stays inline instead.
+foreach (array('grid' => true, 'block' => false) as $display => $blockified) {
+    $list = '<style>.entry{display:' . $display . '}.entry time{font:700 2rem/1 serif;color:purple;white-space:nowrap}</style>'
+        . '<ol><li class="entry"><time datetime="2030-09-01">Opening day</time><div><h2>Exhibit</h2><p>Guided visit.</p></div></li></ol>';
+    $transformed = (new ArtifactCompiler())->compile(array('files' => array('index.html' => $list)))->toArray();
+    $markup = $transformed['serialized_blocks'];
+    $hasMarker = 1 === preg_match('/<p\b[^>]*blocks-engine-synthetic-blockified-item[^>]*><time\b/', $markup);
+    if ($blockified !== $hasMarker) throw new RuntimeException('A retained inline item must get the blockification marker only when its parent blockifies it.');
+}
+
+echo "Blockified item tests passed.\n";

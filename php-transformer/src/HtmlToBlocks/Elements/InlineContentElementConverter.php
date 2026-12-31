@@ -346,12 +346,12 @@ final class InlineContentElementConverter implements ElementConverter
             // rule outranks the colour control of an enclosing block.
             if (! $retainAlignment) $attrs['content'] = $this->richTextMaterializer->markupWithOwnedTextColors($element, true);
             $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
-            if ($this->isBlockifiedInlineItem($element)) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
-            }
             if ($this->isOutOfFlowLayoutItem($element)) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS);
             }
+        }
+        if ($this->isBlockifiedInlineItem($element)) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
         }
         if ($retainAlignment) {
             $presentation = $this->styleResolver->presentationAttributes($element);
