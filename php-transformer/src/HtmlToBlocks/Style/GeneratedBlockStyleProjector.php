@@ -371,6 +371,9 @@ final class GeneratedBlockStyleProjector
                     $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
                     $outerWrapperDeclarations[] = 'max-width:100%';
                 }
+                // core/buttons is a flex row, so the button inside shrinks to
+                // its label unless it fills the row too.
+                $wrapperDeclarations[] = 'width:100%';
                 $declarations[] = 'box-sizing:' . $lineBoxSizing;
                 $declarations[] = 'width:100%';
             } elseif ( $stretchingFlex ) {

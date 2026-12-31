@@ -29,8 +29,6 @@ const add = (name, parent, tag, device, display, shared, own) => {
 for (const device of ['mobile', 'desktop']) for (const tag of ['button', 'a']) {
     for (const [property, [shared, own]] of Object.entries(properties)) for (const parent of ['block', 'row']) add(property, parent, tag, device, 'inline-flex', `${property}:${shared}`, `${property}:${own}`);
     for (const parent of Object.keys(parents)) for (const display of ['flex', 'inline-flex', 'inline-block', 'block', '']) {
-        // A block-level link does not fill its block parent on any device yet.
-        if ('a' === tag && 'block' === parent && ['flex', 'block'].includes(display)) continue;
         add('padding', parent, tag, device, display, '', 'padding:24px 32px');
     }
 }
