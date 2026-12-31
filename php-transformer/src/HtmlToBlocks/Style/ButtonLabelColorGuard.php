@@ -13,7 +13,7 @@ use DOMElement;
 use DOMXPath;
 
 /**
- * Lets a button's text colour reach a label the source painted separately.
+ * Lets a block's colour controls reach button and link labels the source painted separately.
  *
  * core/button saves its text colour on the link. A source that colours the
  * label inside the link keeps that rule on the label, which would hide every
@@ -33,6 +33,11 @@ use DOMXPath;
  * the text colour of a block around it colours its label. There the rule is
  * restated as `inherit` right after itself: leaving it out would let the
  * theme's link colour paint a control published as an `<a>`.
+ *
+ * The same cascade issue affects loose text links: a retained RichText span
+ * can have a resting rule even though its synthetic paragraph has the native
+ * text and link colour controls. Guard only the rule, not an inline colour
+ * that the span already owns.
  */
 final class ButtonLabelColorGuard
 {
@@ -51,6 +56,12 @@ final class ButtonLabelColorGuard
 
     private const MARKER_GROUP_GUARD = ':where(:not(.has-text-color *))';
 
+    private const LOOSE_LINK = '//p[contains(concat(" ", normalize-space(@class), " "), " ' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ' ")]';
+
+    private const LINK_RUN = '/a//span[contains(concat(" ", normalize-space(@class), " "), " blocks-engine-role-richtext ") and normalize-space(.) != ""]';
+
+    private const LINK_RUN_GUARD = ':where(:not(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':is(.has-text-color,.has-link-color)>a span.blocks-engine-role-richtext))';
+
     private const BLOCK_LINK = 'contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")';
 
     /** On the outer group of a control lowered to core groups. */
@@ -66,12 +77,22 @@ final class ButtonLabelColorGuard
      * @param list<DOMElement> $lowered Emitted elements with text in a lowered control, itself included.
      * @param list<DOMElement> $loweredOwned Those already inside a block with a text colour.
      * @param list<DOMElement> $groupSpared Labels without the inheritance bridge or already inside a coloured block.
+     * @param list<DOMElement> $linkRuns RichText spans within a loose link's paragraph.
+     * @param list<DOMElement> $ownedLinkRuns Spans whose paragraph already has a colour control set.
      */
-    private function __construct(private readonly array $labels, private readonly array $owned, private readonly array $lowered, private readonly array $loweredOwned, private readonly array $groupSpared)
+    private function __construct(
+        private readonly array $labels,
+        private readonly array $owned,
+        private readonly array $lowered,
+        private readonly array $loweredOwned,
+        private readonly array $groupSpared,
+        private readonly array $linkRuns,
+        private readonly array $ownedLinkRuns
+    )
     {
     }
 
-    /** `$css` with the resting colours of the button labels in `$document` guarded. */
+    /** `$css` with the resting colours of the button and link labels in `$document` guarded. */
     public static function stylesheet(string $css, DOMDocument $document): string
     {
         if ( false === stripos($css, 'color') ) {
@@ -104,7 +125,8 @@ final class ButtonLabelColorGuard
         $xpath = new DOMXPath($document);
         $labels = self::elements($xpath, self::LINK . '//*[normalize-space(.) != ""]');
         $lowered = self::elements($xpath, self::LOWERED);
-        if ( array() === $labels && array() === $lowered ) {
+        $linkRuns = self::elements($xpath, self::LOOSE_LINK . self::LINK_RUN);
+        if ( array() === $labels && array() === $lowered && array() === $linkRuns ) {
             return null;
         }
         $colored = 'contains(concat(" ", normalize-space(@class), " "), " has-text-color ")';
@@ -115,7 +137,10 @@ final class ButtonLabelColorGuard
             $lowered,
             array() === $lowered ? array() : self::elements($xpath, self::LOWERED . '[ancestor::*[' . $colored . ']]'),
             self::elements($xpath, self::LINK . '[not(' . self::BLOCK_LINK . ' and ' . $bridge . ')]//*[normalize-space(.) != ""]'
-                . ' | ' . self::LINK . '//*[normalize-space(.) != "" and ancestor::*[' . $colored . ']]')
+                . ' | ' . self::LINK . '//*[normalize-space(.) != "" and ancestor::*[' . $colored . ']]'),
+            $linkRuns,
+            array() === $linkRuns ? array() : self::elements($xpath, self::LOOSE_LINK . '[' . $colored
+                . ' or contains(concat(" ", normalize-space(@class), " "), " has-link-color ")]' . self::LINK_RUN)
         );
     }
 
@@ -162,9 +187,15 @@ final class ButtonLabelColorGuard
     /** The arm yielding to the link or group colour, or unchanged when it paints no label at rest. */
     private function guardedArm(string $arm): string
     {
-        // An imported link colour under this label rule lost to it and still must.
-        $parsed = $this->restingSelector($arm, $this->labels);
-        if ( null === $parsed || ! self::paintsOnly($parsed, $this->labels, $this->owned) ) {
+        $parsed = $this->restingSelector($arm, $this->linkRuns ?: $this->labels);
+        if ( null === $parsed ) {
+            return $arm;
+        }
+        // Imported colours under these rules lost to them and still must.
+        if ( self::paintsOnly($parsed, $this->linkRuns, $this->ownedLinkRuns) ) {
+            $arm = self::qualified($arm, self::LINK_RUN_GUARD);
+        }
+        if ( ! self::paintsOnly($parsed, $this->labels, $this->owned) ) {
             return $arm;
         }
         $condition = self::GUARD;
