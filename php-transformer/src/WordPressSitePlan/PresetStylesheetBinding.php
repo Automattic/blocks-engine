@@ -195,6 +195,8 @@ final class PresetStylesheetBinding
             $important = '!important';
             $value = trim(substr($value, 0, -strlen($match[0])));
         }
+        // An overlay can redefine a source variable outside the stylesheet index.
+        if ($this->values->readsDeviceVariable($value)) return self::sourcePresets($declaration);
         // Token binding is optional; keep oversized or deeply nested values intact.
         if ('' === $value || strlen($value) > 16384 || !self::withinFunctionDepth($value)) return $declaration;
         if ('font' === $property) {

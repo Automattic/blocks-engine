@@ -523,6 +523,13 @@ A form's layout graph states grid tracks and gaps that those tokens change as
 `var(--blocks-engine-device-…,<desktop value>)`; the author rule also declares
 that property for its device, so a provider box inside the source box follows it.
 
+The compiler checks the replayed cascade before lifting values into block styles
+or presets. This includes selector matches changed by an ancestor's class swap,
+inherited declarations, and reads of custom properties that change on replay.
+The compiler carries the parent's resolved context forward for each device.
+Values that change stay under source ownership; a descendant's independent
+values can still bind to presets.
+
 ### Published for downstream importers
 
 Blocks Engine does not read these names. They are available to downstream

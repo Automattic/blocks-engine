@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassPr
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorViewportDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -28,7 +29,8 @@ final class BlockMaterializer
 
     public function __construct(
         private readonly BlockFactory $blockFactory,
-        private readonly RuntimeIslandAnalyzer $runtimeIslands
+        private readonly RuntimeIslandAnalyzer $runtimeIslands,
+        private readonly AuthorViewportDeclarations $authorViewport
     ) {}
 
     private bool $selectedDocumentVisibility = false;
@@ -131,6 +133,11 @@ final class BlockMaterializer
             }
             $dropped = self::deviceDroppedInline($element);
             if ('' !== $dropped) $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DROPPED_INLINE] = $dropped;
+            $dependent = array_filter(array_keys($this->authorViewport->overlayDifferences($element)), static fn(string $property): bool => !str_starts_with($property, '--'));
+            if (array() !== $dependent) {
+                sort($dependent, SORT_STRING);
+                $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DEPENDENT_PROPERTIES] = implode(' ', $dependent);
+            }
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
                 $attrs = $this->withDeviceVisibility($attrs, $sourceFacts->sourceElement);
             }

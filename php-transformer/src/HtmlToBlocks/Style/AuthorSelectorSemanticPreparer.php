@@ -88,6 +88,7 @@ final class AuthorSelectorSemanticPreparer
             $authorStyles->siteSelectorPruner
         );
         $authorStyleRules = $authorAnalysis['rules'];
+        if ($authorStyles->hasDeviceOverlay) $authorStyles->installOverlayStyleRules($authorStyleRules);
         $authorSelectors = array_merge(...array_column($authorStyleRules, 'selectors'));
         foreach ( array_keys($authorAnalysis['source_tags']) as $tagName ) {
             $projections->ensureTagMarker($tagName);
