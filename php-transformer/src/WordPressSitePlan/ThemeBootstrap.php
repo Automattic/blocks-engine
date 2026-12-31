@@ -704,7 +704,7 @@ PHP;
                 // The editor matches a post design by its template alone, so
                 // that design's member posts share one scope and one entry.
                 if ('post_template' === ($editorScope['kind'] ?? null)) unset($editorScope['source_path']);
-                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::defaultDeviceStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
+                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::defaultDeviceStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? '') || PrevailingTextStyles::owns($asset), 'captured_base' => PrevailingTextStyles::isCapturedBase($asset), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
                 if (isset($editorStyleKeys[$key = serialize($style)])) continue;
                 $editorStyleKeys[$key] = true;
                 $editorStyles[] = $style;
@@ -758,7 +758,8 @@ PHP;
             }
             // The enqueue's version is the whole content hash: editor evidence
             // identifies each generated sheet by that hash in its URL.
-            $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0)), $files);
+            $capturedBase = in_array(true, array_column($files, 'captured_base'), true);
+            $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0) | ($file['captured_base'] ? 4 : 0)), $files);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
             $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
             $lines[] = '$blocks_engine_presentation_slugs = ' . BootstrapData::literal($slugSets) . ';';
@@ -767,9 +768,10 @@ PHP;
             // functions.php runs in the global scope: only $entry, $style and
             // $scope are borrowed there.
             $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( array_chunk( $entry[0], 2 ) as $style ) foreach ( (array) $entry[1] as $scope ) {';
-            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 ), 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
+            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 )" . ($capturedBase ? ", 'captured_base' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 4 )" : '') . ", 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
             $lines[] = '}';
             $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor, string \$donor = '' ): bool {";
+            if ($capturedBase && array() !== $donors) $lines[] = "    if ( '' !== \$donor && \$style['captured_base'] ) return false;";
             $lines[] = "    \$matches = \$site_editor; if ( ! \$matches && \$post instanceof WP_Post ) foreach ( \$style['scopes'] as \$scope ) {";
             $lines[] = "        if ( 'wp_template_part' === \$post->post_type && in_array( basename( (string) \$post->post_name ), \$style['template_part_slugs'], true ) ) { \$matches = true; break; }";
             $lines[] = "        if ( 'global' === \$scope['kind'] ) { \$matches = true; break; }";
@@ -787,9 +789,10 @@ PHP;
             // Core collects the editor canvas iframe's stylesheets by firing
             // enqueue_block_assets with should_load_block_editor_scripts_and_styles
             // forced false (_wp_get_iframed_editor_assets()); the iframe then
-            // loads them by URL. Authored and editor-only CSS is enqueued only on
-            // that pass, so it never styles the outer admin document and is never
-            // inlined into the editor settings payload.
+            // loads them by URL. Authored CSS, the source's base text and
+            // editor-only CSS are enqueued only on that pass, so they never
+            // style the outer admin document and are never inlined into the
+            // editor settings payload.
             $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches" . (array() === $leads ? '' : ', $blocks_engine_enqueue_style') . " ): void {";
             $lines[] = "    \$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null; \$site_editor = \$screen instanceof WP_Screen && 'site-editor' === \$screen->base; if ( ! \$site_editor && ( ! \$screen instanceof WP_Screen || ! in_array( \$screen->base, array( 'post', 'post-new' ), true ) ) ) return; \$post = \$GLOBALS['post'] ?? null;";
             $lines[] = "    \$canvas = ! wp_should_load_block_editor_scripts_and_styles();";
