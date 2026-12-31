@@ -1118,6 +1118,22 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /** Whether nothing of the element is seen or takes part in the layout around it: where its boxes land shows nowhere. */
+    public function isUnseenBesideContent(DOMElement $element): bool
+    {
+        return $this->isOmitted($element) || $this->isUnseenOverlay($element) || $this->isUnseenOutOfFlowTree($element);
+    }
+
+    /** Whether the element has a height at every captured viewport. */
+    public function hasHeight(DOMElement $element): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($this->node($element) ?? array(), $viewport);
+            if (null === $observation || $observation['border_box']['height'] <= 0.0) return false;
+        }
+        return array() !== $this->viewports;
+    }
+
     /** Classify the observed geometry, not selector or site names. */
     private static function geometryKind(array $styles): string
     {
@@ -2358,6 +2374,32 @@ final class BoxTreeWrapperEvidence
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the wrapper only holds one box of its own size: at every
+     * captured viewport the child is the only thing in flow in it, neither has
+     * room around the other, and where the wrapper is a grid its one column
+     * and its one row are as long as both.
+     */
+    public function isFilledByOneItem(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $styles = $inner['used_styles'];
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+                || 'none' !== self::style($styles, 'float') || ! $this->isOnlyInFlowContent($child, $viewport)) return false;
+            $display = self::style($outer['used_styles'], 'display');
+            if (! in_array($display, array('block', 'flex', 'grid'), true)) return false;
+            foreach ('grid' === $display ? array('columns' => 'width', 'rows' => 'height') : array() as $axis => $length) {
+                $track = self::pixels(self::style($outer['used_styles'], 'grid-template-' . $axis));
+                if (null === $track || abs($track - $outer['border_box'][$length]) > self::BOX_TOLERANCE) return false;
+            }
+        }
+        return array() !== $this->viewports;
     }
 
     /**
