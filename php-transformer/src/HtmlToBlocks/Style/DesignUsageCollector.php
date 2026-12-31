@@ -907,6 +907,9 @@ final class DesignUsageCollector
             // A control nothing shows until it is focused (a skip link) is
             // no evidence of the colours the site's own buttons have.
             $hidden = $this->resolver->hiddenState()->isVisuallyHiddenAtRest($element);
+            // A submit's media rule that repeats its resting value varies nothing.
+            $varies = fn(DOMElement $owner, string $family): bool => (in_array($family, $textContext['conditional'], true) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family))
+                && !($isSubmit && $this->resolver->conditionalStyle()->conditionalStyleFamilyRepeatsResting($owner, $family));
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
                 $owner = $labelOwners[$property] ?? $element;
@@ -914,7 +917,7 @@ final class DesignUsageCollector
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
                 if ($color && $hidden) continue;
-                $conditional = in_array($family, $textContext['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family)
+                $conditional = $varies($owner, $family) || ($color && self::schemeDependent((string) $value))
                     || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($owner, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
                 if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($owner, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $textContext['size']) : $value;
                 if ($color && !$conditional) foreach (array('hover', 'focus', 'focus-visible', 'focus-within', 'active') as $state) {
@@ -929,7 +932,7 @@ final class DesignUsageCollector
                     elseif (self::opaqueRelativeColor($stateValue)) $look[$state . '_' . $field] = $stateValue;
                 }
             }
-            $border = $this->uniformBorder($declarations, $context);
+            $border = $varies($element, 'border') ? null : $this->uniformBorder($declarations, $context);
             if (null !== $border) $look['border'] = $border;
             if ($isSubmit) $this->submitLooks[] = $look;
             else $this->buttonLooks[] = $look;

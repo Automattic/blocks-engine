@@ -646,7 +646,8 @@ final class DesignSystem
                     $carried['padding'] = isset($style['spacing']['padding']) || $declares(array('padding'), array('padding-top', 'padding-right', 'padding-bottom', 'padding-left'));
                     $carried['text_transform'] = isset($style['typography']['textTransform']) || $declares(array('text-transform'));
                     $carried['letter_spacing'] = isset($style['typography']['letterSpacing']) || $declares(array('letter-spacing'));
-                    $carried['border'] = isset($style['border']['width'], $style['border']['style'], $style['border']['color']) || $declares(array('border'), array('border-width', 'border-style', 'border-color'));
+                    $border = $declares(array('border'), array('border-width', 'border-style', 'border-color'));
+                    foreach (array('width', 'style', 'color') as $part) $carried['border_' . $part] = $border || isset($style['border'][$part]);
                 }
                 foreach ($carried as $field => $present) if (!$present) $owned[$field] = false;
             }
@@ -2430,7 +2431,8 @@ final class DesignSystem
             $design = array($look['background'], $look['color'], $look['radius'] ?? null, $look['border'] ?? null);
             if (in_array(null, $design, true)) return array();
             $designs[implode("\n", $design)] = true;
-            if ('none' === $look['border']) unset($look['border']);
+            if ('none' !== $look['border']) [$look['border_width'], $look['border_style'], $look['border_color']] = explode(' ', $look['border'], 3);
+            unset($look['border']);
         }
         unset($rows, $look);
         return 1 === count($designs) ? $looks : array();
