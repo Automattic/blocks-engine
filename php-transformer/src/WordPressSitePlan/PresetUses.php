@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /**
@@ -16,6 +17,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
  * shade also uses the palette colour it follows. Paint that only reaches the
  * page through stylesheets is no use, nor is an inline colour in rich text:
  * conversion restates there what stylesheets paint on the element.
+ *
+ * A form's provider builds its field and choice blocks after this plan, from the
+ * form data, and saves each caption's colour on them. No markup here holds those
+ * blocks, so their colours are read from that data (formCaptionColors()).
  *
  * Font sizes are counted: each block that reads one is a place the owner
  * would otherwise have to edit by hand. Colours are only marked as used, since
@@ -40,9 +45,10 @@ final class PresetUses
     /**
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
+     * @param list<string> $formColors Colours a form provider saves on the blocks it builds.
      * @return array{colors:array<string,true>,font_sizes:array<string,int>} Used preset slugs, as keys; font sizes with their number of uses.
      */
-    public static function of(DesignSystem $system, array $markups, array $usageBySource): array
+    public static function of(DesignSystem $system, array $markups, array $usageBySource, array $formColors = array()): array
     {
         $tokens = array();
         foreach ($usageBySource as $usage) {
@@ -50,6 +56,7 @@ final class PresetUses
         }
         $uses = new self($system, $tokens);
         foreach (array($system->root, $system->elements, array($system->buttonVariation)) as $styles) $uses->addThemeStyles($styles);
+        foreach ($formColors as $color) $uses->addColor($color);
         $classStyles = PresetCascade::mergeClassStyles($usageBySource);
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:([a-z0-9\/-]+) (\{.*?\}) \/?-->/s', $markup, $blocks, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) continue;
@@ -62,6 +69,31 @@ final class PresetUses
             }
         }
         return array('colors' => $uses->colors, 'font_sizes' => $uses->fontSizes);
+    }
+
+    /**
+     * The colours of the captions of every form's fields and choices, from the
+     * presentation each form hands its provider.
+     *
+     * @param array<int,mixed> $declarations Runtime declarations.
+     * @param array<int,mixed> $entityRecords Entities of the collections too large to stay inline.
+     * @return list<string>
+     */
+    public static function formCaptionColors(array $declarations, array $entityRecords): array
+    {
+        $colors = array();
+        foreach ($declarations as $declaration) {
+            if (!is_array($declaration) || 'entity_collection' !== ($declaration['kind'] ?? null) || 'forms' !== ($declaration['type'] ?? null)) continue;
+            $payload = ArrayField::array($declaration, 'payload');
+            $forms = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null) ? RuntimeEntityManifest::resolve($payload, $entityRecords) : ArrayField::array($payload, 'entities');
+            foreach ($forms as $form) {
+                foreach ($form['presentation_graph']['controls'] ?? array() as $control) {
+                    $color = $control['label']['styles']['color'] ?? null;
+                    if (is_string($color)) $colors[$color] = true;
+                }
+            }
+        }
+        return array_map(strval(...), array_keys($colors));
     }
 
     /** Whether a text block, from the end of its opening comment, shows no character. */

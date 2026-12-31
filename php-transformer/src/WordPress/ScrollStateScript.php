@@ -33,16 +33,31 @@ final class ScrollStateScript
         element.dataset.blocksEngineScrollStateMounted = 'true';
         var threshold = Number( config.thresholdPx ) || 0;
         var ticking = false;
+        // A control can leave again by itself some time after it appeared,
+        // however the page scrolls meanwhile. The next scroll brings it back.
+        var hideAfter = Number( config.hideAfterMs ) || 0;
+        var hiding = 0;
+        function rest() {
+            window.clearTimeout( hiding );
+            hiding = 0;
+            applyState( element, config, false );
+        }
         function update() {
             ticking = false;
-            applyState( element, config, window.scrollY > threshold );
+            var stuck = window.scrollY > threshold;
+            if ( ! stuck ) {
+                rest();
+                return;
+            }
+            applyState( element, config, stuck );
+            if ( hideAfter > 0 && ! hiding ) hiding = window.setTimeout( rest, hideAfter );
         }
         window.addEventListener( 'scroll', function() {
             // Only restoration needs to bypass the rendering clock. Keep the
             // captured scrolled pose frame-scheduled as before; replaying it
             // earlier can override other scroll-driven presentation.
             if ( window.scrollY <= threshold ) {
-                applyState( element, config, false );
+                rest();
                 return;
             }
             if ( ticking ) return;

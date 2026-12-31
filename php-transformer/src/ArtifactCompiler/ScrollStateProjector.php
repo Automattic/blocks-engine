@@ -31,6 +31,8 @@ final class ScrollStateProjector
     private const MAX_TOGGLES_PER_PAGE = 8;
     private const MAX_STYLE_TARGETS_PER_TOGGLE = 4;
     private const MAX_DOCUMENT_SCOPE_CLASSES = 16;
+    /** A longer wait is no control that leaves by itself. */
+    private const MAX_HIDE_AFTER_MS = 60_000;
     /** How far apart, as a share of the offset, two readings of one offset lie. */
     private const OFFSET_TOLERANCE = 0.2;
 
@@ -211,7 +213,10 @@ final class ScrollStateProjector
             $places = array_values(array_filter($places, static fn(array $place): bool => abs($offset($place) - $common) > $common * self::OFFSET_TOLERANCE));
             $exact = array_values(array_filter($near, static fn(array $place): bool => $offset($place) === $common));
             $activate = array_filter(array_column(array_column($near, 'toggle'), 'activate'));
-            $agreed[] = array('toggle' => array_replace($exact[0]['toggle'], array() === $activate ? array() : array('activate' => reset($activate))), 'places' => $near);
+            // The readings of one timer differ by the time each look took: take the middle one.
+            $hides = array_values(array_filter(array_column(array_column($near, 'toggle'), 'hideAfterMs'), is_int(...)));
+            sort($hides);
+            $agreed[] = array('toggle' => array_replace($exact[0]['toggle'], array() === $activate ? array() : array('activate' => reset($activate)), array() === $hides ? array() : array('hideAfterMs' => $hides[intdiv(count($hides), 2)])), 'places' => $near);
         }
         return $agreed;
     }
@@ -262,6 +267,8 @@ final class ScrollStateProjector
                 'styleTargets' => $styleTargets,
             );
             if ('scroll-top' === ($toggle['activate'] ?? null)) $config['activate'] = 'scroll-top';
+            $hideAfterMs = $toggle['hideAfterMs'] ?? null;
+            if (is_int($hideAfterMs) && $hideAfterMs > 0 && $hideAfterMs <= self::MAX_HIDE_AFTER_MS) $config['hideAfterMs'] = $hideAfterMs;
             $encoded = json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
             foreach ($elements as $element) {
