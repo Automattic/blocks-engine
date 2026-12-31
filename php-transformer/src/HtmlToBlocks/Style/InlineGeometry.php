@@ -1284,6 +1284,12 @@ final class InlineGeometry
             return $this->withRowNoWrap($element, $this->withRowCrossAxisStretch($element, array( 'type' => 'flex' ), $inlineDeclarations, $mergedDeclarations));
         }
         if ( $display($styleDeclarations, 'grid') ) {
+            // Core's grid holds on every device. A box another captured device
+            // lays out differently keeps its tracks in CSS, where that device's
+            // own classes and inline style replace them.
+            foreach ( null === $this->deviceOverlayChanges ? array() : array( 'display', 'grid-template-columns' ) as $property ) {
+                if ( ($this->deviceOverlayChanges)($element, $property) ) return array( 'type' => 'grid' );
+            }
             $trackList = (string) ($mergedDeclarations['grid-template-columns'] ?? $inlineDeclarations['grid-template-columns'] ?? '');
             $minimumColumnWidth = $this->autoRepeatMinimumColumnWidth($trackList);
             if ( '' !== $minimumColumnWidth ) {
