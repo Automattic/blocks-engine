@@ -8,6 +8,7 @@ $figmaRoot = $root . '/figma-transformer';
 require_once __DIR__ . '/figma-fixture-selection.php';
 require_once __DIR__ . '/figma-fixture-matrix-quality.php';
 require_once __DIR__ . '/figma-fixture-matrix-acceptance.php';
+require_once __DIR__ . '/figma-fixture-matrix-dom-boxes.php';
 
 $options = matrix_options($argv);
 if ( true === ($options['help'] ?? false) ) {
@@ -25,7 +26,6 @@ $inspectLimit = (int) ($options['inspect_limit'] ?? 100);
 $dryRun = true === ($options['dry_run'] ?? false);
 $inspectOnly = true === ($options['inspect_only'] ?? false);
 $captureDomBoxes = true === ($options['capture_dom_boxes'] ?? false);
-$homeboyCommand = (string) ($options['homeboy_command'] ?? (getenv('HOMEBOY_COMMAND') ?: 'homeboy'));
 $domBoxProviderCommand = (string) ($options['dom_box_provider_command'] ?? (getenv('HOMEBOY_DOM_BOX_CAPTURE_COMMAND') ?: ''));
 $only = isset($options['only']) ? array_filter(array_map('trim', explode(',', (string) $options['only']))) : array();
 $adHocFixtures = matrix_list_option($options['fixture'] ?? array());
@@ -85,7 +85,6 @@ if ( empty($fixtures) ) {
 }
 
 if ( $captureDomBoxes && ! $dryRun ) {
-    matrix_preflight_homeboy_command($homeboyCommand);
     matrix_preflight_dom_box_provider_command($domBoxProviderCommand, $root);
 }
 
@@ -100,7 +99,6 @@ $summary = array(
     'dry_run' => $dryRun,
     'inspect_only' => $inspectOnly,
     'capture_dom_boxes' => $captureDomBoxes,
-    'homeboy_command' => $captureDomBoxes ? $homeboyCommand : null,
     'dom_box_provider_command_configured' => $captureDomBoxes ? '' !== $domBoxProviderCommand : null,
     'font_css' => $fontCssPassthrough['summary'],
     'evidence' => $evidenceOptions['summary'],
@@ -148,7 +146,7 @@ foreach ( $fixtures as $fixture ) {
         if ( $captureDomBoxes ) {
             $record['dom_box_capture'] = array(
                 'status' => 'planned',
-                'command' => matrix_dom_box_capture_command($homeboyCommand, $domBoxProviderCommand, $fixtureOutputDir, array('<generated-html-entrypoints>'), $fixtureOutputDir . '/dom-boxes.json'),
+                'command' => $domBoxProviderCommand,
                 'report_path' => $fixtureOutputDir . '/dom-boxes.json',
             );
         }
@@ -213,16 +211,15 @@ foreach ( $fixtures as $fixture ) {
         $domBoxesPath = $fixtureOutputDir . '/dom-boxes.json';
         $entrypoints = matrix_html_entrypoints($fixtureOutputDir);
         $captureTargets = matrix_dom_box_capture_targets($resultPath, $entrypoints);
-        $captureCommand = matrix_dom_box_capture_command($homeboyCommand, $domBoxProviderCommand, $fixtureOutputDir, $entrypoints, $domBoxesPath, $captureTargets);
         $record['dom_box_capture'] = array(
             'status' => empty($entrypoints) ? 'no_html_entrypoints' : 'running',
-            'command' => $captureCommand,
+            'command' => $domBoxProviderCommand,
             'report_path' => $domBoxesPath,
             'entrypoints' => $entrypoints,
             'targets' => $captureTargets,
         );
         if ( ! empty($entrypoints) ) {
-            passthru($captureCommand, $captureExitCode);
+            $captureExitCode = matrix_capture_dom_boxes($domBoxProviderCommand, $fixtureOutputDir, $entrypoints, $domBoxesPath, $captureTargets, $root);
             $record['dom_box_capture']['exit_code'] = $captureExitCode;
             $record['dom_box_capture']['exists'] = is_file($domBoxesPath);
             $record['dom_box_capture']['status'] = 0 === $captureExitCode && is_file($domBoxesPath) ? 'completed' : 'failed';
@@ -337,7 +334,6 @@ function matrix_options(array $argv): array
         $key = str_replace('-', '_', $name);
         $key = array(
             'dom_box_command' => 'dom_box_provider_command',
-            'homeboy_bin'     => 'homeboy_command',
         )[$key] ?? $key;
         if ( 'fixture' === $key ) {
             $options[$key] ??= array();
@@ -378,9 +374,7 @@ Output and tooling:
   --max-nodes=5000                  Transform node budget per fixture.
   --max-pages=3                     Auto-selected frame/page limit.
   --inspect-limit=100               Inspect frame listing limit.
-  --homeboy-command=/path           Homeboy command for DOM box capture.
-  --homeboy-bin=/path               Alias for --homeboy-command.
-  --dom-box-provider-command=cmd    Provider command passed to HOMEBOY_DOM_BOX_CAPTURE_COMMAND.
+  --dom-box-provider-command=cmd    DOM-box provider (defaults to HOMEBOY_DOM_BOX_CAPTURE_COMMAND).
   --dom-box-command=cmd             Alias for --dom-box-provider-command.
   --font-css=css                    Inline CSS passed through to transformer.
   --font-css-file=/path             CSS file passed through to transformer.
@@ -668,32 +662,6 @@ function matrix_default_zstd_command(): string
     return '' !== $path ? $path : 'zstd';
 }
 
-function matrix_preflight_homeboy_command(string $homeboyCommand): void
-{
-    $homeboyCommand = trim($homeboyCommand);
-    if ( '' === $homeboyCommand ) {
-        fwrite(STDERR, "DOM box capture requires a Homeboy command. Set --homeboy-command, --homeboy-bin, or HOMEBOY_COMMAND to a runnable homeboy binary.\n");
-        exit(1);
-    }
-
-    if ( str_contains($homeboyCommand, DIRECTORY_SEPARATOR) ) {
-        if ( is_file($homeboyCommand) && is_executable($homeboyCommand) ) {
-            return;
-        }
-
-        fwrite(STDERR, "DOM box capture requires a runnable Homeboy command, but configured path is not executable: {$homeboyCommand}\nSet --homeboy-command, --homeboy-bin, or HOMEBOY_COMMAND to the active homeboy binary before rerunning.\n");
-        exit(1);
-    }
-
-    $resolved = trim((string) shell_exec('command -v ' . escapeshellarg($homeboyCommand) . ' 2>/dev/null'));
-    if ( '' !== $resolved ) {
-        return;
-    }
-
-    fwrite(STDERR, "DOM box capture requires a runnable Homeboy command, but '{$homeboyCommand}' was not found on PATH.\nSet --homeboy-command, --homeboy-bin, or HOMEBOY_COMMAND to the active homeboy binary before rerunning.\n");
-    exit(1);
-}
-
 function matrix_preflight_dom_box_provider_command(string $domBoxProviderCommand, string $root): void
 {
     $domBoxProviderCommand = trim($domBoxProviderCommand);
@@ -931,39 +899,6 @@ function matrix_html_entrypoints(string $root): array
 }
 
 /**
- * @param array<int, string> $entrypoints
- */
-function matrix_dom_box_capture_command(string $homeboyCommand, string $domBoxProviderCommand, string $root, array $entrypoints, string $reportPath, array $captureTargets = array()): string
-{
-    $parts = array(
-        escapeshellarg($homeboyCommand),
-        'tunnel',
-        'artifact-origin',
-        'dom-boxes',
-        '--root=' . escapeshellarg($root),
-        '--report=' . escapeshellarg($reportPath),
-    );
-
-    foreach ( $entrypoints as $entrypoint ) {
-        $parts[] = '--entrypoint=' . escapeshellarg($entrypoint);
-    }
-
-    $command = implode(' ', $parts);
-    if ( '' === $domBoxProviderCommand ) {
-        return $command;
-    }
-
-    $environment = 'HOMEBOY_DOM_BOX_CAPTURE_COMMAND=' . escapeshellarg($domBoxProviderCommand)
-        . ' HOMEBOY_DOM_BOX_NODE_ID_ATTR=' . escapeshellarg('data-figma-node-id')
-        . ' HOMEBOY_DOM_BOX_NODE_NAME_ATTR=' . escapeshellarg('data-figma-node-name,data-figma-name');
-    if ( ! empty($captureTargets) ) {
-        $environment .= ' HOMEBOY_DOM_BOX_CAPTURE_TARGETS_JSON=' . escapeshellarg((string) json_encode($captureTargets, JSON_UNESCAPED_SLASHES));
-    }
-
-    return $environment . ' ' . $command;
-}
-
-/**
  * Build one native source-layout capture and retain responsive variants as
  * separately labeled evidence for each emitted page.
  *
@@ -1027,8 +962,8 @@ function matrix_dom_box_capture_targets(string $resultPath, array $entrypoints):
 }
 
 /**
- * Homeboy normalizes provider output to its stable DOM-box schema. Reattach the
- * matrix-owned source relationship to that normalized evidence by path/viewport.
+ * Attach matrix-owned source relationships by path/viewport, including for
+ * providers that do not echo the capture target metadata.
  *
  * @param array<int, array<string, mixed>> $captureTargets
  */
@@ -1037,18 +972,18 @@ function matrix_annotate_dom_box_capture(string $reportPath, array $captureTarge
     if ( empty($captureTargets) || ! is_file($reportPath) ) {
         return;
     }
-    $report = json_decode((string) file_get_contents($reportPath), true);
-    if ( ! is_array($report) || ! is_array($report['entrypoints'] ?? null) ) {
+    $report = json_decode((string) file_get_contents($reportPath));
+    if ( ! is_array($report->entrypoints ?? null) ) {
         return;
     }
 
     $usedTargets = array();
-    foreach ( $report['entrypoints'] as $index => $entrypoint ) {
-        if ( ! is_array($entrypoint) ) {
+    foreach ( $report->entrypoints as $entrypoint ) {
+        if ( ! is_object($entrypoint) ) {
             continue;
         }
-        $pagePath = ltrim((string) ($entrypoint['page_path'] ?? ''), '/');
-        $viewportWidth = is_numeric($entrypoint['viewport']['width'] ?? null) ? (int) round((float) $entrypoint['viewport']['width']) : null;
+        $pagePath = ltrim((string) ($entrypoint->page_path ?? ''), '/');
+        $viewportWidth = is_numeric($entrypoint->viewport->width ?? null) ? (int) round((float) $entrypoint->viewport->width) : null;
         foreach ( $captureTargets as $targetIndex => $target ) {
             if ( isset($usedTargets[$targetIndex]) || ! is_array($target) ) {
                 continue;
@@ -1058,13 +993,13 @@ function matrix_annotate_dom_box_capture(string $reportPath, array $captureTarge
             if ( $pagePath !== $targetPath || $viewportWidth !== $targetWidth ) {
                 continue;
             }
-            $report['entrypoints'][$index]['source_frame'] = is_array($target['source_frame'] ?? null) ? $target['source_frame'] : array();
-            $report['entrypoints'][$index]['comparison_role'] = (string) ($target['comparison_role'] ?? 'responsive_evidence');
+            $entrypoint->source_frame = is_array($target['source_frame'] ?? null) ? $target['source_frame'] : array();
+            $entrypoint->comparison_role = (string) ($target['comparison_role'] ?? 'responsive_evidence');
             $usedTargets[$targetIndex] = true;
             break;
         }
     }
-    $report['capture_targets'] = $captureTargets;
+    $report->capture_targets = $captureTargets;
     file_put_contents($reportPath, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 }
 
