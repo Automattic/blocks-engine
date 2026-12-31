@@ -78,7 +78,7 @@ $two = '<html><body><div class="cap-desktop"><header id="h">A</header></div><div
 $scoped = $project($files(array('https://example.test/' => $two), array('https://example.test/' => array(
     $toggle(array('selector' => '#h', 'tag' => 'header', 'documentScopeClass' => 'cap-phone'), array('classes' => array('add' => array('phone-stuck'), 'remove' => array()))),
     $toggle(array('selector' => '#h', 'tag' => 'header')),
-    $toggle(array('selector' => '#up', 'tag' => 'div', 'documentScopeClass' => 'cap-phone'), array('activate' => 'scroll-top')),
+    $toggle(array('selector' => '#up', 'tag' => 'div', 'documentScopeClass' => 'cap-phone'), array('activate' => 'scroll-top', 'hideAfterMs' => 2000)),
 )), array('cap-desktop', 'cap-phone')));
 // Read as a document: libxml versions quote an attribute holding JSON differently.
 $document = new DOMDocument();
@@ -93,6 +93,7 @@ $assert(array('h', 'h', 'up') === $marked, 'Each document keeps its own marked c
 $assert(array('sticky-animate') === ($configs[0]['addClasses'] ?? null), 'What the phone was seen doing does not reach the desktop document.');
 $assert(array('phone-stuck') === ($configs[1]['addClasses'] ?? null), 'The phone document replays what was seen there, over the shared observation.');
 $assert('scroll-top' === ($configs[2]['activate'] ?? null) && !isset($configs[0]['activate']), 'A control that returns to the top says so; no other one does.');
+$assert(2000 === ($configs[2]['hideAfterMs'] ?? null) && !isset($configs[0]['hideAfterMs']), 'A control that hides itself says when; no other one does.');
 
 $phoneClass = 'data-blocks-engine-capture-mobile-document';
 $renamed = $project($files(array('https://example.test/' => '<html><body><div class="data-blocks-engine-capture-desktop-document"><header id="h">A</header></div><div class="' . $phoneClass . '"><header id="h--data-blocks-engine-capture-mobile">B</header></div></body></html>'), array('https://example.test/' => array(
@@ -264,7 +265,7 @@ $assert(array(1, 1, 0) === $sharedMarkers, 'a toggle captured on one route proje
 // on its route, stay what they were seen to be.
 $control = array('selector' => 'body > header > div:nth-of-type(1)', 'tag' => 'div');
 $readings = array(
-    'a' => array('thresholdPx' => 500, 'activate' => 'scroll-top'), 'b' => array('thresholdPx' => 500), 'c' => array('thresholdPx' => 600), 'd' => array('thresholdPx' => 456),
+    'a' => array('thresholdPx' => 500, 'activate' => 'scroll-top', 'hideAfterMs' => 2100), 'b' => array('thresholdPx' => 500), 'c' => array('thresholdPx' => 600, 'hideAfterMs' => 1950), 'd' => array('thresholdPx' => 456),
     'unseen' => null,
     'later' => array('thresholdPx' => 900), 'other' => array('thresholdPx' => 500, 'classes' => array('add' => array('other'), 'remove' => array())),
 );
@@ -276,10 +277,10 @@ foreach (array_keys($readings) as $index => $name) {
 $replayed = array();
 foreach (array_slice($project($files($pages, $seen))['files'], 0, count($pages)) as $index => $file) {
     $config = $scrollStateConfig((string) $file['content']);
-    $replayed[array_keys($readings)[$index]] = array($config['thresholdPx'] ?? null, $config['addClasses'][0] ?? null, $config['activate'] ?? null);
+    $replayed[array_keys($readings)[$index]] = array($config['thresholdPx'] ?? null, $config['addClasses'][0] ?? null, $config['activate'] ?? null, $config['hideAfterMs'] ?? null);
 }
-$common = array(500, 'sticky-animate', 'scroll-top');
-$assert(array('a' => $common, 'b' => $common, 'c' => $common, 'd' => $common, 'unseen' => $common, 'later' => array(900, 'sticky-animate', null), 'other' => array(500, 'other', null)) === $replayed, 'routes replay one reading of a shared control: ' . json_encode($replayed));
+$common = array(500, 'sticky-animate', 'scroll-top', 2100);
+$assert(array('a' => $common, 'b' => $common, 'c' => $common, 'd' => $common, 'unseen' => $common, 'later' => array(900, 'sticky-animate', null, null), 'other' => array(500, 'other', null, null)) === $replayed, 'routes replay one reading of a shared control: ' . json_encode($replayed));
 
 $largeChrome = $chrome(str_repeat('Label ', 45000));
 $targetToggle = $toggle(array('selector' => 'body > header', 'tag' => 'header'));
