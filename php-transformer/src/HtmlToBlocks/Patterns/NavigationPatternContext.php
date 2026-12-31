@@ -1079,7 +1079,10 @@ final class NavigationPatternContext
         foreach ( array() === $classes ? array() : $toggle->getElementsByTagName('svg') as $svg ) {
             for ( $box = $svg; $box instanceof DOMElement && ! $box->isSameNode($item) && '' === $turn; $box = $box->parentNode ) {
                 $value = $read($box, array( 'transform' ), $classes)['transform'] ?? '';
-                if ( 1 === preg_match('/^(?:(?:rotate|scale|scaleX|scaleY)\([-0-9.a-z, ]+\)\s*)+$/D', $value) && $value !== ($read($box, array( 'transform' ))['transform'] ?? '') ) $turn = $value;
+                if ( 1 !== preg_match('/^(?:(?:rotate|scale|scaleX|scaleY)\([-0-9.a-z, ]+\)\s*)+$/D', $value) || $value === ($read($box, array( 'transform' ))['transform'] ?? '') ) continue;
+                // Core's glyph turns around its own middle, the source's around the middle of the line it stands on.
+                $drop = $box->isSameNode($svg) ? 0.0 : $this->submenuGlyphDrops[$item->getNodePath() ?? ''] ?? 0.0;
+                $turn = $value . ( 0.0 === $drop ? '' : ' translateY(' . self::px($drop) . ')' );
             }
         }
         $marker = self::IN_FLOW_SUBMENU_CLASS . '-' . substr(hash('sha256', $declarations . $turn), 0, 16);
@@ -1301,11 +1304,38 @@ final class NavigationPatternContext
         $glyph .= self::paintsOnlyInTextColor($svg, $markup) || '' !== $color
             ? 'background-color:' . ( '' === $color ? 'currentColor' : $color ) . ';-webkit-mask:' . $image . ';mask:' . $image . ';'
             : 'background:' . $image . ';';
+        $centred = $place + array( 'justify-content' => 'center', 'align-items' => 'center' );
+        $drop = 'center' === $centred[ str_starts_with($place['flex-direction'] ?? '', 'column') ? 'justify-content' : 'align-items' ] ? $this->glyphDropInLine($svg, $cell, $height, $read) : 0.0;
+        if ( $drop > 0 ) $this->submenuGlyphDrops[$item->getNodePath() ?? ''] = $drop;
         $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $rowTracks . $box . $glyph), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $box, $glyph, $rowTracks, 'grid-area:1/1/2/-1;min-width:0;', true);
         $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
 
         return $marker;
+    }
+
+    /** @var array<string, float> How far each drawn submenu glyph stands below the middle of its line, in px, by item path. */
+    private array $submenuGlyphDrops = array();
+
+    /**
+     * How far an inline drawing stands below the middle of the line that holds
+     * it. It stands on the baseline, as a capital letter does, and a font puts
+     * a capital, about 0.7em high, in the middle of its line. 0 for a drawing
+     * that is no lower than a capital, or stands on no line of its own.
+     *
+     * @param callable(DOMElement, list<string>): array<string, string> $read
+     */
+    private function glyphDropInLine(DOMElement $svg, DOMElement $cell, float $height, callable $read): float
+    {
+        $line = $svg->parentNode;
+        if ( ! $line instanceof DOMElement || $line->isSameNode($cell) || true !== $line->parentNode?->isSameNode($cell) || '' !== trim($line->textContent) ) return 0.0;
+        $own = $read($svg, array( 'display', 'position', 'float', 'vertical-align' ));
+        $box = $read($line, array( 'display', 'height', 'min-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ));
+        if ( ! in_array($own['display'] ?? 'inline', array( 'inline', 'inline-block' ), true) || 'baseline' !== ($own['vertical-align'] ?? 'baseline') || isset($own['position']) || isset($own['float'])
+            || 'block' !== ($box['display'] ?? ('div' === strtolower($line->tagName) ? 'block' : 'inline')) || isset($box['height']) || isset($box['min-height']) || array( 0.0, 0.0, 0.0, 0.0 ) !== $this->pxSides($box, 'padding') ) return 0.0;
+        $size = $this->pxLength('1em', $line);
+
+        return null === $size ? 0.0 : max(0.0, ( 0.7 * $size - $height ) / 2);
     }
 
     /** A length in px, `em` read from the px font size around it, or null. */
