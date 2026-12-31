@@ -68,6 +68,26 @@ final class ProductDetailPageEvidence
     }
 
     /**
+     * Images of the site's header, navigation and footer: a logo in two sizes
+     * is no product gallery. A header or footer inside the main content or an
+     * article is that content's own.
+     *
+     * @return list<string>
+     */
+    private static function siteChromeImageUrls(DOMElement $container, string $source): array
+    {
+        $urls = array();
+        foreach ($container->getElementsByTagName('*') as $element) {
+            if (!in_array(strtolower($element->tagName), array('header', 'nav', 'footer'), true) && !in_array($element->getAttribute('role'), array('banner', 'navigation', 'contentinfo'), true)) continue;
+            for ($node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+                if (in_array(strtolower($node->tagName), array('main', 'article'), true) || 'main' === $node->getAttribute('role')) continue 2;
+            }
+            array_push($urls, ...array_merge(array(), ...array_column(self::imageGroups($element, $source), 'urls')));
+        }
+        return $urls;
+    }
+
+    /**
      * Whether the source paints nothing for an element: `hidden`, not displayed,
      * or clipped to a screen-reader box by its author styles.
      *
@@ -301,9 +321,13 @@ final class ProductDetailPageEvidence
                     $branch = $owner;
                     while ($branch->parentNode instanceof DOMElement && $branch->parentNode !== $container) $branch = $branch->parentNode;
                     if ($branch !== $container) $purchaseGroups = self::imageGroups($branch, $source);
-                    $purchaseUrls = array_merge(array(), ...array_column($purchaseGroups, 'urls'));
+                    $purchaseUrls = array_merge(self::siteChromeImageUrls($container, $source), ...array_column($purchaseGroups, 'urls'));
                     $groups = array_values(array_filter($groups, static fn (array $group): bool => !array_intersect($group['urls'], $purchaseUrls)));
-                    if (count($groups) < 2) continue;
+                    if (count($groups) < 2) {
+                        // Images outside the main content belong to the site, not the product.
+                        if ('main' === strtolower($container->tagName) || 'main' === $container->getAttribute('role')) break;
+                        continue;
+                    }
                     $row['images'] = array_column($groups, 'row');
                     $known = array_column($row['images'], 'src');
                     $record('images');

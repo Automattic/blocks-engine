@@ -1953,6 +1953,10 @@ final class AuthorSelectorProjector
                 $richTextLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->controlMarker($path)) ) {
                 $controls[] = $marker;
+                // A post's own term link leaves its button behind when the
+                // label row becomes core/post-terms, which prints a bare
+                // `<a>`: only the authored arm reaches that link.
+                $hasNonProjected = $hasNonProjected || self::isTermLink($element);
                 if ( $controlWrapper && LayoutParticipation::BOX_LINK === LayoutParticipation::resolve($element, $this->styleResolver)->participatingBox() ) {
                     $linkOwnedControls[$marker] = true;
                 }
@@ -2082,6 +2086,13 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /** Whether the element is a `rel="tag"` link, which core/post-terms can print in its place. */
+    private static function isTermLink(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName)
+            && in_array('tag', SourceDom::tokens(strtolower(SourceDom::attr($element, 'rel'))), true);
     }
 
     /**
@@ -2846,7 +2857,8 @@ final class AuthorSelectorProjector
         $typeSpans = $parsed['type_spans'];
         $bridgeAnchors = $this->hasLoweredAnchorCarrier($context->emittedMarkup);
         $bridgeSpans = $context->emits(EngineMarker::subjectTagClass('span'));
-        if (($bridgeAnchors || $bridgeSpans) && ! $parsed['supported']) {
+        $bridgeButtons = $context->emits(NativeButtonChrome::KEPT_BUTTON_CLASS);
+        if (($bridgeAnchors || $bridgeSpans || $bridgeButtons) && ! $parsed['supported']) {
             // Ancestor states are outside the matcher's static subset, but
             // tokenization still identifies each compound's leading type.
             $tokens = CssSelectorTokenizer::tokenize($selector);
@@ -2854,7 +2866,7 @@ final class AuthorSelectorProjector
                 $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $compound) ?? $compound;
                 $compoundParsed = CssSelectorMatcher::parse($resting);
                 foreach ($compoundParsed['type_spans'] as $span) {
-                    if (0 !== $span['start'] || ! in_array(strtolower($span['name']), array('a', 'span'), true)) continue;
+                    if (0 !== $span['start'] || ! in_array(strtolower($span['name']), array('a', 'span', 'button'), true)) continue;
                     $start = $tokens['compound_spans'][$index]['start'];
                     $typeSpans[] = array('start' => $start, 'end' => $start + $span['end'], 'name' => $span['name']);
                 }
@@ -2895,6 +2907,13 @@ final class AuthorSelectorProjector
                 $replacements[$typeSpan['start']] = array(
                     'end' => $typeSpan['end'],
                     'value' => ':is(a,:where(.' . EngineMarker::subjectTagClass('a') . ':not(.blocks-engine-role-control)))',
+                );
+            } elseif ( $bridgeButtons && 'button' === strtolower((string) $typeSpan['name']) ) {
+                // Keep the author's rule in place and at its original weight.
+                // The extra arm reaches the Group only in the editor canvas.
+                $replacements[$typeSpan['start']] = array(
+                    'end' => $typeSpan['end'],
+                    'value' => ':is(button,:where(.editor-styles-wrapper .' . NativeButtonChrome::KEPT_BUTTON_CLASS . '))',
                 );
             } elseif ( 'img' === strtolower((string) $typeSpan['name'])
                 && $context->emits('assets/materialized-svg/inline-svg-')

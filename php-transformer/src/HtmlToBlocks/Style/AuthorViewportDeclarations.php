@@ -291,6 +291,7 @@ final class AuthorViewportDeclarations
         $inline = array_keys(SourceDeclarations::inline($element));
         $related = static fn (string $property, string $declared): bool => $property === $declared || str_starts_with($property, $declared . '-') || str_starts_with($declared, $property . '-');
         $differing = array();
+        $partial = array();
         foreach ( $swapped as $class ) {
             foreach ( $this->session->authorStyleAnalysis()->swappedClassRules($class) as [ $selector, $declarations ] ) {
                 if ( StyleResolver::selectorCarriesPseudoState($selector) ) {
@@ -302,11 +303,15 @@ final class AuthorViewportDeclarations
                 if ( ! in_array($class, $subject, true) || array() === $having || count($having) === count($devices) ) {
                     continue;
                 }
-                foreach ( $properties as $property ) {
-                    foreach ( array_keys($declarations) as $declared ) {
-                        if ( $related($property, (string) $declared) ) {
-                            $differing[ $property ] = true;
-                        }
+                // A rule the desktop classes match gives the resting value itself.
+                $partial[] = array( isset($having['desktop']), $declarations );
+            }
+        }
+        foreach ( $properties as $property ) {
+            foreach ( $partial as [ , $declarations ] ) {
+                foreach ( array_keys($declarations) as $declared ) {
+                    if ( $related($property, (string) $declared) && ( $property !== $declared || ! $this->restatesRestingValue($element, $property, $partial) ) ) {
+                        $differing[ $property ] = true;
                     }
                 }
             }
@@ -316,6 +321,44 @@ final class AuthorViewportDeclarations
             array_keys($differing),
             static fn (string $property): bool => array() === array_filter($inline, static fn (string $declared): bool => $related($property, $declared))
         ));
+    }
+
+    /**
+     * Whether every rule for another device's classes gives the property the
+     * value the element has at rest, down to the custom properties it reads.
+     *
+     * @param list<array{0: bool, 1: array<string, mixed>}> $partial Rules only some devices' classes match: whether the desktop's do, and their declarations.
+     * @param array<string, true> $reading Custom properties being compared, to end a cycle.
+     */
+    private function restatesRestingValue(DOMElement $element, string $property, array $partial, array $reading = array()): bool
+    {
+        if ( isset($reading[ $property ]) ) {
+            return false;
+        }
+        $reading[ $property ] = true;
+        $resting = null;
+        foreach ( $partial as [ $isDesktop, $declarations ] ) {
+            if ( ! isset($declarations[ $property ]) ) {
+                continue;
+            }
+            $value = $declarations[ $property ];
+            $resting ??= $this->reference($element, array( $property ))[ $property ] ?? '';
+            if ( $isDesktop || ! is_string($value) || '' === $resting || CssValueInspector::comparable($value) !== CssValueInspector::comparable($resting) ) {
+                return false;
+            }
+        }
+        if ( null === $resting ) {
+            // Read by a compared value, and no per-device class sets it.
+            return true;
+        }
+        preg_match_all('/var\(\s*(--[\w-]+)/', $resting, $variables);
+        foreach ( array_unique($variables[1]) as $variable ) {
+            if ( ! $this->restatesRestingValue($element, $variable, $partial, $reading) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

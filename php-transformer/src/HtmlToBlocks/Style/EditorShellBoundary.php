@@ -32,6 +32,9 @@ final class EditorShellBoundary
 {
     public const EDITOR_SCOPE = ':where(:root .editor-styles-wrapper)';
 
+    /** The unadorned element the editor renders around an empty Group. */
+    private const EMPTY_GROUP_LAYER = 'div:not([class],[id],[style])';
+
     /**
      * The layer as a weightless compound, `:where(<layers>)`, optionally
      * extended by further layer selectors. Every translation-side consumer
@@ -160,6 +163,34 @@ final class EditorShellBoundary
      */
     public static function emptyGroupSelector(string $selector, string $markup): ?string
     {
+        $step = self::emptyGroupStep($selector, $markup);
+        return null === $step ? null : self::EDITOR_SCOPE . ' ' . $step[0] . '>:where(' . self::EMPTY_GROUP_LAYER . '):where(:has(>.wp-block-group__placeholder))>' . $step[1];
+    }
+
+    /**
+     * `$selector` kept off an empty Group it reaches only by taking the
+     * editor's element for the Group's parent, as `.row > * > *` does with a
+     * child of the row; null when its last step cannot. No element outside the
+     * editor matches the exclusion, which weighs nothing.
+     */
+    public static function withoutEmptyGroupLayer(string $selector, string $markup): ?string
+    {
+        $step = self::emptyGroupStep($selector, $markup);
+        if ( null === $step || 1 !== preg_match('/[\s>+~]([^\s>+~]+)$/', $step[0], $parent) ) {
+            return null;
+        }
+        $match = CssSelectorMatcher::matches(( new \DOMDocument() )->createElement('div'), CssSelectorMatcher::parse($parent[1]));
+        return $match['supported'] && $match['matches'] ? $step[0] . ':not(:where(' . self::EMPTY_GROUP_LAYER . ':has(>.wp-block-group__placeholder)))>' . $step[1] : null;
+    }
+
+    /**
+     * What stands before and after the last child step of `$selector`, or null
+     * when its subject is no emitted empty Group reached by a child step.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function emptyGroupStep(string $selector, string $markup): ?array
+    {
         $selector = trim($selector);
         if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
             return null;
@@ -188,7 +219,7 @@ final class EditorShellBoundary
         foreach ( self::emptyGroups($markup) as $element ) {
             $match = CssSelectorMatcher::matches($element, $parsed);
             if ( $match['supported'] && $match['matches'] ) {
-                return self::EDITOR_SCOPE . ' ' . trim(substr($selector, 0, $step)) . '>:where(div:not([class],[id],[style])):where(:has(>.wp-block-group__placeholder))>' . $subject;
+                return array( trim(substr($selector, 0, $step)), $subject );
             }
         }
         return null;

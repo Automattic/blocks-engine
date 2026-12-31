@@ -3376,18 +3376,25 @@ final class NavigationPatternContext
         $trailing = self::followsLinkText($svg, $element);
         // The author's own mark on that side of the link keeps its place, and one
         // on the other side keeps the link's gap; the icon then goes inside the label.
-        $gapped = '' !== $this->declaredColumnGap($element);
+        $marginProperty = 'margin-inline-' . ( $trailing ? 'start' : 'end' );
+        $gap = $this->navigationLinkIconGap($svg, $element, $trailing);
+        $iconSpacing = $this->responsiveNavigationIconSpacing($svg, $element, $trailing, $marginProperty);
+        $gapped = '' !== $this->declaredColumnGap($element) || $iconSpacing['hasLinkGap'];
         $mark = $this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'before' : 'after');
         $inLabel = isset($this->styleResolver->pseudoElementDeclarations($element, $trailing ? 'after' : 'before')['content'])
             || ( $gapped && isset($mark['content']) && ! in_array($mark['position'] ?? '', array( 'absolute', 'fixed' ), true) );
         $holdsGap = $gapped && ! $inLabel;
+        if ( array() !== $iconSpacing['rules'] ) {
+            $gap = $iconSpacing['base'];
+            array_push($responsiveBoxes, ...$iconSpacing['rules']);
+        }
         // In a line of text an icon stands where its own alignment puts it.
         $align = 'middle';
         if ( $this->sitsInLinkLine($svg, $element) ) {
             $align = strtolower(trim($this->styleResolver->conditionalStyle()->declaredPresentation($svg, 'vertical-align')->resolvedValue()));
             $align = 1 === preg_match('/^-?[\w.%-]+$/', $align) ? $align : 'baseline';
         }
-        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';margin-inline-' . ( $trailing ? 'start' : 'end' ) . ':' . $this->navigationLinkIconGap($svg, $element, $trailing) . ';' . $box . $background;
+        $declarations = 'content:"";display:inline-block;flex-shrink:0;vertical-align:' . $align . ';' . $marginProperty . ':' . $gap . ';' . $box . $background;
         $marker = 'blocks-engine-navigation-link-' . ( $trailing ? 'trailing' : 'leading' ) . ( $inLabel ? '-label' : '' ) . '-icon-' . substr(hash('sha256', $declarations . json_encode($responsiveBoxes) . ( $holdsGap ? 'gap' : '' )), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNavigationLinkLeadingIcon($marker, $declarations, $holdsGap);
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
@@ -3486,6 +3493,48 @@ final class NavigationPatternContext
         }
 
         return '0.375rem';
+    }
+
+    /**
+     * The two parts of the replacement margin have independent cascades. When
+     * both vary, carry them separately so overlapping queries add their winners.
+     *
+     * @return array{base:string, hasLinkGap:bool, rules:list<array{conditions:list<string>,box:string}>}
+     */
+    private function responsiveNavigationIconSpacing(DOMElement $svg, DOMElement $anchor, bool $trailing, string $property): array
+    {
+        $box = $svg->parentNode;
+        while ( $box instanceof DOMElement && $box !== $anchor && trim($box->textContent) === trim($svg->textContent) ) {
+            $box = $box->parentNode;
+        }
+        $layout = $box instanceof DOMElement ? $this->styleResolver->resolvedPresentationDeclarations($box) : array();
+        $result = array('base' => '0', 'hasLinkGap' => false, 'rules' => array());
+        if ( ! $box instanceof DOMElement || ! preg_match('/(?:flex|grid)$/i', $layout['display'] ?? '')
+            || str_starts_with($layout['flex-direction'] ?? '', 'column') ) {
+            return $result;
+        }
+
+        $conditional = $this->styleResolver->conditionalStyle();
+        $gap = $conditional->responsiveSpacing($box, 'column-gap');
+        $marginSide = $trailing === $this->styleResolver->isRightToLeft($anchor) ? 'margin-right' : 'margin-left';
+        $margin = $conditional->responsiveSpacing($svg, $marginSide);
+        $sum = static fn (string $gap, string $margin): string => ! CssValueInspector::isNonZero($margin) ? $gap
+            : ( ! CssValueInspector::isNonZero($gap) ? $margin : 'calc(' . $gap . ' + ' . $margin . ')' );
+        $result['base'] = $sum($gap['base'], $margin['base']);
+        $result['hasLinkGap'] = $box === $anchor && array() !== $gap['conditional'];
+        $both = array() !== $gap['conditional'] && array() !== $margin['conditional'];
+        $length = static fn (string $value): string => CssValueInspector::isNonZero($value) ? $value : '0px';
+        foreach ( $gap['conditional'] as $query => $value ) {
+            $result['rules'][] = array('conditions' => explode('{', $query), 'box' => $both ? '--be-icon-gap:' . $length($value) : $property . ':' . $sum($value, $margin['base']));
+        }
+        foreach ( $margin['conditional'] as $query => $value ) {
+            $result['rules'][] = array('conditions' => explode('{', $query), 'box' => $both ? '--be-icon-margin:' . $length($value) : $property . ':' . $sum($gap['base'], $value));
+        }
+        if ( $both ) {
+            $result['base'] = 'calc(var(--be-icon-gap,' . $length($gap['base']) . ') + var(--be-icon-margin,' . $length($margin['base']) . '))';
+        }
+
+        return $result;
     }
 
     /** The space an element's own gap puts between its columns, or an empty string. */
