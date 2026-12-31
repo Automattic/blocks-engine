@@ -273,19 +273,25 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             return false;
         }
         foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
-            $id = trim(SourceDom::attr($node, 'id'));
-            if ( ! in_array(strtolower($node->tagName), array( 'div', 'section', 'article', 'aside' ), true)
-                || $this->runtimeIslands->isRuntimeDomTarget($node)
-                || ( '' !== $id && ( SourceDom::documentReferencesFragmentId($node, $id) || DataAttributeReferences::isIdScriptReferenced($this->session, $node, $id) ) )
-                || $this->hasStateRule($node)
-                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($node, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
-                || $this->hasMeaningfulAttribute($node)
-            ) {
+            if ( ! $this->isUnaddressedBox($node) ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Whether no script, link, attribute or state rule addresses the element's own box, whatever is in it. */
+    public function isUnaddressedBox(DOMElement $element): bool
+    {
+        $id = trim(SourceDom::attr($element, 'id'));
+
+        return in_array(strtolower($element->tagName), array( 'div', 'section', 'article', 'aside' ), true)
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ( '' === $id || ! ( SourceDom::documentReferencesFragmentId($element, $id) || DataAttributeReferences::isIdScriptReferenced($this->session, $element, $id) ) )
+            && ! $this->hasStateRule($element)
+            && ! $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($element, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
+            && ! $this->hasMeaningfulAttribute($element);
     }
 
     /** Whether an author rule paints the element's box at some width. */
