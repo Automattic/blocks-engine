@@ -58,4 +58,21 @@ $assert(! str_contains($css, 'image-set('), 'The 1x file alone needs no image se
 [ , $css ] = $compile($large, $large);
 $assert(! str_contains($css, base64_encode($large)), 'A large file must not travel in the stylesheet');
 
+// The rule that shows the file reads the icon list item's style text only, so
+// it must not keep the palette colour off the page's other blocks.
+$html = '<!doctype html><html><head><title>Icons</title></head><body><main>'
+    . '<h2 style="color:#0c2d5a">Office</h2><p style="color:#0c2d5a">Open daily.</p><p style="color:#0c2d5a">Call ahead.</p>'
+    . '<ul><li style="color:#0c2d5a">Parking</li></ul>'
+    . '<ul class="social"><li><a href="https://www.facebook.com/example"><img src="fb.avif" alt="Facebook" width="39" height="39" data-blocks-engine-capture-glyph-color="#0c2d5a"></a></li></ul>'
+    . '</main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => $html),
+    array('path' => 'fb.avif', 'content_base64' => base64_encode('facebook'), 'mime_type' => 'image/avif'),
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$page = $plan['pages'][0]['canonical_block_markup'];
+$assert(str_contains($page, '<!-- wp:social-link '), 'The icon must be a native social link: ' . $page);
+$assert(1 === preg_match('/<!-- wp:heading \{[^\n]*?"textColor":"([^"]+)"/', $page, $preset), 'The heading must keep its palette colour: ' . $page);
+$assert(2 === preg_match_all('/<!-- wp:paragraph \{[^\n]*?"textColor":"' . preg_quote($preset[1], '/') . '"/', $page), 'Both paragraphs must keep their palette colour: ' . $page);
+$assert(1 === preg_match('/<!-- wp:list-item \{[^\n]*?"textColor":"' . preg_quote($preset[1], '/') . '"/', $page), 'A list item that is not an icon must keep its palette colour: ' . $page);
+
 echo "Social raster image artwork passed\n";

@@ -134,7 +134,7 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $selectorSubtreeHashes = null;
 
     /** @param list<array{path: string, source_path: string, content: string, source_hash: string, media: string, cascade_content?: string}> $stylesheetAssets */
-    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody)
+    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody, ?\SplObjectStorage $unshown = null)
     {
         $this->combinedCss = $combinedCss;
         $this->stylesheetAssets = $stylesheetAssets;
@@ -167,7 +167,7 @@ final class AuthorStyleAnalysis
             $this->recordSelectorSignals($ancestor);
         }
         foreach ( $sourceBody->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement ) {
+            if ( ! $element instanceof DOMElement || isset($unshown[$element]) ) {
                 continue;
             }
             $this->sourceElements[] = $element;
@@ -336,6 +336,46 @@ final class AuthorStyleAnalysis
         $this->observableIdentities = null;
         $this->siblingIdentities = null;
         $this->siblingPositions = null;
+    }
+
+    /** @var array<string, true>|null Capture classes of the boxes that hold an inlined frame's document. */
+    private ?array $frameScopes = null;
+
+    /**
+     * The scopes of the inlined frames the element is not in. The capture
+     * writes a frame's own styles under a class of the frame's box, and no
+     * script moves that class, so they reach no element outside in any state.
+     *
+     * @return list<string>
+     */
+    public function otherFrameScopes(DOMElement $element): array
+    {
+        if ( null === $this->frameScopes ) {
+            $this->frameScopes = array();
+            foreach ( $this->sourceElementsByClass(CaptureEvidence::INLINED_FRAME_ROOT_CLASS) as $root ) {
+                if ( ! $root->parentNode instanceof DOMElement ) continue;
+                foreach ( SourceDom::classNames($root->parentNode) as $class ) {
+                    if ( str_starts_with($class, CaptureEvidence::ATTRIBUTE_PREFIX) ) $this->frameScopes[$class] = true;
+                }
+            }
+        }
+        $scopes = $this->frameScopes;
+        for ( $node = $element; array() !== $scopes && $node instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( SourceDom::classNames($node) as $class ) unset($scopes[$class]);
+        }
+        return array_map('strval', array_keys($scopes));
+    }
+
+    /**
+     * Whether a selector names only elements inside one of these scopes.
+     *
+     * @param list<string> $scopes {@see self::otherFrameScopes()}
+     */
+    public static function isScopedTo(string $selector, array $scopes): bool
+    {
+        return array() !== $scopes
+            && 1 === preg_match('/^\s*(?::where\(\s*\.([\w-]+)\s*\)|\.([\w-]+))(?:\s+|\s*>\s*)(?![>+~\s])/', $selector, $scope)
+            && in_array($scope[2] ?? $scope[1], $scopes, true);
     }
 
     /** @return list<array<string, mixed>> */
@@ -589,6 +629,7 @@ final class AuthorStyleAnalysis
             $this->openedPanelClasses = array();
             foreach ( $this->sourceElements as $element ) {
                 array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE)));
                 if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
                 $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
                 array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));

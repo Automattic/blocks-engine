@@ -10,6 +10,10 @@ on:
         description: Preview the release without changing trunk or publishing packages
         type: boolean
         default: true
+      skip-corpus:
+        description: Release the PHP Transformer without waiting for the import corpus (use only when the Lab is down)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,6 +28,9 @@ concurrency:
 # One run takes the current trunk tip, tests it, and releases exactly that
 # commit. A component whose tests fail is not released. Commits that land on
 # trunk meanwhile ship in the next run, and Homeboy merges the release back.
+#
+# The PHP Transformer also waits for the import corpus: real sites, imported
+# with this commit and compared with the last release. See the `corpus` job.
 #
 # The release jobs are serial, because each one pushes to trunk. `!cancelled()`
 # keeps one component's failure from blocking the others.
@@ -97,6 +104,55 @@ jobs:
     with:
       ref: ${{ needs.source.outputs.sha }}
 
+  # Asks the import loop's Lab machine to measure this commit, and waits for its
+  # verdict. The request and the verdict are both the commit status
+  # `import-loop/corpus`; a pending one that starts with `release:` is a request.
+  # https://github.com/Automattic/static-site-importer/blob/main/docs/lab/import-loop.md
+  #
+  # Without a verdict in time the release fails. The request stays open, so
+  # re-running the failed job later picks up a verdict that came in meanwhile.
+  corpus:
+    name: Import corpus
+    needs: [source, test-php]
+    if: ${{ needs.source.outputs.php == 'true' && !inputs.dry-run && !inputs.skip-corpus }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.source.outputs.sha }}
+          WAIT_MINUTES: 90
+        run: |
+          set -euo pipefail
+          read_status() {
+            gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status?per_page=100" \
+              --jq '[.statuses[] | select(.context == "import-loop/corpus")][0] // {} | [.state // "none", .description // ""] | @tsv'
+          }
+          status="$(read_status)"
+          if [[ "$status" != success* && "$status" != pending*release:* ]]; then
+            gh api --silent -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f context=import-loop/corpus -f state=pending \
+              -f description="release: waiting for the import corpus"
+            status=pending
+          fi
+          deadline=$((SECONDS + WAIT_MINUTES * 60))
+          while [[ "$status" == pending* ]]; do
+            if ((SECONDS >= deadline)); then
+              echo "::error::The import corpus gave no verdict on $SHA within $WAIT_MINUTES minutes. Check the import-corpus-releases cadence on the Lab, then re-run this job."
+              exit 1
+            fi
+            sleep 60
+            # A failed request to GitHub is not a verdict; ask again.
+            status="$(read_status || echo pending)"
+          done
+          echo "$status"
+          if [[ "$status" != success* ]]; then
+            echo "::error::The import corpus did not pass: $status"
+            exit 1
+          fi
+
   javascript:
     needs: [source, test-javascript]
     if: ${{ !cancelled() && needs.source.outputs.javascript == 'true' && needs.test-javascript.result == 'success' }}
@@ -112,8 +168,8 @@ jobs:
     secrets: inherit
 
   php:
-    needs: [source, test-php, javascript]
-    if: ${{ !cancelled() && needs.source.outputs.php == 'true' && needs.test-php.result == 'success' }}
+    needs: [source, test-php, corpus, javascript]
+    if: ${{ !cancelled() && needs.source.outputs.php == 'true' && needs.test-php.result == 'success' && (needs.corpus.result == 'success' || inputs.dry-run || inputs.skip-corpus) }}
     uses: Extra-Chill/homeboy-action/.github/workflows/release.yml@v2.33.1
     with:
       component: php-transformer

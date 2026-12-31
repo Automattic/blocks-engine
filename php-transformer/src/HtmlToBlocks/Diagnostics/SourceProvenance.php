@@ -7,7 +7,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\Utf8Text;
 use DOMElement;
 
 /**
@@ -28,15 +27,15 @@ final class SourceProvenance
      */
     public function entry(string $blockName, DOMElement $element): array
     {
-        $sourceHtml = SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers());
+        $source = SourceDom::fallbackSummary($element, $this->session->authorSelectorProjectionState()->tagMarkers());
         return ReportBounds::record(array_merge(array(
             'block_name'        => $blockName,
             'tag'               => strtolower($element->tagName),
             'selector'          => SourceDom::elementSelector($element),
             'source_attributes' => $this->safeSourceAttributes($element),
-            'source_fragment'   => $this->safeSourceFragment($sourceHtml),
-            'source_digest'     => hash('sha256', $sourceHtml),
-            'source_bytes'      => strlen($sourceHtml),
+            'source_fragment'   => $source['excerpt'],
+            'source_digest'     => $source['digest'],
+            'source_bytes'      => $source['bytes'],
             'source_path'       => $this->session->transformationProvenanceState()->fallback()['source'] ?? '',
             'context'           => $this->sourceElementDescription->sourceContext($element),
         ), $this->sourceConversionMetadata($blockName, $element), $this->navigationSourceOwnership($blockName, $element)));
@@ -141,16 +140,4 @@ final class SourceProvenance
         return $safe;
     }
 
-    /** @param string $html The element's {@see SourceDom::safeFallbackHtml()}, serialized once per entry. */
-    private function safeSourceFragment(string $html): string
-    {
-        $html = preg_replace('/\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
-        $html = preg_replace('/\s+(href|src)\s*=\s*("\s*javascript:[^"]*"|\'\s*javascript:[^\']*\'|javascript:[^\s>]+)/i', '', $html) ?? '';
-
-        if ( strlen($html) > 500 ) {
-            return Utf8Text::prefix($html, 500) . '...';
-        }
-
-        return $html;
-    }
 }

@@ -29,5 +29,8 @@ interface ElementPresentationResolver
     /** Source cascade queries across viewports and author conditions. */
     public function conditionalStyle(): ConditionalPresentation;
 
+    /** Whether the element's text runs right to left, by CSS or a `dir` attribute. */
+    public function isRightToLeft(DOMElement $element): bool;
+
     /** On an evidence route, the carrier class restating the observed box of source markup a block saves (or of that block itself); '' otherwise. */
 }

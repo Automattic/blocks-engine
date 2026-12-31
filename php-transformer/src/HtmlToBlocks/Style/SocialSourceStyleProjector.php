@@ -359,7 +359,8 @@ final class SocialSourceStyleProjector
     {
         if (1 !== preg_match('/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i', $color, $channels)) return;
         // Core writes the block's colour on the li: as chosen on the frontend, as the browser spells it in the editor.
-        $chosen = ':is([style*="color:' . $color . '" i],[style*="color: rgb(' . implode(', ', array_map('hexdec', array_slice($channels, 1))) . ')"])';
+        // The li is named, so the rule is not taken to read the style of every block (PresetCascade).
+        $chosen = ':where(.wp-social-link):is([style*="color:' . $color . '" i],[style*="color: rgb(' . implode(', ', array_map('hexdec', array_slice($channels, 1))) . ')"])';
         $glyph = ':root :is(.' . $marker . $chosen . '>a,' . $chosen . '>button.' . $marker . ')>svg';
         $targets->record($source, $glyph, 'background:' . $image . ' center/contain no-repeat;-webkit-mask:none;mask:none');
     }
