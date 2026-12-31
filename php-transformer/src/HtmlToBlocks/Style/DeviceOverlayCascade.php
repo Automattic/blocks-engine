@@ -59,6 +59,8 @@ final class DeviceOverlayCascade
         foreach ($elements as $element) $this->record($element, $classes);
         for ($element = $body; $element instanceof DOMElement; $element = $element->parentNode) $this->record($element, $classes);
         if (array() === $this->devices) return;
+        // A record lists only the devices that differ from the captured one.
+        $this->devices['desktop'] ??= new CssSelectorMatchCache();
 
         $captured = new CssSelectorMatchCache();
         foreach ($this->devices as $device => $cache) {

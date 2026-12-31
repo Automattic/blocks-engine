@@ -135,6 +135,13 @@ $border = static function (string $device) use ($attribute): string {
 $assert('none' === $border('mobile'), 'A phone-only copy does not draw a border only the desktop wrapper styles.');
 $assert('solid' === $border('desktop'), 'A desktop-only copy does.');
 
+// A record may list only the device that differs; the desktop still shows the element.
+$partial = '<!doctype html><html lang="en"><head><title>Notes</title><style>.text{font-size:var(--unit,23px)}</style></head><body><main><section style="--unit:23px"'
+    . $attribute(CaptureEvidence::DEVICE_INLINE, array('mobile' => '--unit:17px')) . '><p class="text">Shared text</p></section></main></body></html>';
+$assert(!$sized($partial, 'Shared text'), 'A size only the phone record changes is not fixed.');
+$gatedPartial = str_replace('style="--unit:23px"' . $attribute(CaptureEvidence::DEVICE_INLINE, array('mobile' => '--unit:17px')), $attribute(CaptureEvidence::DEVICE_INLINE, array('mobile' => 'color:red')) . ' class="board"', str_replace('</head>', $gated('desktop', '23px') . $gated('mobile', '17px') . '</head>', $partial));
+$assert(!$sized($gatedPartial, 'Shared text'), 'Nor one the phone stylesheet changes.');
+
 // A rewritten subject keeps reading the ancestor classes another device lacks.
 $line = '<!doctype html><html lang="en"><head><title>Notes</title><style>.line{display:block;height:1px;background:red}.wide .line{margin-bottom:12px}.board .line{margin-top:7px}.wide + .line{margin-left:5px}</style></head><body><main>'
     . '<section class="board wide"' . $attribute(CaptureEvidence::DEVICE_CLASS, array('desktop' => 'board wide', 'mobile' => 'board narrow')) . '><p>Shared text</p><span class="line"></span></section><span class="line"></span></main></body></html>';
