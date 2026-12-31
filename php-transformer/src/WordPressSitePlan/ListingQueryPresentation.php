@@ -10,7 +10,6 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
@@ -167,10 +166,10 @@ final class ListingQueryPresentation
             $attrs = json_decode($match[1], true);
             $record = json_decode((string) ($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS] ?? ''), true);
             if (!is_array($record) || array() === $record || $record !== array_filter($record, 'is_string')) continue;
-            $kept = array_diff(SourceDom::classNames($box), SourceDom::tokens(implode(' ', $record)));
+            $kept = array_diff((new CssSelectorMatchCache())->classTokens($box), preg_split('/\s+/', implode(' ', $record)) ?: array());
             foreach ($record as $device => $classes) {
                 $views[$device] ??= new CssSelectorMatchCache();
-                $views[$device]->assumeAttribute($box, 'class', implode(' ', array_merge($kept, SourceDom::tokens($classes))));
+                $views[$device]->assumeAttribute($box, 'class', implode(' ', $kept) . ' ' . $classes);
             }
         }
         return array(null, ...array_values($views));
