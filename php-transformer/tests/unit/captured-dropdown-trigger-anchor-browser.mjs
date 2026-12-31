@@ -38,6 +38,18 @@ try {
     }
     await page.close();
   }
+  // The menu opens over its own icon. Pointing at the icon must not put a menu
+  // link under the pointer, or the click that follows leaves the page.
+  for (const touch of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 900 }, hasTouch: touch });
+    await page.setContent(`<!doctype html><html><head><style>${fixture.css} ul{list-style:none;margin:300px 0 0 200px;padding:0} li{width:40px;height:40px} .menu a{display:block;height:52px}</style></head><body>${fixture.overflow}<script>${fixture.script}</script></body></html>`);
+    if (touch) await page.touchscreen.tap(220, 320); else await page.mouse.click(220, 320);
+    assert.deepEqual(await page.evaluate(() => {
+      const { left, top, width } = document.getElementById('menu').getBoundingClientRect();
+      return [location.hash, left, top, width];
+    }), ['', 50, 300, 200], `${touch ? 'tap' : 'click'}: the menu opens beside its icon and no link is followed`);
+    await page.close();
+  }
 } finally {
   await browser.close();
 }
