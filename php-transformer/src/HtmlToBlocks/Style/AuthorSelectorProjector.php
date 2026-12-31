@@ -1911,6 +1911,7 @@ final class AuthorSelectorProjector
         $inlineLayoutCarriers = false;
         $addressableInlineCarriers = false;
         $hasNonProjected = false;
+        $rewrittenSelector = null;
         // A type selector that matched a menu toggle dropped for Core's
         // native overlay control (or something inside it) has lost that
         // subject; left bare it would reach the open/close buttons Core
@@ -1967,10 +1968,11 @@ final class AuthorSelectorProjector
                 // A leaf kept verbatim inside another block's content (an
                 // icon span in a button label) has its authored classes but
                 // no marker, so only the authored arm reaches it.
-                // One without classes (the caption of a linked photo) is found
-                // by the selector itself.
+                // Check classless leaves with the same type rewrite the
+                // authored arm will use: a span may now be a RichText mark.
                 $hasNonProjected = $hasNonProjected || ( '' === trim(SourceDom::attr($element, 'class'))
-                    ? ! str_contains($context->emittedMarkup, $marker) && $this->matchesEmittedMarkup($selector, $context)
+                    ? ! str_contains($context->emittedMarkup, $marker)
+                        && $this->matchesEmittedMarkup($rewrittenSelector ??= $this->rewriteSourceTagTypes($selector, $parsed, $context), $context)
                     : self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup) );
             } else {
                 $hasNonProjected = true;
