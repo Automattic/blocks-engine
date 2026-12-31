@@ -99,6 +99,11 @@ try {
         ['height', '.cta.cta--phone{height:14px}', 48, 42],
         ['height over a resting height', '.cta{height:24px}.cta.cta--phone{height:14px}', 52, 42],
         ['maximum by tag', 'button.cta--phone{max-height:14px}', 48, 42],
+        ['padding', '.cta.cta--phone{padding:10px 16px}', 48, 40],
+        ['one padding side', '.cta.cta--phone{padding-top:10px}', 48, 44],
+        ['padding under a condition', '@media (max-width:600px){.cta.cta--phone{padding:10px 16px}}', 48, 40],
+        ['padding of a weaker rule', '.row .cta{padding:14px 16px}.cta.cta--phone{padding:10px 16px}', 48, 40],
+        ['padding a stronger rule keeps', '.row .cta.cta{padding:14px 16px}.cta.cta--phone{padding:10px 16px}', 48, 48],
         ['maximum under a condition', '@media (max-width:600px){.cta.cta--phone{max-height:14px}}', 48, 42],
     ]) {
         const classes = JSON.stringify({ desktop: 'cta', mobile: 'cta cta--phone' }).replaceAll('"', '&quot;');
