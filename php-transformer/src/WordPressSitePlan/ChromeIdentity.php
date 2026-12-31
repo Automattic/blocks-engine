@@ -586,7 +586,7 @@ final class ChromeIdentity
         return preg_replace_callback('/(' . preg_quote(CaptureEvidence::DIALOG_PANEL_STATE, '/') . '=")([^"]*)(")/', static fn(array $match): string => $match[1] . htmlspecialchars($normalize(html_entity_decode($match[2], ENT_QUOTES | ENT_HTML5)), ENT_QUOTES | ENT_HTML5, 'UTF-8') . $match[3], $markup) ?? $markup;
     }
 
-    /** Expand folded wrappers for comparison only; saved templates keep their depth budget. */
+    /** Expand folded wrappers for comparison only; saved templates keep their shells. */
     private static function nativeWrapperEncoding(string $markup): string
     {
         $stack = array();

@@ -652,30 +652,8 @@ final class WrapperDecision
     }
 
     /**
-     * Should a run of single-child saved `core/group` ancestors fold into one
-     * layout shell before their descendants normalize, because native
-     * nesting would breach the saved depth budget? Formerly the first
-     * inlined condition of {@see WrapperCoalescer::compressProjectedGroupChains()}.
-     * Returns a `fold` when the chain folds and a `preserve` naming the
-     * exemption otherwise.
-     *
-     * @param Closure(): bool $exceedsDepthBudget
-     */
-    public static function ancestorChainCompression(bool $nativeNavigationChain, int $chainLength, Closure $exceedsDepthBudget): WrapperDisposition
-    {
-        return self::firstMatch(array(
-            array(self::STAGE_IDENTITY, 'native_navigation_chain', fn (): bool => $nativeNavigationChain),
-            array(self::STAGE_RESTATEMENT, 'single_wrapper_ancestry', fn (): bool => 2 > $chainLength),
-        ), WrapperDisposition::preserve(...))
-            ?? self::firstMatch(array(
-                array(self::STAGE_RESTATEMENT, 'saved_depth_exceeds_nesting_budget', $exceedsDepthBudget),
-            ), WrapperDisposition::fold(...))
-            ?? WrapperDisposition::preserve('within_nesting_budget', self::STAGE_RESTATEMENT);
-    }
-
-    /**
      * Does a collected saved group chain fold into a generated layout shell,
-     * or stay native nested groups? Formerly the second inlined condition of
+     * or stay native nested groups? Formerly an inlined condition of
      * {@see WrapperCoalescer::compressProjectedGroupChains()}.
      */
     public static function projectedChainFold(bool $nativeGroupTree, int $chainLength, bool $terminalIsShell): WrapperDisposition
@@ -1463,11 +1441,6 @@ final class WrapperDecision
     public static function loweringGuardStages(): array
     {
         return array(
-            'ancestor_chain_compression' => array(
-                'native_navigation_chain' => self::STAGE_IDENTITY,
-                'single_wrapper_ancestry' => self::STAGE_RESTATEMENT,
-                'saved_depth_exceeds_nesting_budget' => self::STAGE_RESTATEMENT,
-            ),
             'projected_chain_fold' => array(
                 'native_group_tree_within_budget' => self::STAGE_RESTATEMENT,
                 'wrapper_chain' => self::STAGE_RESTATEMENT,

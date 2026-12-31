@@ -42,13 +42,13 @@ $desktopHtml = '<!doctype html><html><head><style>body.desktop{display:grid;min-
     . '<button id="join-cta">Join desktop</button>'
     . '<p id="cta-inline">Desktop plain inline</p>'
     . '</main></body></html>';
-// Past the nesting budget, so the mobile lede's ancestry folds into a shell.
-$shellIds = array_map(static fn (int $level): string => 'depth-outer-' . $level, range(1, 20));
+// A nav below a section is no native Group chain, so the lede's ancestry folds into a shell.
+$shellIds = array('fold-outer', 'fold-inner');
 $mobileHtml = '<!doctype html><html><head><style>body.mobile{display:flex;min-width:320px}h1{color:blue}</style></head>'
     . '<body class="mobile"><main>'
     . '<p>Repeated lede echo</p>'
     . '<h1 id="hero-title">Mobile title</h1>'
-    . implode('', array_map(static fn (string $id): string => '<div id="' . $id . '" class="blocks-engine-source-div-outer-3">', $shellIds)) . '<section id="depth-branch" class="blocks-engine-source-section-branch-3"><p id="lede">Mobile lede</p><p>Second branch</p></section>' . str_repeat('</div>', count($shellIds))
+    . '<section id="fold-outer"><nav id="fold-inner"><p id="lede">Mobile lede</p><p>Second branch</p></nav></section>'
     . '<p>Same words</p>'
     . '<p id="mismatched-kind">Mobile paragraph</p>'
     . '<p id="duplicated-id">First</p><p id="duplicated-id">Second</p>'
@@ -211,9 +211,9 @@ $shellSignals = array_values(array_filter(
     static fn(array $signal): bool => 'layout_shell' === ($signal['kind'] ?? '')
 ));
 $assert(
-    2 === count($shellSignals)
+    1 === count($shellSignals)
         && array() === array_filter($shellSignals, static fn(array $signal): bool => !empty($signal['runtime_owned']) || !empty($signal['visual_owned']))
-        && count($shellIds) === ($shellSignals[1]['wrapper_count'] ?? null),
+        && count($shellIds) === ($shellSignals[0]['wrapper_count'] ?? null),
     '6: responsive counterpart metadata survives neutral semantic wrapper folding without absorbing owned structure',
     json_encode($shellSignals)
 );

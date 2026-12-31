@@ -687,11 +687,6 @@ final class SitePlanRun
         // Chrome is placed: device documents no longer pair by their shells.
         $pages = DeviceDocumentGroups::documents($pages, $assets);
         $pages = WholePageWrappers::mark($pages, $wholePageWrappers);
-        // A new core Group must not introduce a theme-wide flow gap that
-        // the shell did not apply to its children.
-        if (false === ($themeProjection['theme']['styles']['spacing']['blockGap'] ?? null)) {
-            $pages = DepthFoldedGroups::restore($pages, $runtimeDeclarations, $runtimeEntityRecords);
-        }
         $parts = DeviceDocumentGroups::documents($parts, $assets);
         $templates = DeviceDocumentGroups::documents($templates, $assets);
         // Article chrome moves shared post chrome out of each post body, which

@@ -226,8 +226,8 @@ for ($depth = 0; $depth < 16; ++$depth) $nativeColumns = '<div>' . $nativeColumn
 $nativeColumnsResult = ( new HtmlTransformer() )->transform($nativeColumns)->toArray();
 $assert(array() === ($nativeColumnsResult['source_reports']['generated_blocks'] ?? array()) && str_contains((string) ($nativeColumnsResult['serialized_blocks'] ?? ''), '<!-- wp:columns'), '6: native recognizers take precedence over generated component capture');
 
-$projectedChain = '<p>Editable terminal content</p>';
-// Deeper than the editability nesting budget, so native Groups cannot hold it.
+// Next to no content, so the document's wrapper ratio folds the chain.
+$projectedChain = '<p>Editable terminal content</p><p>More content</p>';
 for ($depth = 0; $depth < 21; ++$depth) $projectedChain = '<div id="shell-' . $depth . '" class="shell-' . $depth . ' blocks-engine-source-div-fixture-3">' . $projectedChain . '</div>';
 $shellResult = ( new HtmlTransformer() )->transform($projectedChain)->toArray();
 $shellBlock = $shellResult['blocks'][0] ?? array();
