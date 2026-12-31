@@ -28,10 +28,15 @@ final class NativeImageLeafPresentation
      */
     public static function withReplayedPictureLeaves(array $arms): array
     {
-        $exclusion = implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, self::LEAF_PATHS));
+        // `:not(:where(<figure> > img,<figure> > a > img))`: the images of a figure that has the rule itself.
+        $exclusion = '/(?<=[(,])((?:[^,()]|\([^()]*\))*\.wp-block-image)' . preg_quote(self::LEAF_PATHS[0], '/') . ',\1' . preg_quote(self::LEAF_PATHS[1], '/') . '/';
         $restated = array();
         foreach ( $arms as $arm ) {
-            $arm = str_replace($exclusion, $exclusion . ',' . str_replace('> img', '> :where(picture) > img', $exclusion), $arm);
+            $arm = preg_replace_callback(
+                $exclusion,
+                static fn (array $match): string => $match[0] . ',' . str_replace('> img', '> :where(picture) > img', $match[0]),
+                $arm
+            ) ?? $arm;
             $restated[] = $arm;
             $leaf = self::leafOffset($arm);
             if ( null !== $leaf ) {
