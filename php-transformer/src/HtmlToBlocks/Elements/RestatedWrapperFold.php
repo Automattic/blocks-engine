@@ -2305,8 +2305,8 @@ final class RestatedWrapperFold
      * box of the wrapper, so it was static or in the same place wherever the
      * wrapper was relative; no rule gives it an offset that moves it or a level
      * that would start to apply; and it holds what the wrapper held: either no box
-     * is placed against the wrapper, or the child has the same padding box
-     * and is no grid, whose areas could place such a box instead. No rule
+     * is placed against the wrapper, whose offset the child then takes too, or
+     * the child has the same padding box and is no grid, whose areas could place such a box instead. No rule
      * places one either, at a width or in a state the capture did not see.
      *
      * Records the exclusion for every child rule declaring the position.
@@ -2325,7 +2325,7 @@ final class RestatedWrapperFold
             if (1 === preg_match('/^(?:top|right|bottom|left|z-index|inset(?:-.+)?)$/', $property) && 'auto' !== self::plainValue($other['value'])
                 && ('z-index' === $property || 1 !== preg_match(self::ZERO_INSET, self::plainValue($other['value'])))) return false;
         }
-        if (! $evidence->positionContainsNothing($wrapper, $child)
+        if (! $evidence->positionContainsNothing($wrapper, $child) && ! $evidence->offsetTransfersTo($wrapper, $child)
             && ! ($evidence->positionTransfersTo($wrapper, $child) && self::observedEverywhere($evidence, $child, 'display', array('block', 'flow-root', 'flex')))) return false;
         if ($this->mayPlaceAbsoluteBoxes($child, $evidence)) return false;
         $selectors = array();

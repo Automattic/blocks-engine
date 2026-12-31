@@ -68,6 +68,10 @@ $frame = '.around>.outer{height:100%;width:auto;position:relative;left:0}.inner{
     . '.inner>.rows{align-self:start}';
 $page = array('position' => 'relative', 'left' => '0px', 'top' => '0px', 'right' => '0px', 'bottom' => '0px');
 if (! $folds($compile($frame, $page, array('display' => 'grid'), '', '', array('display' => 'grid', 'align-self' => 'start')))) $failures[] = 'a frame as tall as its parent stays around the grid that fills it';
+$moved = array('left' => '63px') + $page;
+$offset = '.around>.outer{position:relative;left:63px}.inner{display:grid;grid-template-rows:min-content 1fr;position:static}.inner>.rows{align-self:start}';
+if (! $folds($compile($offset, $moved, array('display' => 'grid', 'position' => 'static')))) $failures[] = 'an offset box stays around the grid of its size';
+if ($folds($compile($offset . '.head{position:absolute}', $moved, array('display' => 'grid', 'position' => 'static')))) $failures[] = 'an offset box left the box a rule places against it';
 foreach (array(
     'a grid whose first row would grow' => $frame . '.inner{grid-template-rows:auto min-content}',
     'a grid whose item fills its cell' => $frame . $between . '{.inner>.rows{align-self:stretch}}',
