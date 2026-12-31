@@ -37,7 +37,7 @@ foreach ( array(
     $assert($frames === substr_count($markup, '<!-- wp:embed '), $label . ': every frame is kept; got ' . $markup);
     $assert(str_contains($content, 'role="note"') === str_contains($markup, 'This map could not be copied.'), $label . ': the note is kept where the source has one');
     $assert(str_contains($markup, 'phone') && (1 === $frames || str_contains($markup, 'tablet')), $label . ': each frame keeps the class its device rules select');
-    $assert(! str_contains($markup, 'wp:html'), $label . ': no raw HTML');
+    $assert(! str_contains($markup, 'wp:html') && ! str_contains($markup, 'wp:custom/'), $label . ': only core blocks; got ' . $markup);
     $assert(array() === $fallbacks, $label . ': nothing is reported as lost');
 }
 

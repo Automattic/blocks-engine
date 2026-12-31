@@ -52,6 +52,7 @@ final class VisualIframeBlockGenerator
     /**
      * @param Closure(DOMElement): bool $isInertRuntimeMediaPlaceholder
      * @param Closure(DOMElement): bool $sourceElementStartsHidden
+     * @param Closure(DOMElement, array<int, array<string, mixed>>&): array<int, array<string, mixed>> $convertChildren
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier = new SourceElementClassifier(),
@@ -61,7 +62,8 @@ final class VisualIframeBlockGenerator
         private readonly ?HtmlTransformerSession $session = null,
         private readonly ?Closure $isInertRuntimeMediaPlaceholder = null,
         private readonly ?Closure $sourceElementStartsHidden = null,
-        private readonly ?SourceElementDescription $sourceElementDescription = null
+        private readonly ?SourceElementDescription $sourceElementDescription = null,
+        private readonly ?Closure $convertChildren = null
     ) {
     }
 
@@ -96,9 +98,12 @@ final class VisualIframeBlockGenerator
             $surface->setAttribute('sandbox', EmbeddedDocument::sandbox($surface->getAttribute('sandbox')));
         } elseif ( $customHost instanceof DOMElement ) {
             $classification = $this->classifyCustomIframeSurface($customHost, $runtimeIslands, $isInertRuntimeMediaPlaceholder);
-            // Nothing is lost: the host's children convert on their own.
-            if ( in_array($classification['disposition'], array( 'inert', 'container' ), true) ) {
+            if ( 'inert' === $classification['disposition'] ) {
                 return null;
+            }
+            if ( 'container' === $classification['disposition'] ) {
+                $convertChildren = $this->convertChildren ?? throw new LogicException('VisualIframeBlockGenerator was not wired for conversion.');
+                return $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($customHost), $convertChildren($customHost, $fallbacks), $customHost);
             }
             if ( 'accepted' !== $classification['disposition'] || ! $classification['surface'] instanceof DOMElement || '' === $classification['url'] ) {
                 $this->recordIframeSurfaceCapabilityGap($customHost, $classification, $fallbacks, $session, $sourceElementDescription);
