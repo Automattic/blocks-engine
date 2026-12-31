@@ -17,7 +17,7 @@ __CONTROL_HELPERS__
     }
     function markup(attrs){
         var output='<select';
-        ['id','name','form','size','ariaLabel','placeholder','className','style'].forEach(function(key){if(attrs[key])output+=' '+({className:'class',ariaLabel:'aria-label'}[key]||key)+'="'+escapeAttribute(attrs[key])+'"';});
+        ['id','name','form','size','ariaLabel','ariaLabelledby','placeholder','className','style'].forEach(function(key){if(attrs[key])output+=' '+({className:'class',ariaLabel:'aria-label',ariaLabelledby:'aria-labelledby'}[key]||key)+'="'+escapeAttribute(attrs[key])+'"';});
         ['required','disabled','multiple'].forEach(function(key){if(attrs[key])output+=' '+key;});
         output+=dataMarkup(attrs)+controlState('select',attrs)+'>'+optionMarkup(attrs.options)+'</select>';
         return attrs.label?'<label'+(attrs.labelClassName?' class="'+escapeAttribute(attrs.labelClassName)+'"':'')+(attrs.labelStyle?' style="'+escapeAttribute(attrs.labelStyle)+'"':'')+'>'+(attrs.labelMarkup||escapeAttribute(attrs.label))+output+'</label>':output;

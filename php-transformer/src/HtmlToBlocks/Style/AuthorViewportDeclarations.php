@@ -448,6 +448,8 @@ final class AuthorViewportDeclarations
         }
         $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
         $devices = array_map(static fn (string $classes): array => SourceDom::tokens($classes), $record);
+        $copies = $this->session->sourceStyleResolutionState()->deviceCopies();
+        $painting = in_array('color', $properties, true) ? array_filter($devices, static fn (string $device): bool => $copies->paintsText($element, $device), ARRAY_FILTER_USE_KEY) : $devices;
         $inline = array_keys(SourceDeclarations::inline($element));
         $related = static fn (string $property, string $declared): bool => $property === $declared || str_starts_with($property, $declared . '-') || str_starts_with($declared, $property . '-');
         $differing = array();
@@ -462,6 +464,9 @@ final class AuthorViewportDeclarations
                 $having = array_filter($devices, static fn (array $classes): bool => array() === array_diff($subject, $classes));
                 if ( ! in_array($class, $subject, true) || array() === $having || count($having) === count($devices) ) {
                     continue;
+                }
+                if ( in_array(count(array_intersect_key($having, $painting)), array( 0, count($painting) ), true) ) {
+                    unset($declarations['color']);
                 }
                 // A rule the desktop classes match gives the resting value itself.
                 $partial[] = array( isset($having['desktop']), $declarations );
@@ -618,6 +623,9 @@ final class AuthorViewportDeclarations
         }
         foreach ( $devices as $device ) {
             $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
+            if ( in_array('color', $compared, true) && ! $copies->paintsText($element, $device) ) {
+                $compared = array_diff($compared, array( 'color' ));
+            }
             if ( $device !== $reference && array() !== $compared ) {
                 $compare($values($device), $compared);
             }
