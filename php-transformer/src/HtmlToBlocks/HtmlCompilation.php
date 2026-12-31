@@ -504,6 +504,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceElementClassifier,
             $this->emptyVisualRetention->soleElementChild(...),
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
+            $this->emptyVisualRetention->isUnaddressedBox(...),
             $this->session
         );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);

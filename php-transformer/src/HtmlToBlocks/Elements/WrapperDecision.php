@@ -467,6 +467,7 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'inert_live_region_scaffolding', fn (): bool => $signals->isInertLiveRegionScaffolding($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_custom_element', fn (): bool => str_contains($tagName, '-') && $signals->isInertEmptyCustomElement($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_container', fn (): bool => 'div' === $tagName && $signals->isInertEmptyContainer($element)),
+            array(self::STAGE_GEOMETRY, 'replaced_menu_holder', fn (): bool => 'div' === $tagName && $signals->isReplacedMenuHolder($element)),
         ), WrapperDisposition::drop(...));
     }
 
@@ -622,6 +623,7 @@ final class WrapperDecision
                 'inert_live_region_scaffolding' => self::STAGE_IDENTITY,
                 'inert_empty_custom_element' => self::STAGE_GEOMETRY,
                 'inert_empty_container' => self::STAGE_GEOMETRY,
+                'replaced_menu_holder' => self::STAGE_GEOMETRY,
             ),
             'wrapper_retention' => array(
                 'neutral_generated_component_chain' => self::STAGE_GEOMETRY,
