@@ -1068,7 +1068,9 @@ final class AuthorSelectorProjector
         $projectedSubject = $this->rewriteSourceTagTypes($subject, $subjectParsed, $context);
         $arms = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPreludeOnce($host, $context, $controlWrapper, $subjectArms, $semanticSubjectArms)) ?? array() as $target ) {
-            if ( str_contains($target, 'blocks-engine-role-richtext') || str_contains($target, 'blocks-engine-richtext-marker') ) {
+            // The host's authored arm names the role only to stay off carriers.
+            $carrier = (string) preg_replace('/:not\(:where\([^()]*\)\)/', '', $target);
+            if ( str_contains($carrier, 'blocks-engine-role-richtext') || str_contains($carrier, 'blocks-engine-richtext-marker') ) {
                 $arms[] = $target . ('>' === $combinator ? '>' : ' ') . $projectedSubject;
             }
         }
