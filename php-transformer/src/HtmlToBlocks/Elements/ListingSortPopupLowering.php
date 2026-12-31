@@ -6,9 +6,11 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeviceDocumentCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMElement;
+use DOMXPath;
 
 /**
  * Turns the popup that orders a product listing into a native select.
@@ -25,7 +27,7 @@ use DOMElement;
  *
  * Two devices can each have a button of their own for the same choice. They
  * share one select, so its options are stored once: each device sees the
- * button it had around it.
+ * button it had around it, and names the select by the caption it shows.
  */
 final class ListingSortPopupLowering
 {
@@ -152,6 +154,7 @@ final class ListingSortPopupLowering
             return;
         }
 
+        $this->nameByCaptions($select, $box, $other, $theirs);
         $hidden = array_values(array_diff(SourceDom::tokens($shared->getAttribute(CaptureEvidence::DEVICE_HIDE)), array($device)));
         if ( array() === $hidden ) {
             $shared->removeAttribute(CaptureEvidence::DEVICE_HIDE);
@@ -170,7 +173,8 @@ final class ListingSortPopupLowering
             } elseif ( $parent === $shared ) {
                 $this->present($parent, $device, $region->getAttribute('class'), $region->getAttribute('style'));
             } else {
-                $this->present($parent, $device, '', 'display:contents');
+                // The one around the select stays a box, as large as the button.
+                $this->present($parent, $device, '', $node === $select ? DeviceDocumentCopies::COVERING_BOX : 'display:contents');
             }
         }
         foreach ( iterator_to_array($theirs->childNodes) as $child ) {
@@ -181,6 +185,54 @@ final class ListingSortPopupLowering
             }
         }
         $region->parentNode?->removeChild($region);
+    }
+
+    /**
+     * Devices that show different captions each call the select by their own.
+     * The box holds both captions once the select is shared, and a caption a
+     * device hides is no part of a name read from the box. Rewording a caption
+     * in the editor renames the control with it. A name that is not the text
+     * of its button cannot be read from the page, so the select keeps one.
+     */
+    private function nameByCaptions(DOMElement $select, DOMElement $box, DOMElement $other, DOMElement $theirs): void
+    {
+        $name = self::label($select->getAttribute('aria-label'));
+        $theirName = self::label($other->getAttribute('aria-label'));
+        $document = $select->ownerDocument;
+        if ( null === $document || $name === $theirName || $name !== $this->caption($box, $select) || $theirName !== $this->caption($theirs, $other) ) {
+            return;
+        }
+        $id = $box->getAttribute('id');
+        if ( '' === $id ) {
+            $xpath = new DOMXPath($document);
+            for ( $number = 1; '' === $id; ++$number ) {
+                $free = 'sort-control' . (1 === $number ? '' : '-' . $number);
+                $taken = $xpath->query('//*[@id="' . $free . '"]');
+                $id = false !== $taken && 0 === $taken->length ? $free : '';
+            }
+            $box->setAttribute('id', $id);
+        }
+        $select->removeAttribute('aria-label');
+        $select->setAttribute('aria-labelledby', $id);
+    }
+
+    /** What a lowered button says beside its select. */
+    private function caption(DOMElement $box, DOMElement $select): string
+    {
+        $text = '';
+        foreach ( $box->childNodes as $child ) {
+            if ( $child !== $select ) {
+                $text .= ' ' . ($child instanceof DOMElement ? $this->caption($child, $select) : (string) $child->textContent);
+            }
+        }
+
+        return self::label($text);
+    }
+
+    /** A caption without the colon that leads to the choice beside it. */
+    private static function label(string $text): string
+    {
+        return (string) preg_replace(array('/\s+/u', '/^[\s\x{a0}:：]+|[\s\x{a0}:：]+$/u'), array(' ', ''), $text);
     }
 
     /** The nearest element around a control that carries a device marker. */
@@ -317,7 +369,7 @@ final class ListingSortPopupLowering
         }
         if ( null !== $value ) {
             $value->textContent = '';
-            $prefix = trim($this->text($box), " \u{a0}:：");
+            $prefix = self::label($this->text($box));
             $select->setAttribute('aria-label', '' !== $prefix ? $prefix : $name);
             $icon = $this->iconWidth($box);
             $select->setAttribute('style', 'appearance:none;field-sizing:content;box-sizing:border-box;max-width:none;height:auto;margin:0 -' . $icon . 'px 0 0;padding:0 ' . $icon . 'px 0 0;border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer');

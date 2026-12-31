@@ -278,6 +278,7 @@ final class AuthoredFormControlBlockConverter
             'size' => SourceDom::attr($select, 'size'),
             'dataAttributes' => $runtimeTarget || null !== $state ? $this->dataAttributes($select) : array(),
             'ariaLabel' => SourceDom::attr($select, 'aria-label'),
+            'ariaLabelledby' => SourceDom::attr($select, 'aria-labelledby'),
             'placeholder' => SourceDom::attr($select, 'placeholder'),
             'className' => SourceDom::attr($select, 'class'),
             'style' => SourceDom::attr($select, 'style'),

@@ -103,6 +103,17 @@ $assert('narrow' === (json_decode($attributes('wide')['data-blocks-engine-captur
 $assert('display:contents' === (json_decode($attributes('slot')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'A wrapper only the desktop has gives no box on the phone.');
 $assert(1 === preg_match('/<select[^>]*>/', $shared['markup']) && str_contains($shared['markup'], 'opacity:0'), 'On the phone the select lies unseen over the word.');
 $assert(1 === count(array_filter($shared['listings'][0]['controls'], static fn (array $control): bool => 'sort' === $control['kind'])), 'The listing has one sort control.');
+// Each device calls the control by the words it shows: both captions stand in
+// one box, and what a device hides is no part of the name it gives the control.
+$assert(1 === preg_match('/<select[^>]* aria-labelledby="([^"]+)"/', $shared['markup'], $named) && ! preg_match('/<select[^>]* aria-label="/', $shared['markup']), 'Each device names the select by its own caption: ' . $shared['markup']);
+$assert(1 === substr_count($shared['markup'], ' id="' . $named[1] . '"') && 1 === preg_match('/<div id="' . preg_quote($named[1], '/') . '"[^>]*class="[^"]*\\barrange\\b/', $shared['markup']), 'The name is read from the box of the button: ' . $shared['markup']);
+$same = $compile($gate . $pair . $device('only', 'narrow', str_replace('Tri', 'Sortieren', $phoneButton)), $grid($price));
+$assert(1 === substr_count($same['markup'], '<select') && str_contains($same['markup'], ' aria-label="Sortieren"') && ! str_contains($same['markup'], 'aria-labelledby'), 'Devices with one name for it keep that name.');
+$spoken = $compile($gate . $pair . $device('only', 'narrow', str_replace('class="word"', 'class="word" aria-label="Reihenfolge"', $phoneButton)), $grid($price));
+$assert(1 === substr_count($spoken['markup'], '<select') && ! str_contains($spoken['markup'], 'aria-labelledby'), 'A name no device shows as text is not read from the page.');
+// The unseen select has a place on the phone: what holds it there is a box as
+// large as the button, not an element without one.
+$assert('position:absolute;inset:0' === (json_decode($attributes('choice')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'The select lies in a box on the phone: ' . json_encode($attributes('choice')));
 // The desktop's caption is painted by a box the phone has no use for: there it
 // holds a hidden caption and the unseen select. Its colour stays the block's
 // own setting, as it is without a phone button.

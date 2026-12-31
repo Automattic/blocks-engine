@@ -15,7 +15,7 @@ final class AuthoredSelectBlockGenerator
     public function blockJson(string $namespace): array
     {
         $attributes = array();
-        foreach (array('id', 'name', 'form', 'size', 'ariaLabel', 'placeholder', 'className', 'style', 'label', 'labelMarkup', 'labelClassName', 'labelStyle', 'selectedSummary') as $name) $attributes[$name] = array('type' => 'string', 'default' => '');
+        foreach (array('id', 'name', 'form', 'size', 'ariaLabel', 'ariaLabelledby', 'placeholder', 'className', 'style', 'label', 'labelMarkup', 'labelClassName', 'labelStyle', 'selectedSummary') as $name) $attributes[$name] = array('type' => 'string', 'default' => '');
         foreach (array('required', 'disabled', 'multiple') as $name) $attributes[$name] = array('type' => 'boolean', 'default' => false);
         $attributes['options'] = array('type' => 'array', 'default' => array());
         $attributes['dataAttributes'] = array('type' => 'object', 'default' => array());
@@ -38,8 +38,8 @@ final class AuthoredSelectBlockGenerator
     {
         $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = '<select';
-        foreach (array('id', 'name', 'form', 'size', 'ariaLabel', 'placeholder', 'className', 'style') as $key) if ('' !== (string) ($attrs[$key] ?? '')) {
-            $html .= ' ' . (array('className' => 'class', 'ariaLabel' => 'aria-label')[$key] ?? $key) . '="' . $escape($attrs[$key]) . '"';
+        foreach (array('id', 'name', 'form', 'size', 'ariaLabel', 'ariaLabelledby', 'placeholder', 'className', 'style') as $key) if ('' !== (string) ($attrs[$key] ?? '')) {
+            $html .= ' ' . (array('className' => 'class', 'ariaLabel' => 'aria-label', 'ariaLabelledby' => 'aria-labelledby')[$key] ?? $key) . '="' . $escape($attrs[$key]) . '"';
         }
         foreach (array('required', 'disabled', 'multiple') as $key) if (!empty($attrs[$key])) $html .= ' ' . $key;
         $html .= AuthoredControlState::dataMarkup($attrs) . AuthoredControlState::markup('select', $attrs) . '>';
