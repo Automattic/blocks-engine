@@ -318,7 +318,7 @@ final class BoxTreeWrapperEvidence
                 foreach (array('top', 'right', 'bottom', 'left') as $side) {
                     $offset = self::style($styles, $side);
                     // The offset moves with the position, from the same containing block.
-                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
+                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->offsetTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
                 }
                 if ($this->containsOutOfFlowFor($wrapper, $viewport) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'containing_block');
             } elseif ('static' !== $position) {
@@ -1146,9 +1146,48 @@ final class BoxTreeWrapperEvidence
     /** Elements read for the containing block a wrapper gives up, for tests that count work. */
     public static int $containingBlockReads = 0;
 
+    /** The widest border a picture that fills its frame may have around it. */
+    private const PICTURE_BORDER = 4.0;
+
+    /** Whether the picture is the frame's box, but for a thin border, at every captured viewport. */
+    public function pictureFills(DOMElement $frame, DOMElement $picture): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($frame) ?? array(), $viewport)['border_box'] ?? null;
+            $inner = self::observation($this->node($picture) ?? array(), $viewport)['border_box'] ?? null;
+            if (null === $outer || null === $inner || $inner['width'] <= 0.0 || $inner['height'] <= 0.0) return false;
+            foreach (array(array('x', 'width'), array('y', 'height')) as [$start, $size]) {
+                if (abs($inner[$start] - $outer[$start]) > self::PICTURE_BORDER || abs($inner[$start] + $inner[$size] - $outer[$start] - $outer[$size]) > self::PICTURE_BORDER) return false;
+            }
+        }
+        return array() !== $this->viewports;
+    }
+
     /**
-     * A relative containing block moves only onto an unpositioned equal
-     * padding box. The wrapper's own offsets may move with it: they shifted
+     * Whether the wrapper's relative offset can move with its position onto a
+     * child of the same box: the containing block moves with it, or nothing
+     * the capture placed was placed against it.
+     */
+    public function offsetTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($this->positionTransfersTo($wrapper, $child)) return true;
+        if (! $this->sharesBorderBox($wrapper, $child) || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport)['used_styles'] ?? array();
+            $inner = self::observation($this->node($child) ?? array(), $viewport)['used_styles'] ?? array();
+            if ('relative' !== self::style($outer, 'position') || ! in_array(self::style($inner, 'position'), array('static', 'relative'), true)
+                || 'auto' !== self::style($outer, 'z-index') || 'auto' !== self::style($inner, 'z-index') || $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                $offset = self::style($inner, $side);
+                if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A relative containing block moves only onto an equal padding box that
+     * has no offset of its own: unpositioned, or itself relative. The wrapper's own offsets may move with it: they shifted
      * both boxes alike, and shift the child as far from the same place.
      */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
@@ -1261,7 +1300,7 @@ final class BoxTreeWrapperEvidence
             $inner = self::observation($childNode, $viewport);
             if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
             $styles = $inner['used_styles'];
-            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || 'static' !== self::style($styles, 'position')
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($styles, 'float') || 'auto' !== self::style($styles, 'z-index')) return false;
             if (('visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y')) && $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
             foreach (array('top', 'right', 'bottom', 'left') as $side) {

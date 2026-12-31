@@ -1277,6 +1277,16 @@ final class RestatedWrapperFold
         return $this->mayPlaceAbsoluteBoxAt($element, $element, $viewports, $evidence);
     }
 
+    /**
+     * Whether a relative position moves onto the child with its offset: the
+     * containing block goes with it, or no rule places a box against it at
+     * any width.
+     */
+    private function offsetMovesTo(DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    {
+        return $evidence->positionTransfersTo($wrapper, $child) || ($evidence->offsetTransfersTo($wrapper, $child) && ! $this->mayPlaceAbsoluteBoxes($child, $evidence));
+    }
+
     /** @var array<string, array<string, bool>> Whether two properties set a common one, by name. */
     private array $overlaps = array();
 
@@ -1301,7 +1311,7 @@ final class RestatedWrapperFold
                 if (! in_array(self::plainValue($value), array('static', 'relative', 'sticky'), true)) return true;
             }
         }
-        if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
+        if ($node !== $element && 1 === preg_match('/(?<![\w-])position\s*:\s*+(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
         $children = array_filter(iterator_to_array($node->childNodes, false), static fn (DOMNode $child): bool => $child instanceof DOMElement);
         if (array() === $children) return false;
         if ($node !== $element && $node->parentNode instanceof DOMElement) {
@@ -1975,7 +1985,7 @@ final class RestatedWrapperFold
         // The evidence already proved the wrapper's float layout-neutral: it
         // fills its parent's content box, as the child fills it.
         // A child that is already relative already holds every containing block below it.
-        if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child) || $evidence->positionContainsNothing($wrapper, $child) || self::observedEverywhere($evidence, $child, 'position', array('relative'));
+        if ('position' === $property && 'relative' === $value) return $evidence->positionContainsNothing($wrapper, $child) || self::observedEverywhere($evidence, $child, 'position', array('relative')) || $this->offsetMovesTo($wrapper, $child, $evidence);
         // A zero offset moves nothing in the flow, unless it beats an offset
         // some rule of the child, one it shares with the wrapper included, sets.
         if (in_array($property, self::INSET_PROPERTIES, true) && 1 === preg_match(self::ZERO_INSET, $value)) {
@@ -1991,7 +2001,7 @@ final class RestatedWrapperFold
         // Any other offset moves with the relative position it shifts, onto a
         // child no rule positions or offsets itself, at any width.
         if (in_array($property, self::INSET_PROPERTIES, true) && 'auto' !== $value && 1 === preg_match(self::PLAIN_OFFSET, $value)) {
-            if (! $evidence->positionTransfersTo($wrapper, $child)
+            if (! $this->offsetMovesTo($wrapper, $child, $evidence)
                 || array() !== array_diff(array_column($this->declared($child, 'position'), 0), array('static', 'relative'))) return false;
             foreach (self::INSET_PROPERTIES as $inset) {
                 if (array() !== array_diff(array_column($this->declared($child, $inset), 0), array('auto'))) return false;

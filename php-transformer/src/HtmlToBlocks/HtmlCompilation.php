@@ -1475,6 +1475,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        // The title of a frame a picture fills is the picture's.
+        (new Elements\ImageFrameTitleLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->runtimeIslands))->lower($body);
         // Before any element is lowered, a solid layer the capture proves lies
         // behind a box's content becomes the box's background, and an empty
         // solid fill that covers its paint-free layer becomes the layer's.
