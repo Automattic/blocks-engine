@@ -190,7 +190,7 @@ $assert(0 === $status, 'The published bootstrap is valid PHP: ' . implode("\n", 
 // Explicit co-occurrence fixture, including a descendant selector and an
 // unrelated carrier on a second route. The normal compiler still drives it.
 $foldArtifact = $artifact;
-$foldArtifact['files']['site.css'] .= '.be-fold-a{outline-color:red}.be-fold-b{outline-style:solid}.be-fold-a{outline-width:3px}.be-fold-a .child{opacity:.8}';
+$foldArtifact['files']['site.css'] .= '.fold-role{margin:0}.be-fold-a{outline-color:red}.be-fold-b{outline-style:solid}.be-fold-a{outline-width:3px}.be-fold-a .child{opacity:.8}';
 foreach (array('index.html', 'about.html') as $route) {
     $foldArtifact['files'][$route] = str_replace('<main>', '<main><div class="fold-role be-fold-a be-fold-b"><span class="child">Fold me</span></div>', $foldArtifact['files'][$route]);
 }

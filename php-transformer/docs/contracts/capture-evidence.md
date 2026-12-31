@@ -507,6 +507,7 @@ Native details retain their authored open state.
 | `data-blocks-engine-capture-device-body` | attribute (flag) on `<script>` | excluded from runtime evidence | Capture-owned device overlay. |
 | `data-blocks-engine-capture-device-inline` | attribute (JSON) | retained in render metadata | Per-device inline styles. |
 | `data-blocks-engine-capture-device-class` | attribute (JSON) | retained in render metadata | Per-device class tokens. |
+| `data-blocks-engine-capture-device-sources` | attribute (flag) on `<picture>` | consumed | The capture wrote the picture's sources: each holds the files one device showed the image from. |
 
 `data-blocks-engine-capture-device-body` marks the capture-owned device overlay
 script. Blocks Engine excludes it from author runtime selector evidence; an
@@ -522,6 +523,13 @@ it the same way, and the author rules for those tokens stay in the theme CSS.
 A form's layout graph states grid tracks and gaps that those tokens change as
 `var(--blocks-engine-device-…,<desktop value>)`; the author rule also declares
 that property for its device, so a provider box inside the source box follows it.
+
+`data-blocks-engine-capture-device-sources` marks a `<picture>` the capture put
+around an image its devices show from files of their own. The source had a plain
+image there, so the picture folds back into it before the page is read: the
+image lowers to the same `core/image` as without the picture, also inside a
+custom element, with the sources in its render metadata. The sources belong to the
+image's `src`: a picture an owner puts in its place shows on every device.
 
 The compiler checks the replayed cascade before lifting values into block styles
 or presets. This includes selector matches changed by an ancestor's class swap,

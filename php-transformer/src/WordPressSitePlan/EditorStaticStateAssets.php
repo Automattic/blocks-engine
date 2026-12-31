@@ -15,6 +15,13 @@ final class EditorStaticStateAssets
      */
     private const MIN_SHARED_SAVING_BYTES = 2048;
 
+    /**
+     * The size a shared run needs to stay a file once every rule is final. On
+     * a site with many pages a run of a few rules saves enough bytes in total,
+     * but each page then opens in the editor with dozens of small files.
+     */
+    private const MIN_SHARED_FILE_BYTES = 4096;
+
     /** @param list<array<string,mixed>> $assets @return list<array<string,mixed>> */
     public static function share(array $assets, AssetReferenceCanonicalizer $references): array
     {
@@ -107,5 +114,79 @@ final class EditorStaticStateAssets
             unset($assets[$index]);
         }
         return array_merge(array_values($assets), array_values($resources));
+    }
+
+    /**
+     * Join each sheet's neighbouring parts that are not worth a file of their
+     * own, once no pass reads or rewrites them. The sheet replays the same
+     * bytes in the same order, from the same place among the other sheets.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param list<array<string,mixed>> $writes
+     * @return array{assets:list<array<string,mixed>>,writes:list<array<string,mixed>>,joined:list<array<string,mixed>>,parts:array<string,true>} The new rows, and the paths of the parts they replace.
+     */
+    public static function join(array $assets, array $writes): array
+    {
+        $rows = $uses = $payloads = array();
+        foreach ($assets as $asset) {
+            if ('editor-static-state' !== ($asset['source'] ?? null)) continue;
+            $rows[$asset['target_path']] = $asset;
+            foreach ($asset['stylesheet_replays'] ?? array() as $replay) foreach (array_unique($replay['stylesheet_parts']) as $path) $uses[$path] = ($uses[$path] ?? 0) + 1;
+        }
+        foreach ($writes as $write) if (isset($uses[$write['target_path']]) && 'utf8' === ($write['payload']['encoding'] ?? null)) $payloads[$write['target_path']] = $write['payload']['data'];
+        $stays = static fn(string $path): bool => !isset($payloads[$path], $rows[$path]['content']) || ($uses[$path] > 1 && strlen($payloads[$path]) >= self::MIN_SHARED_FILE_BYTES);
+        $joined = $texts = $used = array();
+        foreach ($rows as $owner => $asset) foreach ($asset['stylesheet_replays'] ?? array() as $position => $replay) {
+            $runs = array();
+            foreach ($replay['stylesheet_parts'] as $path) {
+                $last = array_key_last($runs);
+                if (null === $last || $stays($path) || $stays($runs[$last][0])) $runs[] = array($path);
+                else $runs[$last][] = $path;
+            }
+            $paths = array();
+            foreach ($runs as $run) {
+                if (1 === count($run)) { $paths[] = $run[0]; continue; }
+                $text = implode('', array_map(static fn(string $part): string => $payloads[$part], $run));
+                $path = 'assets/css/editor-static-state-joined-' . hash('sha256', $text) . '.css';
+                // A row holds one place in the cascade: another owner's sheet has its own.
+                if (isset($joined[$path]) && $owner !== $joined[$path]['owner']) $path = 'assets/css/editor-static-state-joined-' . hash('sha256', $owner . "\0" . $text) . '.css';
+                if (!isset($joined[$path])) {
+                    $row = CompiledAssets::withRewrittenTextContent($rows[$run[0]], implode('', array_map(static fn(string $part): string => $rows[$part]['content'], $run)));
+                    $row['source_path'] = $row['target_path'] = $path;
+                    if (isset($row['path'])) $row['path'] = $path;
+                    $row['token'] = 'asset-' . substr(hash('sha256', $path), 0, 16);
+                    $row['reconciliation_identity'] = WordPressSitePlan::identity('asset', $path, $path);
+                    $row['scopes'] = array();
+                    unset($row['stylesheet_replays']);
+                    $joined[$path] = array('owner' => $owner, 'row' => $row);
+                    $texts[$path] = $text;
+                }
+                foreach ($replay['scopes'] ?? array() as $scope) if (!in_array($scope, $joined[$path]['row']['scopes'], true)) $joined[$path]['row']['scopes'][] = $scope;
+                $paths[] = $path;
+            }
+            $rows[$owner]['stylesheet_replays'][$position]['stylesheet_parts'] = $paths;
+            $used += array_fill_keys($paths, true);
+        }
+        if (array() === $joined) return array('assets' => $assets, 'writes' => $writes, 'joined' => array(), 'parts' => array());
+        $parts = array_diff_key($uses, $used);
+        $new = array();
+        foreach ($joined as $path => ['owner' => $owner, 'row' => $row]) $new[$owner][$path] = $row;
+        $kept = $added = array();
+        foreach ($assets as $asset) {
+            $path = $asset['target_path'] ?? '';
+            if (!isset($rows[$path])) { $kept[] = $asset; continue; }
+            $here = $new[$path] ?? array();
+            if (!isset($parts[$path])) {
+                array_unshift($here, $rows[$path]);
+            } else {
+                // A joined row takes the place of the part that began the sheet.
+                foreach ($rows[$path]['stylesheet_replays'] ?? array() as $replay) $here[$replay['stylesheet_parts'][0]]['stylesheet_replays'][] = $replay;
+            }
+            array_push($kept, ...array_values($here));
+        }
+        foreach ($joined as ['row' => $row]) $added[] = $row;
+        $writes = array_values(array_filter($writes, static fn(array $write): bool => !isset($parts[$write['target_path']])));
+        foreach ($texts as $path => $text) $writes[] = PlanWrites::inline('theme_asset', $path, $text, $path);
+        return array('assets' => $kept, 'writes' => $writes, 'joined' => $added, 'parts' => array_fill_keys(array_keys($parts), true));
     }
 }
