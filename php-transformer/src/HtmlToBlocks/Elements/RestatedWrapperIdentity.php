@@ -472,6 +472,12 @@ final class RestatedWrapperIdentity
         if (1 === preg_match($pattern, $this->session->authorStyleAnalysis()->combinedCss())) return 'css';
         if (1 === preg_match('/#' . preg_quote($id, '/') . '(?![\w\-\x80-\xff])/u', $this->session->authorStyleAnalysis()->combinedCss())) return 'css';
         if ($this->isReadByIdAttribute($id)) return 'css';
+        return $this->idReferenceOutsideRules($element, $id);
+    }
+
+    /** What reads the id besides author rules, as {@see self::idReference()} names it. */
+    private function idReferenceOutsideRules(DOMElement $element, string $id): ?string
+    {
         foreach ($this->runtimeSelectors() as $selector) {
             if (str_contains($selector, '#' . $id) || 1 === preg_match('/\[\s*id\b/i', $selector)) return 'runtime_selector';
         }
@@ -484,6 +490,17 @@ final class RestatedWrapperIdentity
         $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
         if ('' !== $script && str_contains($script, $id)) return 'script';
         return null;
+    }
+
+    /**
+     * Whether author rules naming `#$id` are all that reads an id something
+     * does read ({@see self::idReference()}), so another id of the same
+     * element can take its place in them. A selector that reads
+     * ids as an attribute, a script, a link or another attribute keeps it.
+     */
+    public function isIdReadByRulesOnly(DOMElement $element, string $id): bool
+    {
+        return 1 === preg_match('/^[a-z_][\w-]*$/iD', $id) && ! $this->isReadByIdAttribute($id) && null === $this->idReferenceOutsideRules($element, $id);
     }
 
     /**

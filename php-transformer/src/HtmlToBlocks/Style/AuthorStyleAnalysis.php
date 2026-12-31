@@ -408,6 +408,12 @@ final class AuthorStyleAnalysis
         return $this->styleRules;
     }
 
+    /** @return list<array<string, mixed>> {@see self::styleRules()} together with the rules nothing in the document matches. */
+    public function unprunedStyleRules(): array
+    {
+        return $this->unprunedStyleRules;
+    }
+
     /**
      * {@see self::styleRules()} together with the rules that apply only once
      * script adds a class no element has in the document, in cascade order.
