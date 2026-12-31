@@ -39,6 +39,31 @@ final class AuthorViewportDeclarations
     private ?array $breakpointSource = null;
     /** @var list<float> */
     private array $breakpoints = array();
+    private ?DeviceOverlayCascade $overlay = null;
+    private ?AuthorStyleAnalysis $overlaySource = null;
+
+    /** @return array<string,true> Values owned by the captured overlay, not native supports. */
+    public function overlayDifferences(DOMElement $element): array
+    {
+        $author = $this->session->authorStyleAnalysis();
+        if (!$author->hasDeviceOverlay) return array();
+        if ($author !== $this->overlaySource) {
+            $this->overlaySource = $author;
+            $this->overlay = new DeviceOverlayCascade($this->cascade, $author);
+        }
+        return $this->overlay?->differing($element) ?? array();
+    }
+
+    /** @return list<string> */
+    public function overlayChangingVariables(): array
+    {
+        return $this->overlay?->changingVariables() ?? array();
+    }
+
+    public function releaseOverlay(): void
+    {
+        $this->overlay = $this->overlaySource = null;
+    }
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
@@ -268,8 +293,21 @@ final class AuthorViewportDeclarations
     {
         return array_values(array_unique(array_merge(
             $this->propertiesOfSwappedClasses($element, $properties),
+            array_values(array_filter($properties, fn(string $property): bool => $this->overlayChanges($element, $property))),
             $this->propertiesDifferingByDeviceSheet($element, $properties)
         )));
+    }
+
+    public function overlayChanges(DOMElement $element, string $property): bool
+    {
+        $differences = $this->overlayDifferences($element);
+        if (isset($differences[$property])) return true;
+        if (str_starts_with($property, '--')) return false;
+        foreach ($differences as $changed => $_) {
+            if (str_starts_with($changed, '--')) continue;
+            if (str_starts_with($property, $changed . '-') || str_starts_with($changed, $property . '-')) return true;
+        }
+        return false;
     }
 
     /**

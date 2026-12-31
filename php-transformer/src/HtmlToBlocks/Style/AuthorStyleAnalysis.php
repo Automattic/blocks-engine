@@ -59,6 +59,9 @@ final class AuthorStyleAnalysis
     private ?array $openedPanelClasses = null;
     /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
     private array $swappedClassRules = array();
+    /** @var list<array<string,mixed>> */
+    private array $overlayStyleRules = array();
+    public readonly bool $hasDeviceOverlay;
     /** @var list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> */
     private array $latentColorRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
@@ -136,6 +139,7 @@ final class AuthorStyleAnalysis
     /** @param list<array{path: string, source_path: string, content: string, source_hash: string, media: string, cascade_content?: string}> $stylesheetAssets */
     public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody, ?\SplObjectStorage $unshown = null)
     {
+        $this->hasDeviceOverlay = str_contains($html, CaptureEvidence::DEVICE_CLASS) || str_contains($html, CaptureEvidence::DEVICE_INLINE);
         $this->combinedCss = $combinedCss;
         $this->stylesheetAssets = $stylesheetAssets;
         $this->prunedStylesheetAssets = null;
@@ -406,6 +410,18 @@ final class AuthorStyleAnalysis
     public function swappedClassRules(string $class): array
     {
         return $this->swappedClassRules[$class] ?? array();
+    }
+
+    /** @param list<array<string,mixed>> $rules */
+    public function installOverlayStyleRules(array $rules): void
+    {
+        $this->overlayStyleRules = $rules;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function overlayStyleRules(): array
+    {
+        return $this->overlayStyleRules;
     }
 
     /**

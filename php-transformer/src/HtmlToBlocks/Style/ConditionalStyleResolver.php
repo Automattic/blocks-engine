@@ -130,6 +130,14 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return $declarations;
         }
 
+        // Inline variable reads retain their source declaration; stylesheet
+        // winners stay in the stylesheet when replay can change them.
+        $sourceInline = SourceDeclarations::inline($element);
+        foreach ($declarations as $property => $value) {
+            if ($this->authorViewport->overlayChanges($element, $property) && !isset($sourceInline[$property])) {
+                unset($declarations[$property]);
+            }
+        }
         $conditionalFamilies = array() === $this->session->sourceStyleResolutionState()->conditionalRules()
             ? array()
             : $this->conditionalFamiliesInPlay($element);

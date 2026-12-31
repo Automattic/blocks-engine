@@ -81,12 +81,12 @@ final class ContextTextPaint
         $ownsColor = ! $group || $looseText || $this->wrapsParagraphText($sourceElement);
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
-        if ( ! $ownsColor ) {
+        if ( ! $ownsColor || $this->styleResolver->authorViewport->overlayChanges($sourceElement, 'color') ) {
             unset($resting['color']);
         }
         // Media rules that together cover every width with one colour leave
         // no resting rule behind, but the colour is as static as one.
-        $everyWidthColor = ! $ownsColor || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        $everyWidthColor = ! $ownsColor || $this->styleResolver->authorViewport->overlayChanges($sourceElement, 'color') || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
         }
@@ -98,7 +98,8 @@ final class ContextTextPaint
         // as a list item or a group does for the text and buttons it holds.
         // A heading states its own too: preset binding drops it again where
         // the theme's heading style gives the same font.
-        $ownsFont = $paragraph || $group || $quote || in_array($name, array( 'core/heading', 'core/list-item' ), true);
+        $ownsFont = ($paragraph || $group || $quote || in_array($name, array( 'core/heading', 'core/list-item' ), true))
+            && !$this->styleResolver->authorViewport->overlayChanges($sourceElement, 'font-family');
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
@@ -151,7 +152,7 @@ final class ContextTextPaint
         // keeps it: the shorthand's token is then redefined only to scale the
         // size, which stays in the stylesheet, while the family moves to
         // native typography support where Global Styles can reach it.
-        if ( $typographyRecipe && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        if ( $ownsFont && $typographyRecipe && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')

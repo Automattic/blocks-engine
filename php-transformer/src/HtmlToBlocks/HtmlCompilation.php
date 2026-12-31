@@ -685,7 +685,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             fn (DOMElement $button): string => NativeButtonChrome::userAgentTextClasses($button, $this->styleResolver)
         );
-        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
+        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands, $this->styleResolver->authorViewport);
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
             $this->styleResolver,
@@ -1264,6 +1264,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function release(): void
     {
         $this->wrapperCoalescer->release();
+        $this->styleResolver->authorViewport->releaseOverlay();
         $this->session->release();
     }
 

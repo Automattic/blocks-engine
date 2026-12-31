@@ -38,6 +38,7 @@ final class InlineGeometry
      * @param Closure(DOMElement, list<string>): array{int, int, int} $authorImportantDeclarationSpecificity
      * @param Closure(DOMElement, array<int, string>): array<string, array<int, string>> $conditionalAuthorDeclaredPropertyValues
      * @param Closure(DOMElement, array<int, string>): array<string, list<string>> $authorDeclaredValuesAtAnyViewport
+     * @param (Closure(DOMElement, string): bool)|null $deviceOverlayChanges
      */
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -58,7 +59,8 @@ final class InlineGeometry
         private readonly Closure $authorNormalDeclarationSpecificity,
         private readonly Closure $authorImportantDeclarationSpecificity,
         private readonly Closure $conditionalAuthorDeclaredPropertyValues,
-        private readonly Closure $authorDeclaredValuesAtAnyViewport
+        private readonly Closure $authorDeclaredValuesAtAnyViewport,
+        private readonly ?Closure $deviceOverlayChanges = null
     ) {
     }
 
@@ -581,6 +583,11 @@ final class InlineGeometry
             $geometry[$property] = $value;
         }
 
+        if (null !== $this->deviceOverlayChanges) {
+            foreach (array_keys($geometry) as $property) {
+                if (!isset($declarations[$property]) && ($this->deviceOverlayChanges)($element, $property)) unset($geometry[$property]);
+            }
+        }
         $this->capAbsoluteWidthToContainingBlock($element, $geometry);
 
         if (array() === $geometry) {

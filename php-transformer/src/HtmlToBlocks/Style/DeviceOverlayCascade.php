@@ -1,0 +1,215 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
+
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use DOMElement;
+use SplObjectStorage;
+
+/** Compares the resting source cascade with each recorded class/style overlay. */
+final class DeviceOverlayCascade
+{
+    private const INHERITED = array(
+        'color' => true, 'font-family' => true, 'font-size' => true, 'font-weight' => true,
+        'font-style' => true, 'font-stretch' => true, 'font-variant' => true, 'line-height' => true,
+        'text-align' => true, 'text-indent' => true, 'text-transform' => true, 'letter-spacing' => true,
+        'word-spacing' => true, 'white-space' => true, 'direction' => true, 'visibility' => true,
+        'list-style' => true, 'list-style-type' => true, 'list-style-position' => true, 'list-style-image' => true,
+    );
+
+    /** @var array<string,CssSelectorMatchCache> */
+    private array $devices = array();
+    /** @var array<string,float> Each replay is compared with the unmodified DOM at the same width. */
+    private array $widths = array();
+    /** @var array<string,array<string,mixed>> */
+    private array $selectors = array();
+    /** @var array<string,mixed> */
+    private array $index;
+    private string $collection;
+    /** @var array<string,true> */
+    private array $changingVariables = array();
+    /** @var SplObjectStorage<DOMElement,array<string,array{values:array<string,string>,custom:array<string,string>}>> */
+    private SplObjectStorage $contexts;
+    /** @var SplObjectStorage<DOMElement,array<string,true>> */
+    private SplObjectStorage $differences;
+    /** @var SplObjectStorage<DOMElement,array<string,string>> */
+    private SplObjectStorage $styles;
+
+    public function __construct(private readonly SourceCascade $cascade, AuthorStyleAnalysis $author)
+    {
+        $this->contexts = new SplObjectStorage();
+        $this->differences = new SplObjectStorage();
+        $this->styles = new SplObjectStorage();
+        $classes = new SplObjectStorage();
+        $body = $author->sourceBody();
+        $elements = $body->getElementsByTagName('*');
+        foreach ($elements as $element) $this->record($element, $classes);
+        for ($element = $body; $element instanceof DOMElement; $element = $element->parentNode) $this->record($element, $classes);
+        if (array() === $this->devices) return;
+
+        foreach ($this->devices as $device => $cache) {
+            foreach ($classes as $element) {
+                $record = $classes[$element];
+                if (!isset($record[$device])) continue;
+                $recorded = array_merge(...array_map(SourceDom::tokens(...), array_values($record)));
+                $kept = array_diff(SourceDom::classNames($element), $recorded);
+                $cache->assumeAttribute($element, 'class', implode(' ', array_merge($kept, SourceDom::tokens($record[$device]))));
+            }
+            foreach ($this->styles as $element) {
+                if (isset($this->styles[$element][$device])) $cache->assumeAttribute($element, 'style', $this->styles[$element][$device]);
+            }
+        }
+        $baselines = array();
+        foreach ($this->devices as $device => $_) {
+            $width = match ($device) {
+                'mobile' => StyleResolver::MOBILE_REFERENCE_WIDTH,
+                'tablet' => 768.0,
+                default => StyleResolver::DESKTOP_REFERENCE_WIDTH,
+            };
+            $baseline = ':' . $width;
+            $this->widths[$device] = $this->widths[$baseline] = $width;
+            $baselines[$baseline] ??= new CssSelectorMatchCache();
+        }
+        $this->devices = $baselines + $this->devices;
+        $rules = array();
+        foreach ($author->overlayStyleRules() as $rule) {
+            $selectors = array();
+            foreach ($rule['selectors'] as $selector) {
+                $text = $selector['selector'];
+                if (!$selector['parsed']['supported'] || StyleResolver::selectorCarriesPseudoState($text)) continue;
+                $selectors[] = $text;
+                $this->selectors[$text] = $selector['parsed'];
+            }
+            if (array() !== $selectors) $rules[] = array(
+                'selectors' => $selectors,
+                'declarations' => $rule['declarations'],
+                'conditions' => $rule['conditions'] ?? array(),
+                'layer' => $rule['layer'] ?? null,
+            );
+        }
+        $this->collection = CssSelectorMatchCache::uniqueCandidateCollection('device-overlay');
+        $this->index = CssSubjectIndex::buildForSelectorLists($rules, fn(array $rule): array => array_map(fn(string $selector): array => $this->selectors[$selector], $rule['selectors']), attributeValues: true);
+    }
+
+    /** @param SplObjectStorage<DOMElement,array<string,string>> $classes */
+    private function record(DOMElement $element, SplObjectStorage $classes): void
+    {
+        foreach (array(CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_INLINE) as $attribute) {
+            if (!$element->hasAttribute($attribute)) continue;
+            $record = json_decode($element->getAttribute($attribute), true);
+            if (!is_array($record)) continue;
+            $record = array_filter($record, 'is_string');
+            if (CaptureEvidence::DEVICE_CLASS === $attribute) $classes[$element] = $record;
+            else $this->styles[$element] = $record;
+            foreach (array_keys($record) as $device) {
+                if (is_string($device) && 1 === preg_match('/^[a-z][a-z0-9_-]{0,63}$/D', $device)) {
+                    $this->devices[$device] ??= new CssSelectorMatchCache();
+                }
+            }
+        }
+    }
+
+    /** @return array<string,true> */
+    public function differing(DOMElement $element): array
+    {
+        if (array() === $this->devices) return array();
+        $this->resolve($element);
+        return $this->differences[$element];
+    }
+
+    /** @return list<string> Custom properties whose computed values differed during analysis. */
+    public function changingVariables(): array
+    {
+        return array_keys($this->changingVariables);
+    }
+
+    /** Resolve a parent at most once, even when conversion visits children first. */
+    private function resolve(DOMElement $element): void
+    {
+        if (isset($this->contexts[$element])) return;
+        $parent = $element->parentNode;
+        if ($parent instanceof DOMElement) $this->resolve($parent);
+        $contexts = $differences = array();
+        foreach ($this->devices as $device => $cache) {
+            $inherited = $parent instanceof DOMElement ? $this->contexts[$parent][$device] : array('values' => array(), 'custom' => array());
+            $style = $cache->attribute($element, 'style') ?? '';
+            $rules = $cache->styleRuleCandidates($element, $this->collection, $this->index);
+            $matches = fn(string $selector): bool => $cache->matches($element, $selector, $this->selectors[$selector])['matches'];
+            // Hold media conditions constant: this comparison isolates the
+            // overlay, not responsive styles already owned by media queries.
+            $width = $this->widths[$device];
+            $own = $this->cascade->declarationsAtViewport($element, null, $rules, $matches, $width, inlineOverride: SourceDeclarations::parse($style));
+            $contexts[$device] = self::computed($own, $inherited, !$parent instanceof DOMElement);
+            if (str_starts_with($device, ':')) continue;
+            foreach (array('values', 'custom') as $kind) {
+                $base = $contexts[':' . $width][$kind];
+                $replayed = $contexts[$device][$kind];
+                $changed = array_fill_keys(array_keys(array_diff_assoc($base, $replayed) + array_diff_assoc($replayed, $base)), true);
+                unset($changed['@root-size']);
+                $differences += $changed;
+                if ('custom' === $kind) $this->changingVariables += $changed;
+            }
+        }
+        $this->contexts[$element] = $contexts;
+        $this->differences[$element] = $differences;
+    }
+
+    /**
+     * @param array<string,string> $own
+     * @param array{values:array<string,string>,custom:array<string,string>} $parent
+     * @return array{values:array<string,string>,custom:array<string,string>}
+     */
+    private static function computed(array $own, array $parent, bool $root): array
+    {
+        $local = array_filter($own, static fn(string $name): bool => str_starts_with($name, '--'), ARRAY_FILTER_USE_KEY);
+        $custom = $parent['custom'];
+        $lookup = static function (string $name) use ($local, $parent): ?string {
+            $value = isset($local[$name]) ? CssValueInspector::withoutImportant($local[$name]) : 'inherit';
+            return match ($value) {
+                'initial' => null,
+                'inherit', 'unset' => $parent['custom'][$name] ?? null,
+                default => $value,
+            };
+        };
+        // Custom properties substitute where defined, before inheritance.
+        foreach (array_keys($local) as $name) {
+            $resolved = CssVariableExpander::expand('var(' . $name . ')', $lookup);
+            if (null === $resolved) unset($custom[$name]);
+            else $custom[$name] = $resolved;
+        }
+        $values = array_intersect_key($parent['values'], self::INHERITED);
+        foreach (array_diff_key($own, $local) as $name => $value) {
+            $resolved = CssVariableExpander::expand(CssValueInspector::withoutImportant($value), static fn(string $key): ?string => $custom[$key] ?? null);
+            $entries = 'font' === $name ? CssFontShorthand::expand($resolved ?? '') + array_fill_keys(array('font-size', 'font-family', 'font-weight', 'font-style', 'line-height'), $resolved ?? 'unset') : array($name => $resolved ?? 'unset');
+            foreach ($entries as $property => $entry) {
+                if ('inherit' === $entry || ('unset' === $entry && isset(self::INHERITED[$property])) || ('color' === $property && 'currentcolor' === strtolower($entry))) {
+                    $entry = $parent['values'][$property] ?? 'initial';
+                }
+                if (in_array($entry, array('initial', 'unset'), true)) unset($values[$property]);
+                else $values[$property] = $entry;
+            }
+        }
+        // Resolve relative text sizes using the parent's *computed* size, not
+        // its authored em/% expression (which would scale again at each child).
+        $parentSize = CssLength::toPx($parent['values']['font-size'] ?? '16px') ?? 16.0;
+        $rootSize = CssLength::toPx($parent['values']['@root-size'] ?? '16px') ?? 16.0;
+        $size = strtolower($values['font-size'] ?? 'medium');
+        $pixels = CssLength::FONT_SIZE_KEYWORDS[$size] ?? CssLength::toPx($size, $rootSize, $parentSize);
+        if (null === $pixels && preg_match('/^([\d.]+)%$/D', $size, $match)) $pixels = (float) $match[1] * $parentSize / 100;
+        if (null !== $pixels) $values['font-size'] = CssLength::format($pixels);
+        $fontSize = $pixels ?? $parentSize;
+        foreach ($values as $property => $value) {
+            if ('font-size' === $property || !preg_match('/\d(?:rem|em)\b/i', $value)) continue;
+            $length = CssLength::toPx($value, $rootSize, $fontSize);
+            if (null !== $length) $values[$property] = CssLength::format($length);
+        }
+        $values['@root-size'] = $root ? ($values['font-size'] ?? '16px') : ($parent['values']['@root-size'] ?? '16px');
+        return array('values' => $values, 'custom' => $custom);
+    }
+}

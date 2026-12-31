@@ -125,7 +125,8 @@ final class StyleResolver implements ElementPresentationResolver
             $this->authorNormalDeclarationSpecificity(...),
             $this->authorImportantDeclarationSpecificity(...),
             $this->conditionalStyle()->conditionalAuthorDeclaredPropertyValues(...),
-            $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport(...)
+            $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport(...),
+            $this->authorViewport->overlayChanges(...)
         );
     }
 
@@ -235,6 +236,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->documentRoot(...),
             $this->conditionalStyle()->hasConditionalStyleFamily(...),
             $this->authorViewport->differsByCaptureDevice(...),
+            $this->authorViewport->overlayChanges(...),
             $this->presentationDeclarations(...),
             $this->resolvedSvgCascadeValue(...),
             $this->specificityResolvedPresentationStyle(...),
@@ -305,9 +307,13 @@ final class StyleResolver implements ElementPresentationResolver
             $this->presentationDeclarations($element)
         );
         $declarations = $this->classOwnedBackgroundPaintDeclarations($element, $declarations);
+        $liveValues = array();
+        foreach ($declarations as $property => $value) {
+            if (str_contains($value, 'var(') && $this->authorViewport->overlayChanges($element, $property)) $liveValues[$value] = true;
+        }
         $mapped       = $this->styleAttributeMapper()->map(
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
-            fn (string $value): string => $this->customProperties->resolve($value, $element)
+            fn (string $value): ?string => isset($liveValues[$value]) ? null : $this->customProperties->resolve($value, $element)
         );
         if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
             $mapped['style']['border']['width'] = '0px';
