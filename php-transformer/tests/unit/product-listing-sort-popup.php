@@ -103,6 +103,26 @@ $assert('narrow' === (json_decode($attributes('wide')['data-blocks-engine-captur
 $assert('display:contents' === (json_decode($attributes('slot')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'A wrapper only the desktop has gives no box on the phone.');
 $assert(1 === preg_match('/<select[^>]*>/', $shared['markup']) && str_contains($shared['markup'], 'opacity:0'), 'On the phone the select lies unseen over the word.');
 $assert(1 === count(array_filter($shared['listings'][0]['controls'], static fn (array $control): bool => 'sort' === $control['kind'])), 'The listing has one sort control.');
+// The desktop's caption is painted by a box the phone has no use for: there it
+// holds a hidden caption and the unseen select. Its colour stays the block's
+// own setting, as it is without a phone button.
+$tinted = '<style>.slot{color:#112233}.arrange .inner{display:flex;color:rgb(var(--ink,64,54,47))}</style>';
+$row = $device('hide', 'wide', '<div class="slot">' . str_replace(array('<span>Sortieren:</span>', '<svg'), array('<div class="inner"><span>Sortieren:</span>', '</div><svg'), $menu($orders)) . '</div>');
+$ownColor = static function (string $markup, string $class): ?string {
+    preg_match_all('/<!-- wp:[\\w\\/-]+ (\\{.*?\\}) \\/?-->/', $markup, $blocks);
+    foreach ($blocks[1] as $json) {
+        $attrs = json_decode($json, true);
+        if (in_array($class, explode(' ', (string) ($attrs['className'] ?? '')), true)) return preg_replace('/^var:preset\|color\|/', '', $attrs['style']['color']['text'] ?? $attrs['textColor'] ?? '') ?: null;
+    }
+    return null;
+};
+$alone = $compile($gate . $tinted . $row, $grid($price));
+$both = $compile($gate . $tinted . $row . $device('only', 'narrow', $phoneButton . $resting), $grid($price));
+$assert(1 === substr_count($both['markup'], '<select'), 'The tinted button is shared too.');
+$assert(null !== $ownColor($alone['markup'], 'inner') && $ownColor($alone['markup'], 'inner') === $ownColor($both['markup'], 'inner'), 'The shared caption keeps its colour setting: ' . json_encode(array($ownColor($alone['markup'], 'inner'), $ownColor($both['markup'], 'inner'))));
+// A box whose text the phone does show has two colours, so neither is its own.
+$seen = static fn (string $text): string => $gate . '<style>.shell .tint{color:rgb(var(--ink,64,54,47))}</style><div class="shell"><div class="tint" data-blocks-engine-capture-device-class="' . htmlspecialchars('{"phone":"","desktop":"tint"}') . '" data-blocks-engine-capture-device-inline="' . htmlspecialchars('{"phone":"display:contents"}') . '"><p>Ask us</p>' . $text . '</div></div>';
+$assert(null === $ownColor($compile($seen('<p>Any time</p>'), $grid($price))['markup'], 'tint'), 'A colour the phone replaces on visible text stays with the stylesheet.');
 // Other choices, or more than the button in the phone's region: two controls.
 $fewer = $device('only', 'narrow', str_replace(array('arrange-panel', 'class="arrange"'), array('phone-panel', 'class="word"'), $radios(array_slice($orders, 0, 4, true))));
 $assert(2 === substr_count($compile($gate . $pair . $fewer, $grid($price))['markup'], '<select'), 'Devices with different choices keep a control each.');

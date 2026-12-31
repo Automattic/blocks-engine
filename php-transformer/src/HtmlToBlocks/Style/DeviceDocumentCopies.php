@@ -91,6 +91,44 @@ final class DeviceDocumentCopies
         return $showing;
     }
 
+    /**
+     * Whether a device can show anything in the element's text colour. It
+     * cannot where the element is a wrapper without a box or classes of its
+     * own there, and all it holds is hidden or fully transparent: a colour
+     * the device replaces on it is then no other look.
+     */
+    public function paintsText(DOMElement $element, string $device): bool
+    {
+        $style = $this->deviceInline($element, $device);
+        $classes = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        $classes = is_array($classes) ? $classes[$device] ?? null : $element->getAttribute('class');
+        if ( 'contents' !== ( $style['display'] ?? '' ) || ! is_string($classes) || '' !== trim($classes) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( array() !== $this->showing($child, array( $device ))
+                    && ! ( is_numeric($opacity = $this->deviceInline($child, $device)['opacity'] ?? '') && 0.0 === (float) $opacity )
+                    && $this->paintsText($child, $device) ) {
+                    return true;
+                }
+            } elseif ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, string> The declarations of the inline style a device replaces the element's with. */
+    private function deviceInline(DOMElement $element, string $device): array
+    {
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        $style = is_array($record) ? $record[$device] ?? null : null;
+
+        return is_string($style) ? array_map(CssValueInspector::comparable(...), SourceDeclarations::parse($style)) : array();
+    }
+
     private function documentDevice(DOMElement $element): ?string
     {
         if (isset($this->ancestry[$element])) {
