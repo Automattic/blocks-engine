@@ -1174,8 +1174,6 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             break;
         }
         self::serve($lines, $served, $units, 'editor_resting_state');
-        if (array() !== $parts) $lines[] = EditorShellTransportRuntime::source();
-        self::serve($lines, $served, $units, 'editor_shell_transport');
         if (self::markupContains($documents, NavigationEntityProjection::ITEMS_KEY)) {
             $lines[] = NavigationReferenceItemsRuntime::source();
         }
@@ -1264,6 +1262,7 @@ PHP;
         }
         self::serve($lines, $served, $units, 'intrinsic_featured_image');
         $lines[] = "add_filter( 'block_editor_settings_all', static function ( array \$settings ): array { \$settings['styles'][] = array( 'css' => " . var_export($editorCss, true) . ", '__unstableType' => 'theme' ); return \$settings; }, 20 );";
+        if (array() !== $parts) $lines[] = EditorShellTransportRuntime::source();
         self::serve($lines, $served, $units, 'editor_interaction');
         foreach ($scripts as $script) {
             $handle = 'blocks-engine-script-' . substr(hash('sha256', $script['identity']), 0, 12);
