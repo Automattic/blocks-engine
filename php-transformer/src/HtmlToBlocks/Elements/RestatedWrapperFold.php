@@ -114,7 +114,7 @@ final class RestatedWrapperFold
     );
 
     /** Properties whose percentages read the element's own box, not its containing block: a grid's tracks divide its content box. */
-    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows))$/';
+    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows)|(?:mask|background)-(?:size|position(?:-[xy])?)|object-position)$/';
 
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
@@ -1661,7 +1661,7 @@ final class RestatedWrapperFold
             // `place-self` names the block axis first.
             $starts = $starts || (in_array($property, array('justify-self', 'place-self'), true) && 1 === preg_match('/start$/', $value));
         }
-        if (($starts || $row) && ! $this->hasWidthOnEveryDevice($childRules, $child)) return false;
+        if (($starts || $row) && ! $this->hasSizeOnEveryDevice('width', $childRules, $child)) return false;
         if ($sizesHeight && ! $this->maySpareRoomBelow($childRules, $child, $evidence)) return false;
         $parent = $wrapper->parentNode;
         if (! $parent instanceof DOMElement) return false;
@@ -1697,16 +1697,17 @@ final class RestatedWrapperFold
     }
 
     /**
-     * Whether some rule gives the element a width on every device, whatever
+     * Whether some rule gives the element the size on every device, whatever
      * the window's size, and none takes it back.
      *
+     * @param 'width'|'height' $size
      * @param array<string, array<string, mixed>> $rules
      */
-    private function hasWidthOnEveryDevice(array $rules, DOMElement $element): bool
+    private function hasSizeOnEveryDevice(string $size, array $rules, DOMElement $element): bool
     {
         $devices = array();
         foreach (self::boxDeclarations($rules, $element) as [$property, $value, $order]) {
-            if ('width' !== $property) continue;
+            if ($size !== $property) continue;
             if (1 !== preg_match('/^(?:[\d.]+(?:px|%|em|rem)|calc\(.+\))$/', $value)) return false;
             if (! $this->isUnconditional($order)) continue;
             $devices += array_fill_keys($this->devicesOf($order), true);
@@ -2434,7 +2435,8 @@ final class RestatedWrapperFold
      */
     private function fullSizeYields(string $size, array $wrapperRules, array $childRules, array $sharedRules, array $competitors, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
     {
-        if (in_array(strtolower($child->tagName), self::SELF_SIZED_TAGS, true) || ! $evidence->sharesBorderBox($wrapper, $child)
+        // A picture sizes itself where nothing else does: the wrapper has to, on every device.
+        if ((in_array(strtolower($child->tagName), self::SELF_SIZED_TAGS, true) && ('img' !== strtolower($child->tagName) || ! $this->hasSizeOnEveryDevice($size, $wrapperRules, $wrapper))) || ! $evidence->sharesBorderBox($wrapper, $child)
             || ! $evidence->bordersAndPaddingAreZero($wrapper) || ! $evidence->sizeTransfersTo($child)) return false;
         $sizes = array_filter($this->declared($wrapper, $size), static fn (array $declared): bool => ! self::isInitialSize($declared[0]));
         if (array() === $sizes) return false;

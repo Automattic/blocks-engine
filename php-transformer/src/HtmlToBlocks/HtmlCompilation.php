@@ -524,7 +524,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->emptyVisualRetention->soleElementChild(...),
             $this->imageLowering->isImageOnlyAnchor(...),
             $this->emptyVisualRetention->preservesScriptStateWrapper(...),
-            $this
+            $this,
+            $this->emptyVisualRetention->onlyShowsPerDevice(...),
+            $this->withDeviceVisibility(...)
         );
         $this->authorLayoutOwnership = new AuthorLayoutOwnership(
             $this->styleResolver,
@@ -2842,5 +2844,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         return SourceDom::figureMediaElement($figure, $tagName);
     }
 
+    /**
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withDeviceVisibility(array $attrs, DOMElement $element): array
+    {
+        return $this->blockMaterializer->withDeviceVisibility($attrs, $element);
+    }
 }
-

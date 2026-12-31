@@ -116,6 +116,8 @@ final class RestatedWrapperIdentity
         // renamed per device document: the box that takes the wrapper's place
         // is where the link lands.
         if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
+        // The devices the wrapper is shown on: the child is all it shows.
+        if (in_array($name, array(CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE), true)) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
         // An empty style, left when nothing it stated applies, states nothing.
@@ -434,6 +436,29 @@ final class RestatedWrapperIdentity
         return array('index' => $index, 'collection' => CssSelectorMatchCache::uniqueCandidateCollection('wrapper-property-guards'));
     }
 
+    /** Whether an author selector reads the id as an attribute (`[id^="item-"]`). */
+    private function isReadByIdAttribute(string $id): bool
+    {
+        if (null === $this->idAttributeTests) {
+            preg_match_all('/\[\s*id\s*([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s]+))/i', $this->session->authorStyleAnalysis()->combinedCss(), $tests, PREG_SET_ORDER);
+            $this->idAttributeTests = array();
+            foreach ($tests as $test) $this->idAttributeTests[$test[1] . ($test[4] ?? $test[3] ?? $test[2])] = array($test[1], '' !== $test[2] ? $test[2] : ($test[4] ?? $test[3] ?? ''));
+        }
+        foreach ($this->idAttributeTests as [$operator, $value]) {
+            if (match ($operator) {
+                '^=' => str_starts_with($id, $value),
+                '$=' => str_ends_with($id, $value),
+                '*=' => str_contains($id, $value),
+                '|=' => $id === $value || str_starts_with($id, $value . '-'),
+                default => $id === $value,
+            }) return true;
+        }
+        return false;
+    }
+
+    /** @var array<string, array{0: string, 1: string}>|null */
+    private ?array $idAttributeTests = null;
+
     /**
      * What reads `#$id` or the id of `$element`, if anything: an author or
      * runtime selector, a fragment link or `url(#…)` reference, an IDREF
@@ -446,6 +471,7 @@ final class RestatedWrapperIdentity
         $pattern = '/#' . preg_quote(self::cssEscaped($id), '/') . '(?![\w\-\x80-\xff\\\\])/u';
         if (1 === preg_match($pattern, $this->session->authorStyleAnalysis()->combinedCss())) return 'css';
         if (1 === preg_match('/#' . preg_quote($id, '/') . '(?![\w\-\x80-\xff])/u', $this->session->authorStyleAnalysis()->combinedCss())) return 'css';
+        if ($this->isReadByIdAttribute($id)) return 'css';
         foreach ($this->runtimeSelectors() as $selector) {
             if (str_contains($selector, '#' . $id) || 1 === preg_match('/\[\s*id\b/i', $selector)) return 'runtime_selector';
         }

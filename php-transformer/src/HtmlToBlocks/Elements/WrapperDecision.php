@@ -176,11 +176,12 @@ final class WrapperDecision
      * text, neutral-child absorption or single-child coalescing) is tried.
      *
      * @param array<string, mixed> $childBlock
+     * @param bool $deviceMoves The devices the wrapper is shown on are its only state, and move with it onto the child.
      */
-    public function preflight(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
+    public function preflight(DOMElement $wrapper, array $childBlock, bool $deviceMoves = false): ?WrapperDisposition
     {
         return $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, array(
-            array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ($this->preservesScriptStateWrapper)($wrapper)),
+            array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ! $deviceMoves && ($this->preservesScriptStateWrapper)($wrapper)),
             array(self::STAGE_IDENTITY, 'child_has_runtime_attributes', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])),
             // A published native control replaces its box's tag, class and
             // style with the source control's: a wrapper folded onto it, such
@@ -208,7 +209,7 @@ final class WrapperDecision
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity, bool $deviceMoves = false): bool
     {
         if ('child_has_runtime_attributes' !== $refusal->reason) return false;
         foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
@@ -216,7 +217,7 @@ final class WrapperDecision
                 && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
         }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
-        return null === $this->preflight($wrapper, $childBlock);
+        return null === $this->preflight($wrapper, $childBlock, $deviceMoves);
     }
 
     /**
