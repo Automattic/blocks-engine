@@ -956,7 +956,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
-            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
+            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements, $this->styleResolver),
              $capturedDialogConverter,
              new CapturedChoiceGroupConverter(
                  $this->session,
@@ -1439,6 +1439,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // conversion and keeps every downstream pass — style matching, selector
         // projection, rich-text materialization — from ever observing it.
         NonRenderedMetadata::prune($body);
+        // Before anything reads an image's surroundings.
+        Support\DeviceImageSources::fold($body);
         // Before author selectors are prepared: a marker recorded for a
         // redundant hide would outlive the class.
         SourceDom::dropNestedDeviceIslandClasses($body);

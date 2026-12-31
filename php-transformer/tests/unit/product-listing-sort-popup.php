@@ -79,6 +79,66 @@ $pages = array_map(static fn (array $file): array => $compiler->compilePreparedP
 $assert(array('shop/index.html' => array('sort')) === $sorts((new ArtifactCompiler())->compile($artifact)->toArray()), 'The whole compile sorts the listing page.');
 $assert(array('shop/index.html' => array('sort')) === $sorts($compiler->compose($shared, $pages)->toArray()), 'The staged compile sorts the listing page.');
 
+// A desktop shows the choice in its button, a phone a word that opens radios.
+// Both order the one listing, so they share one select and its options.
+$device = static fn (string $marker, string $class, string $control): string => '<div class="' . $class . '" data-blocks-engine-capture-device-' . $marker . '="phone">' . $control . '</div>';
+$gate = '<style data-blocks-engine-capture-device-visibility>html[data-blocks-engine-capture-selected-document="phone"] [data-blocks-engine-capture-device-hide~="phone"]{display:none!important}</style>';
+$phoneButton = str_replace(array('arrange-panel', 'class="arrange"', 'Sortieren</button>'), array('phone-panel', 'class="word"', '<b>Tri</b></button>'), $radios($orders));
+$resting = '<div role="dialog" inert class="resting">' . implode('', array_map(static fn (string $label): string => '<label><input type="radio" name="resting">' . $label . '</label>', $orders)) . '</div>';
+$pair = $device('hide', 'wide', '<div class="slot">' . $menu($orders) . '</div>');
+$shared = $compile($gate . $pair . $device('only', 'narrow', $phoneButton . $resting), $grid($price));
+$assert(1 === substr_count($shared['markup'], '<select') && 1 === substr_count($shared['markup'], '>Empfohlen</option>'), 'Both buttons share one select: ' . $shared['markup']);
+$assert(! str_contains($shared['markup'], 'resting') && ! str_contains($shared['markup'], 'type="radio"'), 'The panel out of reach does not repeat the options.');
+$attributes = static function (string $class) use ($shared): array {
+    preg_match_all('/<!-- wp:[\\w\\/-]+ (\\{.*?\\}) \\/?-->/', $shared['markup'], $blocks);
+    foreach ($blocks[1] as $json) {
+        $attrs = json_decode($json, true);
+        if (in_array($class, explode(' ', (string) ($attrs['className'] ?? '')), true)) return ($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array()) + array('className' => $attrs['className']);
+    }
+    return array();
+};
+$box = $attributes('arrange');
+$assert('word' === (json_decode($box['data-blocks-engine-capture-device-class'] ?? '', true)['phone'] ?? null) && str_contains(json_decode($box['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? '', 'position:relative'), 'The phone sees its own button: ' . json_encode($box));
+$assert('narrow' === (json_decode($attributes('wide')['data-blocks-engine-capture-device-class'] ?? '', true)['phone'] ?? null), 'The phone sees its own region.');
+$assert('display:contents' === (json_decode($attributes('slot')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'A wrapper only the desktop has gives no box on the phone.');
+$assert(1 === preg_match('/<select[^>]*>/', $shared['markup']) && str_contains($shared['markup'], 'opacity:0'), 'On the phone the select lies unseen over the word.');
+$assert(1 === count(array_filter($shared['listings'][0]['controls'], static fn (array $control): bool => 'sort' === $control['kind'])), 'The listing has one sort control.');
+// Each device calls the control by the words it shows: both captions stand in
+// one box, and what a device hides is no part of the name it gives the control.
+$assert(1 === preg_match('/<select[^>]* aria-labelledby="([^"]+)"/', $shared['markup'], $named) && ! preg_match('/<select[^>]* aria-label="/', $shared['markup']), 'Each device names the select by its own caption: ' . $shared['markup']);
+$assert(1 === substr_count($shared['markup'], ' id="' . $named[1] . '"') && 1 === preg_match('/<div id="' . preg_quote($named[1], '/') . '"[^>]*class="[^"]*\\barrange\\b/', $shared['markup']), 'The name is read from the box of the button: ' . $shared['markup']);
+$same = $compile($gate . $pair . $device('only', 'narrow', str_replace('Tri', 'Sortieren', $phoneButton)), $grid($price));
+$assert(1 === substr_count($same['markup'], '<select') && str_contains($same['markup'], ' aria-label="Sortieren"') && ! str_contains($same['markup'], 'aria-labelledby'), 'Devices with one name for it keep that name.');
+$spoken = $compile($gate . $pair . $device('only', 'narrow', str_replace('class="word"', 'class="word" aria-label="Reihenfolge"', $phoneButton)), $grid($price));
+$assert(1 === substr_count($spoken['markup'], '<select') && ! str_contains($spoken['markup'], 'aria-labelledby'), 'A name no device shows as text is not read from the page.');
+// The unseen select has a place on the phone: what holds it there is a box as
+// large as the button, not an element without one.
+$assert('position:absolute;inset:0' === (json_decode($attributes('choice')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'The select lies in a box on the phone: ' . json_encode($attributes('choice')));
+// The desktop's caption is painted by a box the phone has no use for: there it
+// holds a hidden caption and the unseen select. Its colour stays the block's
+// own setting, as it is without a phone button.
+$tinted = '<style>.slot{color:#112233}.arrange .inner{display:flex;color:rgb(var(--ink,64,54,47))}</style>';
+$row = $device('hide', 'wide', '<div class="slot">' . str_replace(array('<span>Sortieren:</span>', '<svg'), array('<div class="inner"><span>Sortieren:</span>', '</div><svg'), $menu($orders)) . '</div>');
+$ownColor = static function (string $markup, string $class): ?string {
+    preg_match_all('/<!-- wp:[\\w\\/-]+ (\\{.*?\\}) \\/?-->/', $markup, $blocks);
+    foreach ($blocks[1] as $json) {
+        $attrs = json_decode($json, true);
+        if (in_array($class, explode(' ', (string) ($attrs['className'] ?? '')), true)) return preg_replace('/^var:preset\|color\|/', '', $attrs['style']['color']['text'] ?? $attrs['textColor'] ?? '') ?: null;
+    }
+    return null;
+};
+$alone = $compile($gate . $tinted . $row, $grid($price));
+$both = $compile($gate . $tinted . $row . $device('only', 'narrow', $phoneButton . $resting), $grid($price));
+$assert(1 === substr_count($both['markup'], '<select'), 'The tinted button is shared too.');
+$assert(null !== $ownColor($alone['markup'], 'inner') && $ownColor($alone['markup'], 'inner') === $ownColor($both['markup'], 'inner'), 'The shared caption keeps its colour setting: ' . json_encode(array($ownColor($alone['markup'], 'inner'), $ownColor($both['markup'], 'inner'))));
+// A box whose text the phone does show has two colours, so neither is its own.
+$seen = static fn (string $text): string => $gate . '<style>.shell .tint{color:rgb(var(--ink,64,54,47))}</style><div class="shell"><div class="tint" data-blocks-engine-capture-device-class="' . htmlspecialchars('{"phone":"","desktop":"tint"}') . '" data-blocks-engine-capture-device-inline="' . htmlspecialchars('{"phone":"display:contents"}') . '"><p>Ask us</p>' . $text . '</div></div>';
+$assert(null === $ownColor($compile($seen('<p>Any time</p>'), $grid($price))['markup'], 'tint'), 'A colour the phone replaces on visible text stays with the stylesheet.');
+// Other choices, or more than the button in the phone's region: two controls.
+$fewer = $device('only', 'narrow', str_replace(array('arrange-panel', 'class="arrange"'), array('phone-panel', 'class="word"'), $radios(array_slice($orders, 0, 4, true))));
+$assert(2 === substr_count($compile($gate . $pair . $fewer, $grid($price))['markup'], '<select'), 'Devices with different choices keep a control each.');
+$assert(2 === substr_count($compile($gate . $pair . $device('only', 'narrow', $phoneButton . '<p>Filter</p>'), $grid($price))['markup'], '<select'), 'Other content beside the phone button keeps its region.');
+
 // Nothing to order: the same popup over articles stays a popup, and so does a
 // popup over products that chooses something else.
 $articles = $compile($menu($orders), $grid('<p>Read the whole story.</p>'));

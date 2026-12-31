@@ -57,4 +57,37 @@ foreach (array($picture, '<a class="photo-link" href="/photo">' . $picture . '</
     $references = (new ReferenceAnalyzer())->htmlReferenceCandidates($source, 'index.html');
     $assert(14 === count($references) - (str_contains($source, '<a') ? 1 : 0), 'asset analysis sees all source candidates and fallback');
 }
+// A custom element's own picture stays with its runtime. The capture's picture
+// offers each device the file it was served, so it is one native image.
+foreach (array('' => false, ' data-blocks-engine-capture-device-sources=""' => true) as $mark => $native) {
+    $source = '<photo-grid><div class="frame"><picture style="display:contents"' . $mark . '><source media="(max-width:320px)" srcset="/media/cake-phone.webp 1x, /media/cake-phone-2.webp 2x"><img src="/media/cake.webp" srcset="/media/cake.webp 1x, /media/cake-2.webp 2x" class="photo" alt="Cake"></picture></div></photo-grid>';
+    $markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main>' . $source . '</main>')))->toArray()['serialized_blocks'];
+    $assert($native === (1 === preg_match('~<!-- wp:image (\{.*?\}) -->(.*?)<!-- /wp:image -->~s', $markup, $match)), 'custom element picture is ' . ($native ? 'one native image: ' : 'left to its runtime: ') . $markup);
+    if (!$native) continue;
+    $attrs = json_decode($match[1], true);
+    $assert(array(array('media' => '(max-width:320px)', 'srcset' => '/media/cake-phone.webp 1x, /media/cake-phone-2.webp 2x')) === $attrs['metadata']['blocksEngineImageSelection']['sources'], 'the phone keeps its own files');
+    $rendered = ($GLOBALS['imageSelectionRenderer'])($match[2], array('attrs' => $attrs));
+    $assert(1 === substr_count($rendered, '<img') && str_contains($rendered, '<source media="(max-width:320px)" srcset="/media/cake-phone.webp 1x, /media/cake-phone-2.webp 2x">'), 'one image offers the phone its files');
+    $assert(!str_contains($markup . $rendered, 'capture-device-sources'), 'the mark is consumed');
+}
+// Its figure is that of a plain image: a figure without a box, which stands in
+// for a picture without one, could not be clicked in the editor.
+$figure = static function (string $before, string $after): array {
+    $html = '<style>.frame{width:90px;height:90px}.photo{width:100%;height:100%;object-fit:cover}</style><main><div class="frame">' . $before . '<img src="/media/cake.webp" srcset="/media/cake.webp 1x, /media/cake-2.webp 2x" class="photo" id="cake" alt="Cake">' . $after . '</div></main>';
+    $markup = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['serialized_blocks'];
+    preg_match('~<!-- wp:image (\{.*?\}) -->(.*?)<!-- /wp:image -->~s', $markup, $match);
+    return array(json_decode($match[1] ?? '{}', true), $match[2] ?? '');
+};
+[$plain, $plainMarkup] = $figure('', '');
+[$offered, $offeredMarkup] = $figure('<picture style="display:contents" data-blocks-engine-capture-device-sources=""><source media="(max-width:320px)" srcset="/media/cake-phone.webp 1x, /media/cake-phone-2.webp 2x">', '</picture>');
+$assert($plainMarkup === $offeredMarkup && ($plain['className'] ?? '') === ($offered['className'] ?? ''), 'the figure is the plain image\'s: ' . $plainMarkup . ' against ' . $offeredMarkup);
+$assert(!str_contains($offeredMarkup . json_encode($offered), 'device-image-sources'), 'no note of the compiler ships');
+// Markup that ships as it is keeps the picture.
+$image = Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseDocument('<body><p><picture data-blocks-engine-capture-device-sources=""><source media="(max-width:320px)" srcset="/a-1.webp 1x"><img src="/a.webp" alt=""></picture></p></body>')->getElementsByTagName('body')->item(0);
+Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources::fold($image);
+foreach (array($image->getElementsByTagName('p')->item(0), $image->getElementsByTagName('img')->item(0)) as $shipped) {
+    $html = Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom::safeFallbackHtml($shipped);
+    $assert(str_contains($html, '<source media="(max-width:320px)" srcset="/a-1.webp 1x">') && 1 === substr_count($html, '</picture>') && !str_contains($html, 'device-image-sources'), 'shipped markup offers the files: ' . $html);
+}
+$assert(1 === substr_count(($GLOBALS['imageSelectionRenderer'])($offeredMarkup, array('attrs' => $offered)), 'id="cake"'), 'one element has the id');
 echo "PASS: native picture selection replay and replacement\n";

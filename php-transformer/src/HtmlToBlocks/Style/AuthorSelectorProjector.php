@@ -938,7 +938,7 @@ final class AuthorSelectorProjector
             }
         }
         if ( array() === $matches ) {
-            array_push($arms, ...$this->projectDeviceStateNavigation($selector, $context));
+            array_push($arms, ...$this->projectDeviceState($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms));
             $hostChildGuard = $this->innerHostChildGuard($hostChildArms, $context);
             $dormantControls = $this->projectDormantAncestorControlSelector($selector, $parsed, $context, $controlWrapper, $subjectArms, $hostChildGuard);
             if ( array() !== $dormantControls ) {
@@ -1487,9 +1487,13 @@ final class AuthorSelectorProjector
      * the device state it describes never shows. The state stays a live
      * predicate with its own weight.
      *
+     * Any other block that took over its source wrapper leaves a rule such as
+     * `.phone #title h1` without a subject in the same way. It follows the
+     * arms its resting form gets.
+     *
      * @return list<string>
      */
-    private function projectDeviceStateNavigation(string $selector, AuthorStylesheetProjectionContext $context): array
+    private function projectDeviceState(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
         $attribute = '(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')';
         if (1 !== preg_match('/^\s*(:where\(\[' . $attribute . '="[a-z]+"\]\))((?:\.-?[_a-zA-Z][\w-]*)+)\s+(?![>+~])(.+)$/sD', $selector, $gate)) return array();
@@ -1498,9 +1502,18 @@ final class AuthorSelectorProjector
         $parsed = $context->sourceStyles->parsedSelector($resting);
         if (! $state['supported'] || ! $parsed['supported']
             || array() !== $this->matchingSourceElements($gate[1] . $gate[2], $state, $context)) return array();
-        [$arms] = $this->projectNavigationSubjects($resting, $parsed, $this->matchingSourceElements($resting, $parsed, $context), $context);
+        $matches = $this->matchingSourceElements($resting, $parsed, $context);
+        if (array() === $matches) return array();
+        [$navigation, $others] = $this->projectNavigationSubjects($resting, $parsed, $matches, $context);
+        $arms = array_map(static fn (string $arm): string => ':root ' . $gate[1] . $gate[2] . substr($arm, strlen(':root')), $navigation);
+        if (array() === $others) return $arms;
+        $kept = $this->rewriteSourceTagTypes($resting, $parsed, $context);
+        foreach ($this->projectSelectorArms($resting, $context, $controlWrapper, $subjectArms, $semanticSubjectArms) as $arm) {
+            // An arm that still spells the source needs no copy: the rule itself is kept.
+            if ($arm !== $kept && $arm !== trim($resting) && str_starts_with($arm, $gate[1] . ' ')) $arms[] = $gate[1] . $gate[2] . substr($arm, strlen($gate[1]));
+        }
 
-        return array_map(static fn (string $arm): string => ':root ' . $gate[1] . $gate[2] . substr($arm, strlen(':root')), $arms);
+        return array_values(array_unique($arms));
     }
 
     /**

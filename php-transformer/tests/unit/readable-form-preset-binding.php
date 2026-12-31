@@ -11,8 +11,11 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // rule silently overrides the colour control of every enclosing block (#7227).
 $html = '<html><head><link rel="stylesheet" href="s.css"></head><body><main><section>'
     . '<p class="text-sm text-foreground/85">Book your catering</p>'
+    . '<p style="font-family:Georgia,serif">Ask about a morning or an evening reservation.</p>'
     . '<form method="post" class="booking"><div class="field"><label class="lbl" for="name">Name</label><input id="name" name="name" class="control"></div>'
     . '<div class="field"><label class="lbl" for="service">Service</label><div class="rounded-[10px] border border-input bg-secondary/50 px-3 py-2 text-sm font-medium text-foreground/85">School Catering</div></div>'
+    . '<p style="font-family:Georgia,serif">Booking details</p>'
+    . '<p style="font-family:Georgia,monospace">Alternate details</p>'
     . '<button type="submit" class="submit">Send</button></form>'
     . '</section></main></body></html>';
 // The colour reads a custom property, as utility CSS does: only the site
@@ -60,10 +63,26 @@ if ($chip['innerContent'][0] !== $chip['innerHTML']) {
     throw new RuntimeException('A bound readable paragraph keeps its innerContent in step with its innerHTML: ' . json_encode($chip));
 }
 
-// Only colours bind in the readable tree: the form provider keeps the
-// source's typography and spacing as compiled (its presentation contract).
+// Class typography and spacing remain owned by the form provider.
 if (isset($chip['attrs']['fontSize']) || isset($chip['attrs']['style']['spacing']) || isset($chip['attrs']['style']['typography'])) {
-    throw new RuntimeException('A readable form block binds only its colours: ' . json_encode($chip['attrs']));
+    throw new RuntimeException('A readable form block keeps its class typography and spacing: ' . json_encode($chip['attrs']));
+}
+
+// An exact inline font stack can use a preset in place without changing
+// selector priority or the fallback sequence. A different stack stays literal.
+$fontOf = static fn (string $text): ?array => $find($readable, static fn (array $block): bool => 'core/paragraph' === ($block['blockName'] ?? null) && str_contains((string) ($block['innerHTML'] ?? ''), $text));
+$exact = $fontOf('Booking details');
+$family = $exact['attrs']['style']['typography']['fontFamily'] ?? '';
+if (!preg_match('/^var\(--wp--preset--font-family--[\w-]+\)$/', $family)
+    || isset($exact['attrs']['fontFamily'])
+    || !str_contains($exact['innerHTML'], 'font-family:' . $family)
+    || $exact['innerContent'][0] !== $exact['innerHTML']
+) {
+    throw new RuntimeException('An exact readable font stack must bind in its inline slot: ' . json_encode($exact));
+}
+$other = $fontOf('Alternate details');
+if ('Georgia,monospace' !== ($other['attrs']['style']['typography']['fontFamily'] ?? null) || !str_contains($other['innerHTML'], 'font-family:Georgia,monospace')) {
+    throw new RuntimeException('A different fallback stack must stay literal: ' . json_encode($other));
 }
 
 // The page's own copy of the same text binds the same way.
