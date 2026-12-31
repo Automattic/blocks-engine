@@ -51,6 +51,12 @@ final class ListingQueryLoops
     /** @var array<string,list<array{href:string,text:string}>> Listing anchors by markup hash. */
     private array $anchorsByMarkup = array();
 
+    /** The post's tag links, as a card prints them. */
+    private ?PostLabelRows $labelRows = null;
+
+    /** @var array<int,string> The class lists picturelessBoxes() found for the template being built. */
+    private array $picturelessBoxes = array();
+
     /** Date forms proven by the cards of the template being built. */
     private ?PostBylineDates $cardDates = null;
 
@@ -138,6 +144,7 @@ final class ListingQueryLoops
         $archiveSources = array();
         $this->authors = $this->authorSlugs = $this->archiveMembers = $this->fullArchives = array();
         $this->cardDepths = null;
+        $this->labelRows = new PostLabelRows($taxonomyEntities);
         foreach ($taxonomyEntities as $entity) {
             if ('author' === $entity['kind']) {
                 $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
@@ -477,7 +484,7 @@ final class ListingQueryLoops
     public function cardFeaturedImage(string $markup, array $post, string $route): ?array
     {
         $slice = $this->cardFeaturedImageSlice($markup, $post, $route);
-        if (null !== $slice) return PostBlocks::leadImage($slice);
+        if (null !== $slice) return PostBlocks::leadImage($slice) ?? $this->paintedPicture($slice);
         $picture = $this->pictureBox($markup);
         return null === $picture ? null : array('asset_token' => $picture['asset_token'], 'alt' => '');
     }
@@ -506,13 +513,14 @@ final class ListingQueryLoops
             $alike = array();
             foreach ($index->ranges() as $range) {
                 $leaf = substr($slice, $range['offset'], $range['length']);
-                if (array() !== $index->children($range) || (!self::isResponsiveMedia($leaf) && 'image' !== PostBlocks::sourceBlockName($leaf)) || null === ($image = PostBlocks::leadImage($leaf))) continue;
+                if (array() !== $index->children($range)) continue;
+                $image = self::isResponsiveMedia($leaf) || 'image' === PostBlocks::sourceBlockName($leaf) ? PostBlocks::leadImage($leaf) : $this->paintedPicture($leaf);
+                if (null === $image) continue;
                 if (array() !== $this->anchors($leaf)) {
                     $linked = $linked || $this->linksOnlyToRoute($leaf, $card['route']);
                     continue;
                 }
-                // Numbered, lazy-loading and engine classes differ between cards of one design.
-                $place = implode(' ', preg_grep('/^(?:$|blocks-engine-|be-|has-|is-)|lazy|-\d+$/i', self::blockClasses($leaf), PREG_GREP_INVERT) ?: array());
+                $place = implode(' ', self::designClasses($leaf));
                 $alike[$place] = ($alike[$place] ?? 0) + 1;
                 $places[$place . '#' . $alike[$place]][] = array('leaf' => $leaf, 'picture' => (string) PostBlocks::imageIdentity($image), 'alt' => $image['alt']);
             }
@@ -533,6 +541,24 @@ final class ListingQueryLoops
             foreach ($places as $shown) $known += array_fill_keys(array_column($shown, 'leaf'), false);
         }
         $this->cardPictures = $known + $this->cardPictures;
+    }
+
+    /**
+     * The source classes that cards of one design share: numbered,
+     * lazy-loading and engine classes differ between them.
+     *
+     * @return array<string>
+     */
+    private static function designClasses(string $slice): array
+    {
+        return preg_grep('/^(?:$|blocks-engine-|be-|has-|is-)|lazy|-\d+$/i', self::blockClasses($slice), PREG_GREP_INVERT) ?: array();
+    }
+
+    /** @return array{asset_token:string,alt:string}|null The picture a class of its own paints on an empty box. */
+    private function paintedPicture(string $slice): ?array
+    {
+        $picture = $this->pictureBox($slice);
+        return null === $picture ? null : array('asset_token' => $picture['asset_token'], 'alt' => '');
     }
 
     private static function isResponsiveMedia(string $slice): bool
@@ -624,6 +650,7 @@ final class ListingQueryLoops
         if (array() === $children) {
             $known = $this->cardPictures[$slice] ?? null;
             if (null !== $known && true !== $known) return null;
+            if (true === $known && 'group' === PostBlocks::sourceBlockName($slice)) return $this->pictureBox($slice)['template'] ?? null;
             $links = $this->anchors($slice);
             if (!self::isResponsiveMedia($slice) && ('image' !== PostBlocks::sourceBlockName($slice) || (array() === $links && true !== $known && !isset(PostBlocks::sourceAttributes($slice)['metadata']['blocksEngineImageSelection'])))) return null;
             if (!$this->linksOnlyToRoute($slice, $route)) return null;
@@ -633,10 +660,60 @@ final class ListingQueryLoops
         if (1 !== count($children) || 'group' !== PostBlocks::sourceBlockName($slice)) return null;
         $child = $children[0];
         $relative = $child['offset'] - $range['offset'];
-        $box = substr_replace($slice, '', $relative, $child['length']);
-        if ('' !== ListingExcerptProjection::text($box) || preg_match('/<(?:a|img|svg|video|audio|iframe|button|input)\b/i', $box)) return null;
+        if (!self::isBlank(substr_replace($slice, '', $relative, $child['length']))) return null;
         $image = $this->cardImageSlot($index, $child, $route);
         return null === $image ? null : substr_replace($slice, $image, $relative, $child['length']);
+    }
+
+    /** Whether the other card's box is this thumbnail's box without a picture in it. */
+    private static function isThumbnailBox(string $thumbnail, string $other): bool
+    {
+        $classes = self::designClasses($thumbnail);
+        return 'group' === PostBlocks::sourceBlockName($thumbnail) && 'group' === PostBlocks::sourceBlockName($other) && array() !== $classes
+            && array() === array_diff($classes, self::designClasses($other)) && self::isBlank($other);
+    }
+
+    /**
+     * What a card without a picture looks like: the class list of each box
+     * that differs from the pictured cards' box, by block offset. Posts whose
+     * picture is only missing keep the pictured design, by a field of theirs.
+     *
+     * @param list<array<string,string>> $boxes Each card's box markup by the template card's box.
+     * @param list<array<string,mixed>> $cards
+     * @param list<bool> $pictured
+     * @param array<string,array<string,string>> $fields
+     * @return array<int,string>
+     */
+    private static function picturelessBoxes(array $boxes, array $cards, array $pictured, array &$fields): array
+    {
+        if (!in_array(false, $pictured, true) || !in_array(true, $pictured, true)) return array();
+        // Numbered classes are one card's own; measured geometry alone is no other design.
+        $design = static fn(array $list): array => preg_grep('/^be-inline-geometry-/', $list, PREG_GREP_INVERT) ?: array();
+        $classes = static fn(string $box): array => preg_match('/-->\s*<[^>]*\sclass="([^"]*)"/', $box, $match)
+            ? preg_grep('/^(?!blocks-engine-|be-).*-\d+$/', preg_split('/\s+/', $match[1], -1, PREG_SPLIT_NO_EMPTY) ?: array(), PREG_GREP_INVERT) ?: array() : array();
+        $common = array();
+        foreach (array_keys(array_filter($pictured)) as $card) foreach ($boxes[$card] as $key => $box) $common[$key] = array_intersect($common[$key] ?? $classes($box), $classes($box));
+        $without = array();
+        foreach (array_keys($pictured, false, true) as $card) {
+            $other = array_filter($common, static fn(array $kept, string $key): bool => array() !== array_diff($design($kept), $classes($boxes[$card][$key])), ARRAY_FILTER_USE_BOTH);
+            if (array() !== $other) $without[] = $card;
+        }
+        if (array() === $without) return array();
+        foreach (array_keys($pictured, false, true) as $card) if (!in_array($card, $without, true)) $fields[$cards[$card]['post']['source_path']][ListingFieldProjection::PICTURE_KEY] = 'missing';
+        $changed = array();
+        foreach ($common as $key => $kept) {
+            $lists = array_map(static fn(int $card): array => $classes($boxes[$card][$key]), $without);
+            $own = array_intersect($lists[0], ...$lists);
+            if (array() === array_diff($design($kept), $own) && array() === array_diff($design($own), $kept)) continue;
+            $changed[$cards[0]['offset'] + (int) substr($key, 4)] = implode(' ', $own);
+        }
+        return $changed;
+    }
+
+    /** Whether a card box holds no text, media or control. */
+    private static function isBlank(string $slice): bool
+    {
+        return '' === ListingExcerptProjection::text($slice) && !preg_match('/<(?:a|img|svg|video|audio|iframe|button|input)\b/i', $slice);
     }
 
     /**
@@ -1108,7 +1185,10 @@ final class ListingQueryLoops
         // the fullest card as the template so its optional slot still exists.
         $blocks = static fn(array $card): int => count(array_filter($documentIndex->ranges(), static fn(array $range): bool => $range['offset'] >= $card['offset'] && $range['offset'] + $range['length'] <= $card['offset'] + $card['length']));
         $templateCards = $cards;
-        usort($templateCards, static fn(array $a, array $b): int => $blocks($b) <=> $blocks($a));
+        $rank = array();
+        foreach ($cards as $index => $card) $rank[$index] = array($blocks($card), null !== $this->cardFeaturedImage(substr($markup, $card['offset'], $card['length']), $card['post'], $card['route']));
+        uksort($templateCards, static fn(int $a, int $b): int => array($rank[$b], $a) <=> array($rank[$a], $b));
+        $templateCards = array_values($templateCards);
         $first = $templateCards[0];
         // Backgrounds are per-post only with evidence from every card, not
         // merely because the template card happens to use its lead image.
@@ -1233,7 +1313,7 @@ final class ListingQueryLoops
             $failure ??= 'title';
             return $this->fullArticleTemplate($documentIndex, $cards);
         }
-        $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards));
+        $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards) + $this->perCardClasses($transformed['markup'], $markup, $cards));
         if (null !== $authored && str_contains($template, 'blocksEngineListingExcerpt')) {
             $this->authoredExcerpts += $authored['excerpts'];
             foreach ($excerptOverrides as $source => $text) $fields[$source][ListingExcerptProjection::META_KEY] = $text;
@@ -1385,6 +1465,7 @@ final class ListingQueryLoops
                 // HTML lowering represents an empty source div as a group,
                 // but its text-bearing counterpart as a synthetic paragraph.
                 $attrs = PostBlocks::sourceAttributes($leaf);
+                $box = $leaf;
                 if (array() === $children && 'group' === PostBlocks::sourceBlockName($leaf) && str_contains((string) ($attrs['className'] ?? ''), 'blocks-engine-empty-visual-group') && '' === ListingExcerptProjection::text($leaf)) {
                     $attrs['className'] = trim(str_replace('blocks-engine-empty-visual-group', 'blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph', $attrs['className']));
                     $leaf = '<!-- wp:paragraph ' . BlockAttributes::encode($attrs) . ' --><p class="' . htmlspecialchars($attrs['className'], ENT_QUOTES, 'UTF-8') . '"></p><!-- /wp:paragraph -->';
@@ -1398,7 +1479,7 @@ final class ListingQueryLoops
                     continue;
                 }
                 $image = $singleImage ? $this->cardImageSlot($sliceIndex, $range, $card['route']) : null;
-                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => null === $image ? array_column($children, 'offset') : array(), 'name' => null === $image ? $name : 'featured-image', 'short' => $short, 'image' => $image);
+                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => null === $image ? array_column($children, 'offset') : array(), 'name' => null === $image ? $name : 'featured-image', 'short' => $short, 'image' => $image, 'box' => $box);
             }
             // Lowering can merge nested source groups when the surrounding
             // box has no other child. Align the same children through that
@@ -1443,8 +1524,16 @@ final class ListingQueryLoops
                     $children = $align($node['children'], $other['children'], $template, $tree);
                     $rest = $align(array_slice($expected, 1), array_slice($actual, 1), $template, $tree);
                     if (null !== $children && null !== $rest) {
-                        $matches[] = array_merge(array() === $node['children'] ? array($other) : $children, $rest);
+                        // Boxes travel beside the leaves under string keys.
+                        $box = array() === $node['children'] && 'featured-image' !== $node['name'] ? array() : array('box:' . $expected[0] => $other['box']);
+                        $matches[] = array_merge($box, array() === $node['children'] ? array($other) : $children, $rest);
                     }
+                }
+                // A card without a picture keeps the thumbnail's box, or one
+                // box that lowering merged from it and its empty thumbnail.
+                if ('featured-image' === $node['name'] && 'featured-image' !== $other['name'] && isset($other['box']) && self::isThumbnailBox($node['markup'], $other['box'])) {
+                    $rest = $align(array_slice($expected, 1), array_slice($actual, 1), $template, $tree);
+                    if (null !== $rest) $matches[] = array_merge(array('box:' . $expected[0] => $other['box'], null), $rest);
                 }
             }
             if ($node['short'] || 'featured-image' === $node['name']) {
@@ -1455,11 +1544,14 @@ final class ListingQueryLoops
             return $memo[$key] = 1 === count($matches) ? $matches[0] : null;
         };
         $aligned = array();
+        $boxes = array();
         foreach ($trees as $treeIndex => $tree) {
             $memo = array();
             $card = $foldedCards[$treeIndex - count($cards)] ?? null;
             if (null !== $card && isset($aligned[$card['post']['source_path']])) continue;
             $row = $align(array(array_key_first($trees[0])), array(array_key_first($tree)), $trees[0], $tree);
+            $box = array_filter($row ?? array(), 'is_string', ARRAY_FILTER_USE_KEY);
+            if (null !== $row) $row = array_values(array_diff_key($row, $box));
             if (null !== $card) {
                 if (null === $row) continue;
                 $card['leaves'] = array();
@@ -1469,10 +1561,12 @@ final class ListingQueryLoops
             }
             if (null === $row) return null;
             $rows[] = $row;
+            $boxes[] = $box;
         }
         $foldedCards = array_values($aligned);
         $bound = array();
         $bodyTexts = array();
+        $this->picturelessBoxes = array();
         foreach ($rows[0] as $index => $first) {
             $optional = in_array(null, array_column($rows, $index), true);
             if ('share-control' === $first['name']) {
@@ -1491,7 +1585,13 @@ final class ListingQueryLoops
                         $bound[$first['offset']] = $image;
                     }
                 }
-                if ($optional) {
+                $slot = 'box:' . ($first['offset'] - $cards[0]['offset']);
+                if ($optional && !array_filter($boxes, static fn(array $box): bool => !isset($box[$slot]))) {
+                    // The box stays, and core prints no picture for a post without one.
+                    $this->picturelessBoxes = self::picturelessBoxes($boxes, $cards, array_map(static fn(array $row): bool => null !== $row[$index], $rows), $fields);
+                    $box = $this->picturelessBoxes[$first['offset']] ?? null;
+                    if (null !== $box) $bound[$first['offset']] = ListingFieldProjection::withoutPicture($first['image'], $box);
+                } elseif ($optional) {
                     $presence = array();
                     foreach ($rows as $cardIndex => $row) $presence[$cards[$cardIndex]['post']['source_path']] = null === $row[$index] ? '0' : '1';
                     ksort($presence);
@@ -1500,6 +1600,17 @@ final class ListingQueryLoops
                     foreach ($foldedCards as $card) $presence[$card['post']['source_path']] = null === $card['leaves'][$first['offset']] ? '0' : '1';
                     foreach ($presence as $source => $value) $fields[$source][$key] = $value;
                 }
+                continue;
+            }
+            $labels = $optional ? null : $this->labelRow($cards, array_column(array_column($rows, $index), 'markup'));
+            if (null !== $labels) {
+                $bound[$first['offset']] = $labels;
+                continue;
+            }
+            $comments = $optional ? null : ListingFieldProjection::comments(array_column(array_column($rows, $index), 'markup'), array_column($cards, 'route'));
+            if (null !== $comments) {
+                $bound[$first['offset']] = $comments['markup'];
+                foreach ($comments['counts'] as $cardIndex => $count) if ('0' !== $count) $fields[$cards[$cardIndex]['post']['source_path']][ListingFieldProjection::COMMENTS_KEY] = $count;
                 continue;
             }
             $line = $optional ? null : $this->datedOrBylineRow($markup, $cards, array_column($rows, $index), $foldedCards, $fields);
@@ -1574,6 +1685,23 @@ final class ListingQueryLoops
             foreach ($foldedValues as $source => $value) $fields[$source][$key] = $value;
         }
         return $bound;
+    }
+
+    /**
+     * A row that links to exactly the post's tags on every card.
+     *
+     * @param list<array<string,mixed>> $cards
+     * @param list<string> $rows
+     */
+    private function labelRow(array $cards, array $rows): ?string
+    {
+        $slot = null;
+        foreach ($rows as $index => $row) {
+            $terms = $this->labelRows?->cardSlot($row, $cards[$index]['post']);
+            if (null === $terms) return null;
+            $slot ??= $terms;
+        }
+        return $slot;
     }
 
     /**
@@ -2038,6 +2166,7 @@ final class ListingQueryLoops
                 $slice = $inner;
             }
         }
+        if (isset($this->picturelessBoxes[$range['offset']])) $slice = ListingFieldProjection::withoutPicture($slice, $this->picturelessBoxes[$range['offset']]);
         return array('markup' => $slice, 'title' => $foundTitle, 'content' => $emittedContent && !$foundTitle);
     }
 
@@ -2268,6 +2397,23 @@ final class ListingQueryLoops
         }
         if (2 > count($placements)) return array();
         return array_fill_keys(array_merge(...array_values($placements)), true);
+    }
+
+    /**
+     * Classes that name one card's post: a number no other card repeats
+     * (`post-512`), or the picture a class paints where the loop has an image.
+     *
+     * @param array<int,array{offset:int,length:int}> $cards @return array<string,true>
+     */
+    private function perCardClasses(string $template, string $markup, array $cards): array
+    {
+        preg_match_all('/\sclass="([^"]*)"/', $template, $lists);
+        $classes = array_fill_keys(preg_split('/\s+/', implode(' ', array_merge($lists[1], BlockCommentClasses::values($template))), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+        $own = str_contains($template, '<!-- wp:post-featured-image') ? array_intersect_key($classes, $this->classBackgrounds) : array();
+        foreach (self::sourceClasses(preg_grep('/-\d+$/', array_map('strval', array_keys($classes))) ?: array()) as $class) {
+            foreach ($cards as $card) if (!preg_match('/(?<![\w-])' . preg_quote($class, '/') . '(?![\w-])/', substr($markup, $card['offset'], $card['length']))) { $own[$class] = true; break; }
+        }
+        return $own;
     }
 
     /**

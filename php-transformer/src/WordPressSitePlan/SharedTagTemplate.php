@@ -452,6 +452,10 @@ add_filter( 'render_block', static function ( string $html ): string {
         if ( '#blocks-engine-archive-post-comments' === $href ) {
             $url = get_permalink();
             if ( $url ) $tag->set_attribute( 'href', $url . '#comments' );
+            $comments = max( (int) get_comments_number(), (int) get_post_meta( get_the_ID(), 'blocks_engine_listing_comments', true ) );
+            while ( $tag->next_token() && 'A' !== $tag->get_tag() ) {
+                if ( '#text' === $tag->get_token_name() && preg_match( '/^\s*\d+\s*$/', $tag->get_modifiable_text() ) ) $tag->set_modifiable_text( ' ' . $comments . ' ' );
+            }
         } elseif ( '#blocks-engine-archive-term' === $href && is_tag() ) {
             $url = get_term_link( get_queried_object() );
             if ( is_string( $url ) ) $tag->set_attribute( 'href', $url );

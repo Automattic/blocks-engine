@@ -102,6 +102,30 @@ final class PostLabelRows
     }
 
     /**
+     * A listing card's row of its post's tags, as the block that prints them
+     * for any post. A control the source hides in the row (a "more" button
+     * for rows that overflow) is not part of it.
+     *
+     * @param array<string,mixed> $post
+     */
+    public function cardSlot(string $row, array $post): ?string
+    {
+        $terms = $this->terms[$post['source_path']] ?? array();
+        if (array() === $terms || !preg_match('/\brel="[^"]*\btag\b/i', $row)) return null;
+        $document = PostBlocks::document('<div>' . $row . '</div>');
+        foreach (iterator_to_array($document->getElementsByTagName('span')) as $element) {
+            if ('true' === $element->getAttribute('aria-hidden') && 1 === preg_match('/(?:^|;)\s*display:\s*none\b/', $element->getAttribute('style'))) $element->parentNode?->removeChild($element);
+        }
+        $serialize = PostBlocks::serializer($row, $document);
+        $row = implode('', array_map($serialize, iterator_to_array($document->getElementsByTagName('div')->item(0)?->childNodes ?? array())));
+        $index = new BlockMarkupIndex($row);
+        $range = $index->ranges()[0] ?? null;
+        $read = null === $range ? null : $this->read($index, $range, $terms);
+        $levels = null === $read ? null : $this->levels($index, array($range), $read, count($terms));
+        return null === $levels ? null : self::withSeparator($levels[0]['markup'], $read['separator'] ?? ' ');
+    }
+
+    /**
      * The row boxes most of these posts share, outermost first.
      *
      * @param array<int,array<string,mixed>> $posts
