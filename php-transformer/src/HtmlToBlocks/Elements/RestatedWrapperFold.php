@@ -75,6 +75,7 @@ final class RestatedWrapperFold
     public const WRAPPER_DECLARATION_UNRESTATABLE = 'wrapper_declaration_unrestatable';
     public const CHILD_RELATIVE_TO_WRAPPER = 'child_relative_to_wrapper';
     public const DEVICE_CLASS_READS_WRAPPER = 'device_class_reads_wrapper';
+    public const DEVICE_STYLE_READS_WRAPPER = 'device_style_reads_wrapper';
 
     /**
      * The proof gives the child a projected wrapper attribute under this
@@ -347,6 +348,8 @@ final class RestatedWrapperFold
         $this->provenDeclarations = null;
         try {
             if ($this->deviceClassesReadWrapper($wrapper, $child)) return self::failure(self::DEVICE_CLASS_READS_WRAPPER, '');
+            $contested = $this->deviceStyleReadsWrapper($wrapper, $child);
+            if (null !== $contested) return self::failure(self::DEVICE_STYLE_READS_WRAPPER, $contested);
             $this->stateSatisfied = true;
             $this->stateRead = false;
             $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated, null, $movedTag);
@@ -416,6 +419,65 @@ final class RestatedWrapperFold
         }
         return false;
     }
+
+    /**
+     * The property that could make the fold show where the capture overlay
+     * swaps the child's inline style ({@see CaptureEvidence::DEVICE_INLINE}),
+     * or null. The proof reads the source document's style only, so what any
+     * device's style states, or no longer states, must be nothing the
+     * wrapper's rules declare for the child to take, unless every device's
+     * style states it over them. A font size among it must resolve no length
+     * they bring.
+     */
+    private function deviceStyleReadsWrapper(DOMElement $wrapper, DOMElement $child): ?string
+    {
+        if (! $child->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return null;
+        $styles = json_decode($child->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (! is_array($styles)) return CaptureEvidence::DEVICE_INLINE;
+        $swapped = array();
+        $styles = array(SourceDom::attr($child, 'style'), ...array_values($styles));
+        foreach ($styles as $style) {
+            if (! is_string($style)) return CaptureEvidence::DEVICE_INLINE;
+            foreach (array_unique(array_map('strtolower', array_map('strval', array_keys(SourceDeclarations::parse($style))))) as $property) $swapped[$property] = ($swapped[$property] ?? 0) + 1;
+        }
+        if (array() === $swapped) return null;
+
+        $this->stateSatisfied = true;
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $reached = array_diff_key($this->matched($wrapper, $cache, array()), $this->matched($child, $cache, array()));
+        $fontSwapped = isset($swapped['font']) || isset($swapped['font-size']);
+        $important = array();
+        foreach ($reached as $entry) {
+            foreach ($entry['declarations'] as $property => $value) if (1 === preg_match('/!\s*important\s*$/i', (string) $value)) $important[strtolower((string) $property)] = true;
+        }
+        foreach (self::boxDeclarations($reached, $wrapper) as [$name, $value]) {
+            // Every device's own inline style beats a plain rule.
+            if (count($styles) === ($swapped[$name] ?? 0) && ! isset($important[$name])) continue;
+            if ($fontSwapped && ! $this->isUnresolvedToken($name) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $value)) return $name;
+            foreach (array_keys($swapped) as $property) {
+                if (self::covers($name, $property) || self::covers($property, $name)) return $name;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the property is a custom one no `@property` rule registers: its
+     * value is inherited as written, so a relative length in it is resolved
+     * where a `var()` reads it, whichever element states it.
+     */
+    private function isUnresolvedToken(string $property): bool
+    {
+        if (! str_starts_with($property, '--')) return false;
+        if (null === $this->registeredProperties) {
+            preg_match_all('/@property\s+(--[\w-]+)/i', $this->session->authorStyleAnalysis()->combinedCss(), $registered);
+            $this->registeredProperties = array_fill_keys(array_map('strtolower', $registered[1]), true);
+        }
+        return ! isset($this->registeredProperties[strtolower($property)]);
+    }
+
+    /** @var array<string, true>|null Custom properties the author CSS registers. */
+    private ?array $registeredProperties = null;
 
     /** @return list<string> The classes and ids a selector names, as `.class` and `#id`. */
     private static function namedTokens(string $selector): array
@@ -1015,7 +1077,7 @@ final class RestatedWrapperFold
                         // wrapper's font; declared on a child with its own font
                         // size it would resolve against the child's.
                         // Captured font sizes that agree resolve it alike.
-                        if ($fontSized && ! in_array($property, array('font', 'font-size'), true) && 1 === preg_match('/\d(?:em|ex|ch|lh|%)\b|\d%/i', $value)
+                        if ($fontSized && ! in_array($property, array('font', 'font-size'), true) && ! $this->isUnresolvedToken($property) && 1 === preg_match('/\d(?:em|ex|ch|lh|%)\b|\d%/i', $value)
                             && ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence)) {
                             return self::failure(self::INHERITED_TEXT_OVERRIDE, $property . ':relative');
                         }
