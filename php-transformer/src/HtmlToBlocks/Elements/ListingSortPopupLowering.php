@@ -22,11 +22,18 @@ use DOMElement;
  * The button's own box stays, so the control keeps its place and paint. The
  * select takes the place of the current choice where the button shows it;
  * otherwise it lies unseen over the button's fixed caption.
+ *
+ * Two devices can each have a button of their own for the same choice. They
+ * share one select, so its options are stored once: each device sees the
+ * button it had around it.
  */
 final class ListingSortPopupLowering
 {
     /** Internal note between `record()` and `lower()`; never leaves the compiler. */
     private const POPUP_ATTRIBUTE = 'data-blocks-engine-listing-sort-popup';
+
+    /** Marks the box of a lowered button until its select is placed. */
+    private const BOX_ATTRIBUTE = 'data-blocks-engine-listing-sort-box';
 
     private const TRIGGER_ONLY_ATTRIBUTES = array( 'type', 'role', 'tabindex', 'disabled', 'command', 'commandfor', 'popovertarget', 'popovertargetaction', 'onclick' );
 
@@ -78,6 +85,7 @@ final class ListingSortPopupLowering
         $controls = new ListingControlsRecognizer();
         $listings = $this->listings($body);
         $panels = array();
+        $lowered = array();
         foreach ( $triggers as [$trigger, $popup] ) {
             if ( ! is_array($popup) || ! is_array($popup['options'] ?? null) || ! isset($popup['options'][$popup['selected'] ?? -1]) ) {
                 continue;
@@ -87,7 +95,10 @@ final class ListingSortPopupLowering
                     // A projection may have given the popup another id.
                     $panels[(string) $popup['panel']] = true;
                     $panels[ListingControlsRecognizer::controlledId($trigger)] = true;
-                    $this->lowerTrigger($trigger, $popup['options'], $popup['selected']);
+                    $select = $this->lowerTrigger($trigger, $popup['options'], $popup['selected']);
+                    if ( null !== $select ) {
+                        $lowered[] = array('select' => $select, 'choice' => array($popup['options'], $popup['selected']), 'listing' => $listing);
+                    }
                     break;
                 }
             }
@@ -95,6 +106,154 @@ final class ListingSortPopupLowering
         unset($panels['']);
         foreach ( array_keys($panels) as $id ) {
             $this->removePanel($body, (string) $id);
+        }
+        foreach ( $lowered as $own ) {
+            foreach ( $lowered as $other ) {
+                if ( $own !== $other && $own['choice'] === $other['choice'] && $own['listing'] === $other['listing'] ) {
+                    $this->shareSelect($own['select'], $other['select'], array_column($own['choice'][0], 'label'));
+                }
+            }
+        }
+        foreach ( $lowered as $own ) {
+            for ( $node = $own['select']; $node instanceof DOMElement; $node = $node->parentNode ) {
+                $node->removeAttribute(self::BOX_ATTRIBUTE);
+            }
+        }
+    }
+
+    /**
+     * Give one device's button the select of the button the others have beside
+     * it. The device sees the shared elements with the classes and styles of
+     * its own button, and no box around them that only the others have.
+     *
+     * Only a select that lies over its button's caption can move: one inside
+     * the caption stands in wrappers of its own.
+     *
+     * @param list<string> $labels
+     */
+    private function shareSelect(DOMElement $select, DOMElement $other, array $labels): void
+    {
+        $theirs = $other->parentNode;
+        $region = $this->deviceRegion($other, CaptureEvidence::DEVICE_ONLY);
+        $device = null === $region ? '' : trim($region->getAttribute(CaptureEvidence::DEVICE_ONLY));
+        $shared = $this->deviceRegion($select, CaptureEvidence::DEVICE_HIDE);
+        if ( ! $theirs instanceof DOMElement || null === $region || null === $shared || 1 !== preg_match('/^[a-z][a-z0-9_-]{0,63}$/D', $device)
+            || 1 !== preg_match('/^position:absolute;/', $other->getAttribute('style')) || ($theirs !== $region && $theirs->parentNode !== $region)
+            || ! in_array($device, SourceDom::tokens($shared->getAttribute(CaptureEvidence::DEVICE_HIDE)), true)
+            || ! $this->follows($shared, $region) || ! $this->holdsOnly($region, $theirs, $labels) ) {
+            return;
+        }
+        $box = $select;
+        while ( $box !== $shared && $box->parentNode instanceof DOMElement && ! $box->hasAttribute(self::BOX_ATTRIBUTE) ) {
+            $box = $box->parentNode;
+        }
+        // The button may be the region itself on one side only.
+        if ( ($box === $shared) !== ($theirs === $region) ) {
+            return;
+        }
+
+        $hidden = array_values(array_diff(SourceDom::tokens($shared->getAttribute(CaptureEvidence::DEVICE_HIDE)), array($device)));
+        if ( array() === $hidden ) {
+            $shared->removeAttribute(CaptureEvidence::DEVICE_HIDE);
+        } else {
+            $shared->setAttribute(CaptureEvidence::DEVICE_HIDE, implode(' ', $hidden));
+        }
+        $this->present($select, $device, $other->getAttribute('class'), $other->getAttribute('style'));
+        for ( $node = $select; $node !== $shared && $node->parentNode instanceof DOMElement; $node = $parent ) {
+            $parent = $node->parentNode;
+            foreach ( iterator_to_array($parent->childNodes) as $sibling ) {
+                $sibling = $sibling === $node ? null : $this->element($sibling);
+                $sibling?->setAttribute(CaptureEvidence::DEVICE_HIDE, implode(' ', array_unique(array( ...SourceDom::tokens($sibling->getAttribute(CaptureEvidence::DEVICE_HIDE)), $device ))));
+            }
+            if ( $parent === $box ) {
+                $this->present($parent, $device, $theirs->getAttribute('class'), $theirs->getAttribute('style'));
+            } elseif ( $parent === $shared ) {
+                $this->present($parent, $device, $region->getAttribute('class'), $region->getAttribute('style'));
+            } else {
+                $this->present($parent, $device, '', 'display:contents');
+            }
+        }
+        foreach ( iterator_to_array($theirs->childNodes) as $child ) {
+            $child = $child === $other ? null : $this->element($child);
+            if ( null !== $child ) {
+                $child->setAttribute(CaptureEvidence::DEVICE_ONLY, $device);
+                $box->appendChild($child);
+            }
+        }
+        $region->parentNode?->removeChild($region);
+    }
+
+    /** The nearest element around a control that carries a device marker. */
+    private function deviceRegion(DOMElement $element, string $marker): ?DOMElement
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_ONLY) || $node->hasAttribute(CaptureEvidence::DEVICE_HIDE) ) {
+                return $node->hasAttribute($marker) ? $node : null;
+            }
+        }
+        return null;
+    }
+
+    /** Whether one element directly follows the other, so that either can stand for both. */
+    private function follows(DOMElement $first, DOMElement $second): bool
+    {
+        foreach ( array(array($first, $second), array($second, $first)) as [$node, $next] ) {
+            do {
+                $node = $node->nextSibling;
+            } while ( null !== $node && ! $node instanceof DOMElement && '' === trim((string) $node->textContent) );
+            if ( $node === $next ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a region holds a button and nothing else to keep. The panel the
+     * source had at rest, out of reach, offers the same choices again.
+     *
+     * @param list<string> $labels
+     */
+    private function holdsOnly(DOMElement $region, DOMElement $button, array $labels): bool
+    {
+        foreach ( $button === $region ? array() : iterator_to_array($region->childNodes) as $child ) {
+            if ( $child === $button || ( ! $child instanceof DOMElement && '' === trim((string) $child->textContent) ) ) {
+                continue;
+            }
+            if ( ! $child instanceof DOMElement || ! $child->hasAttribute('inert') || 'dialog' !== strtolower(SourceDom::attr($child, 'role'))
+                || array() !== array_filter($labels, fn (string $label): bool => ! str_contains($this->text($child), $label)) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A node as an element that can carry a device marker; null for blank text and comments. */
+    private function element(\DOMNode $node): ?DOMElement
+    {
+        if ( $node instanceof DOMElement ) {
+            return $node;
+        }
+        if ( ! $node instanceof \DOMText || '' === trim($node->data) || null === $node->ownerDocument ) {
+            return null;
+        }
+        $span = $node->ownerDocument->createElement('span');
+        $node->parentNode?->replaceChild($span, $node);
+        $span->appendChild($node);
+        return $span;
+    }
+
+    /** Record the classes and the inline style an element has on one device. */
+    private function present(DOMElement $element, string $device, string $class, string $style): void
+    {
+        $classes = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        $classes = is_array($classes) ? $classes : array('desktop' => $element->getAttribute('class'));
+        if ( $class !== $element->getAttribute('class') ) {
+            $element->setAttribute(CaptureEvidence::DEVICE_CLASS, (string) json_encode(array($device => $class) + $classes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        }
+        if ( $style !== $element->getAttribute('style') ) {
+            $styles = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+            $element->setAttribute(CaptureEvidence::DEVICE_INLINE, (string) json_encode(array($device => $style) + (is_array($styles) ? $styles : array()), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         }
     }
 
@@ -118,13 +277,14 @@ final class ListingSortPopupLowering
     }
 
     /** @param list<array{value: string, label: string}> $options */
-    private function lowerTrigger(DOMElement $trigger, array $options, int $selected): void
+    private function lowerTrigger(DOMElement $trigger, array $options, int $selected): ?DOMElement
     {
         $document = $trigger->ownerDocument;
         if ( null === $document || null === $trigger->parentNode ) {
-            return;
+            return null;
         }
         $box = $document->createElement('div');
+        $box->setAttribute(self::BOX_ATTRIBUTE, '');
         foreach ( iterator_to_array($trigger->attributes) as $attribute ) {
             $name = strtolower($attribute->nodeName);
             if ( ! in_array($name, self::TRIGGER_ONLY_ATTRIBUTES, true) && ! str_starts_with($name, 'aria-') && ! str_starts_with($name, CaptureEvidence::DIALOG_CLASS) && ! str_starts_with($name, CaptureEvidence::DISCLOSURE_CLASS) ) {
@@ -172,6 +332,8 @@ final class ListingSortPopupLowering
         $authored = trim($box->getAttribute('style'));
         $box->setAttribute('style', $style . $authored);
         $trigger->parentNode->replaceChild($box, $trigger);
+
+        return $select;
     }
 
     /** The innermost element of the button that shows only the current choice. */

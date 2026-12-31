@@ -79,6 +79,35 @@ $pages = array_map(static fn (array $file): array => $compiler->compilePreparedP
 $assert(array('shop/index.html' => array('sort')) === $sorts((new ArtifactCompiler())->compile($artifact)->toArray()), 'The whole compile sorts the listing page.');
 $assert(array('shop/index.html' => array('sort')) === $sorts($compiler->compose($shared, $pages)->toArray()), 'The staged compile sorts the listing page.');
 
+// A desktop shows the choice in its button, a phone a word that opens radios.
+// Both order the one listing, so they share one select and its options.
+$device = static fn (string $marker, string $class, string $control): string => '<div class="' . $class . '" data-blocks-engine-capture-device-' . $marker . '="phone">' . $control . '</div>';
+$gate = '<style data-blocks-engine-capture-device-visibility>html[data-blocks-engine-capture-selected-document="phone"] [data-blocks-engine-capture-device-hide~="phone"]{display:none!important}</style>';
+$phoneButton = str_replace(array('arrange-panel', 'class="arrange"', 'Sortieren</button>'), array('phone-panel', 'class="word"', '<b>Tri</b></button>'), $radios($orders));
+$resting = '<div role="dialog" inert class="resting">' . implode('', array_map(static fn (string $label): string => '<label><input type="radio" name="resting">' . $label . '</label>', $orders)) . '</div>';
+$pair = $device('hide', 'wide', '<div class="slot">' . $menu($orders) . '</div>');
+$shared = $compile($gate . $pair . $device('only', 'narrow', $phoneButton . $resting), $grid($price));
+$assert(1 === substr_count($shared['markup'], '<select') && 1 === substr_count($shared['markup'], '>Empfohlen</option>'), 'Both buttons share one select: ' . $shared['markup']);
+$assert(! str_contains($shared['markup'], 'resting') && ! str_contains($shared['markup'], 'type="radio"'), 'The panel out of reach does not repeat the options.');
+$attributes = static function (string $class) use ($shared): array {
+    preg_match_all('/<!-- wp:[\\w\\/-]+ (\\{.*?\\}) \\/?-->/', $shared['markup'], $blocks);
+    foreach ($blocks[1] as $json) {
+        $attrs = json_decode($json, true);
+        if (in_array($class, explode(' ', (string) ($attrs['className'] ?? '')), true)) return ($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array()) + array('className' => $attrs['className']);
+    }
+    return array();
+};
+$box = $attributes('arrange');
+$assert('word' === (json_decode($box['data-blocks-engine-capture-device-class'] ?? '', true)['phone'] ?? null) && str_contains(json_decode($box['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? '', 'position:relative'), 'The phone sees its own button: ' . json_encode($box));
+$assert('narrow' === (json_decode($attributes('wide')['data-blocks-engine-capture-device-class'] ?? '', true)['phone'] ?? null), 'The phone sees its own region.');
+$assert('display:contents' === (json_decode($attributes('slot')['data-blocks-engine-capture-device-inline'] ?? '', true)['phone'] ?? null), 'A wrapper only the desktop has gives no box on the phone.');
+$assert(1 === preg_match('/<select[^>]*>/', $shared['markup']) && str_contains($shared['markup'], 'opacity:0'), 'On the phone the select lies unseen over the word.');
+$assert(1 === count(array_filter($shared['listings'][0]['controls'], static fn (array $control): bool => 'sort' === $control['kind'])), 'The listing has one sort control.');
+// Other choices, or more than the button in the phone's region: two controls.
+$fewer = $device('only', 'narrow', str_replace(array('arrange-panel', 'class="arrange"'), array('phone-panel', 'class="word"'), $radios(array_slice($orders, 0, 4, true))));
+$assert(2 === substr_count($compile($gate . $pair . $fewer, $grid($price))['markup'], '<select'), 'Devices with different choices keep a control each.');
+$assert(2 === substr_count($compile($gate . $pair . $device('only', 'narrow', $phoneButton . '<p>Filter</p>'), $grid($price))['markup'], '<select'), 'Other content beside the phone button keeps its region.');
+
 // Nothing to order: the same popup over articles stays a popup, and so does a
 // popup over products that chooses something else.
 $articles = $compile($menu($orders), $grid('<p>Read the whole story.</p>'));
