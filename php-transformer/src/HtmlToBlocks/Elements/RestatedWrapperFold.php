@@ -246,16 +246,12 @@ final class RestatedWrapperFold
     private array $foldTokens = array();
 
     /**
-     * What the first truth assignment read without a dynamic state, which the
-     * second reads the same: the declarations it proved, and per descendant
-     * the rules read there with their matches before and after the fold.
+     * The rules whose declarations the first truth assignment proved without
+     * a dynamic state, which the second reads the same.
      *
      * @var array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>}|null
      */
     private ?array $provenDeclarations = null;
-
-    /** @var array<int, array{0: list<array<string, mixed>>, 1: array<string, array<string, mixed>>, 2: array<string, array<string, mixed>>}> */
-    private array $provenNodes = array();
 
     private const REACH_NONE = 0;
     private const REACH_ANY_DESCENDANT = PHP_INT_MAX;
@@ -345,7 +341,6 @@ final class RestatedWrapperFold
         $this->unfoldedMatches = null;
         $this->foldedMatches = null;
         $this->provenDeclarations = null;
-        $this->provenNodes = array();
         try {
             if ($this->deviceClassesReadWrapper($wrapper, $child)) return self::failure(self::DEVICE_CLASS_READS_WRAPPER, '');
             $this->stateSatisfied = true;
@@ -365,7 +360,6 @@ final class RestatedWrapperFold
             $this->unfoldedMatches = null;
             $this->foldedMatches = null;
             $this->provenDeclarations = null;
-            $this->provenNodes = array();
             if (null !== $restoreChain) $restoreChain();
         }
     }
@@ -548,7 +542,8 @@ final class RestatedWrapperFold
         // is proven on its own, so these few are read first: what refuses
         // the fold among them refuses it among all.
         // While they keep accepting, reading them first only repeats work.
-        if (null === $only && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
+        $stateful = null === $only && ! $this->stateSatisfied && array() === $variants;
+        if (null === $only && ! $stateful && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
             $stateRead = $this->stateRead;
             $refused = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $collapsed, $rulesCompiled, $linkRestated, $this->refusingRules);
             $this->stateRead = $stateRead;
@@ -569,12 +564,18 @@ final class RestatedWrapperFold
             $this->variantIndexes = array('variants' => $variants, 'author' => $this->buildVariantAuthorIndex($variants));
         }
         $this->variantAuthorIndex = array() === $variants ? array() : $this->variantIndexes['author'];
+        $foldTokens = $this->foldTokens;
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
         // What the child takes: these values, and names it may not have carried.
         $taken = $movedAttributes + ('' === $movedId ? array() : array('id' => $movedId));
         foreach ($projectedAttributes as $name => $value) $taken[self::projectedAttributeName($name)] = $value;
         foreach ($taken as $name => $value) $this->foldTokens += self::attributeTokens((string) $name, (string) $value);
-        $this->foldReaches = array();
+        // Both truth assignments, and the rules read first, prove one fold: a
+        // rule naming no dynamic state reaches as deep in each.
+        if ($foldTokens !== $this->foldTokens || array() !== $variants || $this->foldReachesProjected) $this->foldReaches = array();
+        foreach ($this->statefulReaches as $key => $_) unset($this->foldReaches[$key]);
+        $this->statefulReaches = array();
+        $this->foldReachesProjected = array() !== $variants;
         $descendants = SourceDom::descendantElements($child);
         $outside = array();
         if ($siblingCombinator) {
@@ -600,12 +601,21 @@ final class RestatedWrapperFold
                 return $failure;
             }
         }
+        // Each rule is proven on its own, and one naming no dynamic state was
+        // proven under the other assignment: the others are left.
+        if ($stateful) {
+            $this->only = $this->statefulRules();
+            $tokenEntries = array_intersect_key($tokenEntries, $this->only);
+            $tokenIndex = $this->subjectIndex($tokenEntries);
+            $wrapperRules = array_intersect_key($wrapperRules, $this->only);
+            $childBefore = array_intersect_key($childBefore, $this->only);
+        }
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
         $depths = array(spl_object_id($child) => 0);
         $descendantEntries = array();
-        $reachIndex = array() === $variants && count($descendants) >= 128
+        $reachIndex = array() === $variants && ($stateful || count($descendants) >= 128)
             ? $this->buildReachIndex($tokenEntries)
             : null;
         $reachCollection = null === $reachIndex ? '' : CssSelectorMatchCache::uniqueCandidateCollection('wrapper-reachable-rules');
@@ -614,14 +624,9 @@ final class RestatedWrapperFold
             $depths[spl_object_id($node)] = $depth;
             $descendantEntries[] = $this->reachableEntries($node, $before, $tokenIndex, $depth, $reachIndex, $reachCollection);
         }
-        // A projected form is chosen per assignment, so its matches are read again.
-        $proven = null === $only && array() === $variants && ! $this->stateSatisfied
-            ? array_filter($this->provenNodes, static fn (array $node, int $index): bool => $node[0] === $descendantEntries[$index], ARRAY_FILTER_USE_BOTH)
-            : array();
-        $stateless = array();
         $descendantsBefore = array();
         foreach ($descendants as $index => $node) {
-            $descendantsBefore[$index] = $proven[$index][1] ?? $this->statelessMatching($node, $before, $descendantEntries[$index], $stateless[$index]);
+            $descendantsBefore[$index] = $this->matching($node, $before, $descendantEntries[$index]);
         }
         // A sibling's ancestors are the same before and after.
         $outsideEntries = array() === $outside ? array() : array_filter($tokenEntries, fn (array $entry): bool => isset($variants[$entry['key']]) || ! CssSelectorMatcher::dependsOnlyOnAncestors($this->matchable($entry)[1] ?? array()));
@@ -677,8 +682,7 @@ final class RestatedWrapperFold
             $childAfter = $this->matched($child, $after, $tokenIndex);
             $descendantsAfter = array();
             foreach ($descendants as $index => $node) {
-                $descendantsAfter[$index] = $proven[$index][2] ?? $this->matching($node, $after, $descendantEntries[$index]);
-                if (null === $only && $this->stateSatisfied && array() === $projectedKeys && array() === $variants && $stateless[$index]) $this->provenNodes[$index] = array($descendantEntries[$index], $descendantsBefore[$index], $descendantsAfter[$index]);
+                $descendantsAfter[$index] = $this->matching($node, $after, $descendantEntries[$index]);
             }
             $outsideAfter = array();
             foreach ($outside as $index => $node) $outsideAfter[$index] = $this->matching($node, $after, $outsideCandidates[$index]);
@@ -688,7 +692,7 @@ final class RestatedWrapperFold
                 // The child already takes this rule through another selector
                 // of the same list, before and after the fold, at the same
                 // precedence: the rule still reaches it.
-                $arm = self::sameRuleArm($entry, $childBefore);
+                $arm = $this->sameRuleArm($entry, $childBefore);
                 if (null !== $arm && isset($childAfter[$arm])) continue;
                 return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
             }
@@ -812,22 +816,6 @@ final class RestatedWrapperFold
     }
 
     /**
-     * {@see self::matching()}, telling whether no rule read names a dynamic state.
-     *
-     * @param array<array-key, array<string, mixed>> $entries
-     * @return array<string, array<string, mixed>>
-     */
-    private function statelessMatching(DOMElement $node, CssSelectorMatchCache $cache, array $entries, ?bool &$stateless): array
-    {
-        $stateRead = $this->stateRead;
-        $this->stateRead = false;
-        $matched = $this->matching($node, $cache, $entries);
-        $stateless = ! $this->stateRead;
-        $this->stateRead = $stateRead || $this->stateRead;
-        return $matched;
-    }
-
-    /**
      * {@see self::declarationFailure()}, unless the other truth assignment
      * already proved these very rules without reading a dynamic state. Its
      * exclusions are kept with that proof.
@@ -841,7 +829,9 @@ final class RestatedWrapperFold
         if (array($wrapperRules, $childRules) === $this->provenDeclarations) return null;
         $stateRead = $this->stateRead;
         $this->stateRead = false;
+        $this->declaredValues = array();
         $failure = $this->declarationFailure($wrapperRules, $childRules, $wrapper, $child, $evidence);
+        $this->declaredValues = array();
         if (null === $failure && ! $this->stateRead) $this->provenDeclarations = array($wrapperRules, $childRules);
         $this->stateRead = $stateRead || $this->stateRead;
         return $failure;
@@ -868,7 +858,7 @@ final class RestatedWrapperFold
         // it neither competes with the wrapper's rules nor brings anything new.
         $sharedRules = array();
         foreach ($wrapperRules as $key => $entry) {
-            $arm = isset($childRules[$key]) ? null : self::sameRuleArm($entry, $childRules);
+            $arm = isset($childRules[$key]) ? null : $this->sameRuleArm($entry, $childRules);
             if (null !== $arm) $sharedRules[$key] = $sharedRules[$arm] = true;
         }
         $competitors = array();
@@ -877,7 +867,7 @@ final class RestatedWrapperFold
             $always = self::isPlainSelector((string) $entry['selector']) && $this->isUnconditional((int) $entry['rule_order']) && ! isset($this->rulesByOrder()[(int) $entry['rule_order']]['layer']);
             foreach ($entry['declarations'] as $property => $value) {
                 if (CssPropertyName::isIgnoredHack((string) $property)) continue;
-                $competitors[] = array('property' => (string) $property, 'value' => (string) $value, 'precedence' => self::precedence($entry), 'inline' => false, 'always' => $always);
+                $competitors[] = array('property' => (string) $property, 'value' => (string) $value, 'precedence' => $this->precedence($entry), 'inline' => false, 'always' => $always);
             }
         }
         foreach (SourceDeclarations::parse(SourceDom::attr($child, 'style')) as $property => $value) {
@@ -973,12 +963,12 @@ final class RestatedWrapperFold
             // Generated-box declarations style the pseudo-element, not its host.
             // The geometry proof and host match proof move that box with its token.
             if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
-            $precedence = self::precedence($entry);
+            $precedence = $this->precedence($entry);
             foreach ($entry['declarations'] as $property => $value) {
                 $property = strtolower((string) $property);
                 if (CssPropertyName::isIgnoredHack($property)) continue;
                 $value = (string) $value;
-                $overlapping = array_values(array_filter($competitors, static fn (array $other): bool => self::covers($other['property'], $property) || self::covers($property, $other['property'])));
+                $overlapping = array_values(array_filter($competitors, fn (array $other): bool => $this->overlaps[$property][$other['property']] ??= self::covers($other['property'], $property) || self::covers($property, $other['property'])));
                 if ($this->isInherited($property)) {
                     if (isset($this->exclusions[(string) $entry['selector']][$property])) continue;
                     $inheritedFailure = (function () use ($property, $value, $overlapping, $precedence, $fontSized, $competitors, $wrapper, $child, $evidence): ?array {
@@ -1137,6 +1127,12 @@ final class RestatedWrapperFold
         return $this->mayPlaceAbsoluteBoxAt($element, $element, $viewports, $evidence);
     }
 
+    /** @var array<string, array<string, bool>> Whether two properties set a common one, by name. */
+    private array $overlaps = array();
+
+    /** @var array<int, bool> Whether a rule declares a position, by its order. */
+    private array $positioningRules = array();
+
     /**
      * {@see self::mayPlaceAbsoluteBoxes()} from `$node` down.
      *
@@ -1145,12 +1141,7 @@ final class RestatedWrapperFold
     private function mayPlaceAbsoluteBoxAt(DOMElement $node, DOMElement $element, array $viewports, BoxTreeWrapperEvidence $evidence): bool
     {
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
-        $candidates = array_filter($this->authorRuleCandidates($node, $cache), static function (array $entry): bool {
-            foreach (array_keys($entry['declarations']) as $name) {
-                if ('position' === strtolower((string) $name)) return true;
-            }
-            return false;
-        });
+        $candidates = array_filter($this->authorRuleCandidates($node, $cache), fn (array $entry): bool => $this->positioningRules[(int) $entry['rule_order']] ??= isset(array_change_key_case($entry['declarations'])['position']));
         foreach ($this->matching($node, $cache, $candidates) as $entry) {
             if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
@@ -1338,12 +1329,18 @@ final class RestatedWrapperFold
      */
     private function declared(DOMElement $element, string $property): array
     {
-        $values = array();
-        foreach (self::boxDeclarations($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $element) as [$name, $value, $order]) {
-            if ($name === $property) $values[] = array($value, $this->isUnconditional($order));
+        $id = spl_object_id($element);
+        if (! isset($this->declaredValues[$id])) {
+            $this->declaredValues[$id] = array();
+            foreach (self::boxDeclarations($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $element) as [$name, $value, $order]) {
+                $this->declaredValues[$id][$name][] = array($value, $this->isUnconditional($order));
+            }
         }
-        return $values;
+        return $this->declaredValues[$id][$property] ?? array();
     }
+
+    /** @var array<int, array<string, list<array{0: string, 1: bool}>>> {@see self::declared()} by element and property, for the declaration proof under way. */
+    private array $declaredValues = array();
 
     /** Whether a declaration {@see self::boxDeclarations()} read applies at every width: inline, or outside any condition. */
     private function isUnconditional(int $order): bool
@@ -1704,14 +1701,24 @@ final class RestatedWrapperFold
      */
     private function isOverruled(string $property, string $value, array $entry, array $wrapperRules): bool
     {
+        $shorthand = 1 === preg_match('/^(margin|padding)-/', $property, $match) ? $match[1] : $property;
         foreach ($wrapperRules as $other) {
+            $declares = false;
+            foreach ($other['declarations'] as $name => $_) {
+                $name = strtolower((string) $name);
+                if ($name === $property || $name === $shorthand) {
+                    $declares = true;
+                    break;
+                }
+            }
+            if (! $declares) continue;
             if ($other === $entry || self::INLINE_RULE === $other['key']
                 || ! self::isPlainSelector((string) $other['selector']) || ! $this->isUnconditional((int) $other['rule_order'])
                 || isset($this->rulesByOrder()[(int) $other['rule_order']]['layer']) || isset($this->rulesByOrder()[(int) $entry['rule_order']]['layer'])) continue;
             foreach ($other['declarations'] as $name => $declared) {
                 $name = strtolower((string) $name);
                 if ($name !== $property && ! isset(self::longhands($name, (string) $declared)[$property])) continue;
-                if (self::outranks(array('value' => (string) $declared, 'precedence' => self::precedence($other), 'inline' => false), self::precedence($entry), $value)) return true;
+                if (self::outranks(array('value' => (string) $declared, 'precedence' => $this->precedence($other), 'inline' => false), $this->precedence($entry), $value)) return true;
             }
         }
         return false;
@@ -2402,12 +2409,18 @@ final class RestatedWrapperFold
      * @param array<string, mixed> $entry
      * @param array<string, array<string, mixed>> $rules
      */
-    private static function sameRuleArm(array $entry, array $rules): ?string
+    private function sameRuleArm(array $entry, array $rules): ?string
     {
-        if (! self::isPlainSelector((string) $entry['selector'])) return null;
-        $precedence = self::precedence($entry);
+        $order = (int) $entry['rule_order'];
+        $precedence = null;
         foreach ($rules as $key => $other) {
-            if ($other['key'] === $entry['key'] || self::precedence($other) !== $precedence) continue;
+            // One rule's selectors share its order: the rest need no reading.
+            if ((int) $other['rule_order'] !== $order || $other['key'] === $entry['key']) continue;
+            if (null === $precedence) {
+                if (! self::isPlainSelector((string) $entry['selector'])) return null;
+                $precedence = $this->precedence($entry);
+            }
+            if ($this->precedence($other) !== $precedence) continue;
             if (($other['source_hash'] ?? '') !== ($entry['source_hash'] ?? '') || ! self::isPlainSelector((string) $other['selector'])) continue;
             return (string) $key;
         }
@@ -2432,10 +2445,13 @@ final class RestatedWrapperFold
     }
 
     /** @param array<string, mixed> $entry @return array{0: int, 1: int} */
-    private static function precedence(array $entry): array
+    private function precedence(array $entry): array
     {
-        return array(CssSelectorMatcher::specificity($entry['parsed'] ?? array()), (int) $entry['rule_order']);
+        return $this->precedences[(string) $entry['key']] ??= array(CssSelectorMatcher::specificity($entry['parsed'] ?? array()), (int) $entry['rule_order']);
     }
+
+    /** @var array<string, array{0: mixed, 1: int}> {@see self::precedence()} by selector key. */
+    private array $precedences = array();
 
     /**
      * The selector with the compound naming a moved token merged into the
@@ -2525,6 +2541,7 @@ final class RestatedWrapperFold
     private static function withoutPseudoElement(string $selector): array
     {
         $selector = trim($selector);
+        if (! str_contains($selector, ':')) return array($selector, '');
         if (1 !== preg_match('/^(.*?)((?:::?(?:before|after|first-line|first-letter|marker|placeholder|-moz-placeholder|-ms-input-placeholder|selection|backdrop|file-selector-button)|::[a-z-]+(?:\([^)]*\))?))$/is', $selector, $match)) return array($selector, '');
         return '' === trim($match[1]) ? array($selector, '') : array($match[1], $match[2]);
     }
@@ -2650,11 +2667,13 @@ final class RestatedWrapperFold
             foreach ($this->session->authorStyleAnalysis()->styleRuleCandidateEntries() as $entry) {
                 $rule = $entry['rule'];
                 $stateless = 0 === preg_match(self::statePattern(), $rule['selector']);
-                $this->bucketedAuthorEntries[] = array($entry, CssSubjectIndex::buckets($rule['parsed'], true, $stateless), $stateless);
+                $bucketed = array($entry, CssSubjectIndex::buckets($rule['parsed'], true, $stateless), $stateless);
+                $this->bucketedAuthorEntries[] = $bucketed;
+                if (! $stateless) $this->statefulAuthorEntries[] = $bucketed;
             }
         }
         $index = CssSubjectIndex::build(array());
-        foreach ($this->bucketedAuthorEntries as [$entry, $buckets, $stateless]) {
+        foreach (null !== $this->only && $this->only === $this->statefulRules ? $this->statefulAuthorEntries : $this->bucketedAuthorEntries as [$entry, $buckets, $stateless]) {
             $rule = $entry['rule'];
             if (null !== $this->only && ! isset($this->only[$rule['key']])) continue;
             if ($stateless && ! isset($tokenEntries[$rule['key']]) && self::REACH_NONE === $this->foldReach($rule)) continue;
@@ -2662,6 +2681,25 @@ final class RestatedWrapperFold
             ++$index['total'];
         }
         return $index;
+    }
+
+    /** @var list<array{0: array<string, mixed>, 1: list<array{0: string, 1: string}>, 2: bool}> The bucketed entries that name a dynamic state. */
+    private array $statefulAuthorEntries = array();
+
+    /** @var array<string, true>|null {@see self::statefulRules()} */
+    private ?array $statefulRules = null;
+
+    /** @return array<string, true> The keys of the author rules that name a dynamic state. */
+    private function statefulRules(): array
+    {
+        if (null !== $this->statefulRules) return $this->statefulRules;
+        $this->statefulRules = array();
+        foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
+            foreach ($rule['selectors'] as $index => $selector) {
+                if (1 === preg_match(self::statePattern(), (string) $selector['selector'])) $this->statefulRules[$rule['order'] . ':' . $index] = true;
+            }
+        }
+        return $this->statefulRules;
     }
 
     /** @var array<string, list<array{0: string, 1: string}>> Buckets of authored entries by key. */
@@ -2731,6 +2769,12 @@ final class RestatedWrapperFold
         return $this->variantIndexes['tokens'][$truth] = $index;
     }
 
+    /** @var array<string, true> The rules of {@see self::$foldReaches} that name a dynamic state. */
+    private array $statefulReaches = array();
+
+    /** Whether {@see self::$foldReaches} reads projected forms. */
+    private bool $foldReachesProjected = false;
+
     /**
      * Whether the fold can change which descendants of the child the rule
      * matches. Their own attributes, siblings and content stay, and so does
@@ -2745,6 +2789,7 @@ final class RestatedWrapperFold
         $key = (string) $entry['key'];
         if (isset($this->foldReaches[$key])) return $this->foldReaches[$key];
         $matchable = $this->matchable($entry);
+        if ($this->matchables[(string) $entry['selector']]['reads_state'] ?? false) $this->statefulReaches[$key] = true;
         if (null === $matchable) return $this->foldReaches[$key] = self::REACH_NONE;
         $reach = $this->selectorReach($matchable[0], $matchable[1]);
         // The form read in the rule's place reaches where it reaches.
