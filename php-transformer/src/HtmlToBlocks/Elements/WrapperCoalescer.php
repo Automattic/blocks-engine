@@ -66,6 +66,8 @@ final class WrapperCoalescer
      * @param Closure(DOMElement): ?DOMElement $soleElementChild
      * @param Closure(DOMElement): bool $isImageOnlyAnchor
      * @param Closure(DOMElement): bool $preservesScriptStateWrapper
+     * @param (Closure(DOMElement): bool)|null $onlyShowsPerDevice
+     * @param (Closure(array<string, mixed>, DOMElement): array<string, mixed>)|null $withDeviceVisibility
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier,
@@ -77,7 +79,9 @@ final class WrapperCoalescer
         private readonly Closure $soleElementChild,
         private readonly Closure $isImageOnlyAnchor,
         private readonly Closure $preservesScriptStateWrapper,
-        private readonly PatternTreeConverter $tree
+        private readonly PatternTreeConverter $tree,
+        private readonly ?Closure $onlyShowsPerDevice = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
     }
 
@@ -571,7 +575,10 @@ final class WrapperCoalescer
         // differs from its child's (#4397).
         $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $framed) return $framed;
-        $preflight = $this->decision()->preflight($element, $childBlock);
+        // A picture takes over on which devices the frame it fills is shown.
+        $deviceMoves = 'core/image' === ($childBlock['blockName'] ?? null) && null !== $this->withDeviceVisibility && null !== $this->onlyShowsPerDevice && ($this->onlyShowsPerDevice)($element);
+        $preflight = $this->decision()->preflight($element, $childBlock, $deviceMoves);
+        if ( null === $preflight && $deviceMoves ) return self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock));
         if ( null !== $preflight ) {
             // The observation of classes a script had added, the id a hash
             // link names and an attribute only author CSS reads are not script
@@ -579,7 +586,7 @@ final class WrapperCoalescer
             // nothing about them, but not from the fold that proves box,
             // paint, selectors and scripts.
             $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
-            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity)
+            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity, $deviceMoves)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }
@@ -708,6 +715,14 @@ final class WrapperCoalescer
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
         $decision = $this->restatedDecision($element, $childBlock);
+        if (null !== $decision && 'core/image' === ($childBlock['blockName'] ?? null)) {
+            foreach (array_intersect(array('width', 'height'), array_merge(array(), ...array_values($decision['exclusions']))) as $size) {
+                // A picture block that states its full size itself keeps it whatever the rules do.
+                if ('100%' === ($childBlock['attrs'][$size] ?? null)) return null;
+                // With the frame's own size, it no longer fills what it is in.
+                $childBlock['attrs']['className'] = implode(' ', array_diff(SourceDom::tokens((string) ($childBlock['attrs']['className'] ?? '')), array(SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)));
+            }
+        }
         return null === $decision ? null : $this->restated($element, $childBlock, $decision);
     }
 
@@ -852,6 +867,7 @@ final class WrapperCoalescer
         }
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
+        if (null !== $this->withDeviceVisibility && array() !== array_intersect_key($decision['moved_attributes'], array(CaptureEvidence::DEVICE_ONLY => true, CaptureEvidence::DEVICE_HIDE => true))) $childAttrs = ($this->withDeviceVisibility)($childAttrs, $sourceChild);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         if ('' !== $decision['moved_tag'] && 'core/group' === ($childBlock['blockName'] ?? null)) $childAttrs['tagName'] = $decision['moved_tag'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
