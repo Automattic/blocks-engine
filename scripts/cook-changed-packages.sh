@@ -104,7 +104,7 @@ if "$php_package"; then
         composer lint:types
         composer test:lint
         check_topology
-        BLOCKS_ENGINE_TEST_JOBS="${BLOCKS_ENGINE_TEST_JOBS:-4}" composer test
+        composer test
     )
 fi
 if "$acceptance"; then
