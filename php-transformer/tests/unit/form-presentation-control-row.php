@@ -108,6 +108,24 @@ foreach (array(
     $actual = $space($flow($case[0], $case[1]));
     $assert(array_filter($case[2]) === array_filter($actual), $message . ': ' . json_encode($actual));
 }
+// One form shared by captured devices takes other classes, and other space, on each of them.
+$shared = '<form><div class="amount wide" data-blocks-engine-capture-device-class="{&quot;desktop&quot;:&quot;amount wide&quot;,&quot;mobile&quot;:&quot;amount narrow&quot;}"><input type="number" name="quantity"></div><div class="buy"><button type="submit">Add to cart</button></div></form>';
+foreach (array('form' => $shared, 'formless region' => str_replace(array('<form>', '</form>'), array('<section>', '</section>'), $shared)) as $case => $html) {
+    $document = new DOMDocument();
+    $document->loadHTML($html);
+    $graph = (new FormPresentationGraphBuilder())->build($document->getElementsByTagName('form' === $case ? 'form' : 'section')->item(0), array(), '.wide { margin-bottom:32px } .narrow { margin-bottom:24px } .buy { margin-bottom:12px }');
+    $members = $graph['control_rows'][0]['members'] ?? array();
+    $assert('32px' === ($members[0]['styles']['margin_bottom'] ?? null), "{$case}: the resting space is the desktop's");
+    $assert(array('mobile' => array('margin_bottom' => '24px')) === ($members[0]['devices'] ?? null), "{$case}: a phone keeps its own space: " . json_encode($members));
+    $assert(!isset($members[1]['devices']), "{$case}: space every device shares is stated once");
+    FormPresentationGraphBuilder::assertValid($graph);
+    $graph['control_rows'][0]['members'][0]['devices']['mobile']['color'] = 'red';
+    try {
+        FormPresentationGraphBuilder::assertValid($graph);
+        $assert(false, "{$case}: a device states nothing but space");
+    } catch (InvalidArgumentException) {
+    }
+}
 // Any other form keeps its wrappers' space to its own provider.
 $contact = $flow('<form action="/contact" method="post"><div class="fields"><div class="buy"><input type="email" name="email"></div><div><button type="submit">Send</button></div></div></form>', $margins);
 $assert(array('stacked') === array_column($contact['control_rows'] ?? array(), 'flow') && !isset($contact['control_rows'][0]['members'][0]['styles']['margin_bottom']), 'a contact form reports no control spacing');
