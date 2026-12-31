@@ -135,4 +135,14 @@ $border = static function (string $device) use ($attribute): string {
 $assert('none' === $border('mobile'), 'A phone-only copy does not draw a border only the desktop wrapper styles.');
 $assert('solid' === $border('desktop'), 'A desktop-only copy does.');
 
+// A rewritten subject keeps reading the ancestor classes another device lacks.
+$line = '<!doctype html><html lang="en"><head><title>Notes</title><style>.line{display:block;height:1px;background:red}.wide .line{margin-bottom:12px}.board .line{margin-top:7px}.wide + .line{margin-left:5px}</style></head><body><main>'
+    . '<section class="board wide"' . $attribute(CaptureEvidence::DEVICE_CLASS, array('desktop' => 'board wide', 'mobile' => 'board narrow')) . '><p>Shared text</p><span class="line"></span></section><span class="line"></span></main></body></html>';
+$lined = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $line)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$lined = implode("\n", array_column(array_filter($lined['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+foreach (array('margin-bottom:12px' => true, 'margin-top:7px' => false, 'margin-left:5px' => false) as $declaration => $live) {
+    $assert(1 === preg_match('/([^{}]*)\{[^{}]*' . $declaration . '/', $lined, $rule), 'The rule survives: ' . $declaration);
+    $assert($live === str_contains($rule[1], ':where(.wide,.wide *)'), 'Only the swapped ancestor class stays a condition: ' . $rule[0]);
+}
+
 echo "Ancestor device overlays retain source cascade ownership.\n";

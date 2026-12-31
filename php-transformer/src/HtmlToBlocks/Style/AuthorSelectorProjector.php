@@ -427,7 +427,8 @@ final class AuthorSelectorProjector
      * A captured press takes some classes off an element, and the theme
      * replays that. A marker arm stands for the elements a selector matched
      * before the press, so it keeps such a class as a live condition of no
-     * specificity: a rule for the resting state ends with that state.
+     * specificity: a rule for the resting state ends with that state. So does
+     * a rule reading a class of an ancestor that another device does not have.
      *
      * @param array<int, string> $arms
      * @return array<int, string>
@@ -435,13 +436,18 @@ final class AuthorSelectorProjector
     private function withLiveRestingClasses(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
     {
         $resting = $context->restingPanelClasses();
-        if ( array() === $resting ) return $arms;
+        $swapped = $context->swappedDeviceClasses();
+        if ( array() === $resting && array() === $swapped ) return $arms;
         $host = CssSelectorMatcher::pseudoElementHost($selector);
-        $named = array();
-        foreach ( ($host['parsed'] ?? $context->sourceStyles->parsedSelector($selector))['compounds'] ?? array() as $compound ) {
-            array_push($named, ...array_map('strval', $compound['classes'] ?? array()));
+        $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($selector);
+        $live = array();
+        foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+            $named = array_map('strval', $compound['classes'] ?? array());
+            array_push($live, ...array_intersect($resting, $named));
+            // The subject and its siblings are not around the marked element.
+            if ( in_array($parsed['combinators'][$index] ?? '', array( ' ', '>' ), true) ) array_push($live, ...array_intersect($swapped, $named));
         }
-        foreach ( array_intersect($resting, $named) as $class ) {
+        foreach ( array_unique($live) as $class ) {
             $name = CssIdent::compoundClassSelector(array($class));
             foreach ( $arms as $index => $arm ) {
                 if ( 1 === preg_match('/' . preg_quote($name, '/') . '(?![\\w-])/', $arm) ) continue;

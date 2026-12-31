@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEvidenceState;
@@ -18,6 +19,8 @@ final class AuthorStylesheetProjectionContext
 
     /** @var list<string>|null */
     private ?array $restingPanelClasses = null;
+    /** @var list<string>|null */
+    private ?array $swappedDeviceClasses = null;
 
     /** @var array<string, bool> Text => whether the emitted markup holds it. */
     private array $emitted = array();
@@ -83,6 +86,27 @@ final class AuthorStylesheetProjectionContext
         return $this->restingPanelClasses ??= $this->emits(CapturedPanelClassProjector::ATTRIBUTE)
             ? CapturedPanelClassProjector::restingClasses($this->authorStyles->sourceBody())
             : array();
+    }
+
+    /**
+     * Classes some captured device does not have on an element
+     * ({@see CaptureEvidence::DEVICE_CLASS}); the theme swaps them there.
+     *
+     * @return list<string>
+     */
+    public function swappedDeviceClasses(): array
+    {
+        if ( null === $this->swappedDeviceClasses ) {
+            $swapped = array();
+            if ( $this->emits(CaptureEvidence::DEVICE_CLASS) ) {
+                foreach ( $this->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
+                    if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) continue;
+                    $swapped += array_fill_keys(array_intersect(AuthorStyleAnalysis::swappedClasses($element) ?? array(), SourceDom::classNames($element)), true);
+                }
+            }
+            $this->swappedDeviceClasses = array_map('strval', array_keys($swapped));
+        }
+        return $this->swappedDeviceClasses;
     }
 
     /**
