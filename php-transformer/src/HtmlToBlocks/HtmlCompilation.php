@@ -2319,7 +2319,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             && ( $interactionHost || in_array($element, $this->retainedCustomWrapperHooks, true)
                 || 'contents' === strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? ''))) )
         ) {
-            $block = $this->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
+            // A host that lays its children out in a grid follows the same
+            // choice between core's grid and the author's CSS as any other box.
+            $attrs = $this->authorLayoutOwnership->isCssOwnedGridElement($element)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($element)
+                : $this->styleResolver->presentationAttributes($element);
+            $block = $this->createBlock('core/group', $attrs, $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
             $block['_native_custom_wrapper_hook'] = true;
             return $block;
         }
