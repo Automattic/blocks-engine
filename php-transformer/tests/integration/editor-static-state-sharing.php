@@ -10,7 +10,17 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 $shared = array('.paint{color:red}', '@media(min-width:1px){.paint{color:blue}}');
 $long = array();
 for ($i = 0; $i < 100; $i++) $long[] = '.shared-' . $i . '{color:red}';
+$longer = array();
+for ($i = 0; $i < 200; $i++) $longer[] = '.shared-' . $i . '{color:red}';
+$many = array_fill(0, 16, array());
+foreach ($many as $page => &$rules) for ($i = 0; $i < 10; $i++) {
+    // Sixteen copies of these 200 bytes would pay for a file.
+    $rules[] = '.state-' . $i . '{content:"' . str_repeat('s', 180) . '"}';
+    $rules[] = '.own-' . $page . '-' . $i . '{color:red}';
+}
+unset($rules);
 $cases = array(
+    'short runs on many pages' => $many,
     '100 shared rules across 3 pages' => array($long, $long, $long),
     // Shared runs must replay after unique overrides, even when their paths repeat.
     'repeated shared runs around unique runs' => array(
@@ -19,8 +29,8 @@ $cases = array(
     ),
     // Adjacent shared units with different owners must not merge.
     'overlapping owner sets' => array(
-        array_merge($shared, $long, array('.a{color:green}', '.b{color:green}')),
-        array_merge($shared, $long),
+        array_merge($shared, $longer, array('.a{color:green}', '.b{color:green}')),
+        array_merge($shared, $longer),
         array_merge($shared, array('.c{color:blue}', '.d{color:blue}')),
     ),
     // Runs are page-local, not a global ordering of distinct shared rules.
@@ -38,6 +48,7 @@ $cases = array(
 // A repeated run earns its own file only by what it saves: short runs stay in
 // their page's sheet, so sharing never trades a few bytes for a new request.
 $partsPerPage = array(
+    'short runs on many pages' => array_fill(0, 16, 1),
     '100 shared rules across 3 pages' => array(1, 1, 1),
     'repeated shared runs around unique runs' => array(1, 1),
     'overlapping owner sets' => array(3, 2, 1),

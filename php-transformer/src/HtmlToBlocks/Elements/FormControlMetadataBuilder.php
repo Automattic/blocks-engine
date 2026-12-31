@@ -255,6 +255,20 @@ final class FormControlMetadataBuilder
     }
 
     /**
+     * Whether the element that holds a label's whole text, or one around it
+     * inside the label, cuts off what the text draws beyond it at every width:
+     * a long name, but also the overhang of a letter.
+     */
+    private function clipsText(DOMElement $label): bool
+    {
+        for ( $element = FormPresentationGraphBuilder::soleTextCarrier($label); $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode ) {
+            $values = $this->styleResolver?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'overflow' ))['overflow'] ?? array();
+            if ( array() !== $values && array() === array_diff(array_map(CssValueInspector::comparable(...), $values), array( 'hidden', 'clip' )) ) return true;
+        }
+        return false;
+    }
+
+    /**
      * Copy a source puts inside its own form — an introduction above the
      * fields, a "required field" note — is content the reader sees, but it is
      * not a control, so nothing in the control manifest carries it. Record it
@@ -656,6 +670,10 @@ final class FormControlMetadataBuilder
         // A choice drawn as a picture can keep its text for assistive technology only.
         if ( $labelElement instanceof DOMElement && in_array($type, array( 'radio', 'checkbox' ), true) && $this->hidesText($labelElement) ) {
             $metadata['choice_text_visible'] = false;
+        } elseif ( $labelElement instanceof DOMElement && in_array($type, array( 'radio', 'checkbox' ), true) && $this->clipsText($labelElement) ) {
+            // The label's own box does not say so: a provider that prints the
+            // text in one element has to cut it off there too.
+            $metadata['choice_text_clipped'] = true;
         }
 
         // A provider that renders its label before every control must restore

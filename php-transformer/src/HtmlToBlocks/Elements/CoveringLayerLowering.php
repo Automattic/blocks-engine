@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -72,8 +73,7 @@ final class CoveringLayerLowering
         $paths = array();
         foreach ($root->ownerDocument?->getElementsByTagName('*') ?? array() as $element) $paths[] = array($element, $element->getNodePath() ?? '');
         foreach ($folds as [$box, $layer, $color]) {
-            $style = rtrim(trim($box->getAttribute('style')), ';');
-            $box->setAttribute('style', ('' === $style ? '' : $style . ';') . 'background-color:' . $color);
+            SourceDeclarations::addInline($box, 'background-color:' . $color);
             $box->removeChild($layer);
         }
         $moves = array();

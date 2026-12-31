@@ -213,8 +213,8 @@ final class AssetConsumers
 
     /**
      * Records every asset's consumers, destination and theme-write reasons on
-     * the finished plan. An image nothing references is not materialized; its
-     * row and token remain so the plan still reports what the source carried.
+     * the finished plan. An image nothing references and a stylesheet no view
+     * loads are not materialized; the row and token remain so the plan still reports what the source carried.
      *
      * @param array<string,mixed> $plan
      * @return array<string,mixed>
@@ -222,7 +222,7 @@ final class AssetConsumers
     public static function assign(array $plan): array
     {
         $consumers = self::inventory($plan);
-        $unreferenced = array_merge(self::unreferencedImages($plan) ?? array(), DocumentScripts::unreferencedInline($plan));
+        $unreferenced = array_merge(self::unreferencedImages($plan) ?? array(), DocumentScripts::unreferencedInline($plan), UndeliveredStylesheets::tokens($plan));
         $fontEmbeddingSvgs = self::fontEmbeddingSvgs($plan);
         $unwritten = array();
         foreach ($plan['assets'] as &$asset) {

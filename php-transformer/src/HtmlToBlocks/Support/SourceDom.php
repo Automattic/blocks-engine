@@ -1500,6 +1500,7 @@ final class SourceDom
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
+            $clone = DeviceImageSources::unfold($clone);
             return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 

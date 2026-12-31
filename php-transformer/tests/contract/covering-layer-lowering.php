@@ -17,6 +17,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
 function cll_assert(bool $condition, string $message): void
 {
@@ -28,7 +29,7 @@ function cll_assert(bool $condition, string $message): void
 
 /** @param array<string, array<string, mixed>> $overrides Per node id, merged over the proven case. */
 $stylesheet = '';
-$compile = static function (array $overrides = array(), string $css = '', string $extra = '', bool $evidence = true) use (&$stylesheet): string {
+$compile = static function (array $overrides = array(), string $css = '', string $extra = '', bool $evidence = true, string $attributes = '') use (&$stylesheet): string {
     $box = array(0, 0, 1000, 300);
     $layer = array('position' => 'absolute', 'top' => '0px', 'overflow-x' => 'hidden', 'overflow-y' => 'hidden');
     $nodes = array(
@@ -47,7 +48,7 @@ $compile = static function (array $overrides = array(), string $css = '', string
         . '.fill{position:absolute;top:0;width:100%;height:100%;background-color:var(--tint)}'
         . '.body{position:relative}h2,p{margin:0}' . $css
         . '</style></head><body>'
-        . '<section class="band" data-blocks-engine-node-id="s"><div id="bg-1" class="layer" data-blocks-engine-node-id="l">'
+        . '<section class="band"' . $attributes . ' data-blocks-engine-node-id="s"><div id="bg-1" class="layer" data-blocks-engine-node-id="l">'
         . '<div class="fill" data-blocks-engine-node-id="f"></div><div class="media" data-blocks-engine-node-id="m"></div></div>'
         . '<div class="body" data-grid="offer" data-blocks-engine-node-id="c"><h2 data-blocks-engine-node-id="h">Quality care</h2><p data-blocks-engine-node-id="p">Every day</p></div></section>' . $extra . '</body></html>';
     $files = array(array('path' => 'index.html', 'kind' => 'html', 'content' => $html));
@@ -70,6 +71,15 @@ cll_assert($folded($reset), 'a background reset on the section should not keep t
 // editor has in its place, although the content is now the first child.
 $addressed = $compile(array('c' => array('styles' => array('display' => 'grid'))), '.band{color:#111}[data-grid=offer]{display:grid;margin:0 auto}');
 cll_assert(1 === preg_match('/\.(blocks-engine-attribute-[\w-]+)[^{}]*\{[^{}]*display:\s*grid/', $stylesheet, $marker) && 1 === preg_match('/class="[^"]*' . preg_quote($marker[1], '/') . '\b/', $addressed), 'a rule reading an attribute of the content should follow it: ' . $addressed . $stylesheet);
+
+// A device whose inline style replaces the section's shows the colour too: the
+// layer that painted it there is gone.
+$devices = static fn (string $blocks): array => 1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<section/', $blocks, $match)
+    ? (array) json_decode((string) (json_decode($match[1], true)['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE] ?? ''), true) : array();
+$record = static fn (array $styles): string => ' ' . CaptureEvidence::DEVICE_INLINE . '="' . htmlspecialchars((string) json_encode($styles), ENT_QUOTES) . '"';
+$replaced = $compile(array(), '', '', true, ' style="direction:ltr"' . $record(array('mobile' => '', 'tablet' => 'direction:rtl;')));
+cll_assert($folded($replaced), 'a section with a style per device should still take the colour: ' . $replaced);
+cll_assert(array('mobile' => 'background-color:rgb(232, 220, 200)', 'tablet' => 'direction:rtl;background-color:rgb(232, 220, 200)') === $devices($replaced), 'every device\'s style should state the colour: ' . $replaced);
 
 $cases = array(
     'the layer is smaller than the section' => $compile(array('l' => array('box' => array(0, 0, 1000, 200)), 'f' => array('box' => array(0, 0, 1000, 200)))),

@@ -111,7 +111,7 @@ final class RouteStylesheetDeliveries
      * {@see self::AUTHOR_NAMED_CLASS} splits stay whole here, so a class some
      * markup names is still kept on every route.
      */
-    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu(?:$|-item|-.+-container$)|sub-menu|page(?:$|d$|d-\d|-(?:id|item|paged)-|-(?:parent|child|template|numbers|links|title)|_item)|post|type-|status-|format-(?:standard|aside|chat|gallery|link|image|quote|status|video|audio)$|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar(?:$|-\d+$|-default$)|emoji|children$|sticky|hentry|nav-)/i';
+    public const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu(?:$|-item|-.+-container$)|sub-menu|page(?:$|d$|d-\d|-(?:id|item|paged)-|-(?:parent|child|template|numbers|links|title)|_item)|post|type-|status-|format-(?:standard|aside|chat|gallery|link|image|quote|status|video|audio)$|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar(?:$|-\d+$|-default$)|emoji|children$|sticky|hentry|nav-)/i';
     /**
      * Engine classes the compiler mints from a content hash for the elements
      * it styles (`blocks-engine-subject-class-<hash>`,
