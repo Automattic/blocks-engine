@@ -602,6 +602,7 @@ final class SitePlanRun
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
         $this->listings->useCardGeometry(ListingCardFlow::geometry($assets));
+        $this->listings->useButtonLineHeight(ButtonLineHeight::collect($assets));
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         // A post whose article frame becomes its own route template still
