@@ -9,7 +9,8 @@ use SplObjectStorage;
 
 /**
  * The icon a disclosure control was observed to show in the state the page does
- * not show, held on the control's own icon.
+ * not show, held on the control's own icon, and the classes the control has
+ * while its panel is open or it holds the focus, held on the control.
  *
  * Like {@see CapturedGlyphColor} this is evidence, not content: it is read once
  * and removed from the source DOM before anything serializes the source.
@@ -21,15 +22,59 @@ final class CapturedDisclosureIcon
 
     private const STATES = array( 'open', 'closed' );
 
+    /** Followed by the state, `open` or `focus`. The value is the classes the control has only in it. */
+    private const CLASS_ATTRIBUTE_PREFIX = 'data-blocks-engine-disclosure-class-';
+
+    /**
+     * @param list<string> $open
+     * @param list<string> $focus
+     */
+    public static function attachStateClasses(DOMElement $control, array $open, array $focus): void
+    {
+        foreach ( array( 'open' => $open, 'focus' => $focus ) as $state => $classes ) {
+            if ( array() !== $classes ) $control->setAttribute(self::CLASS_ATTRIBUTE_PREFIX . $state, implode(' ', $classes));
+        }
+    }
+
+    /**
+     * Remove every control's state classes under the root and return them by control.
+     *
+     * @return SplObjectStorage<DOMElement, array{open: list<string>, focus: list<string>}>
+     */
+    public static function detachStateClasses(DOMElement $root): SplObjectStorage
+    {
+        /** @var SplObjectStorage<DOMElement, array{open: list<string>, focus: list<string>}> $controls */
+        $controls = new SplObjectStorage();
+        foreach ( $root->getElementsByTagName('*') as $element ) {
+            $classes = array(
+                'open' => array_values(SourceDom::tokens($element->getAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'open'))),
+                'focus' => array_values(SourceDom::tokens($element->getAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'focus'))),
+            );
+            if ( array() !== array_merge(...array_values($classes)) ) {
+                $controls[ $element ] = $classes;
+                self::removeStateClasses($element);
+            }
+        }
+
+        return $controls;
+    }
+
+    private static function removeStateClasses(DOMElement $element): bool
+    {
+        $open = $element->removeAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'open');
+
+        return $element->removeAttribute(self::CLASS_ATTRIBUTE_PREFIX . 'focus') || $open;
+    }
+
     public static function attach(DOMElement $svg, string $state, string $markup): void
     {
         $svg->setAttribute(self::ATTRIBUTE_PREFIX . $state, base64_encode($markup));
     }
 
-    /** @return bool Whether the element held an icon. */
+    /** @return bool Whether the element held an icon or state classes. */
     public static function remove(DOMElement $element): bool
     {
-        $held = false;
+        $held = self::removeStateClasses($element);
         foreach ( self::STATES as $state ) {
             $held = $element->removeAttribute(self::ATTRIBUTE_PREFIX . $state) || $held;
         }
