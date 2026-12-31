@@ -1697,6 +1697,39 @@ final class RestatedWrapperFold
     }
 
     /**
+     * Whether something directly inside the element may take its `box-sizing`,
+     * which only a declaration that says so does.
+     */
+    private function boxSizingMayBeInherited(DOMElement $element): bool
+    {
+        if (null === $this->inheritsBoxSizing) {
+            $this->inheritsBoxSizing = false;
+            foreach ($this->rulesByOrder() as $rule) {
+                $value = (string) ($rule['declarations']['box-sizing'] ?? $rule['declarations']['all'] ?? '');
+                if (1 === preg_match('/inherit|revert|var\(/i', $value)) $this->inheritsBoxSizing = true;
+            }
+        }
+        if ($this->inheritsBoxSizing) return true;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && 1 === preg_match('/(?:box-sizing|\ball)\s*:\s*(?:inherit|revert|var\()/i', SourceDom::attr($child, 'style') . SourceDom::attr($child, CaptureEvidence::DEVICE_INLINE))) return true;
+        }
+        return false;
+    }
+
+    /** Whether an author rule lets a box take its parent's `box-sizing`. */
+    private ?bool $inheritsBoxSizing = null;
+
+    /** Whether no rule, under any condition, gives the element a padding or a border that a `box-sizing` would count. */
+    private function staysWithoutInset(DOMElement $element): bool
+    {
+        $rules = $this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array());
+        foreach (self::boxDeclarations($rules, $element) as [$property, $value]) {
+            if (1 === preg_match('/^(?:padding|border(?!-(?:radius|collapse|spacing|color|image)))/', $property) && ! str_ends_with($property, '-color') && 1 !== preg_match('/^(?:(?:0(?:[a-z]+|%)?|none)\s*){1,4}$/', $value)) return false;
+        }
+        return true;
+    }
+
+    /**
      * Whether some rule gives the element the size on every device, whatever
      * the window's size, and none takes it back.
      *
@@ -2562,7 +2595,7 @@ final class RestatedWrapperFold
         // either sizing resolves to the same box. A box below the child that
         // inherits the new value must be unaffected too.
         if ('box-sizing' === $property) return self::observedEverywhere($evidence, $child, 'box-sizing', array($value))
-            || ($evidence->bordersAndPaddingAreZero($child) && $evidence->boxSizingChangeIsInert($child, $value));
+            || ($evidence->bordersAndPaddingAreZero($child) && ($evidence->boxSizingChangeIsInert($child, $value) || (! $this->boxSizingMayBeInherited($child) && $this->staysWithoutInset($child))));
         if (1 === preg_match('/^margin(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?$/', $property)) return true;
         if (in_array($property, self::ITEM_PROPERTIES, true)) return true;
         // Hiding the wrapper hides the child, which no rule of its own shows.

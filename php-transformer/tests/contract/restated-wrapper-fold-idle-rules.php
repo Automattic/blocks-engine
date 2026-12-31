@@ -38,6 +38,12 @@ $hosted = static fn (array $page): bool => 1 === preg_match('/<div (?=[^>]*\bid=
 if (! $hosted($compile($host, '', array(), array(), $plain))) $failures[] = 'a rule for a shadow host keeps a wrapper';
 if ($hosted($compile('.outer{min-height:40px}:not(:host) .outer>.inner:only-child{color:red}', '', array(), array(), $plain))) $failures[] = 'a rule for all but a shadow host was taken for one that reaches nothing';
 
+// A box sizing is not inherited by itself: what is inside with a padding keeps its own.
+$padded = array('padding-top' => '10px');
+if (! $hosted($compile('.outer{min-height:40px;box-sizing:border-box}.head{padding-top:10px}', '', array(), $padded, $plain))) $failures[] = 'a box sizing nothing inherits keeps a wrapper';
+if ($hosted($compile('.outer{min-height:40px;box-sizing:border-box}.head{padding-top:10px;box-sizing:inherit}', '', array(), $padded, $plain))) $failures[] = 'a box sizing something inherits moved';
+if ($hosted($compile('.outer{min-height:40px;box-sizing:border-box}.inner{padding-top:10px}', '', $padded, array(), $plain))) $failures[] = 'a box sizing moved to a padded box';
+
 if (array() !== $failures) {
     fwrite(STDERR, "restated-wrapper-fold-idle-rules:\n- " . implode("\n- ", $failures) . "\n");
     exit(1);
