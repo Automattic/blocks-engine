@@ -57,9 +57,13 @@ final class ThemeBootstrap
      * whose authored pointer-events:none lets clicks through) covers the whole
      * canvas and swallows clicks meant for the content beneath. Only the
      * transport's own box lets pointers through; its blocks still take them,
-     * so clicking the part's content still selects the part.
+     * so clicking the part's content still selects the part
+     * ({@see EditorShellTransportRuntime} where Core makes them inert). The
+     * second rule outranks Core's rule for blocks it does not let the owner
+     * edit, but not an authored `pointer-events:none`: a part whose own block
+     * is the click-through layer stays click-through.
      */
-    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}';
+    public const EDITOR_SHELL_TRANSPORT_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport{pointer-events:none}:root .blocks-engine-shell-transport>.block-editor-block-list__block{pointer-events:auto}' . EditorShellTransportRuntime::CSS;
 
     /** Keeps the shell transport and synthetic landmarks boxless on the frontend only. */
     public const FRONTEND_SHELL_TRANSPORT_CSS = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-transport){display:contents}:where(body:not(.editor-styles-wrapper):not(.wp-admin)) :where(.blocks-engine-shell-landmark){display:contents}';
@@ -1170,6 +1174,8 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             break;
         }
         self::serve($lines, $served, $units, 'editor_resting_state');
+        if (array() !== $parts) $lines[] = EditorShellTransportRuntime::source();
+        self::serve($lines, $served, $units, 'editor_shell_transport');
         if (self::markupContains($documents, NavigationEntityProjection::ITEMS_KEY)) {
             $lines[] = NavigationReferenceItemsRuntime::source();
         }

@@ -53,8 +53,9 @@ foreach ($unused as $hook) {
 }
 $assert(in_array('render_block_core/navigation-link', $hooks($plain['plan']), true), 'Navigation links still get their current-item filter.');
 // Three of them select the new-entry template for pages and posts authored
-// later, and open such a post inside it.
-$assert(19 === count($units), 'The plain site emits 19 bootstrap units: ' . count($units) . ' ' . json_encode($units));
+// later, and open such a post inside it. One makes the shared header clickable
+// in the editor.
+$assert(20 === count($units), 'The plain site emits 20 bootstrap units: ' . count($units) . ' ' . json_encode($units));
 $assert(!in_array('editor_resting_state', array_column($units, 'feature'), true), 'A menu whose current item no stylesheet paints needs no editor module.');
 $current = $compile('<style>nav a[aria-current="page"]{color:#c00}</style><header><nav><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li><li><a href="/services">Services</a></li></ul></nav></header><main><h1>{title}</h1><p>Plain copy.</p></main>');
 $assert(in_array('editor_resting_state', array_column($current['plan']['theme']['bootstrap_units'], 'feature'), true), 'A menu whose current item a stylesheet paints marks it in the editor.');
