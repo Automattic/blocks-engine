@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -114,7 +115,7 @@ final class PostLabelRows
         if (array() === $terms || !preg_match('/\brel="[^"]*\btag\b/i', $row)) return null;
         $document = PostBlocks::document('<div>' . $row . '</div>');
         foreach (iterator_to_array($document->getElementsByTagName('span')) as $element) {
-            if ('true' === $element->getAttribute('aria-hidden') && 1 === preg_match('/(?:^|;)\s*display:\s*none\b/', $element->getAttribute('style'))) $element->parentNode?->removeChild($element);
+            if ('true' === $element->getAttribute('aria-hidden') && str_starts_with(array_column(CssRuleAnalyzer::declarations($element->getAttribute('style'), array('display')), 'value', 'name')['display'] ?? '', 'none')) $element->parentNode?->removeChild($element);
         }
         $serialize = PostBlocks::serializer($row, $document);
         $row = implode('', array_map($serialize, iterator_to_array($document->getElementsByTagName('div')->item(0)?->childNodes ?? array())));

@@ -284,7 +284,7 @@ final class ListingQueryLoops
             foreach (array_merge($cards, $foldedCards) as $card) {
                 $cardMarkup = $card['markup'] ?? substr($sourceListingMarkup, $card['offset'], $card['length']);
                 $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($cardMarkup);
-                if (str_contains($replaced, 'blocks-engine-listing-background')) {
+                if (str_contains($replaced, 'blocks-engine-listing-background') && !isset($featuredImages[$card['post']['source_path']])) {
                     foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($card['post']['canonical_block_markup']))->ranges() as $leadRange) {
                         $lead = substr($card['post']['canonical_block_markup'], $leadRange['offset'], $leadRange['length']);
                         if ('image' !== PostBlocks::sourceBlockName($lead)) continue;

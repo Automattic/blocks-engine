@@ -25,13 +25,14 @@ foreach ($posts as $slug => [$title, $label, $number, $picture, $comments]) {
     $cards[$label][] = '<article class="item"><div class="card post-' . $number . ' ' . (null === $picture ? 'none' : 'pictured') . '"><div class="box"><div class="thumb thumb-' . $number . '"></div></div><div class="copy"><h3 class="title"><a href="/notes/' . $slug . '/">' . $title . '</a></h3>'
         . '<p class="labels"><span class="more" style="display:none" aria-hidden="true"><a href="/notes/' . $slug . '/">+0</a></span>' . $row . '</p>'
         . '<p class="comments"><a href="/notes/' . $slug . '/#comments"><b>' . $comments . '</b></a></p></div></div></article>';
-    $files["notes/$slug/index.html"] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $date . 'T12:00:00Z"></head><body><main><h1>' . $title . '</h1><p>All about the ' . $slug . ' this year.</p><p class="labels">' . $row . '</p></main></body></html>';
+    $files["notes/$slug/index.html"] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $date . 'T12:00:00Z"></head><body><main><h1>' . $title . '</h1><img src="/media/icon.png" alt=""><p>All about the ' . $slug . ' this year.</p><p class="labels">' . $row . '</p></main></body></html>';
 }
 foreach ($cards as $label => $list) {
     // One archive's pager leads back to itself; the other archive's is empty.
     $pager = 'trees' === $label ? '<a href="/tag/trees/">Older notes</a>' : '';
     $files["tag/$label/index.html"] = '<html><head><title>' . ucfirst($label) . '</title><style>' . $css . '</style></head><body><main><p class="filter">Notes labelled <span class="term-name">' . ucfirst($label) . '</span></p><section class="list">' . implode('', $list) . '</section><div class="pager">' . $pager . '</div></main></body></html>';
 }
+$files['media/icon.png'] = $files['media/oak.png'] . 'icon';
 $files['index.html'] = '<html><head><title>Field notes</title></head><body><main><h1>Field notes</h1></main></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
@@ -52,4 +53,7 @@ $check(str_contains($classes, 'none') && !str_contains($classes, 'pictured') && 
 $meta = array_map(static fn(array $page): array => $page['metadata']['post_meta'] ?? array(), array_column($plan['pages'], null, 'slug'));
 $check(array('fir') === array_keys(array_filter($meta, static fn(array $fields): bool => 'missing' === ($fields['blocks_engine_listing_picture'] ?? null))), 'Only the post whose picture is broken keeps the pictured card.', $meta);
 $check('2' === ($meta['ash']['blocks_engine_listing_comments'] ?? null) && !isset($meta['oak']['blocks_engine_listing_comments']), 'A captured comment count stays with its post.', $meta);
+$images = array_filter(array_map(static fn(array $page): string => basename($page['metadata']['featured_image']['target_path'] ?? ''), array_column($plan['pages'], null, 'slug')));
+ksort($images);
+$check(array('ash' => 'ash.png', 'eel' => 'eel.png', 'oak' => 'oak.png', 'pike' => 'pike.png') === $images, 'Each post gets the picture its card showed, not one from its page.', $images);
 echo "listing-card-picture-variants: passed\n";
