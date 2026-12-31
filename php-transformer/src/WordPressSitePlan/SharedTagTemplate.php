@@ -183,8 +183,8 @@ final class SharedTagTemplate
 
     /**
      * A pager beside the list links back to its own archive when the source
-     * had no further page to show, and is an empty box on other archives. The
-     * loop pages itself, so the archives are one design either way.
+     * had no further page to show, and is empty or missing on other archives.
+     * The loop pages itself, so the archives are one design either way.
      */
     private static function withoutOwnPager(string $body, int &$pagers): string
     {
@@ -199,8 +199,7 @@ final class SharedTagTemplate
             if ('group' !== PostBlocks::sourceBlockName($slice) || preg_match('/<(?:img|svg|video|audio|iframe|button|input)\b/i', $slice)) continue;
             $links = preg_match_all('/<a\b/i', $slice);
             if ($links !== substr_count($slice, 'href="#blocks-engine-archive-term"') || ('' !== ListingExcerptProjection::text(preg_replace('~<a\b.*?</a>~s', '', $slice) ?? ''))) continue;
-            $attrs = PostBlocks::sourceAttributes($slice);
-            $compared .= substr($body, $end, $range['offset'] - $end) . '<box ' . ($attrs['anchor'] ?? '') . ' ' . implode(' ', preg_grep('/^(?:blocks-engine-|be-|has-|is-)/', preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), PREG_GREP_INVERT) ?: array()) . '>';
+            $compared .= substr($body, $end, $range['offset'] - $end);
             $pagers += $links;
             $end = $range['offset'] + $range['length'];
         }
