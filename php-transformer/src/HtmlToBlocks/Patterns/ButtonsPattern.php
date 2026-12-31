@@ -709,8 +709,9 @@ final class ButtonsPattern
      * that lays out part of the label (a wordmark row beside an icon) or
      * arranges several label runs (a name stacked over a tagline, a caption
      * beside its icon). A box around the whole label alone still folds unless
-     * it sits beside another item and positions or paints itself, or its
-     * captured classes are replayed per device.
+     * it sits beside another item and positions or paints itself, or captured
+     * classes on or around it are replayed per device: rules reach the label
+     * through them.
      * A box kept inside a folded one states what rules
      * through the folded one gave it, as those no longer match.
      */
@@ -740,23 +741,24 @@ final class ButtonsPattern
                 $wrappers[] = $node;
             } elseif ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
                 || ( '' !== $text && ( $node->hasAttribute(CaptureEvidence::DEVICE_CLASS)
-                    || ( $styled && ( $text !== $label || $runs($node) > 1 ) ) ) ) ) {
+                    || ( $styled && ( $text !== $label || $runs($node) > 1 || self::swapsClassesAround($node, $body) ) ) ) ) ) {
                 $wrappers[] = $node;
             }
         }
         $owed = array();
         foreach ( $wrappers as $index => $node ) {
             $box = $this->labelBoxSource($node, $body, $control);
-            $deviceBox = $node->hasAttribute(CaptureEvidence::DEVICE_CLASS);
             $folded = array();
             for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
-                $deviceBox = $deviceBox || $ancestor->hasAttribute(CaptureEvidence::DEVICE_CLASS);
                 if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
                     $folded = array_merge($folded, SourceDom::classNames($ancestor));
                 }
             }
             // An inline span ignores the size its source box had as a block.
-            $display = null !== $box && ( $deviceBox || '' === trim($node->textContent ?? '') ) && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
+            $default = null !== $box && ( '' === trim($node->textContent ?? '')
+                ? $buttons->sizesDefaultBlock($box)
+                : self::swapsClassesAround($node, $body) && $buttons->staysDefaultBlock($box, $control) );
+            $display = $default ? 'display:block' : '';
             $inherited = array() === $folded || null === $box ? '' : $buttons->declarationsOwedToAncestorClasses($box, $folded);
             $owed[$index] = implode(';', array_filter(array( $display, $inherited )));
         }
@@ -773,6 +775,15 @@ final class ButtonsPattern
             $node->parentNode?->replaceChild($span, $node);
         }
         return SourceDom::innerHtml($body);
+    }
+
+    /** Whether a label box, or one around it, takes other classes on another device. */
+    private static function swapsClassesAround(DOMElement $node, DOMElement $label): bool
+    {
+        for ( $box = $node; $box instanceof DOMElement && $box !== $label; $box = $box->parentNode ) {
+            if ( $box->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) return true;
+        }
+        return false;
     }
 
     /** The control's element a label box was serialized from, or null when that is ambiguous. */
