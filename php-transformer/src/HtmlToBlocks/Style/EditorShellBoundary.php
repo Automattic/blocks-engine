@@ -196,6 +196,21 @@ final class EditorShellBoundary
      */
     private static function emptyGroupStep(string $selector, string $markup, bool $inContainer = false): ?array
     {
+        // Every rule of the page asks twice, and only a child step can match.
+        if ( ! str_contains($selector, '>') ) {
+            return null;
+        }
+        static $page = null, $steps = array();
+        if ( $page !== $markup ) {
+            $page = $markup;
+            $steps = array();
+        }
+        return ( $steps[ (int) $inContainer ][ $selector ] ??= array( self::findEmptyGroupStep($selector, $markup, $inContainer) ) )[0];
+    }
+
+    /** @return array{0:string,1:string}|null */
+    private static function findEmptyGroupStep(string $selector, string $markup, bool $inContainer): ?array
+    {
         $selector = trim($selector);
         if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
             return null;
@@ -264,9 +279,8 @@ final class EditorShellBoundary
      */
     private static function emptyGroups(string $markup): array
     {
-        static $cache = array();
-        $hash = hash('xxh128', $markup);
-        if ( ! isset($cache[ $hash ]) ) {
+        static $page = null, $cached = array();
+        if ( $page !== $markup ) {
             $groups = array();
             foreach ( ( new \DOMXPath(HtmlSerialization::parseDocument($markup)) )->query('//*[contains(concat(" ", normalize-space(@class), " "), " ' . HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS . ' ")]') ?: array() as $element ) {
                 if ( $element instanceof \DOMElement ) {
@@ -274,8 +288,9 @@ final class EditorShellBoundary
                     $groups[ $element->getAttribute('id') . ' ' . $element->getAttribute('class') . '<' . $parent?->tagName . ' ' . $parent?->getAttribute('id') . ' ' . $parent?->getAttribute('class') ] = $element;
                 }
             }
-            $cache = array( $hash => $groups );
+            $page = $markup;
+            $cached = $groups;
         }
-        return $cache[ $hash ];
+        return $cached;
     }
 }

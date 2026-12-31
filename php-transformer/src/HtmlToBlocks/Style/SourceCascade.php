@@ -408,16 +408,17 @@ final class SourceCascade
      * mobile reference unless a caller names another) records its
      * declarations in order, the inline style last.
      *
-     * @param list<string> $properties
+     * @param list<string>|null $properties Null reads all properties.
      * @param iterable<array{selectors: list<string>, declarations: array<string, string>, conditions: list<string>, layer?:int|null}> $rules
      * @param callable(string): bool $matches Whether one selector matches the element.
      * @param bool $elementStyles Whether the element's inline style and presentational hints apply (not to its pseudo-elements).
+     * @param array<string,string>|null $inlineOverride Replayed inline declarations, including an empty replacement.
      * @return array<string, string>
      */
-    public function declarationsAtViewport(DOMElement $element, array $properties, iterable $rules, callable $matches, float $viewportWidth = StyleResolver::MOBILE_REFERENCE_WIDTH, bool $elementStyles = true, ?float $viewportHeight = null): array
+    public function declarationsAtViewport(DOMElement $element, ?array $properties, iterable $rules, callable $matches, float $viewportWidth = StyleResolver::MOBILE_REFERENCE_WIDTH, bool $elementStyles = true, ?float $viewportHeight = null, ?array $inlineOverride = null): array
     {
         $facts = array();
-        $requested = array_flip($properties);
+        $requested = null === $properties ? null : array_flip($properties);
         $order = 0;
         foreach ( $rules as $rule ) {
             if ( array() !== $rule['conditions'] && ! $this->conditionsApplyAtViewport($rule['conditions'], $viewportWidth, $viewportHeight) ) continue;
@@ -433,7 +434,7 @@ final class SourceCascade
             // which shorthand or longhand must be restated last.
             foreach ( $rule['declarations'] as $property => $value ) {
                 $value = trim((string) $value);
-                if ( ! isset($requested[$property]) || '' === $value ) continue;
+                if ( (null !== $requested && ! isset($requested[$property])) || '' === $value ) continue;
                 CssCascade::apply($facts, $property, array(
                     'value' => $value, 'important' => CssValueInspector::isImportant($value),
                     'specificity' => $specificity, 'layer' => $rule['layer'] ?? null,
@@ -441,9 +442,9 @@ final class SourceCascade
                 ));
             }
         }
-        $inline = $elementStyles ? SourceDeclarations::inline($element) : array();
+        $inline = $elementStyles ? ($inlineOverride ?? SourceDeclarations::inline($element)) : array();
         foreach ( $inline as $property => $value ) {
-            if ( ! isset($requested[$property]) || '' === trim($value) ) continue;
+            if ( (null !== $requested && ! isset($requested[$property])) || '' === trim($value) ) continue;
             CssCascade::apply($facts, $property, array(
                 'value' => trim($value), 'important' => CssValueInspector::isImportant($value),
                 'specificity' => array(0, 0, 0), 'layer' => null,
@@ -451,8 +452,9 @@ final class SourceCascade
             ));
         }
         uasort($facts, static fn(array $left, array $right): int => CssCascade::wins($left, $right) ? 1 : -1);
+        $hints = $elementStyles ? self::presentationalHints($element) : array();
         return array_replace(
-            $elementStyles ? array_intersect_key(self::presentationalHints($element), $requested) : array(),
+            null === $requested ? $hints : array_intersect_key($hints, $requested),
             array_map(static fn(array $fact): string => $fact['value'], $facts)
         );
     }

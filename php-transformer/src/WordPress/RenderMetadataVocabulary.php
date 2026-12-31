@@ -27,6 +27,8 @@ final class RenderMetadataVocabulary
 
     /** Block metadata listing the preset-capable properties the source's own inline style declares and another device's style drops. Preset binding never gives them a preset class, which would outlive the swap; nothing renders it. */
     public const DEVICE_DROPPED_INLINE = 'blocksEngineDeviceDroppedInline';
+    /** CSS properties whose source cascade changes under device replay. */
+    public const DEVICE_DEPENDENT_PROPERTIES = 'blocksEngineDeviceDependentProperties';
 
     /** Tab list metadata listing, per tab, the attributes its button gets: core saves the buttons bare, so the theme publishes them there. */
     public const TAB_ATTRIBUTES = 'blocksEngineTabAttributes';

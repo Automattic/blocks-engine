@@ -283,6 +283,8 @@ final class DesignUsageCollector
         }
 
         $headerOverlay = HeaderOverlay::collect($body, $this->resolver, $this->capture);
+        $deviceVariables = $this->resolver->authorViewport->overlayChangingVariables();
+        sort($deviceVariables, SORT_STRING);
         return array(
             'schema' => self::SCHEMA,
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
@@ -304,7 +306,8 @@ final class DesignUsageCollector
             'button_context_families' => $this->buttonContextFamilies,
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
-        ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
+        ) + (array() === $deviceVariables ? array() : array('device_variables' => $deviceVariables))
+            + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
             + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))
@@ -1192,7 +1195,7 @@ final class DesignUsageCollector
                 ? (null !== CssLength::toPx($value) && !preg_match('/(?:[\d.](?:r?em|%)|\b(?:smaller|larger))/', $value))
                 : ('' !== $value && !in_array($value, array('inherit', 'unset', 'currentcolor', 'bolder', 'lighter'), true));
             if ($independent) $context['conditional'] = array_values(array_diff($context['conditional'], array($family)));
-            if (!in_array($family, $context['conditional'], true) && (self::schemeDependent($value) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
+            if (!in_array($family, $context['conditional'], true) && ($this->resolver->authorViewport->overlayChanges($element, $family) || self::schemeDependent($value) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
         }
         // A link or button changes colour on hover only through its own
         // state rules; text that sets its own colour stops following them.
@@ -1431,7 +1434,7 @@ final class DesignUsageCollector
      */
     private function conditionalRootFamily(DOMElement $element, string $family): bool
     {
-        if ($this->resolver->conditionalStyle()->hasScreenConditionalStyleFamily($element, $family)) return true;
+        if ($this->resolver->authorViewport->overlayChanges($element, $family) || $this->resolver->conditionalStyle()->hasScreenConditionalStyleFamily($element, $family)) return true;
         $properties = match ($family) {
             'background' => array('background', 'background-color'),
             'font-family', 'font-size' => array('font', $family),

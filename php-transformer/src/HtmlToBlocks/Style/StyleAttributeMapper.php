@@ -58,7 +58,7 @@ final class StyleAttributeMapper
      * Map resolved CSS declarations to canonical block style attributes.
      *
      * @param array<string, string> $declarations
-     * @param null|callable(string): string $resolveValue
+     * @param null|callable(string): ?string $resolveValue
      * @return array{style: array<string, mixed>, attrs: array<string, string>, leftover: array<string, string>}
      */
     public function map(array $declarations, ?callable $resolveValue = null): array
@@ -909,7 +909,9 @@ final class StyleAttributeMapper
                 return $value;
             }
             if ( null !== $resolveValue ) {
-                $resolved = trim((string) $resolveValue($value));
+                $substitution = $resolveValue($value);
+                if (null === $substitution) return $value;
+                $resolved = trim($substitution);
                 if ( $resolved === $value || str_contains($resolved, 'var(') || '' === $this->cssColor($resolved) ) {
                     return '';
                 }

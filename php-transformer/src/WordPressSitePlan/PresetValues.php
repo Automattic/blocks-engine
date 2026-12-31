@@ -27,6 +27,8 @@ final class PresetValues
     private array $deviceVariables = array();
     /** @var array<string,string> Custom properties every definition, all outside the root, sets to one value. */
     private array $uniformVariables = array();
+    /** @var array<string,true> Custom properties changed by a capture overlay. */
+    private array $deviceVariablesInUse = array();
     /** @var array<string,?float> The root font size each document renders (DesignSystem::renderedRoots()). */
     private array $documentRoots = array();
     /** The root every document renders, or null when they differ or one is unknown. */
@@ -48,6 +50,7 @@ final class PresetValues
         $this->documentRoots = DesignSystem::renderedRoots($usageBySource);
         $this->siteRootPx = $this->rootPx = array() === $this->documentRoots ? $this->system->rootPx : $this->rootOf(array_map('strval', array_keys($this->documentRoots)));
         foreach ($usageBySource as $source => $usage) {
+            $this->deviceVariablesInUse += array_fill_keys($usage['device_variables'] ?? array(), true);
             foreach ($usage['text'] ?? array() as $row) {
                 if ('monospace' === DesignSystem::familyKey((string) ($row['font_family'] ?? ''))) $this->monospaceDocuments[(string) $source] = true;
             }
@@ -102,6 +105,7 @@ final class PresetValues
             foreach ($covered as $source => $named) if (array() !== array_diff_key($devices[$source] ?? array(), $named)) continue 2;
             $this->rootVariables[$name] = array((string) array_key_first($values));
         }
+        foreach ($this->deviceVariablesInUse as $name => $_) $this->variables[$name] = false;
         foreach ($this->rootVariables as $name => $definitions) {
             $values = array_values(array_unique($definitions));
             if (false !== ($this->variables[$name] ?? null)) $this->variables[$name] = 1 === count($values) ? $values[0] : false;
@@ -288,6 +292,13 @@ final class PresetValues
                 if (null === $this->rootPx && CssLength::rootRelative($value)) return null;
                 return 'font-size' === $kind ? $this->system->fontSizeSlug($value, $this->rootPx) : $this->system->spacingSlug($value, $this->rootPx);
         }
+    }
+
+    public function readsDeviceVariable(string $value): bool
+    {
+        return array() !== $this->deviceVariablesInUse
+            && preg_match_all('/var\(\s*(--[\w-]+)/', $value, $matches)
+            && array() !== array_intersect_key($this->deviceVariablesInUse, array_flip($matches[1]));
     }
 
     /**

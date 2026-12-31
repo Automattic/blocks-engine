@@ -65,6 +65,7 @@ final class TypographyResolver implements TypographyPresentation
      * @param Closure(DOMElement): ?DOMElement $documentRoot
      * @param Closure(DOMElement, string): bool $hasConditionalStyleFamily
      * @param Closure(DOMElement, string): bool $differsByCaptureDevice
+     * @param Closure(DOMElement, string): bool $overlayChanges
      * @param Closure(DOMElement): array<string, string> $presentationDeclarations
      * @param Closure(DOMElement, string): ?string $resolvedSvgCascadeValue
      * @param Closure(DOMElement, ?callable, bool): string $specificityResolvedPresentationStyle
@@ -82,6 +83,7 @@ final class TypographyResolver implements TypographyPresentation
         private readonly Closure $documentRoot,
         private readonly Closure $hasConditionalStyleFamily,
         private readonly Closure $differsByCaptureDevice,
+        private readonly Closure $overlayChanges,
         private readonly Closure $presentationDeclarations,
         private readonly Closure $resolvedSvgCascadeValue,
         private readonly Closure $specificityResolvedPresentationStyle,
@@ -127,6 +129,7 @@ final class TypographyResolver implements TypographyPresentation
      */
     public function bakedTypographyFontSize(DOMElement $element): string
     {
+        if (($this->overlayChanges)($element, 'font-size')) return '';
         if ( isset(SourceDeclarations::inline($element)['font-size']) ) {
             return '';
         }
@@ -143,6 +146,7 @@ final class TypographyResolver implements TypographyPresentation
 
     public function responsiveTypographyClassName(DOMElement $element): string
     {
+        if (($this->overlayChanges)($element, 'font-size')) return '';
         if (isset(SourceDeclarations::inline($element)['font-size'])) {
             return '';
         }
@@ -479,6 +483,7 @@ final class TypographyResolver implements TypographyPresentation
      */
     public function generatedRichTextAlignment(DOMElement $element): string
     {
+        if (($this->overlayChanges)($element, 'text-align')) return '';
         $value = strtolower(CssValueInspector::carriableDeclarationValue((string) (($this->presentationDeclarations)($element)['text-align'] ?? '')));
         if ( ! in_array($value, array( 'left', 'center', 'right' ), true) ) {
             return '';

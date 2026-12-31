@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Consolidate the most common proven tag design without flattening archive variants. */
 final class SharedTagTemplate
@@ -246,8 +247,9 @@ final class SharedTagTemplate
                 if (is_array($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null)) {
                     unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::RUNTIME_STATE_CLASSES]);
                     if (array() === $attrs['metadata']['blocksEngineRuntimeAttributes']) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
-                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
                 }
+                unset($attrs['metadata'][RenderMetadataVocabulary::DEVICE_DEPENDENT_PROPERTIES]);
+                if (array() === ($attrs['metadata'] ?? null)) unset($attrs['metadata']);
                 $family = $attrs['fontFamily'] ?? null;
                 if (is_string($family) && !isset($attrs['style']['typography']['fontFamily'])) {
                     $attrs['style']['typography']['fontFamily'] = 'var:preset|font-family|' . $family;
