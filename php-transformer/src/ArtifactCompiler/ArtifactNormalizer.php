@@ -63,7 +63,7 @@ final class ArtifactNormalizer
     public const MAX_REPORT_FILE_BYTES = 33554432;
     public const MAX_REPORT_TOTAL_BYTES = 134217728;
     /** Extensions whose referenced payloads the compiler hydrates and parses. */
-    public const REFERENCE_TEXT_EXTENSIONS = array('css', 'html', 'htm', 'js', 'mjs', 'json', 'md', 'markdown', 'mdx', 'svg', 'txt');
+    public const REFERENCE_TEXT_EXTENSIONS = array('css', 'html', 'htm', 'js', 'mjs', 'json', 'md', 'markdown', 'mdx', 'svg');
     /** Non-`text/*` mime types whose referenced payloads the compiler hydrates. */
     public const REFERENCE_TEXT_MIME_TYPES = array('application/javascript', 'application/json', 'application/ecmascript');
     private const MAX_REJECTION_SAMPLES = 10;
@@ -510,6 +510,9 @@ final class ArtifactNormalizer
         $mime = strtolower((string) ($file['mime_type'] ?? $file['type'] ?? ''));
         if ('image/svg+xml' === $mime || str_ends_with(strtolower((string) ($file['path'] ?? '')), '.svg')) return false;
         $extension = strtolower(pathinfo((string) ($file['path'] ?? ''), PATHINFO_EXTENSION));
+        // A companion text file consumes the source budget even when the
+        // producer omits its MIME type. It is copied, not parsed as source.
+        if ('' === $mime && 'txt' === $extension) $mime = 'text/plain';
         return !str_starts_with($mime, 'text/')
             && !in_array($mime, self::REFERENCE_TEXT_MIME_TYPES, true)
             && !in_array($extension, self::REFERENCE_TEXT_EXTENSIONS, true);
