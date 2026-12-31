@@ -54,5 +54,27 @@ $css = ListingQueryPresentation::project(array(array('kind' => 'css', 'content' 
 $ok = str_contains($css, ':where([data-be-d="desktop"]) :where(.gutter' . $transport . '.card)');
 if (!$ok) $failures[] = 'device-gated zeroed rule: ' . $css;
 echo 'device-gated zeroed rule: ' . ($ok ? 'ok' : 'FAIL') . "\n";
+// One grid and card can take other classes on another captured device. The
+// markup saves the resting ones; the block's metadata lists each device's.
+$recorded = static fn(array $classes): string => '<!-- wp:group ' . json_encode(array('metadata' => array('blocksEngineRuntimeAttributes' => array('data-blocks-engine-capture-device-class' => json_encode($classes))))) . ' -->';
+$grid = $recorded(array('desktop' => 'grid', 'mobile' => 'stack')) . '<ul class="wp-block-group grid engine"><!-- wp:group --><li class="wp-block-group card">One</li><!-- /wp:group --></ul><!-- /wp:group -->';
+$card = $recorded(array('desktop' => 'card', 'mobile' => 'card card--phone')) . '<li class="wp-block-group card">One</li><!-- /wp:group -->';
+$swapped = $declarations;
+$swapped[0]['payload']['entities'][0]['bindings'][0]['search_block_markup'] = $grid;
+$swapped[0]['payload']['entities'][0]['item_template']['block_markup'] = $card;
+foreach (array(
+    'grid class of another device' => array('.stack', '.card', true),
+    'grid and card classes of one other device' => array('.stack', '.card--phone', true),
+    'engine class kept beside a device class' => array('.stack.engine', '.card', true),
+    'resting grid class' => array('.grid', '.card', true),
+    'classes no one device has together' => array('.grid', '.card--phone', false),
+    'grid classes no one device has together' => array('.grid.stack', '.card', false),
+) as $case => [$parent, $child, $replayed]) {
+    $source = $parent . '>' . $child . '{width:100%}';
+    $css = ListingQueryPresentation::project(array(array('kind' => 'css', 'content' => $source)), array(), $swapped)[0]['content'];
+    $ok = str_starts_with($css, $source) && $replayed === str_contains($css, $parent . $transport . $child) && ($replayed || $css === $source);
+    if (!$ok) $failures[] = $case . ': ' . $css;
+    echo $case . ': ' . ($ok ? 'ok' : 'FAIL') . "\n";
+}
 foreach ($failures as $failure) fwrite(STDERR, 'FAIL: ' . $failure . "\n");
 exit(array() === $failures ? 0 : 1);
