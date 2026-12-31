@@ -36,6 +36,11 @@ final class CapturedDialogProjector
      */
     private const ONE_COPY_EVIDENCE = array(BoxTree::NODE_ATTRIBUTE, CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
 
+    /** What an element holds for one device, on the one copy that serves every device. */
+    private const DEVICE_RECORDS = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE);
+
+    /** The device whose document the page is. */
+    private const DEFAULT_DEVICE = 'desktop';
     private const TRIGGER_COPY_DEVICES = array('mobile', 'tablet');
     private const MAX_STATES_PER_PAGE = 8;
     // Bounds a page's work. A listing page has one share menu for each of its cards.
@@ -1659,10 +1664,12 @@ final class CapturedDialogProjector
     }
 
     /**
-     * Number a projected dialog's content as its opened state was observed,
-     * where it is the same markup as that state. The content usually comes
-     * from the page's own replay copy, which the capture does not number. A
-     * page id stays in front of the state's: each names its own evidence.
+     * Number a projected dialog's content as its opened states were observed,
+     * where it is the same markup as those states. The content usually comes
+     * from the page's own replay copy, which the capture does not number, and
+     * which may be one copy for every device: each state is then compared with
+     * the copy as that state's device shows it. A page id stays in front of
+     * the states': each names its own evidence.
      *
      * @param list<string> $stamped Verified markup, one entry per captured state.
      */
@@ -1677,17 +1684,22 @@ final class CapturedDialogProjector
                 $content = $nodes[0]->ownerDocument?->createElement('div') ?? null;
                 if (! $content instanceof DOMElement) continue;
                 foreach ($nodes as $node) $content->appendChild($node);
-                if (! $this->sameMarkup($target, $content)) continue;
-                $matches[] = $content;
-                break;
+                foreach (array(self::DEFAULT_DEVICE, ...self::TRIGGER_COPY_DEVICES) as $device) {
+                    $pairs = $this->counterparts($target, $content, $device);
+                    if (null === $pairs) continue;
+                    $matches[$device][] = $pairs;
+                    break 2;
+                }
             }
         }
-        // Two states with this markup leave open which one was observed.
-        if (1 !== count($matches)) return;
-        $numbered = iterator_to_array($matches[0]->getElementsByTagName('*'));
-        foreach (iterator_to_array($target->getElementsByTagName('*')) as $index => $element) {
-            $id = BoxTree::stateNodeId($numbered[$index]->getAttribute(BoxTree::NODE_ATTRIBUTE));
-            if ('' !== $id) $element->setAttribute(BoxTree::NODE_ATTRIBUTE, trim(BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE)) . ' ' . $id));
+        // The page's own device first: its state stands where two saw one viewport.
+        foreach (array(self::DEFAULT_DEVICE, ...self::TRIGGER_COPY_DEVICES) as $device) {
+            // Two states with this markup leave open which one was observed.
+            if (1 !== count($matches[$device] ?? array())) continue;
+            foreach ($matches[$device][0] as [$element, $numbered]) {
+                $id = BoxTree::stateNodeId($numbered->getAttribute(BoxTree::NODE_ATTRIBUTE));
+                if ('' !== $id) $element->setAttribute(BoxTree::NODE_ATTRIBUTE, trim($element->getAttribute(BoxTree::NODE_ATTRIBUTE) . ' ' . $id));
+            }
         }
     }
 
@@ -1701,28 +1713,92 @@ final class CapturedDialogProjector
         return $dialog;
     }
 
-    /** Whether two elements hold the same source markup, whatever evidence and close marks either copy carries. */
-    private function sameMarkup(DOMElement $one, DOMElement $other): bool
+    /**
+     * The elements inside `$one` with their counterparts inside `$other`, where
+     * both hold the same source markup on the device, whatever evidence and
+     * close marks either carries; null where they do not. A box the device
+     * document does not have, or gives no box, has no counterpart. Nor has an
+     * element whose role, tab stop, ARIA state or `data-*` attributes differ,
+     * nor what it holds: a rule may read them, so what was observed need not
+     * hold for the other copy.
+     *
+     * @return list<array{0: DOMElement, 1: DOMElement}>|null
+     */
+    private function counterparts(DOMElement $one, DOMElement $other, string $device): ?array
     {
         $children = $this->contentNodes($one);
         $others = $this->contentNodes($other);
-        if (count($children) !== count($others)) return false;
-        $authored = static function (DOMElement $element): array {
-            $attributes = array();
-            foreach ($element->attributes as $attribute) {
-                if (! in_array($attribute->name, array(...self::ONE_COPY_EVIDENCE, 'data-blocks-engine-dialog-close'), true)) $attributes[$attribute->name] = $attribute->value;
+        $pairs = array();
+        while (array() !== $children) {
+            $child = array_shift($children);
+            $match = $others[0] ?? null;
+            if (! $child instanceof DOMElement) {
+                array_shift($others);
+                if (null === $match || $child->nodeType !== $match->nodeType || $child->textContent !== $match->textContent) return null;
+                continue;
             }
-            ksort($attributes);
-            return $attributes;
-        };
-        foreach ($children as $index => $child) {
-            $match = $others[$index];
-            if (! $child instanceof DOMElement || ! $match instanceof DOMElement) {
-                if ($child->nodeType !== $match->nodeType || $child->textContent !== $match->textContent) return false;
-            } elseif ($child->tagName !== $match->tagName || $authored($child) !== $authored($match) || ! $this->sameMarkup($child, $match)) return false;
+            if (! self::isOnDevice($child, $device)) continue;
+            $authored = self::authoredOn($child, $device);
+            $observed = $match instanceof DOMElement ? self::authoredOn($match, $device) : array();
+            if (self::withoutStates($authored) !== self::withoutStates($observed)) {
+                if (1 !== preg_match('/;\s*display:\s*contents;?\s*$/', $authored['style'] ?? '')) return null;
+                array_unshift($children, ...$this->contentNodes($child));
+                continue;
+            }
+            array_shift($others);
+            $inside = $match instanceof DOMElement ? $this->counterparts($child, $match, $device) : null;
+            if (null === $inside) return null;
+            if ($authored === $observed) array_push($pairs, array($child, $match), ...$inside);
         }
 
-        return true;
+        return array() === $others ? $pairs : null;
+    }
+
+    /**
+     * @param array<string, string> $attributes
+     * @return array<string, string>
+     */
+    private static function withoutStates(array $attributes): array
+    {
+        return array_filter($attributes, static fn (string $name): bool => ! in_array($name, array('role', 'tabindex'), true) && ! str_starts_with($name, 'aria-') && ! str_starts_with($name, 'data-'), ARRAY_FILTER_USE_KEY);
+    }
+
+    private static function isOnDevice(DOMElement $element, string $device): bool
+    {
+        return in_array($element->getAttribute(CaptureEvidence::DEVICE_ONLY), array('', $device), true) && $device !== $element->getAttribute(CaptureEvidence::DEVICE_HIDE);
+    }
+
+    /**
+     * The tag and the source attributes an element has in a device's document.
+     *
+     * @return array<string, string>
+     */
+    private static function authoredOn(DOMElement $element, string $device): array
+    {
+        $attributes = array();
+        foreach ($element->attributes as $attribute) {
+            if (! in_array($attribute->name, array(...self::ONE_COPY_EVIDENCE, ...self::DEVICE_RECORDS, 'data-blocks-engine-dialog-close', 'data-blocks-engine-runtime-form-owner'), true)) {
+                // A boolean attribute may repeat its name as its value.
+                $attributes[$attribute->name] = $attribute->name === $attribute->value ? '' : $attribute->value;
+            }
+        }
+        $inline = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (is_string($inline[$device] ?? null)) $attributes['style'] = $inline[$device];
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if (is_array($record) && is_string($record[$device] ?? null)) {
+            $classes = array_diff(SourceDom::classNames($element), ...array_map(SourceDom::tokens(...), array_values(array_filter($record, is_string(...)))));
+            $attributes['class'] = implode(' ', array_merge($classes, SourceDom::tokens($record[$device])));
+        }
+        foreach (array('class', 'style') as $name) if ('' === trim($attributes[$name] ?? '')) unset($attributes[$name]);
+        if (isset($attributes['class'])) {
+            $classes = SourceDom::tokens($attributes['class']);
+            sort($classes);
+            $attributes['class'] = implode(' ', $classes);
+        }
+        if (isset($attributes['id'])) $attributes['id'] = (string) preg_replace('/' . preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $device, '/') . '$/D', '', $attributes['id']);
+        ksort($attributes);
+
+        return array('' => $element->tagName) + $attributes;
     }
 
     /** @return list<DOMNode> */

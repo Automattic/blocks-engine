@@ -7,6 +7,9 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedPanelClassPr
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 final class DetailsPattern implements PatternRecognizerInterface
@@ -259,6 +262,12 @@ final class DetailsPattern implements PatternRecognizerInterface
             return null;
         }
 
+        // A toggle one device alone has folds content every device stores once.
+        $device = EngineMarker::onlyDeviceWithin($toggle, $element);
+        if ( '' !== $device && '' !== EngineMarker::onlyDeviceWithin($panel, $element) ) {
+            $device = '';
+        }
+
         $panelBranch = $this->headerForToggle($element, $panel);
         if ( ! $panelBranch instanceof DOMElement || $this->hasContentBesides($panelBranch, $panel) ) {
             return null;
@@ -306,6 +315,15 @@ final class DetailsPattern implements PatternRecognizerInterface
         // "false" must not become a closed block that hides its content.
         if ( null !== $panelRendered && $panelRendered($panel, $toggle, $element) ) {
             $attrs['showContent'] = true;
+        }
+        if ( '' !== $device ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX . $device);
+            // The block states what the default document shows. The theme
+            // closes it on the device whose toggle says it starts closed.
+            if ( ! isset($attrs['showContent']) ) {
+                $attrs['showContent'] = 'desktop' !== $device ? true : '';
+                $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( RenderMetadataVocabulary::DEVICE_DISCLOSURE => $device ));
+            }
         }
 
         $details = $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $hasSiblings ? null : $element);

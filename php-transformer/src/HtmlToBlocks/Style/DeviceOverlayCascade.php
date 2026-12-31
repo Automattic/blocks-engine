@@ -225,6 +225,7 @@ final class DeviceOverlayCascade
             foreach (array('values', 'custom') as $kind) {
                 $changed = array_fill_keys(array_keys(array_diff_assoc($base[$kind], $replayed[$kind]) + array_diff_assoc($replayed[$kind], $base[$kind])), true);
                 unset($changed['@root-size']);
+                if (isset($changed['color']) && !$this->copies->paintsText($element, $device)) unset($changed['color']);
                 $differences += $changed;
                 if ('custom' === $kind) $this->changingVariables += $changed;
             }
