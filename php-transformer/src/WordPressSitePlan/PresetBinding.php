@@ -257,14 +257,11 @@ final class PresetBinding
     /**
      * Bind a parsed block tree a provider renders in place of page content
      * (a form fallback's `readable_blocks`). The provider serializes these
-     * blocks itself, so they never pass through the page markup binding: a
-     * colour, font size or spacing an author class gives a readable block
-     * would otherwise stay owned by that class, overriding the block's own
-     * colour controls and any colour a parent block sets. Each block's text
-     * and background colours bind exactly as its serialized form does in a
-     * page: its attributes and its own opening element change, its content
-     * does not. Typography, spacing and borders stay as compiled: the form
-     * provider owns that presentation and reproduces the source's own values.
+     * blocks itself, so they never pass through the page markup binding.
+     * Colours bind as in page markup, and an inline font family can reference
+     * a preset holding the same stack without changing the cascade. Only the
+     * attributes and opening element change, not the block's contents. Other
+     * typography, spacing and borders stay as compiled, owned by the provider.
      * Link blocks and a form control's subtree stay as compiled: the provider
      * rebuilds the control from its own facts.
      *

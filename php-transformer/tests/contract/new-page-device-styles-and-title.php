@@ -72,6 +72,7 @@ function wp_enqueue_style(string $handle, string $uri = '', array $deps = array(
 
 $styles = $handles = $scripts = $scriptSources = $enqueues = array();
 eval(substr($bootstrap, 5));
+[$blocks_engine_stylesheet_attributes, $blocks_engine_stylesheet_attribute_bodies] = $blocks_engine_stylesheet_attribute_tables();
 ksort($enqueues);
 foreach ($enqueues as $callbacks) foreach ($callbacks as $callback) $callback();
 

@@ -87,7 +87,7 @@ $register = static function (string $bootstrap): array {
     $GLOBALS['actions'] = array();
     eval(substr($bootstrap, 5));
     ksort($GLOBALS['actions']);
-    return array($blocks_engine_stylesheet_attributes ?? array(), $blocks_engine_stylesheet_attribute_bodies ?? array());
+    return isset($blocks_engine_stylesheet_attribute_tables) ? $blocks_engine_stylesheet_attribute_tables() : array(array(), array());
 };
 $enqueueRoute = static function (bool $frontPage, string $template = '', ?array $post = null): void {
     $GLOBALS['front_page'] = $frontPage;
