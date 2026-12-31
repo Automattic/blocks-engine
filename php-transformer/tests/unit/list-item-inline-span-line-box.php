@@ -68,6 +68,18 @@ foreach ( $own as $name => list($css, $lead) ) {
     }
 }
 
+// A semantic time leaf retains its tag and datetime. In a grid row its
+// own line box must set the height; in normal flow it stays inline.
+$time = '<time datetime="2030-01-01">Opening day</time>';
+$typography = '*{margin:0;padding:0;box-sizing:border-box}.stages time{font:700 36px/1 serif;color:#444;white-space:nowrap}';
+$gridTime = $convert($typography . '.stages li{display:grid;gap:8px}', $time);
+$flowTime = $convert($typography, $time);
+$carrier = 'blocks-engine-synthetic-blockified-item';
+if ( 1 !== preg_match('/<p class="[^"]*' . $carrier . '[^"]*"[^>]*><time datetime="2030-01-01">/', $gridTime)
+    || ! str_contains($flowTime, '<time datetime="2030-01-01">') || str_contains($flowTime, $carrier) ) {
+    $failures[] = 'Only the grid item needs a blockified carrier for the kept time element.';
+}
+
 if ( array() !== $failures ) {
     throw new RuntimeException(implode("\n", $failures));
 }
