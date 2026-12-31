@@ -1894,7 +1894,11 @@ final class ListingQueryLoops
             if ($range['offset'] <= $card['offset'] || $range['offset'] + $range['length'] >= $card['offset'] + $card['length']) continue;
             $paragraph = substr($markup, $range['offset'], $range['length']);
             $anchors = $this->anchors($paragraph);
-            if ('paragraph' === PostBlocks::sourceBlockName($paragraph) && ListingFieldProjection::isLinkedMetadata($paragraph) && array() !== $anchors && !ListingExcerptProjection::matches($paragraph, $card['post']) && !array_filter($anchors, static fn(array $anchor): bool => self::hrefMatchesRoute($anchor['href'], $card['route']))) $linked[$range['offset']] = $range;
+            if ('paragraph' !== PostBlocks::sourceBlockName($paragraph) || !ListingFieldProjection::isLinkedMetadata($paragraph) || array() === $anchors || ListingExcerptProjection::matches($paragraph, $card['post']) || array_filter($anchors, static fn(array $anchor): bool => self::hrefMatchesRoute($anchor['href'], $card['route']))) continue;
+            // Leave proven bylines to the live author projection. A saved
+            // label binding only has a value for posts seen in the capture.
+            if (null !== $this->cardAuthor($paragraph, $card['post'])) continue;
+            $linked[$range['offset']] = $range;
         }
         $groups = array();
         $grouped = array();

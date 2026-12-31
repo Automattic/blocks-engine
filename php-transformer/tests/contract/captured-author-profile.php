@@ -8,17 +8,20 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\BlockValidityValidator;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
-$compile = static function (string $marker): array {
+$compile = static function (string $marker, string $label = 'Words by '): array {
     $files = array();
     $cards = '';
     $wrap = static fn(string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title><style>.pen-name{font-weight:700}.entry-card{padding:16px}</style></head><body><main>' . $body . '</main></body></html>';
     foreach (array('one' => 'Jun Reed', 'two' => 'Mira Vale') as $key => $name) {
         $href = '/people/record-' . $key;
         $avatar = '<a class="portrait" href="' . $href . '"' . $marker . '><img width="24" height="24" src="https://images.example.test/portrait.png" alt="Portrait"></a>';
-        $byline = $avatar . '<p class="credit">Words by <a class="pen-name" href="' . $href . '" rel="author"' . $marker . '><strong>' . $name . '</strong></a></p>';
+        $byline = $avatar . '<p class="credit">' . $label . '<a class="pen-name" href="' . $href . '" rel="author"' . $marker . '><strong>' . $name . '</strong></a></p>';
         $title = 'Field Note ' . ucfirst($key);
-        $cards = '<article class="entry-card"><h2><a href="/notes/' . $key . '/">' . $title . '</a></h2>' . $byline . '</article>' . $cards;
-        $files[] = array('path' => 'notes/' . $key . '/index.html', 'metadata' => array('post_type' => 'post', 'declared_content' => array('title' => $title, 'slug' => $key, 'published' => '2025-01-' . ('one' === $key ? '01' : '02') . 'T00:00:00Z')), 'content' => $wrap($title, '<article><h1>' . $title . '</h1>' . $byline . '<div class="entry-content"><p>Observations for ' . $key . '.</p></div></article>'));
+        $card = '<article class="entry-card"><h2><a href="/notes/' . $key . '/">' . $title . '</a></h2>' . $byline . '</article>';
+        $cards = $card . $cards;
+        $tag = '' === $label && 'one' === $key ? '<a href="/tag/gardening/" rel="tag">Gardening</a>' : '';
+        $files[] = array('path' => 'notes/' . $key . '/index.html', 'metadata' => array('post_type' => 'post', 'declared_content' => array('title' => $title, 'slug' => $key, 'published' => '2025-01-' . ('one' === $key ? '01' : '02') . 'T00:00:00Z')), 'content' => $wrap($title, '<article><h1>' . $title . '</h1>' . $byline . '<div class="entry-content"><p>Observations for ' . $key . '.</p>' . $tag . '</div></article>'));
+        if ('' !== $tag) $files[] = array('path' => 'tag/gardening/index.html', 'content' => $wrap('Gardening', '<h1>Gardening</h1><section class="entries">' . $card . '</section>'));
     }
     $files[] = array('path' => 'index.html', 'content' => $wrap('Field Notes', '<h1>Field Notes</h1><section class="entries">' . $cards . '</section>'));
     $files[] = array('path' => 'staff/index.html', 'metadata' => array('post_type' => 'page'), 'content' => $wrap('Staff', '<h1>Staff</h1><p><a href="/people/record-two"' . $marker . '>Mira Vale</a></p><p><a href="/people/unknown"' . $marker . '>Guest contributor</a></p><p><a class="guest-portrait" href="/people/unknown"' . $marker . '><img src="https://images.example.test/guest.png" alt="Guest portrait"></a></p>'));
@@ -66,6 +69,18 @@ $assert(str_contains($staff, '<a class="guest-portrait"><img') && str_contains($
 foreach (array($templates['single'], $pages['index.html'], $archive, $pages['staff/index.html']) as $surface) {
     $assert('pass' === (new BlockValidityValidator())->validateBlocks((new Runtime())->parseBlocks($surface))['status'], 'Published blocks pass structural validity checks.');
 }
+// A standalone linked name also looks like a row of linked metadata. It
+// must remain a live byline, not a binding to an imported post's saved HTML.
+$standalone = $compile(' data-blocks-engine-capture-author-profile="true"', '')['source_reports']['wordpress_site_plan'];
+$tagArchive = array_column($standalone['templates'], 'canonical_block_markup', 'slug')['tag-gardening'] ?? '';
+$assert(str_contains($tagArchive, '"inherit":true'), 'The tag archive uses an inherited query.');
+$assert(1 === preg_match('~<!-- wp:post-template\b.*?<!-- /wp:post-template -->~s', $tagArchive, $card), 'The tag archive has a post card.');
+$parts = array_column($standalone['template_parts'], 'canonical_block_markup', 'slug');
+$cardMarkup = preg_replace_callback('~<!-- wp:template-part \{"slug":"([^"]+)"[^>]* /-->~', static fn(array $part): string => $parts[$part[1]] ?? $part[0], $card[0]);
+$assert(1 === preg_match('~<!-- wp:post-author-name (\{.*?\}) /-->~s', $cardMarkup, $name), 'A link-only byline in a tag card is a dynamic core block.');
+$rendered = $GLOBALS['author_profile_test_filters']['render_block_core/post-author-name']('', array('attrs' => json_decode($name[1], true, 512, JSON_THROW_ON_ERROR)), new WP_Block(array('postId' => 3)));
+$assert('<p class="credit"><a class="pen-name" href="' . get_author_posts_url(3) . '" rel="author"><strong>Sam Finch</strong></a></p>' === $rendered, 'A link-only byline keeps its markup and renders for a newly authored post.');
+
 $unmarked = $compile('')['source_reports']['wordpress_site_plan'];
 $assert(!in_array('author', array_column($unmarked['templates'], 'slug'), true) && str_contains(implode('', array_column($unmarked['pages'], 'canonical_block_markup')), '/people/unknown'), 'Unmarked links and templates follow the preexisting path.');
 
