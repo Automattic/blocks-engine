@@ -215,6 +215,9 @@ final class EditorShellBoundary
         if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
             return null;
         }
+        if ( ! self::subjectNamesEmptyGroup($selector, $markup) ) {
+            return null;
+        }
         $step = null;
         $state = CssSyntaxScanner::state();
         for ( $index = 0, $length = strlen($selector); $index < $length; $index = $next ) {
@@ -247,6 +250,32 @@ final class EditorShellBoundary
             }
         }
         return null;
+    }
+
+    /**
+     * Whether some emitted empty Group has the class or id the subject starts
+     * with, plain or as all of a `:where()`. Anything harder to read counts
+     * as one: this only spares the scan of selectors that cannot match.
+     */
+    private static function subjectNamesEmptyGroup(string $selector, string $markup): bool
+    {
+        $subject = ltrim(substr($selector, (int) strrpos($selector, '>') + 1));
+        // With its brackets closed, the last `>` stands outside of any.
+        $plain = (string) preg_replace('/"[^"()\[\]]*"/', '', $subject);
+        if ( strpbrk($plain, '"\'\\/') || substr_count($plain, '(') !== substr_count($plain, ')') || substr_count($plain, '[') !== substr_count($plain, ']')
+            || 1 !== preg_match('/^(?::where\(([.#][\w-]+)\)|([.#][\w-]+))/', $subject, $name) ) {
+            return true;
+        }
+        static $page = null, $names = array();
+        if ( $page !== $markup ) {
+            $page = $markup;
+            $names = array();
+            foreach ( self::emptyGroups($markup) as $element ) {
+                $names[ '#' . $element->getAttribute('id') ] = true;
+                foreach ( SourceDom::tokens($element->getAttribute('class')) as $class ) $names[ '.' . $class ] = true;
+            }
+        }
+        return isset($names[ '' !== $name[1] ? $name[1] : $name[2] ]);
     }
 
     /**
