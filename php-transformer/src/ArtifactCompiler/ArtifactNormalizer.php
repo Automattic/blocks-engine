@@ -63,7 +63,7 @@ final class ArtifactNormalizer
     public const MAX_REPORT_FILE_BYTES = 33554432;
     public const MAX_REPORT_TOTAL_BYTES = 134217728;
     /** Extensions whose referenced payloads the compiler hydrates and parses. */
-    public const REFERENCE_TEXT_EXTENSIONS = array('css', 'html', 'htm', 'js', 'mjs', 'json', 'md', 'markdown', 'mdx', 'svg');
+    public const REFERENCE_TEXT_EXTENSIONS = array('css', 'html', 'htm', 'js', 'mjs', 'json', 'md', 'markdown', 'mdx', 'svg', 'txt');
     /** Non-`text/*` mime types whose referenced payloads the compiler hydrates. */
     public const REFERENCE_TEXT_MIME_TYPES = array('application/javascript', 'application/json', 'application/ecmascript');
     private const MAX_REJECTION_SAMPLES = 10;

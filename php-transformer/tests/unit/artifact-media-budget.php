@@ -129,4 +129,31 @@ $assert(ArtifactNormalizer::isReferenceBackedBinary(array('path' => 'media/hero.
 $assert(!ArtifactNormalizer::isReferenceBackedBinary(array('path' => 'assets/logo.svg', 'payload_reference' => $textReference)), 'The shared rule keeps SVG on the parsed-source side.');
 $assert(!ArtifactNormalizer::isReferenceBackedBinary(array('path' => 'media/hero.jpg')), 'The shared rule only classifies payload references.');
 
+// The bundle budgets a path-only plain-text license as source and a raster
+// as media. With exact budgets, the license must not displace the raster.
+$license = 'Example typeface license notice.';
+$licenseReader = new class(array('index' => $html, 'license' => $license)) implements PayloadReader {
+    public array $reads = array();
+    public function __construct(private array $text) {}
+    public function read(array $reference): string
+    {
+        $id = $reference['id'];
+        $this->reads[] = $id;
+        return $this->text[$id] ?? throw new RuntimeException('The raster payload must stay behind its reference.');
+    }
+};
+$exactBudgetArtifact = array(
+    'entrypoint' => 'index.html',
+    'compiler_limits' => array('max_files' => 2, 'max_media_files' => 1),
+    'files' => array(
+        array('path' => 'fonts/notice.txt', 'payload_reference' => array('sha256' => hash('sha256', $license)) + $reference('license', strlen($license))),
+        array('path' => 'index.html', 'payload_reference' => $textReference),
+        array('path' => 'media/hero.jpg', 'payload_reference' => $reference('hero', 1024)),
+    ),
+);
+$exactBudgetPlan = (new ArtifactCompiler())->prepareShared($exactBudgetArtifact, $licenseReader);
+$assert(0 === $exactBudgetPlan['analysis']['canonical_rejected_count'], 'The plain-text license does not spend the raster’s media slot.');
+$assert(in_array('media/hero.jpg', array_column($exactBudgetPlan['artifact']['files'], 'path'), true), 'The raster remains in the shared plan.');
+$assert(in_array('license', $licenseReader->reads, true), 'A path-only plain-text reference is read on the source budget.');
+
 echo "artifact media budget: ok\n";
