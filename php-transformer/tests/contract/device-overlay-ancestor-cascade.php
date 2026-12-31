@@ -105,4 +105,21 @@ try {
     unlink($file);
 }
 
+// A stylesheet the capture loads on one device sets the variable instead of an
+// overlay. A copy only one device shows still has one value, and binds it.
+$gated = static fn(string $device, string $size): string => '<style media="not all" data-blocks-engine-capture-device-style="' . $device . '" data-blocks-engine-capture-source-media="all">.board{--unit:' . $size . '}</style>';
+$page = static fn(string $sheets): string => '<!doctype html><html lang="en"><head><title>Notes</title><style>.text{font-size:var(--unit,23px)}.label{font-size:23px}</style>' . $sheets . '</head><body><main>'
+    . '<section class="board"' . $attribute(CaptureEvidence::DEVICE_CLASS, array('desktop' => 'board', 'mobile' => 'board small')) . '><p class="text">Shared text</p><p class="label">Label text</p>'
+    . '<div ' . CaptureEvidence::DEVICE_ONLY . '="mobile"><p class="text">Phone text</p></div></section></main></body></html>';
+$sized = static function (string $html, string $text): bool {
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toWordPressSitePlanView()['wordpress_site_plan'];
+    if (1 !== preg_match('/<!-- wp:paragraph (?:(\{(?:(?! -->)[^\n])*\}) )?-->\s*<p[^>]*>' . $text . '<\/p>/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match)) throw new RuntimeException('Expected a paragraph for ' . $text);
+    $attrs = json_decode($match[1] ?? '{}', true) ?? array();
+    return isset($attrs['fontSize']) || isset($attrs['style']['typography']['fontSize']);
+};
+$differs = $page($gated('desktop', '23px') . $gated('mobile', '17px'));
+$assert(!$sized($differs, 'Shared text'), 'A size another device sets in its own stylesheet is not fixed.');
+$assert($sized($differs, 'Label text'), 'A size no device changes still binds.');
+$assert($sized($page($gated('desktop mobile', '23px')), 'Shared text'), 'A stylesheet both devices load changes nothing.');
+
 echo "Ancestor device overlays retain source cascade ownership.\n";
