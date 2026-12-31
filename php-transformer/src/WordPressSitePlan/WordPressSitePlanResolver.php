@@ -5,8 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use InvalidArgumentException;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /** Resolves declared asset tokens using explicit runtime destination context. */
 final class WordPressSitePlanResolver
@@ -44,8 +44,9 @@ final class WordPressSitePlanResolver
         // Resolve provider anchors against the actual materialized documents,
         // not the captured source aliases used for archive reporting.
         $bindingDocuments = array_merge($plan['pages'], $plan['template_parts'], $plan['synced_patterns'] ?? array(), $plan['templates']);
-        $plan['runtime_declarations'] = self::resolveEntityBindings($plan['runtime_declarations'], $bindingDocuments, $references, true, $attachments);
-        $plan['runtime_entity_resolution'] = self::resolveManifestEntities($plan['runtime_declarations'], $plan['runtime_entity_records'], $bindingDocuments, $references, $attachments);
+        $findings = array();
+        $plan['runtime_declarations'] = self::resolveEntityBindings($plan['runtime_declarations'], $bindingDocuments, $references, $attachments, $findings);
+        $plan['runtime_entity_resolution'] = self::resolveManifestEntities($plan['runtime_declarations'], $plan['runtime_entity_records'], $bindingDocuments, $references, $attachments, $findings);
         $resolvedTargets = array();
         foreach ($plan['assets'] as $asset) if (isset($attachments[$asset['token']])) $resolvedTargets[$asset['target_path']] = true;
         $plan['writes'] = array_values(array_filter($plan['writes'], static fn(array $write): bool => !isset($resolvedTargets[$write['target_path']])));
@@ -56,6 +57,7 @@ final class WordPressSitePlanResolver
         unset($declaration, $document);
         $plan['resolution'] = array('schema' => self::RESOLUTION_SCHEMA, 'theme_uri' => $themeUri, 'runtime_capabilities' => $capabilities, 'asset_publication_references' => self::publicationReferences($plan['runtime_declarations'], $plan['reference_tokens'], $plan['writes'], $themeUri, $attachments), 'unsupported_optional_capabilities' => $unsupportedOptional);
         if (array() !== $attachments) $plan['resolution']['attachment_resolutions'] = $attachments;
+        if (array() !== $findings) return WordPressSitePlan::withFindings($plan, $findings);
         WordPressSitePlan::assertValid($plan);
         return $plan;
     }
@@ -138,6 +140,8 @@ final class WordPressSitePlanResolver
      * resolution is prefix-local. Attachment resolution re-serializes blocks,
      * so a prefix ending inside an open parent block would not serialize like
      * the whole document; mark the offset and resolve the whole document instead.
+     * The marker itself can affect attachment rewriting (e.g. its `>` can end
+     * a partial img tag). In that case the marker cannot prove the offset.
      *
      * @param array<string,string> $references @param array<string,array{id:int,url:string}> $attachments
      */
@@ -237,8 +241,8 @@ final class WordPressSitePlanResolver
         $resolved = strtr($content, self::referencesForWrite($tokens, '', $targetPath));
         return str_contains($resolved, WordPressSitePlan::TOKEN_PREFIX) ? null : $resolved;
     }
-    /** @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $pages @param array<string,string> $references @return array<int,array<string,mixed>> */
-    private static function resolveEntityBindings(array $declarations, array $pages, array $references, bool $normalize = true, array $attachments = array()): array
+    /** @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $pages @param array<string,string> $references @param list<array<string,mixed>> $findings @return array<int,array<string,mixed>> */
+    private static function resolveEntityBindings(array $declarations, array $pages, array $references, array $attachments, array &$findings, bool $normalize = true): array
     {
         $pagesBySource = array_column($pages, null, 'source_path');
         $canonicalIndexes = array(); $resolvedIndexes = array();
@@ -247,46 +251,85 @@ final class WordPressSitePlanResolver
             foreach ($declaration['payload']['entities'] as $entityIndex => $entity) {
                 if (!is_array($entity['bindings'] ?? null)) continue;
                 $entity = EntityMarkup::map($entity, static fn(string $markup): string => self::resolveMarkup($markup, $references, $attachments));
-                $declarations[$declarationIndex]['payload']['entities'][$entityIndex] = $entity;
+                $lostBinding = false;
                 foreach ($entity['bindings'] as $bindingIndex => $binding) {
                     if (!is_array($binding) || 'generic/block-binding/v1' !== ($binding['schema'] ?? null) || !is_string($binding['source_path'] ?? null) || !is_string($binding['search_block_markup'] ?? null) || !is_int($binding['occurrence'] ?? null)) continue;
                     $page = $pagesBySource[$binding['source_path']] ?? null;
                     if (!is_array($page) || !is_string($page['canonical_block_markup'] ?? null) || !is_string($page['resolved_block_markup'] ?? null)) continue;
                     $canonical = $page['canonical_block_markup']; $resolved = $page['resolved_block_markup'];
-                    $canonicalIndex = $canonicalIndexes[$binding['source_path']] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($canonical);
-                    $resolvedIndex = $resolvedIndexes[$binding['source_path']] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($resolved);
+                    $canonicalIndex = $canonicalIndexes[$binding['source_path']] ??= new BlockMarkupIndex($canonical);
+                    $resolvedIndex = $resolvedIndexes[$binding['source_path']] ??= new BlockMarkupIndex($resolved);
                     $canonicalOffset = BindingAnchors::occurrenceOffset($canonical, $binding['search_block_markup'], $binding['occurrence']);
-                    $blockIndex = null;
-                    foreach ($canonicalIndex->ranges() as $index => $range) if ($range['offset'] === $canonicalOffset && $binding['search_block_markup'] === substr($canonical, $range['offset'], $range['length'])) { $blockIndex = $index; break; }
-                    if (!is_int($blockIndex)) throw new InvalidArgumentException('WordPress site plan runtime binding cannot be resolved from its canonical source document anchor.');
+                    $canonicalRange = null;
+                    foreach ($canonicalIndex->ranges() as $candidate) if ($candidate['offset'] === $canonicalOffset && $binding['search_block_markup'] === substr($canonical, $candidate['offset'], $candidate['length'])) { $canonicalRange = $candidate; break; }
+                    if (null === $canonicalRange) throw new InvalidArgumentException('WordPress site plan runtime binding cannot be resolved from its canonical source document anchor.');
                     $search = self::resolveMarkup($binding['search_block_markup'], $references, $attachments);
-                    // A token can change byte length, and filtered malformed ranges can
-                    // shift a serialized block index. Project the canonical byte prefix
-                    // instead of assuming indexes remain numerically stable.
                     $resolvedOffset = self::resolvedOffset($canonical, $canonicalOffset, $resolved, $references, $attachments);
-                    $range = null;
-                    foreach ($resolvedIndex->ranges() as $index => $candidate) if ($candidate['offset'] === $resolvedOffset && $search === substr($resolved, $candidate['offset'], $candidate['length'])) { $range = $candidate; $blockIndex = $index; break; }
-                    if (!is_array($range)) throw new InvalidArgumentException('WordPress site plan runtime binding resolved anchor is detached from its source document.');
-                    $binding['search_block_markup'] = $search;
-                    $binding['occurrence'] = HtmlTagScanner::occurrenceAtOffset($resolved, $search, $range['offset']);
-                    $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $blockIndex, 'offset' => $range['offset'], 'length' => $range['length']);
-                    $declarations[$declarationIndex]['payload']['entities'][$entityIndex]['bindings'][$bindingIndex] = $binding;
+                    $projected = $binding;
+                    $projected['search_block_markup'] = $search;
+                    $matched = null === $resolvedOffset ? null : BindingAnchors::atOffset($projected, $resolvedIndex, $resolvedOffset);
+                    if (null === $matched) {
+                        // Attachment serialization can change when the probe lands inside
+                        // HTML that the attachment class rewrite scans. Recover by ordinal
+                        // among complete blocks, never by guessing across a count change.
+                        $before = self::matchingBlockOffsets($canonicalIndex, $binding['search_block_markup']);
+                        $after = self::matchingBlockOffsets($resolvedIndex, $search);
+                        $ordinal = array_search($canonicalOffset, $before, true);
+                        if (false !== $ordinal && count($before) === count($after)) $matched = BindingAnchors::atOffset($projected, $resolvedIndex, $after[$ordinal]);
+                    }
+                    if (null === $matched) {
+                        preg_match('/^<!--\s*wp:([^\s>]+?)(?=\s|\/-->)/', $binding['search_block_markup'], $name);
+                        $blockName = $name[1] ?? 'unknown';
+                        $findings[] = array(
+                            'code' => 'runtime_binding_resolved_anchor_detached',
+                            'severity' => 'error',
+                            'unit' => 'runtime_binding',
+                            'source_path' => $binding['source_path'],
+                            'entity_id' => $entity['id'] ?? $entity['slug'] ?? $entity['form']['id'] ?? null,
+                            'block_name' => str_contains($blockName, '/') ? $blockName : 'core/' . $blockName,
+                            'message' => 'The resolved document has no unambiguous match for the runtime binding; the binding was omitted.',
+                        );
+                        unset($entity['bindings'][$bindingIndex]);
+                        $lostBinding = true;
+                        continue;
+                    }
+                    $entity['bindings'][$bindingIndex] = $matched;
                 }
+                if ($lostBinding) {
+                    // Keep an explicit empty list so consumers replace, not reuse, canonical bindings.
+                    $entity['bindings'] = array_values($entity['bindings']);
+                    // A script proof cannot outlive its last binding on the source.
+                    if (!empty($entity['superseded_scripts'])) {
+                        $sources = array_column($entity['bindings'], 'source_path');
+                        $entity['superseded_scripts'] = array_values(array_filter($entity['superseded_scripts'], static fn(array $script): bool => in_array($script['source_path'], $sources, true)));
+                    }
+                }
+                $declarations[$declarationIndex]['payload']['entities'][$entityIndex] = $entity;
             }
         }
         foreach ($declarations as &$declaration) unset($declaration['payload_hash'], $declaration['content_hash']);
         unset($declaration);
-        return $normalize ? RuntimeDeclarations::normalizeList($declarations, false) : $declarations;
+        return $normalize ? RuntimeDeclarations::normalizeList($declarations, false, true) : $declarations;
     }
-    /** @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $records @param array<int,array<string,mixed>> $pages @param array<string,string> $references @return array<int,array<string,mixed>> */
-    private static function resolveManifestEntities(array $declarations, array $records, array $pages, array $references, array $attachments = array()): array
+
+    /** @return list<int> */
+    private static function matchingBlockOffsets(BlockMarkupIndex $index, string $search): array
+    {
+        $offsets = array();
+        foreach ($index->ranges() as $range) {
+            if ($range['length'] === strlen($search) && substr_compare($index->markup, $search, $range['offset'], $range['length']) === 0) $offsets[] = $range['offset'];
+        }
+        return $offsets;
+    }
+    /** @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $records @param array<int,array<string,mixed>> $pages @param array<string,string> $references @param list<array<string,mixed>> $findings @return array<int,array<string,mixed>> */
+    private static function resolveManifestEntities(array $declarations, array $records, array $pages, array $references, array $attachments, array &$findings): array
     {
         $resolved = array();
         foreach ($declarations as $declaration) {
             $payload = $declaration['payload'] ?? null;
             if (!is_array($payload) || RuntimeEntityManifest::SCHEMA !== ($payload['schema'] ?? null)) continue;
             $entities = RuntimeEntityManifest::resolve($payload, $records);
-            $expanded = self::resolveEntityBindings(array(array('payload' => array('entities' => $entities))), $pages, $references, false, $attachments);
+            $expanded = self::resolveEntityBindings(array(array('payload' => array('entities' => $entities))), $pages, $references, $attachments, $findings, false);
             $resolved[] = array('reconciliation_identity' => $declaration['reconciliation_identity'], 'kind' => $declaration['kind'], 'type' => $declaration['type'] ?? null, 'entity_schema' => $payload['entity_schema'], 'entities' => $expanded[0]['payload']['entities']);
         }
         return $resolved;
