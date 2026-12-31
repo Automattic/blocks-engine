@@ -904,11 +904,12 @@ final class DesignSystem
      *
      * @param list<string> $markups Block markup before binding.
      * @param array<string,array<string,mixed>> $usageBySource
+     * @param list<string> $formColors Colours of the blocks form providers build later (PresetUses::formCaptionColors()).
      */
-    public function withinOwnerScale(array $markups = array(), array $usageBySource = array()): self
+    public function withinOwnerScale(array $markups = array(), array $usageBySource = array(), array $formColors = array()): self
     {
         if (count($this->colors) <= self::PRIMARY_COLORS && count($this->fontSizes) <= self::MAX_FONT_SIZES) return $this;
-        $uses = PresetUses::of($this, $markups, $usageBySource);
+        $uses = PresetUses::of($this, $markups, $usageBySource, $formColors);
         $exact = $derived = array();
         foreach ($this->colors as $color) {
             if (str_contains($color['color'], 'var(')) $derived[] = $color;
