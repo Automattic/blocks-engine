@@ -90,6 +90,8 @@ final class EngineMarker
     public const DEVICE_ONLY_CLASS_PREFIX = 'blocks-engine-device-only-';
     /** Class for a device-hide marker controlled by document selection rather than core viewports. */
     public const DEVICE_HIDE_CLASS_PREFIX = 'blocks-engine-device-hide-';
+    /** Class for a disclosure only one device has: the others show its content without a toggle. */
+    public const DEVICE_DISCLOSURE_CLASS_PREFIX = 'blocks-engine-device-disclosure-';
     /**
      * Prefix of the generated class that restates a dropped device copy on a
      * kept element, followed by sixteen hash digits. Only kept elements carry it.
@@ -146,6 +148,19 @@ final class EngineMarker
             if (!self::isDeviceClassProfile($profile, true)) return false;
         }
         return true;
+    }
+
+    /**
+     * The one device that shows an element inside a root all devices share;
+     * empty when the element, or the root itself, is not split that way.
+     */
+    public static function onlyDeviceWithin(DOMElement $element, DOMElement $root): string
+    {
+        for ($node = $element; $node instanceof DOMElement && ! $node->isSameNode($root); $node = $node->parentNode) {
+            $only = trim($node->getAttribute(CaptureEvidence::DEVICE_ONLY));
+            if ('' !== $only) return self::isDeviceClassProfile($only, true) ? $only : '';
+        }
+        return '';
     }
 
     /** @return list<string> */
