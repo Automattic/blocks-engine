@@ -1151,9 +1151,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 return $roundTrips($table) || $this->tableAttributesBuilder->reconcileTextlessCellElements(
                     $table,
                     $this->emptyVisualRetention->isPseudoPaintedRichTextInline(...),
+                    $this->emptyElementFootprint->rendersNothing(...),
                     // An empty element can still be a link target, script mount point or event owner.
-                    fn (DOMElement $element): bool => ! $this->emptyElementFootprint->rendersNothing($element)
-                        || array() !== array_filter(
+                    fn (DOMElement $element): bool => array() !== array_filter(
                             SourceDom::subtreeElements($element),
                             fn (DOMElement $node): bool => '' !== SourceDom::attr($node, 'id') || '' !== SourceDom::attr($node, 'name')
                                 || $this->emptyVisualRetention->blockEmptyVisualIdentity($node)
