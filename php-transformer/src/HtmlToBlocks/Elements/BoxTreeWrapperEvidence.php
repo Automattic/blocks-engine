@@ -318,7 +318,7 @@ final class BoxTreeWrapperEvidence
                 foreach (array('top', 'right', 'bottom', 'left') as $side) {
                     $offset = self::style($styles, $side);
                     // The offset moves with the position, from the same containing block.
-                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
+                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->offsetTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
                 }
                 if ($this->containsOutOfFlowFor($wrapper, $viewport) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'containing_block');
             } elseif ('static' !== $position) {
@@ -1146,9 +1146,48 @@ final class BoxTreeWrapperEvidence
     /** Elements read for the containing block a wrapper gives up, for tests that count work. */
     public static int $containingBlockReads = 0;
 
+    /** The widest border a picture that fills its frame may have around it. */
+    private const PICTURE_BORDER = 4.0;
+
+    /** Whether the picture is the frame's box, but for a thin border, at every captured viewport. */
+    public function pictureFills(DOMElement $frame, DOMElement $picture): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($frame) ?? array(), $viewport)['border_box'] ?? null;
+            $inner = self::observation($this->node($picture) ?? array(), $viewport)['border_box'] ?? null;
+            if (null === $outer || null === $inner || $inner['width'] <= 0.0 || $inner['height'] <= 0.0) return false;
+            foreach (array(array('x', 'width'), array('y', 'height')) as [$start, $size]) {
+                if (abs($inner[$start] - $outer[$start]) > self::PICTURE_BORDER || abs($inner[$start] + $inner[$size] - $outer[$start] - $outer[$size]) > self::PICTURE_BORDER) return false;
+            }
+        }
+        return array() !== $this->viewports;
+    }
+
     /**
-     * A relative containing block moves only onto an unpositioned equal
-     * padding box. The wrapper's own offsets may move with it: they shifted
+     * Whether the wrapper's relative offset can move with its position onto a
+     * child of the same box: the containing block moves with it, or nothing
+     * the capture placed was placed against it.
+     */
+    public function offsetTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($this->positionTransfersTo($wrapper, $child)) return true;
+        if (! $this->sharesBorderBox($wrapper, $child) || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport)['used_styles'] ?? array();
+            $inner = self::observation($this->node($child) ?? array(), $viewport)['used_styles'] ?? array();
+            if ('relative' !== self::style($outer, 'position') || ! in_array(self::style($inner, 'position'), array('static', 'relative'), true)
+                || 'auto' !== self::style($outer, 'z-index') || 'auto' !== self::style($inner, 'z-index') || $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                $offset = self::style($inner, $side);
+                if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A relative containing block moves only onto an equal padding box that
+     * has no offset of its own: unpositioned, or itself relative. The wrapper's own offsets may move with it: they shifted
      * both boxes alike, and shift the child as far from the same place.
      */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
@@ -1261,7 +1300,7 @@ final class BoxTreeWrapperEvidence
             $inner = self::observation($childNode, $viewport);
             if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
             $styles = $inner['used_styles'];
-            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || 'static' !== self::style($styles, 'position')
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($styles, 'float') || 'auto' !== self::style($styles, 'z-index')) return false;
             if (('visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y')) && $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
             foreach (array('top', 'right', 'bottom', 'left') as $side) {
@@ -1968,6 +2007,86 @@ final class BoxTreeWrapperEvidence
             $color = self::solidColor(self::style($own, 'background-color'));
             if (null === $color) return null;
             $colors[$color] = true;
+        }
+        return 1 === count($colors) ? (string) array_key_first($colors) : null;
+    }
+
+    /** Whether the capture recorded the element at every captured viewport. */
+    public function isObserved(DOMElement $element): bool
+    {
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            if (null === self::observation($node, $viewport)) return false;
+        }
+        return array() !== $this->viewports;
+    }
+
+    /**
+     * The one solid colour `$layer`, the first child of `$box`, lays behind the
+     * rest of the box at every captured viewport, or null.
+     *
+     * The box paints no background, border, radius or generated box, and holds
+     * no text of its own. The layer is absolutely placed over exactly the
+     * box, is not stacked, clipped to a shape or given an effect, and one box
+     * of its tree covers it with the colour; nothing else in it paints. The
+     * layer is painted after the box's in-flow content and before what is
+     * positioned after it, so every other rendered child of the box has to be
+     * positioned, and nothing in the box may be stacked below it.
+     */
+    public function coveringLayerColor(DOMElement $box, DOMElement $layer): ?string
+    {
+        $boxNode = $this->node($box);
+        if (null === $boxNode || $layer->parentNode !== $box || ! $this->generatedBoxesAreEmpty($box)) return null;
+        $siblings = array();
+        foreach ($box->childNodes as $child) {
+            if ($child instanceof DOMText && '' !== trim($child->data)) return null;
+            if (! $child instanceof DOMElement || $child->isSameNode($layer)) continue;
+            $siblings[] = $child;
+        }
+        $parts = array($layer, ...SourceDom::descendantElements($layer));
+        $colors = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($boxNode, $viewport);
+            if (null === $observation || $observation['border_box']['width'] <= 0.0) return null;
+            $styles = $observation['used_styles'];
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                || ! in_array(self::style($styles, 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)
+                || ! self::transparent(self::style($styles, 'background-color')) || 'none' !== self::style($styles, 'background-image')
+                || 'text' === self::style($styles, 'background-clip') || '0px' !== self::style($styles, 'border-radius')) return null;
+            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+                if (! self::noBorder(self::style($styles, $property))) return null;
+            }
+            $color = null;
+            foreach ($parts as $part) {
+                $node = $this->node($part);
+                $own = null === $node ? null : self::observation($node, $viewport);
+                if (null === $own || ! $this->generatedBoxesAreEmpty($part)) return null;
+                $painted = $own['used_styles'];
+                if ('none' === self::style($painted, 'animation-name') || '' === self::style($painted, 'animation-name') || 'normal' === self::style($painted, 'animation-name')) {
+                    $unclipped = array('overflow-x' => 'visible', 'overflow-y' => 'visible', 'background-color' => 'transparent') + $painted;
+                } else return null;
+                if (null !== self::paintReason($unclipped) || 'visible' !== self::style($painted, 'visibility')
+                    || 'auto' !== self::style($painted, 'z-index') || '0px' !== self::style($painted, 'border-radius')
+                    || ! in_array(self::style($painted, 'mix-blend-mode'), array('', 'normal'), true)) return null;
+                if ($part->isSameNode($layer) && ('absolute' !== self::style($painted, 'position') || ! self::sameBox($observation['border_box'], $own['border_box']))) return null;
+                if (self::transparent(self::style($painted, 'background-color'))) continue;
+                if (null !== $color || in_array(self::style($painted, 'display'), array('', 'none', 'contents'), true) || ! self::sameBox($observation['border_box'], $own['border_box'])) return null;
+                $color = self::solidColor(self::style($painted, 'background-color'));
+                if (null === $color) return null;
+            }
+            if (null === $color) return null;
+            $colors[$color] = true;
+            foreach ($siblings as $sibling) {
+                $node = $this->node($sibling);
+                $beside = null === $node ? null : self::observation($node, $viewport);
+                if (null === $beside) return null;
+                if ('none' !== self::style($beside['used_styles'], 'display') && ! in_array(self::style($beside['used_styles'], 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)) return null;
+                foreach (array($sibling, ...SourceDom::descendantElements($sibling)) as $element) {
+                    $inside = self::observation($this->node($element) ?? array(), $viewport);
+                    if (null !== $inside && str_starts_with(self::style($inside['used_styles'], 'z-index'), '-')) return null;
+                }
+            }
         }
         return 1 === count($colors) ? (string) array_key_first($colors) : null;
     }

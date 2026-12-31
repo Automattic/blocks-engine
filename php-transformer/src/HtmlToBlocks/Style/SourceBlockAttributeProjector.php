@@ -1399,8 +1399,13 @@ final class SourceBlockAttributeProjector
     {
         $declarations = SourceDeclarations::parse($this->styleResolver->mergedPresentationStyle($element));
         $classes = array();
+        // Stated here, a display would hold on every device. One that a class
+        // another device lacks changes is left to the projected rules.
         $display = CssValueInspector::declared($declarations, 'display');
-        if ( in_array($display, array( 'inline-block', 'block', 'flex', 'inline-flex', 'inline-grid', 'inline-table' ), true) ) {
+        $swapped = $this->styleResolver->authorViewport->overlayChanges($element, 'display');
+        if ( $swapped && '' !== $display ) {
+            $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-swapped-display';
+        } elseif ( in_array($display, array( 'inline-block', 'block', 'flex', 'inline-flex', 'inline-grid', 'inline-table' ), true) ) {
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-display-' . $display;
         }
         foreach ( array( 'width', 'height' ) as $property ) {
@@ -1426,7 +1431,7 @@ final class SourceBlockAttributeProjector
         $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height', 'inline-size', 'block-size', 'display' ));
         // The same holds for a display stated only under a condition: the link
         // rests inline, as the source does outside that condition.
-        if ( '' === $display && array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) {
+        if ( '' === $display && ( $swapped || array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) ) {
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-display';
         } elseif ( '' === $display ) {
             // A native control beside text keeps the browser's own display. The

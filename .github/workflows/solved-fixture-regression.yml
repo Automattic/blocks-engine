@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   solved-site-promotion:
-    uses: Automattic/static-site-importer/.github/workflows/solved-site-promotion.yml@4feabf2f12a0f8db0847739a9dc61535f3013978
+    uses: Automattic/static-site-importer/.github/workflows/solved-site-promotion.yml@1f9c02934c50feca218bb1316587bc097020467d
     with:
-      static-site-importer-sha: 4feabf2f12a0f8db0847739a9dc61535f3013978
+      static-site-importer-sha: 1f9c02934c50feca218bb1316587bc097020467d
       blocks-engine-sha: ${{ github.event.pull_request.head.sha || github.sha }}
       blocks-engine-repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}

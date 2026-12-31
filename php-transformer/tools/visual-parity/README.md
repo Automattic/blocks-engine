@@ -48,7 +48,7 @@ node bin/visual-parity.mjs --config visual-parity.config.json
 
 ## DOM box provider
 
-`bin/dom-box-provider.mjs` captures per-node DOM boxes for Homeboy's `artifact-origin dom-boxes` flow. Node identity is keyed off a configurable attribute, so the provider is product-neutral and not tied to any single source format.
+`bin/dom-box-provider.mjs` captures per-node DOM boxes from a served HTML page and writes JSON to stdout. Node identity is keyed off a configurable attribute, so the provider is product-neutral and not tied to any single source format.
 
 Install the tool dependencies and Chromium browser once per checkout:
 
@@ -58,14 +58,10 @@ npm --prefix php-transformer/tools/visual-parity run install:browsers
 node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs --preflight
 ```
 
-Capture DOM-box evidence for a generated static HTML artifact root. This command needs a Homeboy older than v0.438.0, which removed `homeboy tunnel` ([#10789](https://github.com/Automattic/blocks-engine/issues/10789)); on a current one, serve the directory yourself and use the `HOMEBOY_DOM_BOX_BASE_URL` form below:
+To capture a generated HTML artifact directly, serve its directory on loopback in one terminal:
 
 ```sh
-HOMEBOY_DOM_BOX_CAPTURE_COMMAND='node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs' \
-homeboy tunnel artifact-origin dom-boxes \
-  --root=<artifact-root> \
-  --entrypoint=index.html \
-  --report=<report.json>
+php -S 127.0.0.1:8000 -t /path/to/artifact-root
 ```
 
 The artifact directory must contain `index.html` and any referenced CSS/assets. Keep committed docs and PR descriptions on placeholders such as `<artifact-root>`; put machine-local paths only in local operator notes.
@@ -74,11 +70,16 @@ The report is repeatable when the artifact root, entrypoint, browser version, vi
 
 The fixture matrix runner preflights this provider before running transforms when DOM-box capture is enabled, so missing Node dependencies or Playwright browser installs fail fast with the install command above instead of producing partial matrix artifacts.
 
+From the repository root in another terminal, capture the report, then stop the server with Ctrl+C:
+
 ```sh
-HOMEBOY_DOM_BOX_BASE_URL=https://example.test \
+HOMEBOY_DOM_BOX_BASE_URL=http://127.0.0.1:8000 \
 HOMEBOY_DOM_BOX_PAGE_PATHS_JSON='["/index.html"]' \
-node bin/dom-box-provider.mjs --node-id-attr=data-node-id --node-name-attr=data-node-name
+node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs \
+  --node-id-attr=data-node-id --node-name-attr=data-node-name > dom-boxes.json
 ```
+
+For Figma-generated HTML, use `--node-id-attr=data-figma-node-id` and `--node-name-attr=data-figma-node-name,data-figma-name`, or let the Figma matrix handle serving, capture, and report packaging with `--capture-dom-boxes`.
 
 | Setting | Env var | Flag | Default |
 | --- | --- | --- | --- |

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\AnchorLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
@@ -196,6 +197,12 @@ final class EngineSupportCss
             // stack in the source row. Authored displays still win.
             $parts[] = ':root .blocks-engine-social-source-row:where(.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . ')>:where(.wp-social-link)>a{display:inline}';
         }
+        if ( str_contains($serializedBlocks, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS) ) {
+            // Keep the anchor's source box (including flex/grid participation),
+            // but give RichText a selectable root in the editor.
+            $parts[] = self::inlineLayoutCarrierBoxCss(AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS, $serializedBlocks)
+                . "\n" . ':where(.editor-styles-wrapper p.' . AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS . '[contenteditable]){display:block}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             // The paragraph stands for inline source content: an inline
             // element it was retagged from, or loose text. An inline box
@@ -258,7 +265,8 @@ final class EngineSupportCss
             // carrier is an item instead: the container aligns that empty,
             // zero-width item, and the element starts at its edge (a centred
             // 20px icon 10px too far along). Boxless, the element is the
-            // container's own child again, in or out of flow.
+            // container's own child again, in or out of flow. An icon the
+            // author places in that container needs the same.
             $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
                 // In the editor canvas the carrier is the RichText root, which
                 // needs a box to take focus. That box repeats the container's
@@ -745,10 +753,11 @@ final class EngineSupportCss
             );
             // A display stated only under a condition must outrank the inline
             // default there. Like the conditional sizes below, the default then
-            // beats core and loses to the author projection.
+            // beats core and loses to the author projection. One that a class
+            // another device lacks changes needs no default at all.
             $conditionalDisplay = $neutralButton . '-conditional-display';
             $buttonCss = ':where(.' . $neutralButton . '){display:contents!important}'
-                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '))>.wp-block-button__link{display:inline!important}'
+                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '):not(.' . $neutralButton . '-swapped-display))>.wp-block-button__link{display:inline!important}'
                 . ':where(.' . $neutralButton . '.' . $conditionalDisplay . ')>.wp-block-button__link.wp-block-button__link{display:inline}'
                 . LayoutParticipation::transferredFlexContainerPaddingRule($flexContainers);
             foreach ( $rules as $selector => $declarations ) {

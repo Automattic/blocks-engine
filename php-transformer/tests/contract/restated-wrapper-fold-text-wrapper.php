@@ -89,11 +89,13 @@ rwftw_assert($paragraphFolded($folded['markup']), 'the paragraph wrapper should 
 rwftw_assert(1 === preg_match('/\.rt>\*,[^{]*\.rt:where\(h2\)[^{]*\{pointer-events:auto\}/', $folded['styles']), 'the child rule should gain a type-qualified arm: ' . $folded['styles']);
 rwftw_assert(1 !== preg_match('/(?:^|[,}])\s*\.rt\s*[,{][^}]*pointer-events:auto/', $folded['styles']), 'no arm may reach the unfolded peer wrappers: ' . $folded['styles']);
 
-// 2. A rule the descendant gains must restate what it already uses.
+// 2. A rule the descendant gains must restate what it already uses, or it
+// stays out of the heading.
 $changed = $nodes;
 $changed['s']['styles']['pointer-events'] = 'none';
 $changedRun = $compile($css, $changed);
-rwftw_assert(! $headingFolded($changedRun['markup']), 'a gained rule that changes a descendant should keep the wrapper: ' . $changedRun['markup']);
+rwftw_assert($headingFolded($changedRun['markup']) && 1 === preg_match('/<h2[^>]* class="[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $changedRun['markup'], $sparing)
+    && 1 === preg_match('/\.rt:where\(:not\(\.' . preg_quote($sparing[1], '/') . '\)\)\s*>\s*\*[^{]*\{pointer-events:auto\}/', $changedRun['styles']), 'a gained rule that changes a descendant should stay out of the heading: ' . $changedRun['markup'] . $changedRun['styles']);
 rwftw_assert($paragraphFolded($changedRun['markup']), 'the other wrapper should still fold: ' . $changedRun['markup']);
 
 // 3. box-sizing moves only onto a child without padding or border.

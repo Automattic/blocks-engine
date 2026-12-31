@@ -107,6 +107,7 @@ final class RestatedWrapperIdentity
         $name = strtolower($name);
         if ($linkRestated && in_array($name, self::LINK_ATTRIBUTES, true)) return array(self::DROP, $name);
         if ('dir' === $name) return array(self::MOVE, $name);
+        if ('tabindex' === $name && $this->isUnsavedFocusTarget($wrapper)) return array(self::DROP, $name);
         // A viewport entrance plays on the box the runtime observes, which the
         // geometry proof showed the child shares; the state attributes it sets
         // go with it, so what reads them reads the child that now takes them.
@@ -136,6 +137,16 @@ final class RestatedWrapperIdentity
         if (array('css') === $readers) return array(self::PROJECT, $name);
         if (array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'))) return array(self::MOVE, $name);
         return array(self::KEEP, $name . ':' . implode('+', $readers));
+    }
+
+    /**
+     * Whether the wrapper is only focusable by script (`tabindex="-1"`), and
+     * its group block would not save that: keeping the wrapper keeps nothing.
+     */
+    public function isUnsavedFocusTarget(DOMElement $wrapper): bool
+    {
+        return '-1' === trim($wrapper->getAttribute('tabindex'))
+            && ! array_key_exists('tabindex', $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'));
     }
 
     /**

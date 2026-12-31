@@ -26,8 +26,9 @@ $hash = hash('sha256', json_encode($strip($result), JSON_THROW_ON_ERROR));
 // Also includes the shared helpers in the input and button scripts, and the
 // native submit's UA chrome in the presentation graph (stated as paint values,
 // not reverts), the input script's size attribute, and what each wrapper
-// holds besides controls. The hash covers the layout graph limits.
-if ('550dd18c4d30e15e73b7f48d6a82fa50a70e4af4f1b02dec81b62f6a2b11bad2' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
+// holds besides controls. The hash covers the layout graph limits. Labels carry
+// the marker class that rewritten `label` rules select.
+if ('a9b40f2dc048b267fb79e692dcb68ff3c2922caa9f3e8c56030cc4401766c269' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
 $invalid = $graph;
 $invalid['diagnostics'][] = 'unsupported_selector::host(.extra)';
 try {

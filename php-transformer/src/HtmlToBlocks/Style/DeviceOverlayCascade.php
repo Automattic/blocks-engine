@@ -273,8 +273,11 @@ final class DeviceOverlayCascade
         $rules = array();
         foreach ($this->captured->styleRuleCandidates($element, $this->collection, $this->index) as $rule) {
             if (!$rule['swapped']) {
-                $rule['selectors'] = array_values(array_filter($rule['selectors'], fn(string $selector): bool => $this->captured->matches($element, $selector, $this->selectors[$selector])['matches']));
-                if (array() === $rule['selectors']) continue;
+                $matched = array_filter($rule['selectors'], fn(string $selector): bool => $this->captured->matches($element, $selector, $this->selectors[$selector])['matches']);
+                if (array() === $matched) continue;
+                // Keep the shared rule record unless this element needs a
+                // narrower selector list (and thus a different specificity).
+                if (count($matched) !== count($rule['selectors'])) $rule['selectors'] = array_values($matched);
             }
             $rules[] = $rule;
         }
