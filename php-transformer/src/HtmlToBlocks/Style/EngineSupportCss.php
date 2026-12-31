@@ -745,10 +745,11 @@ final class EngineSupportCss
             );
             // A display stated only under a condition must outrank the inline
             // default there. Like the conditional sizes below, the default then
-            // beats core and loses to the author projection.
+            // beats core and loses to the author projection. One that a class
+            // another device lacks changes needs no default at all.
             $conditionalDisplay = $neutralButton . '-conditional-display';
             $buttonCss = ':where(.' . $neutralButton . '){display:contents!important}'
-                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '))>.wp-block-button__link{display:inline!important}'
+                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '):not(.' . $neutralButton . '-swapped-display))>.wp-block-button__link{display:inline!important}'
                 . ':where(.' . $neutralButton . '.' . $conditionalDisplay . ')>.wp-block-button__link.wp-block-button__link{display:inline}'
                 . LayoutParticipation::transferredFlexContainerPaddingRule($flexContainers);
             foreach ( $rules as $selector => $declarations ) {
