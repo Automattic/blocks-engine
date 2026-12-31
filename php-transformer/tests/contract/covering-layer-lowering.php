@@ -86,6 +86,14 @@ $cases = array(
     'a rule reads the layer from beside it' => $compile(array(), '.layer + .body{padding-top:20px}'),
     'there is no evidence' => $compile(array(), '', '', false),
 );
+// A grid that fills the section takes the colour with the section's place.
+$filling = $compile(array('c' => array('styles' => array('display' => 'grid'))), '.body{display:grid}');
+cll_assert(1 === preg_match('/<section class="(?=[^"]*\bbody\b)(?=[^"]*\bband\b)[^"]*" style="[^"]*background-color/', $filling), 'a grid that fills it should become the painted section: ' . $filling);
+
+// The section keeps its colour across the page when its content is capped wider than any capture.
+$capped = $compile(array(), '.body{max-width:1600px}');
+cll_assert(1 === preg_match('/<section class="(?![^"]*\bbody\b)[^"]*\bband\b[^"]*" style="[^"]*background-color/', $capped) && 1 === preg_match('/<div class="[^"]*\bbody\b/', $capped), 'a capped box should not take the section\'s colour: ' . $capped);
+
 foreach ($cases as $case => $blocks) cll_assert($kept($blocks), $case . ': the layer should be kept: ' . $blocks);
 
 echo "covering-layer-lowering: ok\n";

@@ -982,10 +982,10 @@ final class WrapperDecision
      * nothing (`restates_nothing`), so it folds into a child that cannot take
      * a class or that a binding replaces, which comes back unchanged.
      *
-     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
-     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
      */
     public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
@@ -1011,8 +1011,9 @@ final class WrapperDecision
         $compiled = function () use (&$rulesCompiled, $wrapper): bool {
             return $rulesCompiled ??= $this->signals->rulesAreCompiled($wrapper);
         };
-        $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, $wrapper, $prove, $compiled): array {
-            return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain, $compiled());
+        $movedTag = '';
+        $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, &$movedTag, $wrapper, $prove, $compiled): array {
+            return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain, $compiled(), $movedTag);
         };
         $proofFails = function (string $failure) use ($proven, &$detail): bool {
             if ($failure !== $proven()['failure']) return false;
@@ -1040,12 +1041,15 @@ final class WrapperDecision
             }
             return $carriesNothing = true;
         };
+        $movedTag = $linkRestated ? '' : $this->movedSectionTag($wrapper, $childBlock);
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
             // A span takes part when it is an inline box around one block: the group
             // it would become is a box its source never had. So does an element
             // name HTML does not define: it means and renders nothing by itself.
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
+            // And a plain sectioning element takes part when its child is a group
+            // of no tag of its own: that group takes the wrapper's tag.
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && '' === $movedTag && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
@@ -1063,7 +1067,7 @@ final class WrapperDecision
             // A motion word in a name says nothing by itself (a slider the page
             // no longer runs): the element has to move, or a script to name it.
             array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->runtimeIslands->isMotionSurface($wrapper)),
-            array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($wrapper)),
+            array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== array_diff_key($this->signals->interactiveAttributes($wrapper), $identity->isUnsavedFocusTarget($wrapper) ? array('tabindex' => true) : array())),
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
             // an engine-owned class; any other keeps the wrapper.
@@ -1182,10 +1186,10 @@ final class WrapperDecision
                 }
                 return false;
             }, 'no_box_tree_evidence'),
-            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, &$sourceChild, &$attrs, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, $movedTag, &$sourceChild, &$attrs, &$detail): bool {
                 // A frame that only fills its parent leaves with its sizes.
                 $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array() : $this->styleResolver->presentationAttributes($wrapper);
-                $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'));
+                $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'), '' === $movedTag ? array() : array('tagName'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);
                 return true;
@@ -1195,7 +1199,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
         $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_tag' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
         };
         // The first refusal decides; the guards after it run for the ledger
         // only (#8254), as in firstRefusal(), and what the decision returns
@@ -1241,6 +1245,7 @@ final class WrapperDecision
             'disposition' => WrapperDisposition::fold(self::RESTATED_WRAPPER_FOLD, self::STAGE_RESTATEMENT),
             'source_child' => $sourceChild,
             'moved_id' => $movedId,
+            'moved_tag' => $movedTag,
             'moved_attributes' => $movedAttributes,
             'projected_attributes' => $projectedAttributes,
             'folded_chain' => $chain['elements'],
@@ -1249,6 +1254,21 @@ final class WrapperDecision
             'exclusions' => $proven()['exclusions'],
             'restates_nothing' => $restatesNothing,
         );
+    }
+
+    /**
+     * The tag a group converted from the wrapper's only `div` can take over
+     * from a plain sectioning wrapper, or ''. A landmark names page chrome or
+     * the document's content, so header, footer, nav and main never move.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    private function movedSectionTag(DOMElement $wrapper, array $childBlock): string
+    {
+        $tag = strtolower($wrapper->tagName);
+        if (! in_array($tag, array('section', 'article', 'aside'), true) || 'core/group' !== ($childBlock['blockName'] ?? '') || isset($childBlock['attrs']['tagName'])) return '';
+        $child = $this->signals->soleElementChildOf($wrapper);
+        return null !== $child && 'div' === strtolower($child->tagName) ? $tag : '';
     }
 
     /** @return list<string> The {@see RestatedWrapperFold} failures, in guard order. */
