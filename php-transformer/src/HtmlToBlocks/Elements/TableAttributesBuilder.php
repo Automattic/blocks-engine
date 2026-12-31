@@ -46,16 +46,17 @@ final class TableAttributesBuilder
     /**
      * A cell element with no text that RichText cannot keep (an empty `<div>`
      * or `<span>`) would make core/table save different markup from what was
-     * stored. An element that renders nothing is removed; one that a
-     * pseudo-element paints gets a character RichText wraps, which keeps the
-     * element and its author rules. Probe the changed clones first so a table
-     * that still fails keeps all its original markup.
+     * stored. Renderless elements can be removed. A pseudo-painted inline or
+     * a permanently hidden placeholder instead gets a character RichText can
+     * wrap, preserving the element and its selector hooks. Probe the clones
+     * first so a table that still fails keeps all its original markup.
      *
      * @param Closure(DOMElement): bool $isPseudoPainted
-     * @param Closure(DOMElement): bool $keepsElement
+     * @param Closure(DOMElement): bool $rendersNothing
+     * @param Closure(DOMElement): bool $hasIdentity
      * @param Closure(DOMElement, Closure(DOMElement, DOMElement): void): bool $cellsRoundTrip
      */
-    public function reconcileTextlessCellElements(DOMElement $table, Closure $isPseudoPainted, Closure $keepsElement, Closure $cellsRoundTrip): bool
+    public function reconcileTextlessCellElements(DOMElement $table, Closure $isPseudoPainted, Closure $rendersNothing, Closure $hasIdentity, Closure $cellsRoundTrip): bool
     {
         // A detached core/html island fragment has no author styles that
         // could prove what an element renders.
@@ -64,17 +65,21 @@ final class TableAttributesBuilder
         }
 
         $drops = array();
-        $painted = array();
-        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($isPseudoPainted, $keepsElement, &$drops, &$painted): void {
+        $held = array();
+        $prepare = function (DOMElement $cell, DOMElement $clone) use ($isPseudoPainted, $rendersNothing, $hasIdentity, &$drops, &$held): void {
             // The canonical clone keeps source element order until we change it.
             $sourceElements = SourceDom::subtreeElements($cell);
             $savedElements = SourceDom::subtreeElements($clone);
             foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
                 foreach ( SourceDom::subtreeElements($lossy) as $saved ) {
                     $index = array_search($saved, $savedElements, true);
-                    if ( false !== $index && $isPseudoPainted($sourceElements[$index]) ) {
+                    if ( false === $index ) {
+                        continue;
+                    }
+                    $source = $sourceElements[$index];
+                    if ( $isPseudoPainted($source) || ( $this->isHiddenEmptySpan($source) && ! $hasIdentity($source) ) ) {
                         self::holdOpen($saved);
-                        $painted[] = $sourceElements[$index];
+                        $held[] = $source;
                     }
                 }
             }
@@ -84,22 +89,22 @@ final class TableAttributesBuilder
                     continue;
                 }
                 $element = $sourceElements[$index];
-                if ( null !== SourceDom::ancestorElement($element, 'svg') || $keepsElement($element) ) {
+                if ( null !== SourceDom::ancestorElement($element, 'svg') || ! $rendersNothing($element) || $hasIdentity($element) ) {
                     continue;
                 }
                 self::removeRenderlessElement($lossy);
                 $drops[] = $element;
             }
         };
-        if ( ! $cellsRoundTrip($table, $prepare) || ( array() === $drops && array() === $painted ) ) {
+        if ( ! $cellsRoundTrip($table, $prepare) || ( array() === $drops && array() === $held ) ) {
             return false;
         }
 
         // Markers are keyed by source path, which a removed sibling shifts.
-        foreach ( $painted as $element ) {
+        foreach ( $held as $element ) {
             $this->carrySemanticClasses($element);
         }
-        foreach ( $painted as $element ) {
+        foreach ( $held as $element ) {
             self::holdOpen($element);
         }
         foreach ( $drops as $element ) {
@@ -143,6 +148,17 @@ final class TableAttributesBuilder
         $joiner->setAttribute('style', 'position:absolute');
         $joiner->setAttribute('role', 'none');
         $element->appendChild($joiner);
+    }
+
+    /** Keep hidden placeholders in place so sibling selectors and marker paths do not shift. */
+    private function isHiddenEmptySpan(DOMElement $element): bool
+    {
+        return 'span' === strtolower($element->tagName)
+            && ! $element->hasChildNodes()
+            && null === SourceDom::ancestorElement($element, 'svg')
+            && $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+            && ! $this->styleResolver->hasStateStyleFamily($element, 'layout')
+            && ! $this->session->authorStyleAnalysis()->omissionMayBeObserved($element);
     }
 
     private static function removeRenderlessElement(DOMElement $element): void
@@ -658,6 +674,10 @@ final class TableAttributesBuilder
                 'content' => $this->cellContent($cell),
                 'tag'     => strtolower($cell->tagName),
             );
+            $scope = SourceDom::attr($cell, 'scope');
+            if ( 'th' === $entry['tag'] && '' !== $scope ) {
+                $entry['scope'] = $scope;
+            }
             // core/table cells carry their own spans, so merged and ragged
             // rows stay one editable table.
             foreach ( array( 'colspan', 'rowspan' ) as $span ) {

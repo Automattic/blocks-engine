@@ -220,6 +220,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-image-flex-row-browser.mjs
 
+      - name: Verify a flex-row icon keeps one margin in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/flex-item-image-editor-margin-browser.mjs
+
       - name: Verify variable-font text keeps the source's advance at every requested weight
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/font-face-weight-range-browser.mjs
@@ -249,6 +253,12 @@ jobs:
       - name: Verify a captured menu button shows its open label and keeps its name
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-menu-trigger-label-browser.mjs
+
+      - name: Verify a captured menu opens beside its button and a tap follows no link
+        working-directory: php-transformer
+        run: |
+          php tests/unit/captured-dropdown-trigger-anchor.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dropdown-trigger-anchor-browser.mjs
 
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer

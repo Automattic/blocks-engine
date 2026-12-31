@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CoreBlockCapabilityMatrix;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -539,6 +540,18 @@ final class NavigationPatternContext
     /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
     public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
 
+    /** Starts the class of a submenu the source keeps open on the pages of its section; `below-` follows where the parent's own page keeps it closed. */
+    public const OPEN_SECTION_CLASS_PREFIX = 'blocks-engine-navigation-section-open-';
+
+    /** Marks a submenu that opens inside the menu, as the source's does, instead of over it. The generated theme reads it. */
+    public const IN_FLOW_SUBMENU_CLASS = RenderMetadataVocabulary::NAVIGATION_IN_FLOW_SUBMENU;
+
+    /** Marks such a submenu that starts open on the pages of its section; `-below` leaves out the parent's own page. */
+    public const IN_FLOW_SECTION_CLASS = 'blocks-engine-navigation-in-flow-section';
+
+    /** @var array<string, true> Items whose submenu opens inside the menu, by path. */
+    private array $inFlowSubmenus = array();
+
     /**
      * Marks a navigation whose source shows no submenu icon although a parent
      * in it links nowhere. Nothing but core's toggle can open that submenu from
@@ -858,6 +871,8 @@ final class NavigationPatternContext
         $svg = $candidates[0];
         $container = $svg->parentNode;
         if ( ! $container instanceof DOMElement || ( ! $inAnchor && ( $container->isSameNode($item) || $container->isSameNode($anchor->parentNode) ) ) ) return '';
+        $cell = $inAnchor ? '' : $this->submenuIconCellMarker($item, $anchor, $svg);
+        if ( '' !== $cell ) return $cell;
 
         $properties = array('margin', 'padding', 'border', 'border-width', 'width', 'height', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'box-sizing');
         // A glyph directly inside the link has no box of its own: the link's
@@ -982,6 +997,11 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    private static function px(float $length): string
+    {
+        return 0.0 === $length ? '0' : rtrim(rtrim(number_format($length, 4, '.', ''), '0'), '.') . 'px';
+    }
+
     /**
      * Carry a dropdown the source keeps open on the pages of its own section
      * through a class it writes there (`.dropdown.open .panel{display:block}`).
@@ -990,7 +1010,8 @@ final class NavigationPatternContext
      */
     public function openSectionMarker(DOMElement $item, DOMElement $submenu): string
     {
-        $classes = array_values(array_filter(explode(' ', $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE))));
+        $section = SourceDom::tokens($item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE));
+        $classes = array_values(array_unique(array_merge($section, SourceDom::tokens($item->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE)))));
         if ( array() === $classes ) return '';
         $values = function (DOMElement $box, array $properties, array $classes) use ($item): array {
             return array_map(
@@ -1005,15 +1026,67 @@ final class NavigationPatternContext
         $visibility = array( 'display', 'visibility', 'opacity', 'height', 'max-height' );
         if ( ! $hides($values($submenu, $visibility, array())) || $hides($values($submenu, $visibility, $classes)) ) return '';
 
+        // Closed on the parent's own page, open on those its submenu names.
+        $below = $section !== $classes && ( array() === $section || $hides($values($submenu, $visibility, $section)) );
+        // Inside the menu, core's own toggle state shows the panel.
+        if ( isset($this->inFlowSubmenus[$item->getNodePath() ?? '']) ) return self::IN_FLOW_SECTION_CLASS . ( $below ? '-below' : '' );
         $paint = '';
         $painted = $values($item, array( 'background', 'background-color' ), $classes);
         if ( $painted !== $values($item, array( 'background', 'background-color' ), array()) ) {
             foreach ( $painted as $property => $value ) if ( ! str_contains($value, 'url(') ) $paint .= $property . ':' . $value . ';';
         }
-        $marker = 'blocks-engine-navigation-section-open-' . substr(hash('sha256', $paint), 0, 16);
-        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint);
+        $marker = self::OPEN_SECTION_CLASS_PREFIX . ( $below ? 'below-' : '' ) . substr(hash('sha256', $paint), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationOpenSection($marker, $paint, $below);
 
         return $marker;
+    }
+
+    /**
+     * Carry a submenu that opens inside the menu, moving the entries below it
+     * down (`.sub{display:none}.item.open>.sub{display:block}`), behind a toggle
+     * of its own. Core would lay it over the menu as a flyout. Core's toggle
+     * says whether it is open; on the pages of its own section it starts open
+     * where the source's does.
+     */
+    public function inFlowSubmenuMarker(DOMElement $item, DOMElement $submenu, ?DOMElement $toggle): string
+    {
+        $width = StyleResolver::MOBILE_REFERENCE_WIDTH;
+        $read = fn (DOMElement $box, array $properties, array $classes = array()): array => array_map(
+            fn (string $value): string => trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $box, $width)),
+            array() === $classes ? $this->styleResolver->authorViewport->atViewport($box, $properties, $width)
+                : $this->styleResolver->authorViewport->atViewport($box, $properties, $width, stateClasses: $classes, stateElement: $item)
+        );
+        $list = $submenu->parentNode?->isSameNode($item) ? $item->parentNode : null;
+        if ( ! $toggle instanceof DOMElement || ! $list instanceof DOMElement || ! in_array(strtolower($submenu->tagName), array( 'ul', 'ol' ), true) || $this->revealsSubmenuOnItemState($item, $submenu) ) return '';
+        $panel = $read($submenu, array( 'display', 'position', 'float' ));
+        // Laid over the page in the wide menu, it is a flyout there.
+        $wide = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->atViewport($submenu, array( 'position' ), SubmenuPanelBox::WIDTH)['position'] ?? 'static'));
+        if ( in_array($wide, array( 'absolute', 'fixed' ), true) ) return '';
+        $menu = $read($list, array( 'display', 'flex-direction' ));
+        $entry = $read($item, array( 'display', 'float' ));
+        if ( 'none' !== ($panel['display'] ?? '') || ! in_array($panel['position'] ?? 'static', array( 'static', 'relative' ), true)
+            || ! in_array($menu['display'] ?? 'block', array( 'block', 'flow-root' ), true) && ! CssValueInspector::isFlexColumn($menu)
+            || ! in_array($entry['display'] ?? 'list-item', array( 'block', 'list-item', 'flow-root', 'flex', 'grid' ), true) || 'none' !== ($entry['float'] ?? 'none') ) return '';
+
+        $padding = $this->pxSides($read($submenu, array( 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' )), 'padding');
+        if ( null === $padding ) return '';
+        $declarations = 'padding:' . implode(' ', array_map(self::px(...), $padding)) . '!important;';
+        $paint = $read($submenu, array( 'background', 'background-color' ));
+        if ( array() === array_filter($paint, CssValueInspector::backgroundPaints(...)) ) $declarations .= 'background-color:transparent;';
+        // The glyph's turn, in the state the source writes on its open item.
+        $turn = '';
+        $classes = SourceDom::tokens($item->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE) . ' ' . $item->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE));
+        foreach ( array() === $classes ? array() : $toggle->getElementsByTagName('svg') as $svg ) {
+            for ( $box = $svg; $box instanceof DOMElement && ! $box->isSameNode($item) && '' === $turn; $box = $box->parentNode ) {
+                $value = $read($box, array( 'transform' ), $classes)['transform'] ?? '';
+                if ( 1 === preg_match('/^(?:(?:rotate|scale|scaleX|scaleY)\([-0-9.a-z, ]+\)\s*)+$/D', $value) && $value !== ($read($box, array( 'transform' ))['transform'] ?? '') ) $turn = $value;
+            }
+        }
+        $marker = self::IN_FLOW_SUBMENU_CLASS . '-' . substr(hash('sha256', $declarations . $turn), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationInFlowSubmenu($marker, $declarations, $turn);
+        $this->inFlowSubmenus[$item->getNodePath() ?? ''] = true;
+
+        return self::IN_FLOW_SUBMENU_CLASS . ' ' . $marker;
     }
 
     /**
@@ -1163,6 +1236,89 @@ final class NavigationPatternContext
                 array($margin[0] + $padding[0], $margin[1] + $padding[1], $margin[2] + $padding[2], $margin[3] + end($gap) - $padding[1])
             )),
         );
+    }
+
+    /**
+     * Carry a glyph whose toggle is a cell of a grid row beside its label
+     * (`.row{display:grid;grid-template-columns:50px 1fr 50px}`). Core's toggle
+     * follows the row, so on its own it drops below the label. The item takes
+     * the row's tracks: the row spans them all, core's toggle takes the cell of
+     * the source's, and the submenu the line below. The glyph is the source's
+     * own drawing, in the size its box gives an SVG that states none.
+     */
+    private function submenuIconCellMarker(DOMElement $item, DOMElement $anchor, DOMElement $svg): string
+    {
+        if ( ! $this->svgMaterializer instanceof SvgMaterializer ) return '';
+        $width = StyleResolver::MOBILE_REFERENCE_WIDTH;
+        $read = function (DOMElement $box, array $properties) use ($width): array {
+            return array_map(
+                fn (string $value): string => trim($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $box, $width)),
+                $this->styleResolver->authorViewport->atViewport($box, $properties, $width)
+            );
+        };
+        for ( $cell = $svg; $cell->parentNode instanceof DOMElement && ! $cell->parentNode->parentNode?->isSameNode($item); $cell = $cell->parentNode );
+        $row = $cell->parentNode;
+        if ( ! $row instanceof DOMElement || $cell->isSameNode($svg) || ! str_starts_with((string) $anchor->getNodePath(), $row->getNodePath() . '/') || SourceDom::elementContains($cell, $anchor) ) return '';
+        $grid = $read($row, array( 'display', 'grid-template-columns', 'grid-template-areas', 'column-gap', 'gap', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-left', 'margin-right', 'font-size', 'font' ));
+        $safe = static fn (string $value): bool => 1 === preg_match('/^[A-Za-z0-9.%+*\\/() ,"_-]+$/D', $value) && ! str_contains($value, 'var(');
+        $columns = $grid['grid-template-columns'] ?? '';
+        if ( 'grid' !== ($grid['display'] ?? '') || ! $safe($columns) || isset($grid['font-size']) || isset($grid['font'])
+            || array( 0.0, 0.0, 0.0, 0.0 ) !== $this->pxSides($grid, 'padding') || array( 0.0, 0.0, 0.0, 0.0 ) !== $this->pxSides($grid, 'margin') ) return '';
+        $place = $read($cell, array( 'grid-area', 'grid-column', 'grid-column-start', 'display', 'flex-direction', 'justify-content', 'align-items' ));
+        $track = '';
+        foreach ( array( 'grid-area', 'grid-column', 'grid-column-start' ) as $property ) if ( isset($place[$property]) && $safe($place[$property]) ) $track .= $property . ':' . $place[$property] . ';';
+        if ( '' === $track ) return '';
+        $rowTracks = 'display:grid!important;grid-template-columns:' . $columns . ';';
+        foreach ( array( 'grid-template-areas', 'gap', 'column-gap' ) as $property ) if ( isset($grid[$property]) && $safe($grid[$property]) ) $rowTracks .= $property . ':' . $grid[$property] . ';';
+
+        // The box that sizes the drawing, and the margins around it.
+        $size = array_map('floatval', preg_split('/[\s,]+/', trim($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))) ?: array());
+        if ( 4 !== count($size) || $size[2] <= 0 || $size[3] <= 0 ) return '';
+        $own = $read($svg, array( 'width', 'height' ));
+        $drawn = $this->pxLength($own['width'] ?? $svg->getAttribute('width'), $svg);
+        $margins = array( 0.0, 0.0, 0.0, 0.0 );
+        for ( $box = $svg->parentNode; $box instanceof DOMElement && ! $box->isSameNode($cell); $box = $box->parentNode ) {
+            $values = $read($box, array( 'width', 'min-width', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ));
+            $margin = $this->pxSides($values, 'margin');
+            if ( null === $margin ) return '';
+            foreach ( $margin as $index => $length ) $margins[$index] += $length;
+            $bounds = array_filter(array( $this->pxLength($values['width'] ?? '', $box), $this->pxLength($values['min-width'] ?? '', $box) ), static fn (?float $length): bool => null !== $length);
+            if ( null === $drawn && array() !== $bounds ) $drawn = max($bounds);
+        }
+        if ( null === $drawn || $drawn <= 0 ) return '';
+        $height = $this->pxLength($own['height'] ?? $svg->getAttribute('height'), $svg) ?? $drawn * $size[3] / $size[2];
+        $markup = $this->svgMaterializer->standaloneSvgMarkup($svg);
+        if ( '' === $markup || ! SourceDom::isSafeSvgContent($markup) ) return '';
+        $image = 'url("data:image/svg+xml,' . rawurlencode(SvgMaterializer::ensureSvgImageNamespace($markup)) . '") center/100% 100% no-repeat';
+
+        $box = $track . 'align-self:stretch;width:auto;height:auto;min-width:0;margin:0;padding:0;border:0 solid transparent;';
+        foreach ( array_merge(array( 'display' => 'flex', 'justify-content' => 'center', 'align-items' => 'center' ), array_filter($place, static fn (string $value): bool => 1 === preg_match('/^[a-z -]+$/D', $value))) as $property => $value ) {
+            if ( ! str_starts_with($property, 'grid') ) $box .= $property . ':' . $value . ';';
+        }
+        $color = $this->projectedNavigation?->sourceGlyphColor($svg->parentNode instanceof DOMElement ? $svg->parentNode : $svg) ?? '';
+        $glyph = 'flex:none;width:' . self::px($drawn) . ';height:' . self::px($height) . ';margin:' . implode(' ', array_map(self::px(...), $margins)) . ';padding:0;';
+        // A drawing in one colour is a mask over it, so the colour can follow the text.
+        $glyph .= self::paintsOnlyInTextColor($svg, $markup) || '' !== $color
+            ? 'background-color:' . ( '' === $color ? 'currentColor' : $color ) . ';-webkit-mask:' . $image . ';mask:' . $image . ';'
+            : 'background:' . $image . ';';
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $rowTracks . $box . $glyph), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $box, $glyph, $rowTracks, 'grid-area:1/1/2/-1;min-width:0;', true);
+        $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
+
+        return $marker;
+    }
+
+    /** A length in px, `em` read from the px font size around it, or null. */
+    private function pxLength(string $value, DOMElement $element): ?float
+    {
+        if ( 1 !== preg_match('/^([0-9]*\.?[0-9]+)(px|em)?$/D', trim($value), $match) || ( ! isset($match[2]) && 0.0 !== (float) $match[1] && ! $element->hasAttribute('viewBox') ) ) return null;
+        if ( 'em' !== ($match[2] ?? 'px') ) return (float) $match[1];
+        for ( $box = $element; $box instanceof DOMElement; $box = $box->parentNode ) {
+            $size = $this->styleResolver->authorViewport->collapsed($box, array( 'font-size' ))['font-size'] ?? '';
+            if ( '' !== $size ) return 1 === preg_match('/^([0-9]*\.?[0-9]+)px$/D', CssValueInspector::withoutImportant($size), $font) ? (float) $match[1] * (float) $font[1] : null;
+        }
+
+        return null;
     }
 
     /**
@@ -2417,13 +2573,29 @@ final class NavigationPatternContext
         // A shared saved menu holds plain labels, and each reference restores
         // its own label markup at render time only.
         $label = self::soleTextElement($anchor);
-        if (!$label->isSameNode($anchor)) $this->registerEditorTypography($anchor, $label);
+        if (!$label->isSameNode($anchor)) {
+            $this->registerEditorTypography($anchor, $label);
+            $this->session->generatedSupportStylesheetState()->registerNavigationEditorLabel($this->navigationSubjectMarker($anchor, 'anchor'), $label->getAttribute('class'));
+        }
+        if ($submenuParent && $this->fillsItsRow($anchor)) $this->session->generatedSupportStylesheetState()->registerNavigationEditorFilledSubmenu($this->navigationSubjectMarker($anchor, 'anchor'));
         $node = $anchor->parentNode;
         foreach ($boxes as $box) {
             $this->pendingNavigationSubjects[$node->getNodePath() ?? ''] = array('marker' => $box['marker'], 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $box['marker']);
             $node = $node->parentNode;
         }
         return array_reverse($boxes);
+    }
+
+    /** Whether the link takes all the width its row or its block has left. */
+    private function fillsItsRow(DOMElement $anchor): bool
+    {
+        $row = $anchor->parentNode;
+        if ($row instanceof DOMElement && in_array(strtolower($this->restingDeclaration($row, 'display')), array('flex', 'inline-flex'), true)) {
+            $grow = $this->restingDeclaration($anchor, 'flex-grow');
+            return 0.0 < (float) ('' !== $grow ? $grow : $this->restingDeclaration($anchor, 'flex'));
+        }
+
+        return in_array(strtolower($this->restingDeclaration($anchor, 'display')), array('block', 'flex', 'grid'), true) && '' === $this->restingDeclaration($anchor, 'width');
     }
 
     /** The innermost element that alone holds all of an anchor's text. */
@@ -2465,6 +2637,7 @@ final class NavigationPatternContext
                 $typography[$property] = $value;
             }
             $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
+            if ($inLabel && array() === $conditions) $typography += $this->editorLabelBox($anchor, $source);
             if (array() === $typography) continue;
             $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
                 $this->navigationSubjectMarker($anchor, 'anchor'),
@@ -2473,6 +2646,27 @@ final class NavigationPatternContext
                 $inLabel
             );
         }
+    }
+
+    /**
+     * A flex box between the link and its text places the text in the link.
+     * The published label holds that box; the editor's holds the text alone,
+     * so the label takes the box's own layout there.
+     *
+     * @return array<string, string>
+     */
+    private function editorLabelBox(DOMElement $anchor, DOMElement $text): array
+    {
+        $box = $text->parentNode;
+        if (!$box instanceof DOMElement || !($box->parentNode?->isSameNode($anchor) ?? false)
+            || !in_array(strtolower($this->restingDeclaration($box, 'display')), array('flex', 'inline-flex'), true)) return array();
+        $layout = array();
+        foreach (array('display', 'align-items', 'justify-content', 'height', 'min-height') as $property) {
+            $value = $this->restingDeclaration($box, $property);
+            if ('' !== $value && 1 === preg_match('/^[\w\s.%()+*\/-]+$/', $value)) $layout[$property] = $value;
+        }
+
+        return $layout;
     }
 
     /**

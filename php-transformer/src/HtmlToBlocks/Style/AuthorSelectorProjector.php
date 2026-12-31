@@ -826,6 +826,8 @@ final class AuthorSelectorProjector
         if ( null !== $openState ) return $openState;
         $labelState = $this->projectNavigationLabelAncestorState($selector, $context);
         if (null !== $labelState) return $labelState;
+        $linkState = $this->projectNavigationLinkState($selector, $context);
+        if (null !== $linkState) return $linkState;
         if ( $context->selectorProjections->retainsRuntimeOwnedSelector($selector)
             || $this->isNativeCoreNavigationSelector($selector, $context) ) {
             return array(trim($selector));
@@ -1328,6 +1330,39 @@ final class AuthorSelectorProjector
                 . ' .wp-block-navigation-item:' . $state[2] . '>.wp-block-navigation-item__content>.wp-block-navigation-item__label'
                 . $this->selectorSpecificityShims($parsed, $context) . $suffix;
         }
+        return array() === $arms ? null : array_values(array_unique($arms));
+    }
+
+    /**
+     * A hovered or focused link that paints a label kept inside it
+     * (`.entry:hover .label`), or an item that paints its own link
+     * (`li:hover>div>.entry`, `li:hover>div>.entry .label`). The resting rules
+     * of both subjects bind to core's link, so the state does too, at the
+     * weight those rules have; left as written it would lose to them.
+     *
+     * @return list<string>|null
+     */
+    private function projectNavigationLinkState(string $selector, AuthorStylesheetProjectionContext $context): ?array
+    {
+        if (1 !== preg_match('/^(.*[^\\s>+~]):(hover|focus|focus-visible|focus-within|active)((?:>[a-z]+)*>|\\s+)([^\\s>+~:]+)(\\s+[^>+~:]+)?$/', trim($selector), $state)) return null;
+        $onItem = str_contains($state[3], '>');
+        if ($onItem ? 1 !== preg_match('/(?:^|[\\s>])li(?![\\w-])[^\\s>+~]*$/', $state[1]) : isset($state[5])) return null;
+        $resting = $state[1] . $state[3] . $state[4] . ($state[5] ?? '');
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        $holder = $context->sourceStyles->parsedSelector($state[1]);
+        if (!$parsed['supported'] || !$holder['supported']) return null;
+        $holders = $this->matchingSourceElements($state[1], $holder, $context);
+        $arms = array();
+        foreach ($this->matchingSourceElements($resting, $parsed, $context) as $element) {
+            $target = $context->selectorProjections->navigationSubject($context->authorStyles->sourcePath($element));
+            // Core's link, and what the label keeps inside it.
+            if (1 !== preg_match('/^(.*?\\.wp-block-navigation-item(?![\\w-])[^\\s>]*)([\\s>]+(?::where\\()?\\.wp-block-navigation-item__content.*?)( \\.wp-block-navigation-item__label \\..+)?$/', $target, $part)) return null;
+            if (!$onItem && !isset($part[3])) return null;
+            for ($box = $element->parentNode; $box instanceof DOMElement && ($onItem ? 'li' : 'a') !== strtolower($box->tagName); $box = $box->parentNode);
+            if (!$box instanceof DOMElement || !in_array($box, $holders, true)) return null;
+            $arms[] = ':root ' . $part[1] . ($onItem ? ':' . $state[2] : '') . $part[2] . ($onItem ? '' : ':' . $state[2]) . ($part[3] ?? '') . $this->selectorSpecificityShims($parsed, $context);
+        }
+
         return array() === $arms ? null : array_values(array_unique($arms));
     }
 
@@ -1918,6 +1953,10 @@ final class AuthorSelectorProjector
                 $richTextLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->controlMarker($path)) ) {
                 $controls[] = $marker;
+                // A post's own term link leaves its button behind when the
+                // label row becomes core/post-terms, which prints a bare
+                // `<a>`: only the authored arm reaches that link.
+                $hasNonProjected = $hasNonProjected || self::isTermLink($element);
                 if ( $controlWrapper && LayoutParticipation::BOX_LINK === LayoutParticipation::resolve($element, $this->styleResolver)->participatingBox() ) {
                     $linkOwnedControls[$marker] = true;
                 }
@@ -2047,6 +2086,13 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /** Whether the element is a `rel="tag"` link, which core/post-terms can print in its place. */
+    private static function isTermLink(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName)
+            && in_array('tag', SourceDom::tokens(strtolower(SourceDom::attr($element, 'rel'))), true);
     }
 
     /**
@@ -2811,7 +2857,8 @@ final class AuthorSelectorProjector
         $typeSpans = $parsed['type_spans'];
         $bridgeAnchors = $this->hasLoweredAnchorCarrier($context->emittedMarkup);
         $bridgeSpans = $context->emits(EngineMarker::subjectTagClass('span'));
-        if (($bridgeAnchors || $bridgeSpans) && ! $parsed['supported']) {
+        $bridgeButtons = $context->emits(NativeButtonChrome::KEPT_BUTTON_CLASS);
+        if (($bridgeAnchors || $bridgeSpans || $bridgeButtons) && ! $parsed['supported']) {
             // Ancestor states are outside the matcher's static subset, but
             // tokenization still identifies each compound's leading type.
             $tokens = CssSelectorTokenizer::tokenize($selector);
@@ -2819,7 +2866,7 @@ final class AuthorSelectorProjector
                 $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $compound) ?? $compound;
                 $compoundParsed = CssSelectorMatcher::parse($resting);
                 foreach ($compoundParsed['type_spans'] as $span) {
-                    if (0 !== $span['start'] || ! in_array(strtolower($span['name']), array('a', 'span'), true)) continue;
+                    if (0 !== $span['start'] || ! in_array(strtolower($span['name']), array('a', 'span', 'button'), true)) continue;
                     $start = $tokens['compound_spans'][$index]['start'];
                     $typeSpans[] = array('start' => $start, 'end' => $start + $span['end'], 'name' => $span['name']);
                 }
@@ -2860,6 +2907,13 @@ final class AuthorSelectorProjector
                 $replacements[$typeSpan['start']] = array(
                     'end' => $typeSpan['end'],
                     'value' => ':is(a,:where(.' . EngineMarker::subjectTagClass('a') . ':not(.blocks-engine-role-control)))',
+                );
+            } elseif ( $bridgeButtons && 'button' === strtolower((string) $typeSpan['name']) ) {
+                // Keep the author's rule in place and at its original weight.
+                // The extra arm reaches the Group only in the editor canvas.
+                $replacements[$typeSpan['start']] = array(
+                    'end' => $typeSpan['end'],
+                    'value' => ':is(button,:where(.editor-styles-wrapper .' . NativeButtonChrome::KEPT_BUTTON_CLASS . '))',
                 );
             } elseif ( 'img' === strtolower((string) $typeSpan['name'])
                 && $context->emits('assets/materialized-svg/inline-svg-')
@@ -3831,7 +3885,11 @@ final class AuthorSelectorProjector
             }
         }
         $split = $this->splitNavigationItemCompound(substr($selector, $start, $bodyEnd - $start));
-        if ( null === $split || ( '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) ) {
+        if ( null === $split ) {
+            return null;
+        }
+        $anchorOnly = $typeLength > 0 ? substr($split['rest'], $typeLength) : ltrim($split['rest'], '*');
+        if ( '' === $anchorOnly && '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) {
             return null;
         }
         // Core renders a link's classes on its item, but a link that is a
@@ -3858,20 +3916,19 @@ final class AuthorSelectorProjector
             $lead = ' ';
         }
         if ( $itemSubject ) {
-            // The item itself, for the declarations the source link owned as
-            // its parent's flex item. Only a subject the item fully carries
-            // (no anchor-only attribute or dynamic state) is addressed; the
-            // type keeps its weight through the shim, and the native-subject
-            // baseline of a rendered list item outranks Core's item defaults.
-            $anchorOnly = $typeLength > 0 ? substr($rest, $typeLength) : ltrim($rest, '*');
-            if ( '' !== $anchorOnly || '' !== $trailingState ) {
+            // The link's box declarations belong to the item. Ask its direct
+            // content anchor for retained attributes. :has() carries the
+            // authored attribute weight, and :where() zeroes Core's class.
+            // Dynamic states still stay on the link.
+            if ( '' !== $trailingState ) {
                 return null;
             }
+            $anchorCondition = '' === $anchorOnly ? '' : ':has(>:where(.wp-block-navigation-item__content)' . $anchorOnly . ')';
             return $this->rewriteSourceTagTypes($selector, $parsed, $context, '', array(
                 $replaceStart => array(
                     'end' => $end,
                     'value' => $lead . '.wp-block-navigation-item' . str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 3)
-                        . $split['item'] . $negations . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ),
+                        . $split['item'] . $negations . $split['structural'] . ( $typeLength > 0 ? $this->typeSpecificityShim($context) : '' ) . $anchorCondition,
                 ),
             ));
         }

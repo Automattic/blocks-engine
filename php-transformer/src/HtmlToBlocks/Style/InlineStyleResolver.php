@@ -658,7 +658,7 @@ final class InlineStyleResolver
             if ($target !== $element) {
                 $consumed += array_intersect_key(($this->customPropertiesReferencedByValues)(array(SourceDom::attr($target, 'style'))), $declared);
             }
-            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'static-conditional-pseudo') as $rule ) {
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'static-conditional-pseudo-readers') as $rule ) {
                 // Read the rule's UNFILTERED `var()` references. `declarations`
                 // is the `safeVisualDeclarations()` classification allow-list,
                 // which omits `opacity`, `transform`, `filter` and friends — a
@@ -675,9 +675,12 @@ final class InlineStyleResolver
             }
         };
         $inspect($element);
-        foreach ($element->getElementsByTagName('*') as $descendant) {
-            if ($descendant instanceof DOMElement) {
+        if (count($consumed) < count($declared)) {
+            foreach ($element->getElementsByTagName('*') as $descendant) {
                 $inspect($descendant);
+                if (count($consumed) === count($declared)) {
+                    break;
+                }
             }
         }
 

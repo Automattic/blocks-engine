@@ -31,4 +31,11 @@ final class RenderMetadataVocabulary
     /** The two synthetic content envelopes emitted for a captured dialog's distinct states. */
     public const DIALOG_CLOSED_CONTENT = 'captured-dialog-closed-content';
     public const DIALOG_OPEN_CONTENT = 'captured-dialog-open-content';
+    public const DIALOG_STATE_CLASSES = array(self::DIALOG_CLOSED_CONTENT, self::DIALOG_OPEN_CONTENT);
+
+    /** Group metadata holding the class list of a dialog state envelope rendered around it. */
+    public const DIALOG_STATE_WRAPPER = 'blocksEngineDialogStateWrapper';
+
+    /** Marks a submenu that opens inside its menu, as the source's does, instead of over it: the theme keeps it open until its toggle closes it. */
+    public const NAVIGATION_IN_FLOW_SUBMENU = 'blocks-engine-navigation-in-flow-submenu';
 }

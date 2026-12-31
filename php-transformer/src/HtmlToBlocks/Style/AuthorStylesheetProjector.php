@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
@@ -14,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
@@ -200,14 +202,18 @@ final class AuthorStylesheetProjector
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
         // Only important declarations count, so drop every other state rule
         // before matching the rest against each block's source elements.
-        $importantStateRules = array_filter(
-            $context->sourceStyles->navigationStateRules(),
-            static fn (array $rule): bool => array() !== array_filter($rule['declarations'], static fn (mixed $value): bool => CssValueInspector::isImportant((string) $value))
-        );
+        $importantStateRules = array();
+        foreach ($context->sourceStyles->navigationStateRules() as $rule) {
+            if (array() !== array_filter($rule['declarations'], static fn (mixed $value): bool => CssValueInspector::isImportant((string) $value))) {
+                $rule['parsed_selector'] = $context->sourceStyles->parsedSelector((string) ($rule['base_selector'] ?? ''));
+                $importantStateRules[] = $rule;
+            }
+        }
+        $importantStateIndex = CssSubjectIndex::build($importantStateRules, true);
         $projected = BlockOwnedImportantGuard::stylesheet(
             $projected,
             $emittedDocument,
-            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context, $importantStateRules),
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context, $importantStateIndex),
             $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
@@ -1514,7 +1520,7 @@ final class AuthorStylesheetProjector
 
         $css .= $this->editorOverrideRules($css, $context);
 
-        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
+        return $this->withoutEditorEmptyGroupLayer($css, $context->emittedMarkup) . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
     }
 
     /**
@@ -1777,6 +1783,56 @@ final class AuthorStylesheetProjector
                 return $rules;
             }
         );
+    }
+
+    /**
+     * The editor puts an element of its own between a container and an empty
+     * Group in it, so a rule that reaches the Group as a child (its place in a
+     * grid, its margins) misses it. Restate that last step through the
+     * element, at the authored specificity.
+     */
+    private function editorEmptyGroupVariants(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return '';
+        }
+        return ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $variant = EditorShellBoundary::emptyGroupSelector($selector, $markup);
+                    if ( null !== $variant ) $selectors[] = $variant;
+                }
+                return array() === $selectors ? '' : implode(',', $selectors) . '{' . $body . '}';
+            }
+        );
+    }
+
+    /**
+     * That element is also one more step to count: a rule for a container's
+     * grandchildren (`.row > * > *`) would reach an empty Group that is its
+     * child. Keep such a step off it.
+     */
+    private function withoutEditorEmptyGroupLayer(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return $css;
+        }
+        $changed = false;
+        $guarded = ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup, &$changed): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $kept = EditorShellBoundary::withoutEmptyGroupLayer($selector, $markup);
+                    $changed = $changed || null !== $kept;
+                    $selectors[] = $kept ?? trim($selector);
+                }
+                return ( array() === $selectors ? $prelude : implode(',', $selectors) ) . '{' . $body . '}';
+            }
+        );
+        return $changed ? $guarded : $css;
     }
 
     /**
@@ -2672,9 +2728,9 @@ final class AuthorStylesheetProjector
      * and in any interaction state. The block then renders that value whichever
      * of those rules applies, so none of them has to override it.
      *
-     * @param array<int, array<string, mixed>> $importantStateRules State rules with an important declaration.
+     * @param array<string, mixed> $importantStateIndex Subject index of state rules with an important declaration.
      */
-    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context, array $importantStateRules): bool
+    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context, array $importantStateIndex): bool
     {
         $value = SourceDeclarations::inline($block)[$property] ?? '';
         // A group's colour keeps the preset its important rules read, so only
@@ -2693,7 +2749,8 @@ final class AuthorStylesheetProjector
         foreach ( $sources as $source ) {
             $comparable = fn (string $declared): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($declared), $source));
             $rules = $context->sourceStyles->matchingRules($source, 'static-conditional');
-            foreach ( $importantStateRules as $rule ) {
+            foreach ( CssSubjectIndex::entries($source, $importantStateIndex, $context->sourceStyles->selectorMatchCache) as ['rule' => $rule] ) {
+                ++$context->sourceStyles->importantStateRuleChecks;
                 if ( $context->sourceStyles->matches($source, (string) ( $rule['base_selector'] ?? '' )) ) $rules[] = $rule;
             }
             foreach ( $rules as $rule ) {
@@ -4205,6 +4262,17 @@ final class AuthorStylesheetProjector
             }
         }
         $rule = implode(',', $selectors) . '{' . implode(';', $box) . '}';
+        // The block editor gives the figure a box to select, so a rule that
+        // reaches the figure too would space the item twice there. The figure is
+        // the item in the canvas; keep the margin on it alone.
+        $margins = array_filter($declarations, static fn (string $property): bool => str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY);
+        if ( array() !== $margins ) {
+            $leaves = array_filter($selectors, static fn (string $selector): bool => 1 === preg_match('/>\s*img(?![\w-])[^>]*$/', (string) preg_replace('/\((?:[^()]++|(?R))*\)/', '', $selector)));
+            if ( array() !== $leaves && count($leaves) < count($selectors) ) {
+                $important = str_contains(strtolower(implode(' ', $margins)), '!important') ? '!important' : '';
+                $rule .= implode(',', array_map(static fn (string $selector): string => trim($selector) . ':where(.editor-styles-wrapper *)', $leaves)) . '{margin:0' . $important . '}';
+            }
+        }
         // A linked image's anchor, not the image, is the flex/grid item once
         // the figure is display:contents. Its automatic minimum size comes from
         // the image's natural size, so a `min-height:0` the author set to let

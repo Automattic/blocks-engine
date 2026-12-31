@@ -805,6 +805,11 @@ final class ThemeJsonProjection
             if (str_starts_with($target, 'element:') && 'background-color' === $property && self::isTransparentColor($value)) return false;
             return (bool) preg_match('/^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\([^;]+\)|[a-z]+)$/i', $value);
         }
+        // The same reach makes a normalize reset (`button{text-transform:none}`)
+        // unsafe: a source link that became a button block inherits its case and
+        // tracking, which the reset never touched. WordPress lets button links
+        // inherit both, and the source rule still styles real buttons.
+        if ('element:button' === $target && (array('letter-spacing' => 'normal', 'text-transform' => 'none')[$property] ?? null) === strtolower(trim($value))) return false;
         if (in_array($property, array('font-family', 'font-size', 'line-height', 'font-weight', 'letter-spacing', 'text-transform', 'font-style'), true)) return true;
         if ('body' === $target && in_array($property, array('padding', 'margin', 'gap'), true)) return (bool) preg_match('/^[0-9.]+(?:px|rem|em|%|vw|vh)$/i', $value);
         if ('layout' === $target && 'max-width' === $property) return (bool) preg_match('/^[0-9.]+(?:px|rem|em|%|vw|vh)$/i', $value);

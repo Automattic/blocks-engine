@@ -629,8 +629,10 @@ final class ReadableFormBlockBuilder
      * other styled container (a field's grid placement, a row's grid),
      * unless it would hand a grid to core's grid layout
      * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
-     * empty `dir` is in no state, so it is dropped when no author selector
-     * tells it apart ({@see UnobservedAttribute}), and so is a `tabindex` that
+     * `dir` that is empty or restates the direction already in force
+     * ({@see changesNoDirection()}) is dropped when no author selector tells
+     * it apart ({@see UnobservedAttribute}); any other direction rides in the
+     * runtime metadata too. Also dropped is a `tabindex` that
      * only takes the focus for the wrapper's own control
      * ({@see isControlFocusProxy()}). A script target, an engine hook or any
      * other attribute keeps the shell.
@@ -655,7 +657,7 @@ final class ReadableFormBlockBuilder
             }
             // A script may rewrite a scripted wrapper's inline style or
             // direction; only a static one is the Group's presentation.
-            if (('style' === $name || ('dir' === $name && '' === trim($attribute->value) && $this->isUnobservedAttribute($element, 'dir')))
+            if (('style' === $name || ('dir' === $name && $this->changesNoDirection($element) && $this->isUnobservedAttribute($element, 'dir')))
                 && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 continue;
             }
@@ -664,8 +666,9 @@ final class ReadableFormBlockBuilder
             }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
             $focus = 'tabindex' === $name && 1 === preg_match('/^-\d+$/D', trim($attribute->value));
+            $direction = 'dir' === $name && in_array(strtolower(trim($attribute->value)), array('ltr', 'rtl', 'auto'), true);
             $grouping = 'role' === $name && in_array(strtolower(trim($attribute->value)), FormControlTopologyBuilder::GROUP_ROLES, true);
-            if ((! $data && ! $focus && ! $grouping && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
+            if ((! $data && ! $focus && ! $direction && ! $grouping && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
                 || strlen($attribute->value) > 300
                 || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 return null;
@@ -676,6 +679,21 @@ final class ReadableFormBlockBuilder
             $rendered[$name] = $attribute->value;
         }
         return $rendered;
+    }
+
+    /**
+     * Whether a wrapper's `dir` is empty, or `ltr` where the text already runs
+     * left to right. A restated `rtl` still counts as a change: the ancestor
+     * that sets it may become a Group, which does not save a direction.
+     */
+    private function changesNoDirection(DOMElement $element): bool
+    {
+        $direction = strtolower(trim($element->getAttribute('dir')));
+        $parent = $element->parentNode;
+        return '' === $direction
+            || ('ltr' === $direction && $parent instanceof DOMElement
+                && ! isset(FoldedWrapperLanguage::declaredBy($element)['dir'])
+                && ! $this->presentationResolver->isRightToLeft($parent));
     }
 
     /**
@@ -743,7 +761,7 @@ final class ReadableFormBlockBuilder
      * would keep: a div without id, authored class, inline style or capture
      * hooks, whose matched declarations only restate an unstyled block box
      * ({@see RenderNeutralElements::isInitialBlockBoxWrapper()}), and whose
-     * data attributes (and an empty `dir`) no author selector tells apart and
+     * data attributes (and a `dir` that changes nothing) no author selector tells apart and
      * no script reads. Its next chain wrapper taking its place changes no
      * paint, geometry or inherited value. Author selectors are projected
      * against the source document, so no other element's match changes.
@@ -772,7 +790,7 @@ final class ReadableFormBlockBuilder
             }
             $observable = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name)
                 ? DataAttributeReferences::isScriptReferenced($element, $name)
-                : ! ('dir' === $name && '' === $value);
+                : ! ('dir' === $name && $this->changesNoDirection($element));
             if ($observable || ! $this->isUnobservedAttribute($element, $name)) {
                 return false;
             }
@@ -791,6 +809,10 @@ final class ReadableFormBlockBuilder
     {
         FormFieldFrame::claimAuthorRules($element, $this->session);
         $attrs = FormFieldFrame::withBoxClass($this->nativeContainerAttributes($element), $element);
+        $tagName = strtolower($element->tagName);
+        if (in_array($tagName, FormFieldFrame::GROUP_TAGS, true)) {
+            $attrs['tagName'] = $tagName;
+        }
         $rendered = $this->renderedContainerAttributes($element) ?? array();
         // Core's block support saves the accessible name itself.
         if ('' !== ($label = trim($rendered['aria-label'] ?? ''))) {
@@ -828,6 +850,32 @@ final class ReadableFormBlockBuilder
                 AuthorLayoutOwnership::CSS_OWNED_LAYOUT_CLASS
             );
             $attrs = AuthorLayoutOwnership::withCssOwnedFlow($attrs);
+        }
+        return $this->withRightToLeftInsets($attrs, $element);
+    }
+
+    /**
+     * Style resolution maps `padding-inline-start` and its siblings to the
+     * left-to-right sides. A Group saves physical sides, so where the wrapper
+     * runs right to left its inline start and end trade places.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withRightToLeftInsets(array $attrs, DOMElement $element): array
+    {
+        $authored = SourceDeclarations::verbatim(SourceDom::attr($element, 'style'));
+        foreach (array('padding', 'margin') as $box) {
+            $sides = $attrs['style']['spacing'][$box] ?? null;
+            if (! is_array($sides)
+                || ! (isset($authored[$box . '-inline']) || isset($authored[$box . '-inline-start']) || isset($authored[$box . '-inline-end']))
+                || ! $this->presentationResolver->isRightToLeft($element)) {
+                continue;
+            }
+            $swapped = array_diff_key($sides, array('left' => true, 'right' => true));
+            if (isset($sides['right'])) $swapped['left'] = $sides['right'];
+            if (isset($sides['left'])) $swapped['right'] = $sides['left'];
+            $attrs['style']['spacing'][$box] = $swapped;
         }
         return $attrs;
     }

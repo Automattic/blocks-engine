@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EmbeddedDocument;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FillRenditionViewBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
@@ -456,7 +457,7 @@ final class ArtifactAssets
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
         $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
         $glyphSources = array() !== $annotatedGlyphPaths ? $this->sharpestGlyphFiles($html, $sourcePath, $files) : array();
-        $widthFamilyPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files);
+        $measuredPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files) + $this->fillRenditionAssetPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -509,7 +510,7 @@ final class ArtifactAssets
                 }
             }
 
-            if ( isset($widthFamilyPaths[$path]) || ( 'image/svg+xml' === $mimeType && isset($capturedGlyphPaths[$path]) ) ) {
+            if ( isset($measuredPaths[$path]) || ( 'image/svg+xml' === $mimeType && isset($capturedGlyphPaths[$path]) ) ) {
                 $dimensions = $this->imageDimensions($file);
                 if ( null !== $dimensions ) {
                     $asset['image_dimensions'] = $dimensions;
@@ -550,6 +551,30 @@ final class ArtifactAssets
                 $asset = $this->fileIndex->findAssetByHtmlReference($url, $sourcePath, $files);
                 if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
             }
+        }
+        return $paths;
+    }
+
+    /**
+     * Images whose host declares a centered fill of an original need intrinsic
+     * size evidence: only the file tells a crop of it from the whole photo.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function fillRenditionAssetPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( false === stripos($html, 'data-image-info') ) return array();
+        $paths = array();
+        $inHost = false;
+        foreach ( HtmlTagScanner::scan($html, '*') as $element ) {
+            if ( 1 === preg_match('/^<(?:picture|source)\b/i', $element['tag']) ) continue;
+            if ( $inHost && 1 === preg_match('/^<img\b/i', $element['tag']) ) {
+                $asset = $this->fileIndex->findAssetByHtmlReference(HtmlTagScanner::attribute($element['tag'], 'src'), $sourcePath, $files);
+                if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
+            }
+            $inHost = false !== stripos($element['tag'], 'data-image-info')
+                && null !== FillRenditionViewBox::centeredFillOriginal(HtmlTagScanner::attribute($element['tag'], 'data-image-info'));
         }
         return $paths;
     }

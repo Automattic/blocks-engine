@@ -209,7 +209,7 @@ final class CustomImageHostLowering implements ElementConverter
      */
     private function withFillRenditionViewBox(DOMElement $host, DOMElement $image, array $block): array
     {
-        $carrier = (new FillRenditionViewBox($this->session, $this->styleResolver))->carrierClass($host, $image);
+        $carrier = (new FillRenditionViewBox($this->session, $this->styleResolver, $this->imageUrls))->carrierClass($host, $image);
         if (null === $carrier) {
             return $block;
         }

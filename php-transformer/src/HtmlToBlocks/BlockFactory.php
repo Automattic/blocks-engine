@@ -925,9 +925,12 @@ final class BlockFactory
                 $html .= '<tr>';
                 foreach ( $row['cells'] ?? array() as $cell ) {
                     $cellTag = 'th' === ($cell['tag'] ?? '') ? 'th' : 'td';
-                    // core/table saves spans after its other cell attributes.
-                    $spans = HtmlSerialization::attributes(array( 'colspan' => (string) ($cell['colspan'] ?? ''), 'rowspan' => (string) ($cell['rowspan'] ?? '') ));
-                    $html .= '<' . $cellTag . $spans . '>' . $this->preserveRichTextPunctuation((string) ($cell['content'] ?? '')) . '</' . $cellTag . '>';
+                    $cellAttrs = HtmlSerialization::attributes(array(
+                        'scope' => 'th' === $cellTag ? (string) ($cell['scope'] ?? '') : '',
+                        'colspan' => (string) ($cell['colspan'] ?? ''),
+                        'rowspan' => (string) ($cell['rowspan'] ?? ''),
+                    ));
+                    $html .= '<' . $cellTag . $cellAttrs . '>' . $this->preserveRichTextPunctuation((string) ($cell['content'] ?? '')) . '</' . $cellTag . '>';
                 }
                 $html .= '</tr>';
             }

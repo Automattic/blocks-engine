@@ -25,9 +25,12 @@ final class FormFieldFrame
     /** Stands for a `<span>`. */
     public const INLINE_CLASS = 'blocks-engine-form-inline-frame';
 
+    /** Source tags a core/group saves as its own `tagName`. */
+    public const GROUP_TAGS = array('header', 'section', 'article', 'aside', 'footer');
+
     public static function isNativeTag(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), array('div', 'p', 'span'), true);
+        return in_array(strtolower($element->tagName), array('div', 'p', 'span', ...self::GROUP_TAGS), true);
     }
 
     /** The class a `div` needs to keep the source tag's own box, or an empty string. */

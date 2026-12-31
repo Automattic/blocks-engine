@@ -4,6 +4,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ProductDetailPageEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 foreach (array('matching' => 25, 'mismatch' => 24, 'nonuniform' => 25, 'without count' => 25, 'declared group' => 25) as $case => $count) {
@@ -104,5 +105,16 @@ foreach (array(
     $diagnostics = array();
     ProductDetailPageEvidence::fill($row, array('offers' => array('price' => '27.99')), array('selector' => SourceDom::elementSelector($form), 'controls' => array(array('tag' => 'select', 'selector' => SourceDom::elementSelector($select), 'options' => array(array('value' => '', 'label' => 'Not a label'), array('value' => 'red', 'label' => 'Red'))))), array(array('path' => 'product.html', 'content' => $html)), array(), '', $diagnostics);
     $assert($expectedLabel === ($row['variants'][0]['attributes'][0]['label'] ?? ''), "$case: bounded option-group caption");
+}
+// One displayed photo beside a metadata-only primary: the logos of the header are no gallery.
+foreach (array('main' => '<main>%s</main>', 'no main' => '%s') as $case => $wrapper) {
+    $html = '<html><body><div class="site"><header><img src="/logo-desktop.png" alt="Shop"><img src="/logo-phone.png" alt="Shop"></header>'
+        . sprintf($wrapper, '<article><img src="/mug.jpg" alt="Clay mug"><form><button>Add to cart</button></form></article>')
+        . '<footer><img src="/card.png"><img src="/transfer.png"></footer></div></body></html>';
+    $form = SourceDom::elementSelector(HtmlSerialization::parseDocument($html)->getElementsByTagName('form')->item(0));
+    $row = array('source_path' => 'mug.html', 'slug' => 'mug', 'url' => '/mug', 'image' => '/share.jpg');
+    $diagnostics = array();
+    ProductDetailPageEvidence::fill($row, array(), array('selector' => $form, 'controls' => array()), array(array('path' => 'mug.html', 'content' => $html)), array(), '', $diagnostics);
+    $assert('/share.jpg' === $row['image'] && !isset($row['images']), "$case: site chrome is not a product gallery: " . json_encode($row['images'] ?? null));
 }
 echo "product-detail-page-evidence: ok\n";
