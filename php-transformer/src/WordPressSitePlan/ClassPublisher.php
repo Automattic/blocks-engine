@@ -1121,8 +1121,10 @@ final class ClassPublisher
         $helpers = $rewritten !== $php;
         $rewritten = self::renamed($rewritten, $map);
         if (!$helpers || !str_starts_with($rewritten, "<?php\n")) return $rewritten;
-        $names = var_export($map, true);
-        $source = "function {$function}_published_class_names(): array {\n    static \$names = {$names};\n    return \$names;\n}\n"
+        $names = BootstrapData::literal($map);
+        // Read by the first block that asks for a published name.
+        $source = "function {$function}_published_class_table(): array {\n    return {$names};\n}\n"
+            . "function {$function}_published_class_names(): array {\n    static \$names;\n    return \$names ??= {$function}_published_class_table();\n}\n"
             . "function {$function}_published_class( string \$class ): string {\n    return {$function}_published_class_names()[ \$class ] ?? \$class;\n}\n";
         $source .= "function {$function}_has_engine_prefix( string \$class, string \$prefix ): bool {\n    foreach ( {$function}_published_class_names() as \$engine => \$published ) {\n        if ( \$class === \$published && str_starts_with( \$engine, \$prefix ) ) return true;\n    }\n    return str_starts_with( \$class, \$prefix );\n}\n"
             . "function {$function}_matches_engine_class( string \$pattern, string \$class ): bool {\n    foreach ( {$function}_published_class_names() as \$engine => \$published ) {\n        if ( \$class === \$published && preg_match( \$pattern, \$engine ) ) return true;\n    }\n    return 1 === preg_match( \$pattern, \$class );\n}\n";

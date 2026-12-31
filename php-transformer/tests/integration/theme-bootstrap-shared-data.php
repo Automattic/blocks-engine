@@ -24,6 +24,8 @@ foreach ($plan['writes'] as $write) if ('functions.php' === $write['target_path'
 
 // Evaluate the emitted data and registrations, without a WordPress installation.
 eval(substr($bootstrap, 5));
+[$blocks_engine_stylesheet_attributes, $blocks_engine_stylesheet_attribute_bodies] = $blocks_engine_stylesheet_attribute_tables();
+$blocks_engine_presentation_sequence = $blocks_engine_presentation_styles();
 $enqueues = (new ReflectionMethod(ThemeBootstrap::class, 'stylesheetEnqueues'))->invoke(null, $plan['assets'], $plan['pages']);
 $legacy = $legacyAttributes = array();
 foreach ($enqueues as $enqueue) {
@@ -54,7 +56,7 @@ foreach ($legacyAttributes as $handle => $attributes) {
     $check($actual === $attributes, 'Stylesheet attributes changed');
     if (array('rel' => 'stylesheet') === $attributes) $check(!isset($blocks_engine_stylesheet_attributes[$handle]), 'Default handles must be omitted');
 }
-$check(count($blocks_engine_presentation_files) === count(array_unique(array_column($legacy, 'target_path'))), 'One presentation entry per file');
+$check(preg_match('/^\$blocks_engine_presentation_files = (.*);$/m', $bootstrap, $fileTable) && count(eval('return ' . $fileTable[1] . ';')) === count(array_unique(array_column($legacy, 'target_path'))), 'One presentation entry per file');
 $check(count($blocks_engine_stylesheet_attribute_bodies) === count(array_unique($blocks_engine_stylesheet_attribute_bodies, SORT_REGULAR)), 'Attribute bodies must be unique');
 $check(count($blocks_engine_document_attribute_bodies) === count(array_unique($blocks_engine_document_attribute_bodies, SORT_REGULAR)), 'Document attribute bodies must be unique');
 foreach ($blocks_engine_document_rows as $row) $check($blocks_engine_document_roots[$row['identity']] === $row, 'Document registry replay changed');
