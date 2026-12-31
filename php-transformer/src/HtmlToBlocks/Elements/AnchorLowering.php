@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElemen
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LinkedResponsiveContentBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -30,6 +31,8 @@ use DOMElement;
  */
 final class AnchorLowering implements ButtonLinkLeftovers
 {
+    public const IMAGE_LABEL_LINK_CARRIER_CLASS = 'blocks-engine-image-label-link-carrier';
+
     /** Properties with which a link draws a frame of its own around its content. */
     private const LINK_FRAME_PROPERTIES = array(
         'background', 'background-color', 'background-image',
@@ -64,7 +67,8 @@ final class AnchorLowering implements ButtonLinkLeftovers
         /** @var \Closure(DOMElement, array<string, mixed>, list<string>): (array<string, mixed>|null) */
         private readonly \Closure $foldedLinkWrapper,
         private readonly EmptyVisualRetention $emptyVisualRetention,
-        private readonly EmptyElementFootprint $emptyElementFootprint
+        private readonly EmptyElementFootprint $emptyElementFootprint,
+        private readonly RichTextMaterialization $richText
     ) {
     }
 
@@ -283,10 +287,22 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
 
         $generator = new LinkedResponsiveContentBlockGenerator();
-        $this->session->requireGeneratedBlockRegistry()->register(LinkedResponsiveContentBlockGenerator::class, $generator->definition($this->session->requireGeneratedBlockRegistry()->namespace()));
-        $markup = $generator->markup($attrs);
+        // A plain image and span are admissible in Paragraph RichText. Keep
+        // the single anchor; its image and label must not become separate links.
+        if ( array() === array_diff_key($attrs, array_flip(array( 'href', 'src', 'alt', 'width', 'height', 'label' ))) ) {
+            $label = $anchor->getElementsByTagName('span')->item(0);
+            if ( $label instanceof DOMElement ) {
+                $attrs['label'] = $this->richText->markupWithOwnedTextColors($label, false);
+                return $this->blocks->createBlock('core/paragraph', array(
+                    'className' => self::IMAGE_LABEL_LINK_CARRIER_CLASS,
+                    'content' => $generator->markup($attrs),
+                ));
+            }
+        }
 
-        return BlockFactory::leaf($this->session->requireGeneratedBlockRegistry()->blockName(LinkedResponsiveContentBlockGenerator::LOCAL_NAME), $generator->commentAttributes($attrs), $markup);
+        $this->session->requireGeneratedBlockRegistry()->register(LinkedResponsiveContentBlockGenerator::class, $generator->definition($this->session->requireGeneratedBlockRegistry()->namespace()));
+
+        return BlockFactory::leaf($this->session->requireGeneratedBlockRegistry()->blockName(LinkedResponsiveContentBlockGenerator::LOCAL_NAME), $generator->commentAttributes($attrs), $generator->markup($attrs));
     }
 
     /**
