@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $assert = static function (bool $condition, string $message): void {
     if ( ! $condition ) {
@@ -13,12 +13,14 @@ $assert = static function (bool $condition, string $message): void {
 $gate = ':where([data-blocks-engine-capture-device-document="desktop"])';
 $css = $gate . ' #t :is(p,h1,span[data-marker]){font-size:36px !important}' . $gate . '.phone #t :is(p,h1,span[data-marker]){font-size:22px !important}';
 // A phone puts `phone` on <body>. The heading is addressed by a marker of its own.
-$result = (new HtmlTransformer())->transform(
-    '<html><head><style>' . $css . '</style></head><body>'
-    . '<div data-blocks-engine-capture-device-document="desktop" data-blocks-engine-capture-document-scope class="data-blocks-engine-capture-desktop-document"><main>'
-    . '<section><div class="box"><div id="t" class="rich" data-testid="richTextElement"><h1 class="title"><span class="text">All posts</span></h1></div></div></section><p>After</p>'
-    . '</main></div></body></html>'
-)->toArray();
+$roots = '<script data-blocks-engine-capture-device-body="">(function(){var roots={"desktop":{"body":{"class":""}},"mobile":{"body":{"class":"phone"}}};})();</script>';
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Posts</title><style>' . $css . '</style></head><body>' . $roots
+        . '<div style="display:contents" data-blocks-engine-capture-device-document="desktop"><main>'
+        . '<section><div class="box"><div id="t" class="rich" data-testid="richTextElement"><h1 class="title"><span class="text">All posts</span></h1></div></div></section><p>After</p>'
+        . '</main></div></body></html>'),
+))->toArray();
 $styles = implode("\n", array_column($result['assets'] ?? array(), 'content'));
 $assert(1 === preg_match('/<h1\b[^>]*class="([^"]*)"/', (string) $result['serialized_blocks'], $heading), 'The heading survives.');
 /** @return list<string> Selectors of the size's rules that name a class of the heading block. */
