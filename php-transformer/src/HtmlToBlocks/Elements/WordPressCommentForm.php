@@ -28,6 +28,22 @@ final class WordPressCommentForm
         return 'true' === trim($element->getAttribute(CaptureEvidence::COMMENT_FORM));
     }
 
+    /** The collapsed composer holds only a launch button, possibly inside decorative boxes. */
+    public static function hasComposerLauncher(DOMElement $element): bool
+    {
+        for ($box = $element; 1 === $box->childElementCount; $box = $child) {
+            $child = $box->firstElementChild;
+            foreach ($box->childNodes as $node) {
+                if ($node instanceof DOMText && '' !== trim($node->textContent)) return false;
+            }
+            if ('button' === strtolower($child->tagName)) {
+                return !$child->hasAttribute('disabled') && '' !== trim($child->textContent . $child->getAttribute('aria-label'));
+            }
+            if (!in_array(strtolower($child->tagName), array('div', 'span'), true)) return false;
+        }
+        return false;
+    }
+
     public static function isDefaultComposer(DOMElement $element): bool
     {
         $root = SourceDom::documentVariantRoot($element);

@@ -257,6 +257,7 @@ PHP;
             self::EDITOR_LISTING_QUERY_CSS,
             self::EDITOR_UNCAPTURED_LISTING_CSS,
             IntrinsicFeaturedImage::CSS,
+            CommentAreaRuntime::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }

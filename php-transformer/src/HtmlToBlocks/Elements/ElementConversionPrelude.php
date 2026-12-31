@@ -184,9 +184,16 @@ final class ElementConversionPrelude implements ElementConverter
             $comments['innerContent'] = array_merge(array('<div class="wp-block-comments">'), array_fill(0, count($area), null), array('</div>'));
             if (!$capturedComposer) return ConversionOutcome::handled($comments);
 
-            // Only the outer box is evidence. Keep its presentation on a
-            // native carrier, not on the dynamic form or its new controls.
-            return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), array($comments), $element));
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $children = array();
+            if (WordPressCommentForm::hasComposerLauncher($element)) {
+                $children = $this->tree->children($element, $fallbacks, true);
+                if (array() !== $children) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), RenderMetadataVocabulary::COMMENT_LAUNCHER_CLASS);
+                }
+            }
+            $children[] = $comments;
+            return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $children, $element));
         }
 
         $collection = $this->capturedCollection?->convert($element, $tagName, $fallbacks);

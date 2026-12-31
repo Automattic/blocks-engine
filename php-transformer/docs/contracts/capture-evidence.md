@@ -207,7 +207,7 @@ See [Verified editable collection filters](../collection-filters.md).
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | An open source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. On other pages, the marked box is omitted. The marker is not emitted. |
+| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | A source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. A box containing only a launch button keeps that button and reveals the form on activation. On other pages, the marked box is omitted. The marker is not emitted. |
 
 ### Choice groups and native controls
 
