@@ -578,7 +578,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $namePriceRows = new Elements\NamePriceRowLowering($this, $this, $this->styleResolver, $this->sourceElementDescription);
         $mediaGalleries = new Elements\MediaGalleryLowering($this->sourceElementClassifier, $this->styleResolver, $this->imageLowering, $this);
         $customImageHosts = new Elements\CustomImageHostLowering($this, $this->blockFactory, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->layoutShells, $this->runtimeIslands, $this->authorLayoutOwnership, $this->imageDimensions, $this->imageUrls, $this->renderNeutral);
-        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...), $this->emptyVisualRetention, $this->emptyElementFootprint);
+        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...), $this->emptyVisualRetention, $this->emptyElementFootprint, $this->richTextMaterializer);
         $this->layoutTables = new Elements\LayoutTableLowering(
             $this,
             $this->session,
@@ -1476,9 +1476,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
-        // An empty solid fill the capture proves covers its paint-free layer
-        // becomes the layer's background before any element is lowered.
-        (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
+        // The title of a frame a picture fills is the picture's.
+        (new Elements\ImageFrameTitleLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->runtimeIslands))->lower($body);
+        // Before any element is lowered, a solid layer the capture proves lies
+        // behind a box's content becomes the box's background, and an empty
+        // solid fill that covers its paint-free layer becomes the layer's.
+        $fills = new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands);
+        if (0 < (new Elements\CoveringLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->styleResolver, $this->runtimeIslands, $fills, $this->session->authorSelectorProjectionState()))->lower($body)) {
+            $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        }
+        $fills->lower($body);
         // Author-written desktop/mobile copies of one content lower to one block.
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -2319,7 +2326,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             && ( $interactionHost || in_array($element, $this->retainedCustomWrapperHooks, true)
                 || 'contents' === strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? ''))) )
         ) {
-            $block = $this->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
+            // A host that lays its children out in a grid follows the same
+            // choice between core's grid and the author's CSS as any other box.
+            $attrs = $this->authorLayoutOwnership->isCssOwnedGridElement($element)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($element)
+                : $this->styleResolver->presentationAttributes($element);
+            $block = $this->createBlock('core/group', $attrs, $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
             $block['_native_custom_wrapper_hook'] = true;
             return $block;
         }

@@ -6,11 +6,11 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // The name is not visible text: an icon-only link can use core/button's title.
-// A genuinely different visible label still needs the typed companion.
+// A text link with an explicit button role still needs the typed companion.
 $html = '<style>.control{display:inline-flex;padding:8px;background:#222;color:white;width:40px;height:40px}</style>'
     . '<div><a class="control" href="/profile" aria-label="Visit profile"><svg class="profile-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M0 0h24v24H0z"/></svg></a></div>'
     . '<div><a class="control" href="/empty" aria-label="Empty control"></a></div>'
-    . '<div><a class="control" href="/account" aria-label="Open account">Go</a></div>';
+    . '<div><a class="control" href="/account" role="button" aria-label="Open account">Go</a></div>';
 $result = (new HtmlTransformer())->transform($html)->toArray();
 $buttons = array();
 $visit = static function (array $blocks) use (&$visit, &$buttons): void {

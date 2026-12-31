@@ -71,12 +71,12 @@ $mixedAccessibleButtonCss = $cssFor($mixedAccessibleButton, 'author-css');
 // The retained source selector excludes the native controls by a class the
 // lowered link does not carry, so the link keeps the authored paint.
 $retainedExclusion = 1 === preg_match('/\.scope \.btn:not\(:where\(\.(blocks-engine-[a-z0-9-]+)\)\)[^{}]*\{[^}]*background:#1b293e/', $mixedAccessibleButtonCss, $retainedMatch) ? $retainedMatch[1] : '';
-$accessibleLinkClasses = 1 === preg_match('/<!-- wp:custom\/accessible-link (\{.*?\}) -->/', (string) ($mixedAccessibleButton['serialized_blocks'] ?? ''), $linkMatch)
-    ? (string) (json_decode($linkMatch[1], true)['className'] ?? '')
-    : '';
+$retainedLinkClasses = 1 === preg_match('/<p\b[^>]*><a class="([^"]*)" href="mailto:a@example\.test"[^>]*>Email<\/a><\/p>/', (string) ($mixedAccessibleButton['serialized_blocks'] ?? ''), $linkMatch)
+    ? explode(' ', $linkMatch[1])
+    : array();
 $assert(
-    '' !== $retainedExclusion && str_contains(' ' . $accessibleLinkClasses . ' ', ' btn ') && ! str_contains(' ' . $accessibleLinkClasses . ' ', ' ' . $retainedExclusion . ' '),
-    'a lowered accessible link keeps authored paint through the retained source selector in a mixed native-control set'
+    '' !== $retainedExclusion && in_array('btn', $retainedLinkClasses, true) && ! in_array($retainedExclusion, $retainedLinkClasses, true),
+    'a named paragraph link keeps authored paint through the retained source selector in a mixed native-control set'
 );
 $assert('author' === ($authorAssets[0]['stylesheet_placement'] ?? ''), 'G4: author-css record declares author placement');
 

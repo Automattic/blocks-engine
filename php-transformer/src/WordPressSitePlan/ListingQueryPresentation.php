@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifes
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -62,7 +63,7 @@ final class ListingQueryPresentation
                 if (!in_array(WordPressSitePlan::LISTING_QUERY_CLASS, preg_split('/\s+/', $query->getAttribute('class')) ?: array(), true)) continue;
                 foreach ($query->childNodes as $root) {
                     if (!$root instanceof \DOMElement || !$query->parentNode instanceof \DOMElement) continue;
-                    $elements[] = array('container' => $query->parentNode, 'root' => $root->tagName, 'transport' => array('>:where(.blocks-engine-listing-query)>:where(.wp-block-post-template)>:where(li)'));
+                    $elements[] = array('container' => $query->parentNode, 'views' => self::deviceViews($query->parentNode), 'root' => $root->tagName, 'transport' => array('>:where(.blocks-engine-listing-query)>:where(.wp-block-post-template)>:where(li)'));
                     break;
                 }
             }
@@ -76,7 +77,7 @@ final class ListingQueryPresentation
             if (!$grid instanceof \DOMElement || !$card instanceof \DOMElement) continue;
             $wrappers = self::COLLECTION_WRAPPERS;
             $items = '>:where(.' . $wrappers['items'] . ')>:where(.' . $wrappers['item'] . ')';
-            $elements[] = array('container' => $grid, 'root' => $card->tagName, 'card' => $card, 'transport' => array('>:where(.' . $wrappers['collection'] . ')' . $items, $items));
+            $elements[] = array('container' => $grid, 'views' => self::deviceViews($grid, $card), 'root' => $card->tagName, 'card' => $card, 'transport' => array('>:where(.' . $wrappers['collection'] . ')' . $items, $items));
         }
         if (!$elements) return $assets;
         $transformer = new CssStylesheetTransformer();
@@ -123,12 +124,14 @@ final class ListingQueryPresentation
                     $parsed = self::gridCompound(self::withoutRouteScope($parent));
                     if (null === $parsed) continue;
                     foreach ($elements as $element) {
-                        if (!CssSelectorMatcher::matches($element['container'], $parsed)['matches']) continue;
+                        $views = array_filter($element['views'], static fn(?CssSelectorMatchCache $view): bool => CssSelectorMatcher::matches($element['container'], $parsed, false, $view)['matches']);
+                        if (array() === $views) continue;
                         $subject = ':where(' . $element['root'] . ')';
                         if ('' !== $childSelector && '*' !== $childSelector) {
                             if (!isset($element['card'])) continue;
                             $parsedChild = CssSelectorMatcher::parse(self::withoutRouteScope($childSelector));
-                            if (!($parsedChild['supported'] ?? false) || !CssSelectorMatcher::matches($element['card'], $parsedChild)['matches']) continue;
+                            if (!($parsedChild['supported'] ?? false)) continue;
+                            if (array() === array_filter($views, static fn(?CssSelectorMatchCache $view): bool => CssSelectorMatcher::matches($element['card'], $parsedChild, false, $view)['matches'])) continue;
                             $subject = $childSelector;
                         }
                         foreach ($element['transport'] as $transport) {
@@ -144,6 +147,32 @@ final class ListingQueryPresentation
         }
         unset($asset);
         return $assets;
+    }
+
+    /**
+     * The saved markup as it rests (null), then as each captured device that
+     * gives a box other classes sees it. The front end swaps those classes in,
+     * so a rule that names them must cross the transport boxes as well.
+     *
+     * @return non-empty-list<CssSelectorMatchCache|null>
+     */
+    private static function deviceViews(\DOMElement ...$boxes): array
+    {
+        $views = array();
+        foreach ($boxes as $box) {
+            $comment = $box->previousSibling;
+            while ($comment instanceof \DOMText && '' === trim($comment->data)) $comment = $comment->previousSibling;
+            if (!$comment instanceof \DOMComment || !preg_match('/^\s*wp:\S+\s+(\{.*\})\s*$/s', $comment->data, $match)) continue;
+            $attrs = json_decode($match[1], true);
+            $record = json_decode((string) ($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS] ?? ''), true);
+            if (!is_array($record) || array() === $record || $record !== array_filter($record, 'is_string')) continue;
+            $kept = array_diff((new CssSelectorMatchCache())->classTokens($box), preg_split('/\s+/', implode(' ', $record)) ?: array());
+            foreach ($record as $device => $classes) {
+                $views[$device] ??= new CssSelectorMatchCache();
+                $views[$device]->assumeAttribute($box, 'class', implode(' ', $kept) . ' ' . $classes);
+            }
+        }
+        return array(null, ...array_values($views));
     }
 
     /**

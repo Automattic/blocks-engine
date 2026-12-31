@@ -40,7 +40,7 @@ $compile = static function (string $wrapperAttributes, string $css, array $wrapp
     )))->toArray();
     return array((string) $result['serialized_blocks'], (string) json_encode($result, JSON_UNESCAPED_SLASHES));
 };
-$folded = static fn (string $markup): bool => 1 === preg_match('/<(?:div|p|ul|ol)[^>]*class="(?=[^"]*\bcol\b)(?=[^"]*\binner\b)[^"]*"/', $markup);
+$folded = static fn (string $markup): bool => 1 === preg_match('/<(?:div|section|p|ul|ol)[^>]*class="(?=[^"]*\bcol\b)(?=[^"]*\binner\b)[^"]*"/', $markup);
 $expect = static function (string $case, bool $fold, array $compiled, string $css = '') use (&$failures, $folded): void {
     if ($folded($compiled[0]) !== $fold) $failures[] = $case . ': expected the wrapper to be ' . ($fold ? 'folded' : 'kept') . "\n    " . substr((string) strstr($compiled[0], 'col'), 0, 300);
     elseif ('' !== $css && 1 !== preg_match($css, $compiled[1])) $failures[] = $case . ': the folded child lost the declaration ' . $css;

@@ -13,14 +13,14 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
- * Block-axis sizes that a button takes only with another device's classes.
+ * Block-axis sizes that a layout-neutral button takes only with another
+ * device's classes.
  *
- * The capture overlay swaps those classes in at runtime, on the core/button
- * wrapper. The source matches no such rule at rest, so the rule has no link
- * arm and stays on the wrapper. A layout-neutral wrapper generates no box, so
- * the size must also reach the link inside it.
+ * AuthorSelectorProjector gives the rule its link arm. A neutral link that
+ * states no height at rest also carries an important `height:auto` reset, so
+ * the device's own height has to be restated against it.
  */
-final class DeviceClassButtonHeight
+final class DeviceClassButtonBox
 {
     private const PROPERTIES = array( 'height', 'min-height', 'max-height', 'block-size', 'min-block-size', 'max-block-size' );
 
@@ -106,7 +106,7 @@ final class DeviceClassButtonHeight
         if ( array() === array_intersect_key(array_fill_keys($named, true), $this->deviceOnlyClasses) ) {
             return false;
         }
-        $resting = $this->selectors->matchingSourceElements($selector, $parsed, $this->context);
+        $resting = $this->selectors->restingSourceElements($selector, $parsed, $this->context);
         foreach ( $this->controls as $control ) {
             if ( ! in_array($control, $resting, true) && ($this->deviceMatches->matches($control, $selector, $parsed, true)['matches'] ?? false) ) {
                 return true;

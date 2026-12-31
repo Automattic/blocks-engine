@@ -121,6 +121,18 @@ $assert(null === $find($inline['blocks'] ?? array(), 'custom/linked-responsive-c
 $imageOnly = $transform('<a href="/photo"><img src="photo.jpg" alt="Photo" width="48" height="48"></a>');
 $assert('core/image' === ($imageOnly['blocks'][0]['blockName'] ?? null) && null === $find($imageOnly['blocks'] ?? array(), 'custom/linked-responsive-content'), 'image-only-link-stays-core-image', (string) ($imageOnly['serialized_blocks'] ?? ''));
 
+$plainLink = $transform('<a href="#exhibit"><img src="badge.png" height="96"><span>Exhibit</span></a>');
+$plainBlock = $find($plainLink['blocks'] ?? array(), 'core/paragraph');
+$assert(str_contains((string) ($plainBlock['innerHTML'] ?? ''), '<a href="#exhibit"><img alt="" height="96" src="badge.png"><span>Exhibit</span></a>')
+    && null === $find($plainLink['blocks'] ?? array(), 'custom/linked-responsive-content'), 'simple-image-and-label-use-one-native-rich-text-link', (string) ($plainLink['serialized_blocks'] ?? ''));
+
+$tile = $transform('<style>.tile > a{display:flex}.tile > a > span{padding:2px}.tile strong{color:#123456}</style><div class="tile"><a href="#hall"><img src="sign.png" width="64"><span><strong>North</strong> hall</span></a></div>');
+$tileCss = implode("\n", array_column($tile['assets'] ?? array(), 'content'));
+$tileMarkup = (string) ($find($tile['blocks'] ?? array(), 'core/paragraph')['innerHTML'] ?? '');
+$assert(str_contains($tileCss, '.tile > :where(.blocks-engine-image-label-link-carrier)>a')
+    && str_contains($tileCss, '>a > span')
+    && str_contains($tileMarkup, '<strong><mark style="color:#123456;background-color:transparent" role="none">North</mark></strong>'), 'native-link-preserves-child-selectors-and-editable-label-color');
+
 $runtime = $transform('<a href="/" onclick="return false"><img src="mark.png" alt="Site" width="48" height="48"><span>Site</span></a>');
 $assert(null === $find($runtime['blocks'] ?? array(), 'custom/linked-responsive-content'), 'event-handler-anchor-is-not-relinked', (string) ($runtime['serialized_blocks'] ?? ''));
 

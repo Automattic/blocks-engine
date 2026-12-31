@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelInset;
@@ -376,6 +377,23 @@ final class ButtonPatternContext
             }
         }
         return $sized;
+    }
+
+    /** Whether a box is a block on every device only because its element is one by default. */
+    public function staysDefaultBlock(DOMElement $element, DOMElement $control): bool
+    {
+        $rules = $this->session?->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') ?? array();
+        $declarationSets = array( SourceDeclarations::inline($element), ...array_column($rules, 'declarations') );
+        // A class another device swaps in on or around the box can set it too.
+        for ( $box = $element; $box instanceof DOMElement && ! $box->isSameNode($control); $box = $box->parentNode ) {
+            foreach ( AuthorStyleAnalysis::swappedClasses($box) ?? array() as $class ) {
+                array_push($declarationSets, ...array_column($this->session?->authorStyleAnalysis()->swappedClassRules($class) ?? array(), 1));
+            }
+        }
+        foreach ( $declarationSets as $declarations ) {
+            if ( '' !== CssValueInspector::declared($declarations, 'display') ) return false;
+        }
+        return true;
     }
 
     private function hasLabelPaint(DOMElement $element): bool
