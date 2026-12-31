@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /**
@@ -76,6 +78,19 @@ final class TableElementConverter implements ElementConverter
 
         $classification = $policy->classify($element);
         if ( ! $classification['representable'] || ! $this->context->cellsRoundTripRichText($element) ) {
+            $fallbacks[] = FallbackDiagnostic::build(array(
+                'type' => 'html',
+                'tag' => 'table',
+                'selector' => SourceDom::elementSelector($element),
+                'source_format' => 'html',
+                'diagnostic_code' => 'html_table_fallback',
+                'reason' => $classification['representable'] ? 'table_cell_rich_text_loss' : 'nested_table',
+                'message' => $classification['representable']
+                    ? 'Preserved the table as HTML because its cell markup would change when saved as RichText.'
+                    : 'Preserved the table as HTML because core/table cannot store a nested table.',
+                'severity' => 'warning',
+                'preservation_strategy' => 'sanitized_core_html',
+            ));
             return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
         }
 
