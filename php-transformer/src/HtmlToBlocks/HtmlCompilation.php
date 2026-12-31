@@ -270,6 +270,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private readonly NavigationToggleSuppressor $navigationToggleSuppressor;
 
     private readonly RuntimeIslandAnalyzer $runtimeIslands;
+    private ?Elements\HiddenDisclosures $hiddenDisclosures = null;
     private readonly Elements\GeneratedComponentLowering $generatedComponents;
     private readonly Elements\LayoutShellLowering $layoutShells;
     private readonly Elements\SyntheticImageFigureFlow $syntheticImageFigureFlow;
@@ -1479,7 +1480,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
-        (new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState()))->wrapPairs($body);
+        $this->hiddenDisclosures = new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState());
+        $this->hiddenDisclosures->wrapPairs($body);
         // A menu row's "More" panel becomes the submenu of the item that opens it.
         if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -2293,7 +2295,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         $tagName = strtolower($element->tagName);
         // No block took this part as the panel its button opens.
-        if ( Elements\HiddenDisclosures::opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
+        if ( $this->hiddenDisclosures?->opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
             $element->removeAttribute('hidden');
         }
 
