@@ -34,6 +34,14 @@ $assert(1 === preg_match($editor('\.rule[^{}+]*\{[^{}]*margin:0 80px 18px'), $cs
 $assert(0 === preg_match($editor('\.text'), $css), 'a child rule for another block is not repeated', $css);
 $assert(0 === preg_match($editor('\.rule[^{}]*\+'), $css), 'a sibling of the empty Group is not reached through its element', $css);
 
+// The element is one more step between a container and its empty child, so a
+// rule for the container's grandchildren must not take it for a child.
+[, $css] = $compile('<style>.row{display:flex}.row>*>*{margin-top:4px}@media(max-width:600px){.row>div>div{margin-top:2px}}.row>.cell>*{margin-top:3px}</style><section class="row"><div class="cell"><div class="text">Text</div><div style="height:5px;background:#333"></div></div><div style="height:5px;background:#333"></div></section>');
+$guard = ':not\(:where\(div:not\(\[class\],\[id\],\[style\]\):has\(>\.wp-block-group__placeholder\)\)\)';
+$assert(1 === preg_match('/\.row\s*>\s*\*' . $guard . '>[^{}]*\{[^{}]*margin-top:4px/', $css), 'a grandchild rule does not count the editor element as a child', $css);
+$assert(1 === preg_match('/@media[^{}]*600px[^{}]*\{(\.row[^{}]*)\{[^{}]*margin-top:2px/', $css, $byName) && ! str_contains($byName[1], 'placeholder') && ! str_contains($byName[1], '>div'), 'a step by element name is projected to a class, which cannot match it either', $css);
+$assert(0 === preg_match('/\.cell[^{},>]*' . $guard . '/', $css), 'a step by class cannot match the element', $css);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, $failures . ' failed, ' . $passes . ' passed' . PHP_EOL);
     exit(1);

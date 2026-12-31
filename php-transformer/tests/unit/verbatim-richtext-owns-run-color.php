@@ -70,13 +70,13 @@ $markColor = static function (string $mark) use ($palette): string {
     foreach ($matches[1] as $slug) if (isset($palette[$slug])) return strtolower($palette[$slug]);
     return '';
 };
-foreach (array('<strong>(<mark\b[^>]*>)Kicker run</mark></strong>' => '#ab2911', '<figcaption\b[^>]*>(<mark\b[^>]*>)Painted caption</mark></figcaption>' => '#f8f4ea', '<thead><tr><th>(<mark\b[^>]*>)Stay</mark></th>' => '#165525') as $pattern => $color) {
+foreach (array('<strong>(<mark\b[^>]*>)Kicker run</mark></strong>' => '#ab2911', '<figcaption\b[^>]*>(<mark\b[^>]*>)Painted caption</mark></figcaption>' => '#f8f4ea', '<thead><tr><th scope="col">(<mark\b[^>]*>)Stay</mark></th>' => '#165525') as $pattern => $color) {
     if (!preg_match('#' . $pattern . '#', $markup, $match)) throw new RuntimeException('A rule-painted run must own its colour with an inline colour mark: ' . $color);
     if ($color !== $markColor($match[1])) throw new RuntimeException('The colour mark must keep the source colour: ' . $color);
     if (!str_contains($match[1], 'role="none"')) throw new RuntimeException('The colour mark must not announce itself as highlighted text.');
 }
 if (!str_contains($markup, '<strong>Plain run</strong>')) throw new RuntimeException('A run no rule paints keeps no colour mark.');
-if (!str_contains($markup, '<th>One night</th><td>Plain cell</td>')) throw new RuntimeException('A table cell no rule paints keeps no colour mark.');
+if (!str_contains($markup, '<th scope="row">One night</th><td>Plain cell</td>')) throw new RuntimeException('A table cell no rule paints keeps no colour mark.');
 foreach (array('Varied caption', 'Hovered caption', 'Bare caption') as $text) {
     if (!preg_match('#<figcaption\b[^>]*>' . $text . '</figcaption>#', $markup)) throw new RuntimeException('A caption colour a breakpoint or state varies, or no rule paints, stays with the stylesheet: ' . $text);
 }

@@ -58,6 +58,10 @@ file_put_contents(sys_get_temp_dir() . '/captured-dropdown-trigger-anchor.json',
     'css' => 'body{margin:0}header{height:90px}article{position:relative;height:180px}article button{position:absolute;top:20px;right:40px;width:24px;height:24px;padding:0}'
         . '.menu{position:absolute;width:200px;height:52px}@media(max-width:600px){header{height:40px}article{height:300px}article:nth-of-type(2) button{right:auto;left:16px}}' . $definition['assets']['style.css'],
     'script' => $definition['view_js'],
+    // A list item that shows a menu icon here and holds a link only another device shows.
+    'overflow' => '<ul><li id="more"><a href="#gone" style="display:none">Cakes</a><span>&#8942;</span></li></ul><div id="menu" class="menu" style="left:0;top:0;display:none" data-blocks-engine-presentation="dropdown"'
+        . ' data-blocks-engine-placement="in-place" data-blocks-engine-dialog-anchor="-150 0" data-blocks-engine-triggers="more" data-blocks-engine-resting-state="'
+        . htmlspecialchars('{"closed":{"class":"menu","style":"display:none"},"opened":{"class":"menu","style":"left:0;top:0;display:block"}}', ENT_QUOTES) . '"><a href="#soups">Soups</a></div>',
 ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
 echo "Captured dropdown trigger anchor contract passed\n";

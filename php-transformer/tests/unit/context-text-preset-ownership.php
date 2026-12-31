@@ -107,6 +107,7 @@ $css = ':root{--title:normal 700 30px/1.2 Georgia,serif;--note:normal 14px/1.4 A
         '.name{--unset-ink:var(--missing);--base:rgb(var(--ink));color:var(--unset-ink,var(--base));font-family:Arial,sans-serif;font-size:28px}',
         '.label{font-family:Arial,sans-serif;color:rgb(var(--ink))}', '.code{font:var(--note);color:rgb(var(--ink))}', '.title{font:var(--title)}',
         '.card .price{font:var(--note);color:rgb(var(--ink))}',
+        '.card .teaser{font:var(--note);color:rgb(var(--ink))}.teaser{position:relative}.fade{position:absolute;right:0;bottom:0;width:40px;height:20px;background:linear-gradient(to right,transparent,#fff)}',
         '.card .sale{font:var(--note);color:rgb(var(--ink))}', '.card .sale:hover{color:red}',
     )));
 $html = '<!doctype html><html><head><style>' . $css . '</style></head><body><div data-blocks-engine-capture-device-document="desktop"><main>'
@@ -114,6 +115,7 @@ $html = '<!doctype html><html><head><style>' . $css . '</style></head><body><div
     . '<h2 class="title">Section two</h2><h2 class="title">Section three</h2>'
     . '<div class="card"><div class="price"><div class="line"><span>12 euros</span><span class="hint">Price</span></div></div></div>'
     . '<div class="card"><div class="sale"><div class="line"><span>9 euros</span><span class="hint">Sale</span></div></div></div>'
+    . '<div class="card"><h3>Story</h3><div class="body"><div class="teaser"><div class="line">First words of a story</div><a class="fade" href="/story"></a></div></div></div>'
     . '<p>Body copy that is long enough to be the text of this page.</p><p>More body copy for the page.</p></main></div></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
 $markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
@@ -123,6 +125,7 @@ foreach (array(
     'a folded text whose font shorthand is a token' => array('code', true, true),
     'a heading whose font shorthand is a token' => array('title', false, true),
     'a wrapper of loose text' => array('price', true, true),
+    'a wrapper of loose text under an empty link' => array('teaser', true, true),
     'a wrapper whose colour a state changes' => array('sale', false, true),
 ) as $case => [$class, $ownsColor, $ownsFont]) {
     if (!preg_match('/<(?:h1|h2|p|div)\b[^>]*class="[^"]*\b' . $class . '\b[^>]*>/', $markup, $match)) throw new RuntimeException("Device-captured text stays native: {$case}.");

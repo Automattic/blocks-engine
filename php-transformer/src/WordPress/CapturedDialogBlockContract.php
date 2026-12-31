@@ -280,7 +280,7 @@ class CapturedDialogBlockContract
         var box = [ dialog ].concat( Array.from( dialog.querySelectorAll( '*' ) ) ).find( function( node ) { return [ 'absolute', 'fixed' ].indexOf( window.getComputedStyle( node ).position ) > -1; } );
         if ( ! box ) return;
         box.style.translate = '';
-        var at = box.getBoundingClientRect(), to = control( trigger ).getBoundingClientRect();
+        var at = box.getBoundingClientRect(), to = surface( trigger ).getBoundingClientRect();
         var left = Math.max( 0, Math.min( to.left + anchor[ 0 ], document.documentElement.clientWidth - at.width ) );
         box.style.translate = Math.round( left - at.left ) + 'px ' + Math.round( to.top + anchor[ 1 ] - at.top ) + 'px';
         // The source can hold its open panel outside a card that hides its
@@ -302,6 +302,12 @@ class CapturedDialogBlockContract
     // or link a block wrapper holds.
     function control( trigger ) {
         return trigger.matches( 'button,a,[role="button"]' ) ? trigger : trigger.querySelector( 'button,a,[role="button"]' ) || trigger;
+    }
+    // Where the trigger is on the page. A list item can hold a link that only
+    // another device shows; what it shows here is then the item itself.
+    function surface( trigger ) {
+        var node = control( trigger );
+        return ! node.getClientRects().length && trigger.offsetWidth && trigger.offsetHeight ? trigger : node;
     }
     // A source close control is a native button once converted, so it is
     // recognized by its accessible name as well as the explicit marker. A
@@ -433,7 +439,7 @@ class CapturedDialogBlockContract
             }
         } );
         if ( dropdown ) window.addEventListener( 'resize', function() {
-            if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
+            if ( dialog.hasAttribute( 'open' ) && opener && ! surface( opener ).getClientRects().length ) close();
         } );
         // A button by role alone, a link with no target included, gets no
         // click from the browser when a key activates it.
@@ -497,7 +503,13 @@ class CapturedDialogBlockContract
             function dismiss() {
                 if ( opener === trigger && dialog.hasAttribute( 'open' ) && ! trigger.matches( ':hover,:focus-within' ) && ! dialog.matches( ':hover,:focus-within' ) ) close();
             }
-            trigger.addEventListener( 'mouseenter', reveal );
+            // A tap opens it by its click. A panel that opens over the pointer
+            // would take the click meant for the trigger, so it waits for one.
+            trigger.addEventListener( 'pointerenter', function( event ) {
+                if ( 'mouse' !== event.pointerType || dialog.hasAttribute( 'open' ) ) return;
+                reveal();
+                if ( dialog.contains( document.elementFromPoint( event.clientX, event.clientY ) ) ) close();
+            } );
             trigger.addEventListener( 'focusin', reveal );
             [ trigger, dialog ].forEach( function( node ) {
                 node.addEventListener( 'mouseleave', function() { setTimeout( dismiss, 0 ); } );
