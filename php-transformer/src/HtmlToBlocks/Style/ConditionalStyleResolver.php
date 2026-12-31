@@ -1408,7 +1408,8 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function variesFontFamily(DOMElement $element, ?string $family): bool
     {
-        if ( array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'font-family' )) ) return true;
+        if ( array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'font-family' ))
+            && ( null === $family || ! $this->authorViewport->keepsFontFamilyAcrossSwappedClasses($element, $family) ) ) return true;
         foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
             $families = array();
             if ( isset($rule['declarations']['font-family']) ) {

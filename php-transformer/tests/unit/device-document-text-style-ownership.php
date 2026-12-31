@@ -121,4 +121,36 @@ $style = $shared['attrs']['style'] ?? array();
 $assert('#793852' === ($style['color']['text'] ?? null) && !isset($style['typography']['fontSize']), 'The heading must own its invariant colour without freezing the size: ' . json_encode($style));
 $assert(str_contains($shared['innerHTML'], 'color:#793852'), 'The readable form heading also renders the block-owned colour.');
 
+// A shared title takes one more class on the phone, whose rule restates the
+// whole font. The title names the family unless some device shows another one.
+// The record leaves out the tablet, which keeps the served classes.
+$title = static function (string $phoneRules, string $served = 'title') use ($compile, $sheet, $gate): array {
+    $rules = $gate('desktop') . '.shop .title{font:18px/22px Karla,sans-serif;color:#112233}' . $phoneRules;
+    $classes = htmlspecialchars('{"desktop":"' . $served . '","mobile":"title compact"}', ENT_QUOTES);
+    $markup = $compile(
+        $sheet('desktop tablet', $rules) . $sheet('mobile', $rules),
+        '<div data-blocks-engine-capture-device-document="desktop" class="data-blocks-engine-capture-desktop-document"><main><h1>Fresh today</h1><p>Open daily</p>'
+            . '<div class="shop"><h3 class="' . $served . '" data-blocks-engine-capture-device-class="' . $classes . '">Sourdough</h3><p>Baked daily</p></div></main></div>'
+    );
+    if (1 !== preg_match('/<!-- wp:heading (\{[^>]*?\}) -->\s*<h3[^>]*>Sourdough</', $markup, $found)) throw new RuntimeException('Expected a native title: ' . $markup);
+    return json_decode($found[1], true);
+};
+$compact = $gate('desktop') . '.shop .title.compact';
+foreach (array(
+    'restates the family' => $compact . '{font:14px/20px Karla,sans-serif}',
+    'names another family but loses to a later rule' => $compact . '{font:14px/20px Lora,serif}' . $compact . '{font:14px/20px Karla,sans-serif}',
+) as $name => $rules) {
+    $attributes = $title($rules);
+    $assert('Karla,sans-serif' === ($attributes['style']['typography']['fontFamily'] ?? null), "The title owns its font when the phone rule {$name}: " . json_encode($attributes));
+    $assert(!isset($attributes['fontSize']) && !isset($attributes['style']['typography']['fontSize']), 'The size the phone changes stays in the stylesheet: ' . json_encode($attributes));
+}
+foreach (array(
+    'the phone' => array($compact . '{font:14px/20px Lora,serif}', 'title'),
+    'the served classes, which the tablet keeps' => array($gate('desktop') . '.shop .title.wide{font:18px/22px Lora,serif}', 'title wide'),
+    'a token on the phone' => array($compact . '{font:var(--compact,14px/20px Lora,serif)}', 'title'),
+) as $name => $case) {
+    $attributes = $title(...$case);
+    $assert(!isset($attributes['fontFamily']) && !isset($attributes['style']['typography']['fontFamily']), "Another font from {$name} stays in the stylesheet: " . json_encode($attributes));
+}
+
 echo "device-document-text-style-ownership: ok\n";
