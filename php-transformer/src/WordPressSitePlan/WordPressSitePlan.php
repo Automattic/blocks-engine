@@ -111,7 +111,8 @@ final class WordPressSitePlan
     /**
      * Record findings measured against a finished plan, such as runtime
      * dependency parity, without discarding the plan. Findings degrade quality
-     * without making the plan unusable, and its identity covers the diagnostics.
+     * without making the plan unusable. The canonical plan identity covers
+     * compile-time diagnostics, not destination resolution findings.
      *
      * @param array<string,mixed> $plan
      * @param array<int,array<string,mixed>> $diagnostics Non-fatal findings.
@@ -125,7 +126,8 @@ final class WordPressSitePlan
             $plan['reporting']['diagnostic_codes'][] = (string) ($diagnostic['code'] ?? '');
         }
         $plan['quality']['status'] = UnitFindings::status($plan['quality']['status'], $diagnostics);
-        $plan['plan_identity'] = self::planIdentity($plan);
+        // Findings from destination resolution do not change the approved input.
+        if (!isset($plan['resolution'])) $plan['plan_identity'] = self::planIdentity($plan);
         self::assertValid($plan);
         return $plan;
     }
@@ -152,6 +154,20 @@ final class WordPressSitePlan
             }
         }
         return self::withFindings($plan, array_merge($findings, self::undeclaredPartReferences($plan)));
+    }
+
+    /**
+     * Record omitted hints against the final pages and runtime declarations.
+     *
+     * @param array<string,mixed> $plan
+     * @return array<string,mixed>
+     */
+    public static function withWholePageCandidateFindings(array $plan): array
+    {
+        $findings = array();
+        $declarations = RuntimeDeclarations::materialize($plan['runtime_declarations'], $plan['runtime_records'] ?? array());
+        WholePageCandidates::attach($plan['pages'], $declarations, $plan['runtime_entity_records'], $findings);
+        return self::withFindings($plan, $findings);
     }
 
     /**
@@ -213,7 +229,7 @@ final class WordPressSitePlan
         }
         self::assertSource($plan['source']);
         $sourceCatalog = TemplateSurfaces::planSourceCatalog($plan['source']);
-        RuntimeDeclarations::assertNormalized($plan['runtime_declarations'], !isset($plan['resolution']));
+        RuntimeDeclarations::assertNormalized($plan['runtime_declarations'], !isset($plan['resolution']), isset($plan['resolution']));
         $records = RuntimeEntityManifest::normalizeRecords($plan['runtime_entity_records']);
         if ($records !== $plan['runtime_entity_records']) throw new InvalidArgumentException('WordPress site plan runtime entity records are not canonically normalized.');
         foreach ($plan['runtime_declarations'] as $declaration) if (RuntimeEntityManifest::SCHEMA === ($declaration['payload']['schema'] ?? null)) RuntimeEntityManifest::resolve($declaration['payload'], $records);

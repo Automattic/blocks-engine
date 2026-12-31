@@ -57,7 +57,7 @@ if ( 1 === preg_match("/add_filter\\( 'block_editor_settings_all', static functi
 }
 $transport = '.block-editor-block-list__block.wp-block-template-part.blocks-engine-shell-transport';
 $assert(1 === preg_match('/' . preg_quote($transport, '/') . '\{pointer-events:none\}/', $editorCss), "the transport's own editor box lets pointers through to the canvas beneath", $editorCss);
-$assert(1 === preg_match('/' . preg_quote($transport, '/') . '>\.block-editor-block-list__block\{pointer-events:auto\}/', $editorCss), "the template part's blocks still take pointers, so clicking its content selects it", $editorCss);
+$assert(1 === preg_match('/' . preg_quote('.blocks-engine-shell-transport>.block-editor-block-list__block', '/') . '\{pointer-events:auto\}/', $editorCss), "the template part's blocks still take pointers, so clicking its content selects it", $editorCss);
 
 $frontend = substr($functions, 0, (int) strpos($functions, "add_filter( 'block_editor_settings_all'"));
 $assert(!str_contains($frontend, $transport) && !str_contains($frontendCss, $transport), 'the frontend enqueue and stylesheets carry no editor transport pointer rule');

@@ -2332,10 +2332,6 @@
       "InvalidArgumentException('Whole-page candidate must name one canonical source page and producer entity row.')": {
         "class": "integrity",
         "count": 1
-      },
-      "InvalidArgumentException('Whole-page candidates must be unique by source page.')": {
-        "class": "integrity",
-        "count": 1
       }
     },
     "src/WordPressSitePlan/WordPressSitePlan.php": {
@@ -2552,10 +2548,6 @@
         "count": 1
       },
       "InvalidArgumentException('WordPress site plan runtime binding cannot be resolved from its canonical source document anchor.')": {
-        "class": "integrity",
-        "count": 1
-      },
-      "InvalidArgumentException('WordPress site plan runtime binding resolved anchor is detached from its source document.')": {
         "class": "integrity",
         "count": 1
       },
