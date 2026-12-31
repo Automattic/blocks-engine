@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -82,6 +83,26 @@ final class SourceDeclarations
     public static function inline(DOMElement $element): array
     {
         return self::parse(SourceDom::attr($element, 'style'));
+    }
+
+    /**
+     * State a declaration on the element's own `style`, on every device.
+     *
+     * A device with an inline style of its own ({@see CaptureEvidence::DEVICE_INLINE})
+     * replaces the whole attribute, so its record states the declaration too.
+     * Only for what is proven to hold on all of them.
+     */
+    public static function addInline(DOMElement $element, string $declaration): void
+    {
+        $add = static function (string $style) use ($declaration): string {
+            $style = rtrim(trim($style), ';');
+            return ('' === $style ? '' : $style . ';') . $declaration;
+        };
+        $element->setAttribute('style', $add($element->getAttribute('style')));
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (! is_array($devices)) return;
+        foreach ($devices as $device => $style) if (is_string($style)) $devices[$device] = $add($style);
+        $element->setAttribute(CaptureEvidence::DEVICE_INLINE, json_encode($devices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**
