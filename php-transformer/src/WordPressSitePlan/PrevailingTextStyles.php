@@ -304,18 +304,30 @@ final class PrevailingTextStyles
     }
 
     /**
+     * Whether a stylesheet gives captured documents the source's base, rather
+     * than the captured chrome of the other routes.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function isCapturedBase(array $asset): bool
+    {
+        return self::owns($asset) && !str_contains((string) ($asset['content'] ?? ''), self::CHROME . '{');
+    }
+
+    /**
      * A page can be served in the context of a captured document it is not (a
-     * store's cart in a product's), for the design that document carries. Its
-     * own content is still the site's, so it reads the theme's text and only
-     * the chrome beside it the source's.
+     * store's cart in a product's), and a view of its own (a new post, a 404)
+     * borrows one's stylesheets, for the design that document carries. Its own
+     * content is still the site's, so it reads the theme's text and only the
+     * chrome beside it the source's.
      *
      * @param array<string,mixed> $asset
      */
     public static function ownPageCondition(string $condition, array $asset): string
     {
-        $borrowed = 'is_page() && get_queried_object_id() !== $blocks_engine_page_id';
+        $borrowed = '-1 === $blocks_engine_page_id || ( is_page() && get_queried_object_id() !== $blocks_engine_page_id )';
 
-        return str_contains((string) ($asset['content'] ?? ''), self::CHROME . '{') ? "( {$borrowed} ) || ( {$condition} )" : "! ( {$borrowed} ) && ( {$condition} )";
+        return self::isCapturedBase($asset) ? "! ( {$borrowed} ) && ( {$condition} )" : "( {$borrowed} ) || ( {$condition} )";
     }
 
     /**
