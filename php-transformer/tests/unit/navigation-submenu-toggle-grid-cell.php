@@ -7,6 +7,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\StyleResolverFixture;
 
 $failures = 0;
 $check = static function (bool $ok, string $message) use (&$failures): void {
@@ -28,6 +30,14 @@ $check(str_contains($glyph, 'width:12px;height:6px;margin:0 20px 0 20px;'), 'the
 $check(str_contains($glyph, 'background-color:#123;') && str_contains($glyph, 'mask:url("data:image/svg+xml,'), "the arrow is the source's drawing in its colour");
 $check(str_contains($rule($styles, '>.wp-block-navigation__submenu-container'), 'grid-area:2/1/3/-1'), 'the submenu opens on the line below');
 $check('' === $rule($css('.row{padding:4px}'), ''), 'a row with padding of its own is left alone');
+
+// Classifying a menu reads its items without the collaborators that convert them.
+$source = new DOMDocument();
+$source->loadHTML('<!doctype html><html><head></head><body><nav><ul><li><div style="display:grid;grid-template-columns:50px 1fr 50px"><a href="/two">Two</a><button style="grid-column:1"><div style="width:12px"><svg viewBox="0 0 10 5"><path d="M0 0L5 5L10 0Z"/></svg></div></button></div><ul><li><a href="/two/a">A</a></li></ul></li></ul></nav></body></html>');
+$fixture = new StyleResolverFixture($source->documentElement);
+$item = $source->getElementsByTagName('li')->item(0);
+$probe = new NavigationPatternContext($fixture->styleResolver, $fixture->session);
+$check('' === $probe->submenuIconGeometryMarker($item, $item->getElementsByTagName('a')->item(0), $item->getElementsByTagName('ul')->item(0)), 'a probe leaves the arrow alone');
 
 if ($failures) exit(1);
 echo "Navigation submenu toggle grid cell passed\n";

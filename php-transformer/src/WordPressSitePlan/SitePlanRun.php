@@ -496,7 +496,7 @@ final class SitePlanRun
         // No later pass reads the original stylesheets; the scoped copies now own delivery.
         $this->initialAssets = array();
         unset($usageBySource);
-        $this->presetBinding?->useThemeDefaults($prevailingText?->captured($themeProjection['theme']) ?? $themeProjection['theme']);
+        $this->presetBinding?->useThemeDefaults($prevailingText?->captured($themeProjection['theme']) ?? $themeProjection['theme'], isset($themeProjection['theme']['styles']['elements']['link']['color']['text']) && 'inherit' !== $themeProjection['theme']['styles']['elements']['link']['color']['text']);
         $pages = $this->presetBoundPages($pages, $documents);
         unset($documents, $unstyledDocuments, $projector);
         // A form provider renders a fallback's readable blocks in place of the
