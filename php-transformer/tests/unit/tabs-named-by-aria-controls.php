@@ -13,7 +13,8 @@ $tabs = static function (
     bool $boxed,
     bool $declared = false,
     bool $reverse = false,
-    string $secondTarget = 'cake'
+    string $secondTarget = 'cake',
+    bool $wrapped = true
 ): string {
     $list = '<div role="tablist"' . ($hidden ? ' hidden' : '') . '>'
         . '<button type="button" role="tab" aria-selected="false" aria-controls="' . $prefix . '-tea">Tea</button>'
@@ -24,7 +25,9 @@ $tabs = static function (
     $cake = $open . ' id="' . $prefix . '-cake"><p>About Cake.</p></' . $tag . '>';
     $panels = $reverse ? $cake . $tea : $tea . $cake;
 
-    return '<div class="menu">' . $list . ($boxed ? '<div class="cards">' . $panels . '</div>' : $panels) . '</div>';
+    $set = $list . ($boxed ? '<div class="cards">' . $panels . '</div>' : $panels);
+
+    return $wrapped ? '<div class="menu">' . $set . '</div>' : $set;
 };
 
 $cases = array();
@@ -36,6 +39,12 @@ foreach ( array( 'section', 'div', 'article' ) as $tag ) {
         }
     }
 }
+$drinks = $tabs('drinks', 'section', false, false, wrapped: false);
+$desserts = $tabs('desserts', 'article', true, false, wrapped: false);
+$declaredDrinks = $tabs('drinks', 'section', false, false, true, wrapped: false);
+$declaredDesserts = $tabs('desserts', 'article', true, false, true, true, wrapped: false);
+$drinksWithNote = str_replace('</div>', '</div><p>Find the menu below.</p>', $drinks);
+
 $cases += array(
     'issue reproduction: script reveals the row and marks three panels' => array(
         <<<'HTML'
@@ -54,6 +63,41 @@ $cases += array(
     ),
     'panels in a different order from the buttons' => array( $tabs('menu', 'section', false, false, false, true), array( 'menu' ) ),
     'two independent sets on the same page' => array( $tabs('drinks', 'section', true, false) . $tabs('desserts', 'article', false, true), array( 'drinks', 'desserts' ) ),
+    'two adjacent unwrapped sets under one parent' => array(
+        str_replace('aria-controls="drinks-tea"', 'aria-controls=" drinks-tea "', $drinks) . "\n" . $desserts,
+        array( 'drinks', 'desserts' ),
+    ),
+    'two unwrapped sets with declared panels in a flow container' => array(
+        '<style>section .card { color: red }</style><section><h2>Menu</h2>'
+            . $declaredDrinks . $declaredDesserts . '<p>End of menu.</p></section>',
+        array( 'drinks', 'desserts' ),
+    ),
+    'one unwrapped set with content between the row and panels' => array(
+        $drinksWithNote,
+        array( 'drinks' ),
+        null,
+        1,
+        'blocks-engine-tabs-content-between',
+    ),
+    'shared parent with a gap in one set' => array(
+        $drinksWithNote . $desserts,
+        array( 'drinks' ),
+        null,
+        1,
+        'blocks-engine-tabs-content-between',
+    ),
+    'shared parent with interleaved rows and panels' => array(
+        str_replace('</div>', '</div>' . $declaredDesserts, $declaredDrinks),
+        array(),
+    ),
+    'shared parent with a selector that needs the original children' => array(
+        '<style>main > .card { color: red }</style>' . $declaredDrinks . $declaredDesserts,
+        array( 'drinks' ),
+    ),
+    'shared layout container' => array(
+        '<style>section.menu-grid { display: grid }</style><section class="menu-grid">' . $declaredDrinks . $declaredDesserts . '</section>',
+        array( 'drinks' ),
+    ),
     'already-declared panels' => array( $tabs('menu', 'section', true, true, true), array( 'menu' ) ),
     'an unresolved target' => array( $tabs('menu', 'section', false, false, false, false, 'missing'), array() ),
     'both tabs name the same panel' => array( $tabs('menu', 'section', false, false, false, false, 'tea'), array() ),
@@ -87,6 +131,9 @@ foreach ( $cases as $name => $case ) {
     $activeIndex = $case[3] ?? 1;
     $result = $transformer->transform('<!doctype html><html><body><main>' . $html . '</main></body></html>')->toArray();
     $sets = $collectTabs($runtime->parseBlocks($result['serialized_blocks']));
+    if ( isset($case[4]) && ! str_contains($result['serialized_blocks'], $case[4]) ) {
+        $failures[] = "$name: missing {$case[4]}";
+    }
     if ( count($sets) !== count($prefixes) ) {
         $failures[] = "$name: expected " . count($prefixes) . ' core/tabs blocks; got ' . count($sets);
         continue;
@@ -118,7 +165,7 @@ foreach ( $cases as $name => $case ) {
             if ( $id !== ($panel['attrs']['anchor'] ?? null)
                 || $label !== ($panel['attrs']['label'] ?? null)
                 || ! str_contains($runtime->serializeBlocks($panel['innerBlocks']), 'About ' . $label . '.')
-                || count($prefixes) !== substr_count($result['serialized_blocks'], 'About ' . $label . '.')
+                || substr_count($html, 'About ' . $label . '.') !== substr_count($result['serialized_blocks'], 'About ' . $label . '.')
             ) {
                 $failures[] = "$name: $prefix should put $label content only in its named panel";
             }

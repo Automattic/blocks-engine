@@ -357,34 +357,27 @@ final class TabsPattern implements PatternRecognizerInterface
      * Resolve one distinct panel ID per tab, in button order. Reuse only the
      * sibling and panel-only wrapper shapes the pattern can already preserve.
      *
-     * @param list<DOMElement> $tabs
+     * @param non-empty-list<DOMElement> $tabs
      * @return array{list<DOMElement>, list<DOMElement>}|null Panels and their hosts, outermost host first.
      */
     private function namedPanels(DOMElement $element, DOMElement $tabList, array $tabs): ?array
     {
-        $panels = array();
-        $parent = null;
-        foreach ( $tabs as $tab ) {
-            $id = $this->trimmedAttribute($tab, 'aria-controls');
-            if ( '' === $id || isset($panels[$id]) || 1 !== count(SourceDom::tokens($id)) ) {
-                return null;
-            }
-            $panel = $element->ownerDocument?->getElementById($id);
-            if ( ! $panel instanceof DOMElement || $panel->isSameNode($tabList) ) {
-                return null;
-            }
-            $parent ??= $panel->parentNode;
+        $panels = self::namedPanelTargets($tabList, $tabs);
+        if ( null === $panels ) {
+            return null;
+        }
+        $parent = $panels[0]->parentNode;
+        foreach ( $panels as $panel ) {
             if ( $panel->parentNode !== $parent ) {
                 return null;
             }
-            $panels[$id] = $panel;
         }
 
         $hosts = array();
         $childCount = count($panels);
         for ( $host = $parent; $host instanceof DOMElement; $host = $host->parentNode ) {
             if ( $host->isSameNode($element) ) {
-                return array( array_values($panels), array_reverse($hosts) );
+                return array( $panels, array_reverse($hosts) );
             }
             if ( $host->isSameNode($tabList) || SourceDom::hasDirectText($host) || $childCount !== count($this->directChildElements($host)) ) {
                 return null;
@@ -394,6 +387,28 @@ final class TabsPattern implements PatternRecognizerInterface
         }
 
         return null;
+    }
+
+    /**
+     * @param non-empty-list<DOMElement> $tabs
+     * @return non-empty-list<DOMElement>|null Panels in button order.
+     */
+    public static function namedPanelTargets(DOMElement $tabList, array $tabs): ?array
+    {
+        $panels = array();
+        foreach ( $tabs as $tab ) {
+            $id = trim(SourceDom::attr($tab, 'aria-controls'));
+            if ( '' === $id || isset($panels[$id]) || 1 !== count(SourceDom::tokens($id)) ) {
+                return null;
+            }
+            $panel = $tabList->ownerDocument?->getElementById($id);
+            if ( ! $panel instanceof DOMElement || $panel->isSameNode($tabList) ) {
+                return null;
+            }
+            $panels[$id] = $panel;
+        }
+
+        return array_values($panels);
     }
 
     /**
