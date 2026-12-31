@@ -25,12 +25,13 @@ if (1 !== $xpath->query('//div[contains(concat(" ",normalize-space(@class)," "),
 }
 
 // A class on the link keeps it outside the box only when the source uses that
-// class to lay out the link or to reach what is inside it.
+// class to lay out the link or to reach what is inside it. A link that is a
+// block of its own leaves that box behind as a group with the class.
 foreach (array(
     '.thumb:hover{color:red}' => false,
     'a{margin:0;border:0;outline:0;background:0 0;vertical-align:baseline;cursor:pointer}.thumb{color:red;text-decoration:none}' => false,
     '.thumb{opacity:0}' => true,
-    '.thumb{display:block}' => true,
+    '.thumb{display:block}' => 'group',
     '.thumb .frame{height:50px}' => true,
     '.thumb .frame img{border-radius:4px}' => true,
 ) as $css => $outside) {
@@ -39,6 +40,12 @@ foreach (array(
     $xpath = new DOMXPath($document);
     $frame = 'div[contains(concat(" ",normalize-space(@class)," ")," frame ")]';
     $link = 'a[@href="/work/one/" and contains(@class,"thumb")]';
+    if ('group' === $outside) {
+        if (str_contains($owned, '/layout-shell') || 1 !== $xpath->query('//div[contains(concat(" ",normalize-space(@class)," ")," thumb ")]/' . $frame . '//figure/a[@href="/work/one/"]/img[@src="one.jpg"]')->length) {
+            throw new RuntimeException('The box of the link for ' . $css . "\n" . $owned);
+        }
+        continue;
+    }
     if (1 !== $xpath->query($outside ? '//' . $link . '/' . $frame . '//img[@src="one.jpg"]' : '//' . $frame . '//figure/' . $link . '/img[@src="one.jpg"]')->length) {
         throw new RuntimeException('Link position for ' . $css . "\n" . $owned);
     }
