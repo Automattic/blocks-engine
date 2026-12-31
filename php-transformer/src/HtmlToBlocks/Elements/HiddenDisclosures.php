@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProj
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
+use SplObjectStorage;
 
 /**
  * Keeps content reachable that a button shows by taking `hidden` off it.
@@ -24,10 +25,14 @@ final class HiddenDisclosures
     /** Roles whose hidden state a block or the capture's own runtime keeps. */
     private const OWNED_ROLES = array( 'alertdialog', 'dialog', 'listbox', 'menu', 'navigation', 'tabpanel', 'tooltip' );
 
+    /** @var SplObjectStorage<DOMElement, true> The inferred panels in the source DOM, before wrapping. */
+    private SplObjectStorage $inferred;
+
     public function __construct(
         private readonly SourceStyleResolutionState $styles,
         private readonly AuthorSelectorProjectionState $projections
     ) {
+        $this->inferred = new SplObjectStorage();
     }
 
     /** Give each button and the hidden part right after it a wrapper. Whether any pair got one. */
@@ -35,11 +40,20 @@ final class HiddenDisclosures
     {
         $pairs = array();
         foreach ( $body->getElementsByTagName('button') as $button ) {
-            $header = $button->parentNode;
-            $header = $header instanceof DOMElement && in_array(strtolower($header->tagName), self::HEADINGS, true)
-                && trim($header->textContent ?? '') === trim($button->textContent ?? '') ? $header : $button;
+            $header = self::header($button);
+            $inferred = null;
+            if ( self::canInferPanel($button) ) {
+                $panel = self::inferPanel($header, $button, $body);
+                if ( $panel instanceof DOMElement && self::isRevealable($panel) && ! self::hasNamedToggle($panel)
+                    && ! in_array(strtolower($panel->tagName), array( 'script', 'template' ), true)
+                    && ! in_array(SourceDom::role($panel), array( 'alert', 'status' ), true) ) {
+                    $this->inferred[$panel] = true;
+                    $inferred = $panel;
+                }
+            }
             $panel = $header->nextElementSibling;
-            if ( $panel instanceof DOMElement && self::opens($button, $panel) && self::opensByButton($panel)
+            if ( $panel instanceof DOMElement && ( self::opens($button, $panel)
+                || ( $panel === $inferred && ! $button->hasAttribute('aria-haspopup') ) ) && $this->opensByButton($panel)
                 && '' !== trim($button->textContent ?? '') && self::needsWrapper($header->parentNode) && $this->stacks($header) ) {
                 $pairs[] = array( $header, $panel );
             }
@@ -76,10 +90,15 @@ final class HiddenDisclosures
     }
 
     /** Whether the element is hidden until a button takes `hidden` off it. */
-    public static function opensByButton(DOMElement $panel): bool
+    public function opensByButton(DOMElement $panel): bool
     {
-        if ( ! $panel->hasAttribute('hidden') || ! $panel->hasAttribute('id')
-            || in_array(strtolower($panel->tagName), array( 'dialog', 'nav' ), true) || in_array(SourceDom::role($panel), self::OWNED_ROLES, true)
+        return $panel->hasAttribute('hidden') && ( isset($this->inferred[$panel])
+            || ( $panel->hasAttribute('id') && self::isRevealable($panel) && self::hasNamedToggle($panel) ) );
+    }
+
+    private static function isRevealable(DOMElement $panel): bool
+    {
+        if ( in_array(strtolower($panel->tagName), array( 'dialog', 'nav' ), true) || in_array(SourceDom::role($panel), self::OWNED_ROLES, true)
             || $panel->hasAttribute('popover') || 0 < $panel->getElementsByTagName('nav')->length || self::isCaptured($panel) ) {
             return false;
         }
@@ -89,6 +108,14 @@ final class HiddenDisclosures
                 return false;
             }
         }
+        return true;
+    }
+
+    private static function hasNamedToggle(DOMElement $panel): bool
+    {
+        if ( ! $panel->hasAttribute('id') ) {
+            return false;
+        }
         foreach ( $panel->ownerDocument?->getElementsByTagName('button') ?? array() as $button ) {
             if ( self::opens($button, $panel) ) {
                 return true;
@@ -96,6 +123,54 @@ final class HiddenDisclosures
         }
 
         return false;
+    }
+
+    private static function header(DOMElement $button): DOMElement
+    {
+        $parent = $button->parentNode;
+        return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), self::HEADINGS, true)
+            && trim($parent->textContent ?? '') === trim($button->textContent ?? '') ? $parent : $button;
+    }
+
+    private static function canInferPanel(DOMElement $button): bool
+    {
+        return ! $button->hasAttribute('aria-controls') && ! $button->hasAttribute('role')
+            && ! $button->hasAttribute('hidden') && ! self::isCaptured($button)
+            && ( $button->hasAttribute('aria-haspopup')
+                ? 'dialog' === strtolower(SourceDom::attr($button, 'aria-haspopup'))
+                : $button->hasAttribute('aria-expanded') );
+    }
+
+    private static function inferPanel(DOMElement $header, DOMElement $button, DOMElement $body): ?DOMElement
+    {
+        $next = $header->nextElementSibling;
+        if ( $next instanceof DOMElement && $next->hasAttribute('hidden') ) {
+            return $next;
+        }
+        // Look for the first enclosing box with a hidden part, without
+        // reaching out of a card, section or main to pick up unrelated content.
+        for ( $box = $header->parentNode; $box instanceof DOMElement && $box !== $body; $box = $box->parentNode ) {
+            foreach ( $box->getElementsByTagName('button') as $other ) {
+                if ( $other !== $button && self::canInferPanel($other) ) {
+                    return null;
+                }
+            }
+            $panel = null;
+            foreach ( $box->getElementsByTagName('*') as $candidate ) {
+                if ( ! $candidate->hasAttribute('hidden') ) {
+                    continue;
+                }
+                if ( null !== $panel || SourceDom::elementContains($candidate, $button) ) {
+                    return null;
+                }
+                $panel = $candidate;
+            }
+            if ( null !== $panel || in_array(strtolower($box->tagName), array( 'article', 'section', 'main' ), true) ) {
+                return $panel;
+            }
+        }
+
+        return null;
     }
 
     private static function opens(DOMElement $button, DOMElement $panel): bool
