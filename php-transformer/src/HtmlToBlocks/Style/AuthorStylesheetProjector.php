@@ -1520,7 +1520,7 @@ final class AuthorStylesheetProjector
 
         $css .= $this->editorOverrideRules($css, $context);
 
-        return $css . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
+        return $this->withoutEditorEmptyGroupLayer($css, $context->emittedMarkup) . $this->editorShellChildCombinatorVariants($css, $context->emittedMarkup) . $this->editorEmptyGroupVariants($css, $context->emittedMarkup) . $this->editorEmptyRichTextVariants($css);
     }
 
     /**
@@ -1807,6 +1807,32 @@ final class AuthorStylesheetProjector
                 return array() === $selectors ? '' : implode(',', $selectors) . '{' . $body . '}';
             }
         );
+    }
+
+    /**
+     * That element is also one more step to count: a rule for a container's
+     * grandchildren (`.row > * > *`) would reach an empty Group that is its
+     * child. Keep such a step off it.
+     */
+    private function withoutEditorEmptyGroupLayer(string $css, string $markup): string
+    {
+        if ( ! str_contains($css, '>') || ! str_contains($markup, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS) ) {
+            return $css;
+        }
+        $changed = false;
+        $guarded = ( new CssStylesheetTransformer() )->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use ($markup, &$changed): string {
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    $kept = EditorShellBoundary::withoutEmptyGroupLayer($selector, $markup);
+                    $changed = $changed || null !== $kept;
+                    $selectors[] = $kept ?? trim($selector);
+                }
+                return ( array() === $selectors ? $prelude : implode(',', $selectors) ) . '{' . $body . '}';
+            }
+        );
+        return $changed ? $guarded : $css;
     }
 
     /**
@@ -4236,6 +4262,17 @@ final class AuthorStylesheetProjector
             }
         }
         $rule = implode(',', $selectors) . '{' . implode(';', $box) . '}';
+        // The block editor gives the figure a box to select, so a rule that
+        // reaches the figure too would space the item twice there. The figure is
+        // the item in the canvas; keep the margin on it alone.
+        $margins = array_filter($declarations, static fn (string $property): bool => str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY);
+        if ( array() !== $margins ) {
+            $leaves = array_filter($selectors, static fn (string $selector): bool => 1 === preg_match('/>\s*img(?![\w-])[^>]*$/', (string) preg_replace('/\((?:[^()]++|(?R))*\)/', '', $selector)));
+            if ( array() !== $leaves && count($leaves) < count($selectors) ) {
+                $important = str_contains(strtolower(implode(' ', $margins)), '!important') ? '!important' : '';
+                $rule .= implode(',', array_map(static fn (string $selector): string => trim($selector) . ':where(.editor-styles-wrapper *)', $leaves)) . '{margin:0' . $important . '}';
+            }
+        }
         // A linked image's anchor, not the image, is the flex/grid item once
         // the figure is display:contents. Its automatic minimum size comes from
         // the image's natural size, so a `min-height:0` the author set to let
