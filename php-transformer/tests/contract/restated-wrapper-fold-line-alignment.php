@@ -12,7 +12,7 @@ declare(strict_types=1);
  *   link where it was. The wrapper's `writing-mode`, an inherited property,
  *   restates on the paragraph.
  * - A link with its own font size has a shorter inline box than the line:
- *   top alignment would move it, so the wrapper is kept.
+ *   top alignment would move it, so the rule stays out of the paragraph.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -42,13 +42,19 @@ $nodes = array(
     's' => array('box' => array(108, 402, 60, 20), 'styles' => $inline),
     'a' => array('box' => array(108, 402, 60, 20), 'styles' => $inline),
 );
-$compile = static function (array $nodes) use ($html, $css): string {
+$sheet = '';
+$compile = static function (array $nodes) use ($html, $css, &$sheet): string {
     $files = array(
         array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
         array('path' => 's.css', 'kind' => 'css', 'content' => $css),
         box_tree_fixture_sidecar('index.html', $html, $nodes),
     );
-    return (string) (new ArtifactCompiler())->compile(array('files' => $files))->toArray()['serialized_blocks'];
+    $result = (new ArtifactCompiler())->compile(array('files' => $files))->toArray();
+    $sheet = '';
+    foreach ($result['source_reports']['wordpress_site_plan']['writes'] ?? array() as $write) {
+        if (str_ends_with((string) $write['target_path'], '.css') && ! str_contains((string) $write['target_path'], 'editor')) $sheet .= (string) ($write['payload']['data'] ?? '');
+    }
+    return (string) $result['serialized_blocks'];
 };
 $wrapperKept = static fn (string $markup): bool => 1 === preg_match('/<div[^>]*class="[^"]*\bwp-block-group\b[^"]*\bc1\b/', $markup);
 $folded = static fn (string $markup): bool => ! $wrapperKept($markup) && 1 === preg_match('/<p[^>]*class="[^"]*\bc1\b[^"]*"[^>]*>(?:(?!<\/p>).)*<a href="\/contact">Contact<\/a>/s', $markup);
@@ -57,10 +63,13 @@ $folded = static fn (string $markup): bool => ! $wrapperKept($markup) && 1 === p
 $uniform = $compile($nodes);
 rwfla_assert($folded($uniform), 'a wrapper whose gained line alignment leaves the link in place should fold: ' . $uniform);
 
-// 2. A link with its own font size would move to the line top: the wrapper stays.
+// 2. A link with its own font size would move to the line top: the wrapper
+// folds, and the rule spares what is inside the paragraph.
+$sparing = '/\.rt:where\(:not\(\.(blocks-engine-attribute-[\w-]+)\)\)\s*>[^{},]*:first-child/';
+rwfla_assert(0 === preg_match($sparing, $sheet), 'an inert alignment needs no exception: ' . $sheet);
 $smaller = $nodes;
 $smaller['a']['styles']['font-size'] = '12px';
 $moved = $compile($smaller);
-rwfla_assert($wrapperKept($moved), 'a link whose inline box is shorter than the line should keep the wrapper: ' . $moved);
+rwfla_assert($folded($moved) && 1 === preg_match($sparing, $sheet, $spared) && str_contains($moved, $spared[1]), 'a link whose inline box is shorter than the line should not be aligned: ' . $sheet . $moved);
 
 echo "restated-wrapper-fold-line-alignment: ok\n";

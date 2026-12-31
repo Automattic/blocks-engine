@@ -33,7 +33,7 @@ $compile = static function (string $css = '', array $wrapper = array(), array $c
     )))->toArray();
     return array((string) $result['serialized_blocks'], (string) ($result['source_reports']['compiled_site']['theme']['static_css'] ?? ''));
 };
-$folds = static fn (string $markup): bool => 1 === preg_match('/<div class="(?=[^"]*\btile\b)(?=[^"]*\bfilling\b)[^"]*"/', $markup);
+$folds = static fn (string $markup): bool => 1 === preg_match('/<(?:div|section) class="(?=[^"]*\btile\b)(?=[^"]*\bfilling\b)[^"]*"/', $markup);
 
 $failures = array();
 [$markup, $css] = $compile();
