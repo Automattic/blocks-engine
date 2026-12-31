@@ -77,6 +77,7 @@ final class RestatedWrapperFold
     public const CHILD_RELATIVE_TO_WRAPPER = 'child_relative_to_wrapper';
     public const DEVICE_CLASS_READS_WRAPPER = 'device_class_reads_wrapper';
     public const DEVICE_STYLE_READS_WRAPPER = 'device_style_reads_wrapper';
+    public const UNOBSERVED_VIEWPORT = 'unobserved_viewport';
 
     /**
      * The proof gives the child a projected wrapper attribute under this
@@ -340,6 +341,10 @@ final class RestatedWrapperFold
         // below it the block was converted from.
         $rigidFailure = $this->rigidFlexItemFailure($wrapper, $chain['elements'][0] ?? $child, $evidence);
         if (null !== $rigidFailure) return $rigidFailure;
+        foreach (array($wrapper, ...$chain['elements'], $child) as $element) {
+            $viewport = $this->unlikeStandIn($element, $element === $wrapper, $evidence);
+            if (null !== $viewport) return self::failure(self::UNOBSERVED_VIEWPORT, $viewport);
+        }
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
         // Both truth assignments read the same two documents, the source as
         // the chain left it and the folded one, so each keeps its matches
@@ -374,6 +379,64 @@ final class RestatedWrapperFold
             if (null !== $restoreChain) $restoreChain();
         }
     }
+
+    /**
+     * The viewport a box of the fold was not observed at and may not be laid
+     * out at as at the one that stands in for it, or null when there is none.
+     *
+     * The same rules have to reach the wrapper, its parent and what is below
+     * it at both: every rule is loaded by both devices or by neither, applies
+     * under no condition, and reads neither the viewport's size nor a custom
+     * property that differs between them. A box below the wrapper also has to
+     * fill what it is given, so that it shares the wrapper's box at any width.
+     */
+    private function unlikeStandIn(DOMElement $element, bool $isWrapper, BoxTreeWrapperEvidence $evidence): ?string
+    {
+        $this->stateSatisfied = true;
+        $elements = array($element);
+        if ($isWrapper && $element->parentNode instanceof DOMElement) $elements[] = $element->parentNode;
+        foreach ($evidence->standInViewports($element) as $viewport => $other) {
+            foreach ($elements as $box) {
+                $rules = $this->matched($box, $this->session->sourceStyleResolutionState()->selectorMatchCache, array());
+                foreach ($rules as $entry) {
+                    $rule = $this->rulesByOrder()[(int) $entry['rule_order']] ?? null;
+                    if (null === $rule || array() !== ($rule['conditions'] ?? array()) || self::loadedByOne($rule, $viewport, $other)) return $viewport;
+                    if ($this->readsViewport($entry['declarations'], $viewport, $other)) return $viewport;
+                }
+                if ($this->readsViewport(SourceDeclarations::parse(SourceDom::attr($box, 'style')), $viewport, $other)) return $viewport;
+                if (! $isWrapper && ! $this->fillsItsParent($rules, $box, true)) return $viewport;
+            }
+        }
+        return null;
+    }
+
+    /** @param array<string, mixed> $rule */
+    private static function loadedByOne(array $rule, string $device, string $other): bool
+    {
+        $devices = $rule['capture_devices'] ?? array();
+        return array() !== $devices && in_array($device, $devices, true) !== in_array($other, $devices, true);
+    }
+
+    /** @param array<string, mixed> $declarations */
+    private function readsViewport(array $declarations, string $device, string $other): bool
+    {
+        foreach ($declarations as $value) {
+            if (1 === preg_match('/\d(?:[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i', (string) $value)) return true;
+            if (! str_contains((string) $value, 'var(') || ! preg_match_all('/var\(\s*(--[\w-]+)/', (string) $value, $names)) continue;
+            if (null === $this->unlikeProperties) {
+                $this->unlikeProperties = array();
+                foreach ($this->rulesByOrder() as $rule) {
+                    if (array() === ($rule['conditions'] ?? array()) && ! self::loadedByOne($rule, $device, $other)) continue;
+                    foreach ($rule['declarations'] ?? array() as $name => $_) if (str_starts_with((string) $name, '--')) $this->unlikeProperties[(string) $name] = true;
+                }
+            }
+            if (array() !== array_intersect_key(array_flip($names[1]), $this->unlikeProperties)) return true;
+        }
+        return false;
+    }
+
+    /** @var array<string, true>|null Custom properties a rule sets under a condition, or for one device only. */
+    private ?array $unlikeProperties = null;
 
     /**
      * Whether the capture overlay's class swap could make the fold show

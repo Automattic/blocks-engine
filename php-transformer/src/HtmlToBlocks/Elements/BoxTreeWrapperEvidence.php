@@ -40,7 +40,9 @@ use DOMText;
  * A projected dialog's elements may also carry the id of their opened state
  * ({@see BoxTree::stateNodeId()}). The wrapper proofs then read the opened
  * boxes at the viewports where the page shows none of the dialog; a viewport
- * neither observed is missing, as it is for page content. Readers of the
+ * neither observed is missing, as it is for page content, unless a proof
+ * shows by the rules that the element is laid out there as at the next wider
+ * one ({@see self::withStandIns()}). Readers of the
  * resting page's layout ({@see self::renderedBoxes()} and its peers) never
  * read an opened state.
  */
@@ -89,6 +91,12 @@ final class BoxTreeWrapperEvidence
     /** @var \SplObjectStorage<DOMElement, array<string, mixed>> Nodes of elements that carry an opened state's id. */
     private \SplObjectStorage $openedNodes;
 
+    /** @var \SplObjectStorage<DOMElement, array<string, string>> Unobserved viewports of an opened element, each with the one that stands in for it. */
+    private \SplObjectStorage $standIns;
+
+    /** Whether stand-ins are read, for the proof under way. */
+    private bool $readsStandIns = false;
+
     /**
      * Bound source elements and their node ids. Strong references keep each
      * element's PHP object, and so its identity, alive for the transform.
@@ -111,6 +119,7 @@ final class BoxTreeWrapperEvidence
     public function __construct(array $tree = array(), array $stateTrees = array())
     {
         $this->openedNodes = new \SplObjectStorage();
+        $this->standIns = new \SplObjectStorage();
         $this->boundIds = new \SplObjectStorage();
         $this->omitted = new \SplObjectStorage();
         $tree = BoxTree::read($tree);
@@ -162,8 +171,9 @@ final class BoxTreeWrapperEvidence
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
             if (! $element instanceof DOMElement || ! $element->hasAttribute(BoxTree::NODE_ATTRIBUTE)) continue;
             $value = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
-            $stateId = BoxTree::stateNodeId($value);
-            if (isset($this->stateNodes[$stateId])) $opened[$stateId][] = $element;
+            foreach (BoxTree::stateNodeIds($value) as $stateId) {
+                if (isset($this->stateNodes[$stateId])) $opened[$stateId][] = $element;
+            }
             $id = BoxTree::pageNodeId($value);
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
@@ -227,11 +237,66 @@ final class BoxTreeWrapperEvidence
                 }
             }
             foreach ($elements as $id => $element) {
+                // A copy that serves several devices has a state for each of them:
+                // the first one, of the page's own device, stands where two saw one viewport.
+                $observed = $this->openedNodes->offsetExists($element) ? $this->openedNodes[$element]['opened'] : array();
                 $node = $this->pageNode($element) ?? array('viewports' => array());
-                $node['viewports'] = array_diff_key($this->stateNodes[$id], $shown) + $node['viewports'];
+                $node['opened'] = $observed + array_diff_key($this->stateNodes[$id], $shown);
+                $node['viewports'] = $node['opened'] + $node['viewports'];
                 $this->openedNodes[$element] = $node;
             }
+            foreach ($elements as $element) {
+                $standIns = $this->viewportsStoodInFor(array_diff_key($this->openedNodes[$element]['opened'], $shown), $shown);
+                if (array() !== $standIns) $this->standIns[$element] = $standIns;
+            }
         }
+    }
+
+    /**
+     * The viewports no opened state was observed at, each with the next wider
+     * one that was, where a narrower one was observed too.
+     *
+     * @param array<string, mixed> $opened
+     * @param array<string, true> $shown Viewports at which the page itself shows the dialog.
+     * @return array<string, string>
+     */
+    private function viewportsStoodInFor(array $opened, array $shown): array
+    {
+        $standIns = array();
+        $observed = array_intersect_key($this->viewportWidths, $opened);
+        foreach (array_diff_key($this->viewportWidths, $opened, $shown) as $viewport => $width) {
+            $wider = array_filter($observed, static fn (float $other): bool => $other > $width);
+            if (array() === $wider || count($wider) === count($observed)) continue;
+            $standIns[$viewport] = (string) array_search(min($wider), $wider, true);
+        }
+        return $standIns;
+    }
+
+    /**
+     * Runs a proof that may read, for a viewport an opened state was not
+     * observed at, the observation that stands in for it. The proof has to
+     * show by the rules that the element is laid out alike at both
+     * ({@see self::standInViewports()}); no other reader sees a stand-in.
+     *
+     * @template T
+     * @param \Closure(): T $proof
+     * @return T
+     */
+    public function withStandIns(\Closure $proof): mixed
+    {
+        $before = $this->readsStandIns;
+        $this->readsStandIns = true;
+        try {
+            return $proof();
+        } finally {
+            $this->readsStandIns = $before;
+        }
+    }
+
+    /** @return array<string, string> The viewports of the element read from another viewport, with that one. */
+    public function standInViewports(DOMElement $element): array
+    {
+        return $this->standIns->offsetExists($element) ? $this->standIns[$element] : array();
     }
 
     /** The bound source document's inline script text: what page scripts may read. */
@@ -2431,7 +2496,10 @@ final class BoxTreeWrapperEvidence
     /** @return array<string, mixed>|null */
     private function node(DOMElement $element): ?array
     {
-        return $this->openedNodes->offsetExists($element) ? $this->openedNodes[$element] : $this->pageNode($element);
+        if (! $this->openedNodes->offsetExists($element)) return $this->pageNode($element);
+        $node = $this->openedNodes[$element];
+        if ($this->readsStandIns) foreach ($this->standInViewports($element) as $viewport => $other) $node['viewports'][$viewport] = $node['viewports'][$other];
+        return $node;
     }
 
     /** @return array<string, mixed>|null What the page's own sidecar observed, at rest. */
