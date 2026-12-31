@@ -73,9 +73,9 @@ $capturedMenu = ( new HtmlTransformer() )->transform($capturedMenuSource)->toArr
 $capturedMenuMarkup = (string) ($capturedMenu['serialized_blocks'] ?? '');
 $assertions[] = array(str_contains($capturedMenuMarkup, '"overlayMenu":"always"') && str_contains($capturedMenuMarkup, 'Social') && str_contains($capturedMenuMarkup, 'Contact') && !str_contains($capturedMenuMarkup, '/captured-dialog') && !str_contains($capturedMenuMarkup, '<!-- wp:button'), 'a capture-wired CSS-bar trigger owns its hidden overlay navigation at every width');
 $assertions[] = array(!str_contains($capturedMenuMarkup, '<!-- destination note -->') && !str_contains($capturedMenuMarkup, '&lt;!-- destination note'), 'navigation labels exclude HTML comments');
-// The layout wrapper that held the superseded dialog stays, now with no blocks:
+// A layout wrapper that paints outlives the superseded dialog it held, now with no blocks:
 // the editor must not show core's layout picker in it.
-$emptiedLayer = ( new HtmlTransformer() )->transform('<style>.layer{position:absolute;inset:0;display:flex}</style>' . str_replace(array('<dialog ', '</dialog>'), array('<div class="layer"><dialog ', '</dialog></div>'), $capturedMenuSource))->toArray();
+$emptiedLayer = ( new HtmlTransformer() )->transform('<style>.layer{position:absolute;inset:0;display:flex;background:#eef}</style>' . str_replace(array('<dialog ', '</dialog>'), array('<div class="layer"><dialog ', '</dialog></div>'), $capturedMenuSource))->toArray();
 $emptiedLayerCss = implode("\n", array_column($emptiedLayer['assets'] ?? array(), 'content'));
 $assertions[] = array(1 === preg_match('/<div class="wp-block-group layer [^"]*\bblocks-engine-empty-visual-group\b[^"]*"><\/div>/', (string) ($emptiedLayer['serialized_blocks'] ?? '')) && str_contains($emptiedLayerCss, '.blocks-engine-empty-visual-group.wp-block-group__placeholder>*{display:none!important}'), 'a layout wrapper emptied by a superseded menu dialog hides the layout picker in the editor');
 // A capture-wired trigger keeps its source viewport: one visible at every

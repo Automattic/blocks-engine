@@ -550,7 +550,7 @@ PHP;
         // Enqueued after Global Styles, it leaves them where every other view
         // prints them.
         $lines[] = "if ( remove_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 1 ) ) add_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 11 );";
-        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
+        $stylesheetEnqueues = self::withSharedFiles(self::stylesheetEnqueues($assets, $pages, $rootDocuments));
         $unownedViews = UnownedViewStylesheets::runtime($stylesheetEnqueues);
         if (null !== $unownedViews) $lines[] = $unownedViews;
         // A sheet's lead loads directly ahead of it, whichever copy a view picks.
@@ -622,6 +622,7 @@ PHP;
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
             if (null !== $sharedTag) $condition = str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $condition);
             if (PrevailingTextStyles::owns($asset)) $condition = PrevailingTextStyles::ownPageCondition($condition, $asset);
+            if (!empty($asset[AdminBarStylesheets::FIELD])) $condition = 'is_admin_bar_showing()' . ('true' === $condition ? '' : " && ( {$condition} )");
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
@@ -1480,7 +1481,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $routes = array();
         $importLoaded = self::importLoadedStylesheets($assets);
         $enqueues = array();
-        foreach (self::stylesheetEnqueues($assets, $pages, $rootDocuments) as $enqueue) {
+        foreach (self::withSharedFiles(self::stylesheetEnqueues($assets, $pages, $rootDocuments)) as $enqueue) {
             if ('editor' === ($enqueue['asset']['stylesheet_target'] ?? 'both') || isset($importLoaded[$enqueue['asset']['target_path']])) continue;
             if (isset($enqueue['route'])) $routes[(string) $enqueue['route']] = true;
             $enqueues[] = array('target_path' => (string) $enqueue['asset']['target_path'], 'handle' => (string) $enqueue['handle'], 'route' => isset($enqueue['route']) ? (string) $enqueue['route'] : null, 'condition' => (string) $enqueue['condition'], 'media' => (string) $enqueue['media'], 'fallback' => !empty($enqueue['fallback']));
@@ -1644,6 +1645,29 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
     }
 
     /**
+     * The enqueues with every author sheet that repeats another one's bytes in
+     * the same directory loaded from that one's file, where its relative
+     * addresses mean the same. A capture stores such copies when a desktop and
+     * a phone document each bring a widget's style. Each link keeps its place,
+     * handle and media, so no cascade changes; browsers load the file once.
+     *
+     * @param array<int,array<string,mixed>> $enqueues
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withSharedFiles(array $enqueues): array
+    {
+        $files = array();
+        foreach ($enqueues as &$enqueue) {
+            $asset = $enqueue['asset'];
+            if (!isset($enqueue['route']) || !in_array($asset['source'] ?? null, array('files', 'inline-style'), true) || !is_string($asset['content_hash'] ?? null) || isset($asset[RouteSharedRules::FIELD])) continue;
+            $target = (string) $asset['target_path'];
+            $enqueue['asset']['target_path'] = $files[ArtifactPath::directory($target) . "\0" . ($asset['stylesheet_target'] ?? 'both') . "\0" . $asset['content_hash']] ??= $target;
+        }
+        unset($enqueue);
+        return $enqueues;
+    }
+
+    /**
      * A template can lend one post's stylesheet sequence only when every member
      * agrees on the ordered resources and their delivery conditions. Template
      * identity alone says nothing about captured route-local presentation.
@@ -1700,7 +1724,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $bySource = array_column($pages, null, 'source_path');
         $sequence = array();
         $leads = RouteSharedRules::leads($assets);
-        foreach (self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array()) as $enqueue) {
+        foreach (self::withSharedFiles(self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array())) as $enqueue) {
             $asset = $enqueue['asset'];
             if (!empty($enqueue['fallback']) || isset($importLoaded[$asset['target_path']])) continue;
             if (!self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) continue;

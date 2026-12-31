@@ -126,11 +126,12 @@ final class EditorCanvasStylesheets
     /**
      * The sheet without its movable editor-only arms, and those arms as an
      * editor stylesheet; null when nothing moves. A front-end-only sheet
-     * drops every editor-only arm.
+     * drops every editor-only arm. Another `$pattern` separates the arms that
+     * require its class instead.
      *
      * @return array{0: string, 1: string}|null
      */
-    public static function separate(string $css, bool $frontendOnly = false): ?array
+    public static function separate(string $css, bool $frontendOnly = false, string $pattern = self::EDITOR_ARM): ?array
     {
         $transformer = new CssStylesheetTransformer();
         $rules = array();
@@ -151,10 +152,10 @@ final class EditorCanvasStylesheets
             // so a body with them ties at every weight, but only through the
             // properties it declares.
             $list = $nested ? null : CssStylesheetTransformer::splitSelectorList($rule['selector']);
-            $arms = 1 !== preg_match(self::EDITOR_ARM, $rule['selector']) ? null : $list;
+            $arms = 1 !== preg_match($pattern, $rule['selector']) ? null : $list;
             $editorArms = array();
             foreach ($arms ?? array() as $position => $arm) {
-                if ('' === trim(AbsentCarrierSelectors::withoutArmsRequiring(trim($arm) . '{}', self::EDITOR_ARM))) $editorArms[$position] = true;
+                if ('' === trim(AbsentCarrierSelectors::withoutArmsRequiring(trim($arm) . '{}', $pattern))) $editorArms[$position] = true;
             }
             $weights = array();
             foreach ($list ?? array($rule['selector']) as $position => $arm) $weights[$position] = $nested ? '?' : self::weight($arm);

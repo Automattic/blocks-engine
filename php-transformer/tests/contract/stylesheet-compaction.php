@@ -18,7 +18,10 @@ foreach (array(
     'a copy in another group is another rule' => array('@media print{.a{x:1}}.a{x:1}', '@media print{.a{x:1}}.a{x:1}'),
     'quoted text is significant' => array('.a{content:"a  b"}.b{content:"a b"}', '.a{content:"a  b"}.b{content:"a b"}'),
     'distinct rules with one body stay distinct' => array('.a{x:1}.b{x:1}.a{x:2}', '.a{x:1}.b{x:1}.a{x:2}'),
-    'a layer statement keeps its order' => array('@layer a,b;.x{y:1}@layer a,b;', '@layer a,b;.x{y:1}@layer a,b;'),
+    'a layer statement keeps its order' => array('@layer a,b;.x{y:1}@layer b,c;', '@layer a,b;.x{y:1}@layer b,c;'),
+    'a layer statement naming only ordered layers goes' => array('@layer a,b;.x{y:1}@layer b, a;@layer c{.x{y:2}}@layer c;', '@layer a,b;.x{y:1}@layer c{.x{y:2}}'),
+    'a layer named under a condition is not ordered yet' => array('@media print{@layer b;}@layer a;@layer b;', '@media print{@layer b;}@layer a;@layer b;'),
+    'a nested layer is another layer' => array('@layer a{@layer b;}@layer b;@layer a.b;', '@layer a{@layer b;}@layer b;'),
     'malformed input is unchanged' => array('.a{x:1}.a{x:1', '.a{x:1}.a{x:1'),
 ) as $label => [$input, $expected]) {
     $actual = $compact($input);
