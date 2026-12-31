@@ -155,6 +155,20 @@ final class WordPressSitePlan
     }
 
     /**
+     * Record omitted hints against the final pages and runtime declarations.
+     *
+     * @param array<string,mixed> $plan
+     * @return array<string,mixed>
+     */
+    public static function withWholePageCandidateFindings(array $plan): array
+    {
+        $findings = array();
+        $declarations = RuntimeDeclarations::materialize($plan['runtime_declarations'], $plan['runtime_records'] ?? array());
+        WholePageCandidates::attach($plan['pages'], $declarations, $plan['runtime_entity_records'], $findings);
+        return self::withFindings($plan, $findings);
+    }
+
+    /**
      * @param array<string,mixed> $plan
      * @return list<array<string,mixed>>
      */

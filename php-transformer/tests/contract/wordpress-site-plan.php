@@ -299,14 +299,13 @@ $compactPlan = (new WordPressSitePlan())->fromCompilerResult($compactInput);
 $assert($candidate === (array_column($compactPlan['pages'], null, 'source_path')['gathering.html']['whole_page_candidates'][0] ?? null) && $compactPlan['plan_identity'] === (new WordPressSitePlanResolver())->resolve($compactPlan, array('theme_uri' => 'https://example.test/theme'))['plan_identity'], 'Content-addressed compact entities project the same candidate and retain plan identity through resolution.');
 $replayedPlan = json_decode(json_encode($compactPlan, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $assert($compactPlan['plan_identity'] === (new WordPressSitePlanResolver())->resolve($replayedPlan, array('theme_uri' => 'https://example.test/theme', 'approved_plan_identity' => $compactPlan['plan_identity']))['plan_identity'], 'Serialized compact checkpoint replays with approved plan identity and the same candidate.');
-foreach (array('source_path' => 'index.html', 'source_route' => '/wrong', 'whole_page_candidate' => 'blocks-engine/whole-page-candidate/v2') as $field => $value) {
-    $invalid = $candidateInput; $invalid['source_reports']['compiled_site']['runtime_declarations'][0]['payload']['entities'][0][$field] = $value;
-    $invalid['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeList(array(array_diff_key($invalid['source_reports']['compiled_site']['runtime_declarations'][0], array_flip(array('reconciliation_identity', 'payload_hash', 'content_hash')))));
-    $throws(static fn() => (new WordPressSitePlan())->fromCompilerResult($invalid), 'Detached or unsupported whole-page candidate is rejected: ' . $field);
+$unsupportedSchema = $eventDeclaration;
+$unsupportedSchema['payload']['entities'][0]['whole_page_candidate'] = 'blocks-engine/whole-page-candidate/v2';
+foreach (array($unsupportedSchema, array_replace($eventDeclaration, array('kind' => 'configuration'))) as $invalidDeclaration) {
+    $invalid = $candidateInput;
+    $invalid['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeList(array($invalidDeclaration));
+    $throws(static fn() => (new WordPressSitePlan())->fromCompilerResult($invalid), 'Unsupported whole-page candidate schema or declaration kind is rejected.');
 }
-$duplicateCandidate = $candidateInput; $duplicateCandidate['source_reports']['compiled_site']['runtime_declarations'][0]['payload']['entities'][] = $eventRow;
-$duplicateCandidate['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeList(array(array_diff_key($duplicateCandidate['source_reports']['compiled_site']['runtime_declarations'][0], array_flip(array('reconciliation_identity', 'payload_hash', 'content_hash')))));
-$throws(static fn() => (new WordPressSitePlan())->fromCompilerResult($duplicateCandidate), 'Duplicate producer row candidates are rejected.');
 foreach (array('source_route', 'page_reconciliation_identity', 'declaration_reconciliation_identity', 'entity_id') as $field) {
     $stale = $candidatePlan; $stale['pages'][array_search('gathering.html', array_column($stale['pages'], 'source_path'), true)]['whole_page_candidates'][0][$field] = 'stale';
     $stale['plan_identity'] = WordPressSitePlan::planIdentity($stale);

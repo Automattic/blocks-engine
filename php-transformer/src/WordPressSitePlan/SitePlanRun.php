@@ -390,6 +390,7 @@ final class SitePlanRun
             $timer?->progress('compose.site_plan.class_publisher', 1, 1);
         }
         $plan = WordPressSitePlan::withTemplatePartBindingFindings($plan);
+        $plan = WordPressSitePlan::withWholePageCandidateFindings($plan);
         $plan['plan_identity'] ??= WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
@@ -637,7 +638,6 @@ final class SitePlanRun
          // and synced patterns take shared panel content (and its bindings) out
          // of the page. Rebase retained runtime anchors on the final documents.
          $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
-         $pages = WholePageCandidates::attach($pages, $runtimeDeclarations, $runtimeEntityRecords);
          foreach ($pages as &$page) unset($page['_synced_pattern_source']); unset($page);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $syncedPatterns, $bindingTemplates), $assets);
         $taxonomyProjection = TaxonomyProjection::withSettledPresentation($taxonomyProjection, $pages);
@@ -645,6 +645,7 @@ final class SitePlanRun
         // markup for the template units that replace them.
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
+        $pages = WholePageCandidates::attach($pages, $runtimeDeclarations, $runtimeEntityRecords);
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $measuredPostColumn = $this->measuredPostColumn($pages);
         $authoredPage = $this->authoredPage($pages);
@@ -793,7 +794,7 @@ final class SitePlanRun
         // Those views match few of its rules: they load a copy without the
         // rules for elements only the captured documents hold. A store's own
         // views borrow the identity of its first captured product.
-        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents'], WholePageCandidates::first('products', $runtimeDeclarations, $runtimeEntityRecords));
+        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents'], WholePageCandidates::first('products', $pages, $runtimeDeclarations, $runtimeEntityRecords));
         unset($documentsBySource, $deliveredDeclarations, $shared, $sharedRecords, $templateParts, $menuMarkups);
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
