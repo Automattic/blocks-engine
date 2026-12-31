@@ -39,6 +39,7 @@ $linkSystem = $systemFor('#116dff');
 $button = '<!-- wp:button {"className":"blocks-engine-subject","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
 $projectedSpanReader = '.note :is(span:not(:where(.wp-block-navigation-item__label,.blocks-engine-subject:not(.blocks-engine-subject-tag-span))),:where(.blocks-engine-subject-tag-span))[style*=color]{color:var(--note-color,currentColor)!important}';
 $spanSubjectButton = '<!-- wp:button {"className":"blocks-engine-subject blocks-engine-subject-tag-span","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject blocks-engine-subject-tag-span"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
+$linkVariable = array('contains' => array('color:var(--wp--preset--color--'), 'omits' => array('color:#116dff', '"textColor"'));
 $bindings = array();
 foreach (array(
     'contextual heading rule outranks' => array($heading, $importantSystem, '.booking h3{color:#fff!important}', $outranks),
@@ -58,14 +59,14 @@ foreach (array(
     'partial compound subject binds' => array($group('blocks-engine-role-semantic blocks-engine-subject'), $compoundSystem, $compound, array('contains' => array('"textColor":"' . $compoundSlug . '"'), 'omits' => array('#2A493B'))),
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
-    'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    'anchor presence reader keeps the link color inline' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', $linkVariable),
     // A reader of another `*-color` property does not read the text colour.
     'border colour style reader does not guard link' => array($button, $linkSystem, 'a.blocks-engine-subject:not([style*="border-color"]):not([style*="border-top-color"]){border-color:revert!important}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     // A projected span style reader names its subject through :is() and
     // :not(:where(...)) alternatives; classes it excludes or offers as an
     // alternative are not ones every subject carries.
     'projected span style reader does not guard link' => array($button, $linkSystem, $projectedSpanReader, array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
-    'projected span style reader guards its subject' => array($spanSubjectButton, $linkSystem, $projectedSpanReader, array('contains' => array('color:#116dff'))),
+    'projected span presence reader keeps its subject color inline' => array($spanSubjectButton, $linkSystem, $projectedSpanReader, $linkVariable),
     'span important rule does not guard link' => array($button, $linkSystem, 'span{color:red!important}', array('omits' => array('color:#116dff'))),
     'anchor important rule guards link' => array($button, $linkSystem, 'a{color:red!important}', array('contains' => array('color:#116dff'))),
 ) as $name => [$markup, $system, $css, $expected]) {
@@ -135,6 +136,11 @@ $tokens = $cascade->tagTokens('<p>', 'lead', true);
 if (!$cascade->safe('color', $tokens, array(), staysInline: true) || $cascade->safe('color', $tokens, array(), staysInline: true, addsDeclaration: true)) {
     throw new RuntimeException('An inline preset may keep a presence test true, but may not add the tested declaration.');
 }
+$cascade->indexRule('.lead[style$="color"]', 'font-weight:700');
+if ($cascade->safe('color', $tokens, array(), staysInline: true)) {
+    throw new RuntimeException('A suffix test reads the end of a value, not the presence of a declaration.');
+}
+$cascade = new PresetCascade(array());
 $cascade->indexRule('.lead[style*="color"]' . $reader, 'color:red');
 if ($cascade->safe('color', $tokens, array(), staysInline: true) || !$cascade->safe('color', $tokens, array(), preservesStyleText: true)) {
     throw new RuntimeException('A value test still blocks inline binding unless the style text is preserved.');
