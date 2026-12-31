@@ -78,5 +78,5 @@ foreach (array('Quote static' => true, 'Quote resized' => true, 'Quote swapped' 
     if (str_contains($match[2], 'font-size:') || str_contains($match[3], 'font-family')) throw new RuntimeException('Only the family moves, to the quote, and its paragraphs inherit it: ' . $match[0]);
 }
 [$attrs, $tag] = $block('heading', 'Closing heading');
-if (isset($attrs['fontFamily']) || str_contains($tag, 'font-family')) throw new RuntimeException('A contextual heading font still follows the Global Styles heading element.');
+if (!isset($attrs['fontFamily']) || !str_contains($tag, 'has-' . $attrs['fontFamily'] . '-font-family')) throw new RuntimeException('A contextual heading font that differs from the Global Styles heading element is the heading\'s own preset.');
 echo "Paragraph font shorthand preset ownership passed.\n";

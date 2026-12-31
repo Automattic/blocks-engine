@@ -1202,6 +1202,14 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form control row member devices are invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form control row member device is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form control row member is duplicated.')": {
         "class": "integrity",
         "count": 1

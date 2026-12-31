@@ -97,9 +97,14 @@ final class PresetBlockBinding
             return null;
         }
         $className = is_string($attributes->className ?? null) ? $attributes->className : '';
+        // What these classes give is one device's value where the capture
+        // overlay swaps them; bound inline it would outrank the other device's.
+        // A family every device's classes state is still the block's own.
         $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        $deviceClasses = $attributes->metadata->blocksEngineRuntimeAttributes->{CaptureEvidence::DEVICE_CLASS} ?? null;
+        if (null !== $deviceClasses) $observed = isset($observed['font-family']) && is_string($deviceClasses) && $this->cascade->devicesShareFamily($deviceClasses) ? array('font-family' => $observed['font-family']) : array();
         $paintedBy = $className;
-        if (array() === $observed && in_array($name, array('paragraph', 'heading', 'group'), true) && str_contains($className, 'be-inline-geometry-')) {
+        if (array() === $observed && in_array($name, array('paragraph', 'heading', 'group'), true) && str_contains($className, 'be-inline-geometry-') && null === $deviceClasses) {
             // A geometry carrier states a block's box, never its colour or
             // family, so those are still what its authored classes render.
             $authored = preg_replace('/(?<!\S)be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?(?!\S)/', '', $className) ?? $className;
@@ -555,6 +560,7 @@ final class PresetBlockBinding
             // `!important` one keeps winning over the inline preset.
             if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context', '!breakpoint'), true)) $observation = null;
             $slug = $this->values->matchBindingPresetSlug($property, 'fontSize' === $key && is_string($literal) ? $this->values->keywordFontSize($this->values->resolve($literal)) : $literal, $observation);
+            if (null === $slug && 'fontFamily' === $key && is_string($literal)) $slug = $this->theme->headingTypefaceSlug($html, $this->values->resolve($literal));
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without
@@ -569,7 +575,7 @@ final class PresetBlockBinding
             // Nor may a class outlive the inline style another device swaps
             // out, unless the block needs none and inherits the family.
             $perDevice = is_string($literal) && isset($deviceInline[$property])
-                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal), $tokens));
+                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal), $tokens, true));
             if ($important || $perDevice || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
@@ -580,7 +586,7 @@ final class PresetBlockBinding
             }
             // Element defaults own matching fonts; a preset class would pin
             // the block to the imported font after a Global Styles change.
-            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''), $tokens)) {
+            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''), $tokens, is_string($literal))) {
                 $attributes->{$attribute} = $slug;
                 $d->addClasses[] = sprintf($presetClass, $slug);
             }

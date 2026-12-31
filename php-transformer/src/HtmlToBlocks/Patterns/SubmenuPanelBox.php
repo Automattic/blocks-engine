@@ -41,7 +41,11 @@ final class SubmenuPanelBox
         $css = $placedAboveItem ? '' : $this->offsets($panel);
         $css .= self::reset('margin', $this->lengths($panel, self::sides('margin')));
         $padded = $this->firstWith($boxes, 'padding');
-        $css .= self::reset('padding', null === $padded ? '' : $this->lengths($boxes[$padded], self::sides('padding')));
+        $list = $boxes[count($boxes) - 1];
+        $holdsList = in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true);
+        $nested = $holdsList ? $this->nestedPadding($boxes) : '';
+        if ( '' !== $nested ) $padded = count($boxes) - 1;
+        $css .= self::reset('padding', '' !== $nested ? $nested : ( null === $padded ? '' : $this->lengths($boxes[$padded], self::sides('padding')) ));
         $framed = $this->firstWith($boxes, 'border');
         $border = '';
         foreach ( null === $framed ? array() : $this->values($boxes[$framed], array_merge(self::sides('border'), array( 'border-width', 'border-style', 'border-color' ))) as $property => $value ) $border .= self::declaration($property, $value);
@@ -73,7 +77,49 @@ final class SubmenuPanelBox
         $transform = $this->values($panel, array( 'transform' ))['transform'] ?? '';
         if ( '' !== $transform && ( $this->opensOnItemState($panel) || 'none' === ( $this->values($panel, array( 'display' ), false)['display'] ?? '' ) ) ) $css .= self::declaration('transform', $transform);
 
-        return $css;
+        return $css . ( $holdsList ? $this->columns($list) : '' );
+    }
+
+    /**
+     * The padding of several boxes nested around the list, added up; empty when
+     * fewer than two have any, one is not in px, or one of them states a width
+     * that the padding of another lies outside of.
+     *
+     * @param list<DOMElement> $boxes
+     */
+    private function nestedPadding(array $boxes): string
+    {
+        $sum = array( 0.0, 0.0, 0.0, 0.0 );
+        $padded = 0;
+        foreach ( $boxes as $index => $box ) {
+            $values = $this->values($box, array_merge(self::sides('padding'), array( 'width', 'box-sizing' )));
+            $sides = isset($values['padding']) ? CssValueInspector::expandBoxShorthand($values['padding']) : array( '0', '0', '0', '0' );
+            foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side => $name ) $sides[$side] = $values['padding-' . $name] ?? $sides[$side];
+            $lengths = array();
+            foreach ( $sides as $value ) {
+                if ( 1 !== preg_match('/^(?:(\d+|\d*\.\d+)px|0)$/D', trim((string) $value), $match) ) return '';
+                $lengths[] = (float) ( $match[1] ?? 0 );
+            }
+            $own = array() !== array_filter($lengths);
+            $width = $values['width'] ?? 'auto';
+            if ( 'auto' !== $width && ( 0 < $index ? '100%' !== $width : $own && 'border-box' !== ( $values['box-sizing'] ?? '' ) ) ) return '';
+            if ( $own ) ++$padded;
+            foreach ( $lengths as $side => $length ) $sum[$side] += $length;
+        }
+
+        return $padded < 2 ? '' : 'padding:' . implode(' ', array_map(static fn (float $length): string => 0.0 === $length ? '0' : round($length, 4) . 'px', $sum)) . ';';
+    }
+
+    /** The columns the source list flows its entries in (`column-count:3`). Core's flex column would ignore them. */
+    private function columns(DOMElement $list): string
+    {
+        $css = '';
+        foreach ( $this->values($list, array( 'columns', 'column-count', 'column-width', 'column-gap', 'gap' )) as $property => $value ) {
+            $value = trim($this->styles->customProperties->resolveAtViewport($value, $list, self::WIDTH));
+            if ( 1 === preg_match('/^[a-z0-9.%+*\/() -]+$/iD', $value) && ! str_contains($value, 'var(') ) $css .= $property . ':' . $value . ';';
+        }
+
+        return 1 === preg_match('/(?:^|;)(?:columns|column-count|column-width):(?!auto;)/', $css) ? 'display:block!important;' . $css : '';
     }
 
     /** The box from the list outwards that the source takes out of flow. */

@@ -106,6 +106,14 @@ No pure-PHP Zstandard decoder is bundled today. Unsupported runtimes report `fig
 
 ### Fixture Matrix Bench
 
+> **Not on current Homeboy:** the `homeboy bench` commands below were removed in Homeboy v0.526.0, and DOM-box capture uses `homeboy tunnel`, removed in v0.438.0. Until [#10789](https://github.com/Automattic/blocks-engine/issues/10789) is fixed, run the bench script directly.
+
+Run the bench script directly:
+
+```sh
+node figma-transformer/bench/figma-fixture-matrix.bench.mjs --fixture=/path/to/fixture.fig
+```
+
 The Homeboy fixture matrix bench shells out to `scripts/figma-fixture-matrix.php`, reads its `summary.json`, and reports duration, fixture-count, failure-count, per-fixture timing, and available quality counters as Homeboy metrics. Fixture files are intentionally supplied out of tree.
 
 Run a single local fixture:
@@ -128,12 +136,6 @@ Run a fixture corpus manually:
 
 ```sh
 homeboy bench --rig figma-transformer-fixture-matrix --profile fixture-matrix --setting-json bench_env='{"FIGMA_FIXTURE_MATRIX_FIXTURES":["/path/to/fixture-a.fig","/path/to/fixture-b.fig","/path/to/fixture-c.fig"]}' --path /path/to/blocks-engine
-```
-
-The bench script is also directly runnable for local debugging:
-
-```sh
-node figma-transformer/bench/figma-fixture-matrix.bench.mjs --fixture=/path/to/fixture.fig
 ```
 
 ### Large `.fig` Memory Profiles

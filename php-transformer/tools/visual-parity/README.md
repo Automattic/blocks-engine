@@ -58,7 +58,7 @@ npm --prefix php-transformer/tools/visual-parity run install:browsers
 node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs --preflight
 ```
 
-Capture DOM-box evidence for a generated static HTML artifact root:
+Capture DOM-box evidence for a generated static HTML artifact root. This command needs a Homeboy older than v0.438.0, which removed `homeboy tunnel` ([#10789](https://github.com/Automattic/blocks-engine/issues/10789)); on a current one, serve the directory yourself and use the `HOMEBOY_DOM_BOX_BASE_URL` form below:
 
 ```sh
 HOMEBOY_DOM_BOX_CAPTURE_COMMAND='node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs' \

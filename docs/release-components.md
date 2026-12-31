@@ -6,9 +6,26 @@ commit. A package whose tests fail is not released. Commits that land meanwhile
 ship in the next run; Homeboy merges the release commit back into `trunk`. The
 release jobs are serialized because each one pushes to `trunk`.
 
+## Import corpus
+
+`php-transformer` also waits for the import corpus: real sites, imported with
+the exact commit and compared with the last release. The `corpus` job asks for
+it by setting the commit status `import-loop/corpus` to `pending` with a
+description that starts with `release:`. The
+[import loop](https://github.com/Automattic/static-site-importer/blob/main/docs/lab/import-loop.md)
+measures the commit on its Lab machine and answers with the same status.
+
+- **A site got worse:** nothing is released. Fix it on `trunk`; the next run
+  measures the new tip.
+- **No verdict within 90 minutes:** the job fails. The request stays open, so
+  re-run the job once the Lab has answered.
+- **The Lab is down and a release can't wait:** run the workflow by hand with
+  `dry-run` off and `skip-corpus` on.
+
 ## Native Publication
 
-- `@automattic/blocks-engine` publishes through the Node.js Homeboy extension.
+- `@automattic/blocks-engine` is released through the Node.js Homeboy extension;
+  it does not reach npm yet (see [Registry credentials](#registry-credentials)).
 - `php-transformer` creates its WordPress release archive and publishes the
   `php-transformer/` prefix to
   `Automattic/blocks-engine-php-transformer`. Its source
@@ -28,31 +45,26 @@ mirror repository, npm registry, or release tags themselves.
 
 ## Pins
 
-The workflow uses released tags, verified by resolving each tag's peeled
-commit directly:
+`release.yml` holds the pins; this page does not repeat the versions. Each job
+pins three things:
 
-| Capability | Repository | Pinned tag | Peeled commit |
-| --- | --- | --- | --- |
-| Component release workflow and native Git operation routing | `Extra-Chill/homeboy-action` | `v2.19.1` | `d9c6d0ee1560612f55645b4b94d0f45ae7dba9b3` |
-| `nodejs` extension | `Extra-Chill/homeboy-extensions` | `nodejs-v3.7.4` | `c9a119745e5d961dccb0206e1231faa01c62f0ae` |
-| `wordpress` extension | `Extra-Chill/homeboy-extensions` | `wordpress-v3.48.6` | `7f28a979517a96e003d0510d64bc5139c259837d` |
+- `uses:` and `action-ref` select the same `Extra-Chill/homeboy-action` release.
+- `extension-ref` is a release tag in the `Extra-Chill/homeboy` monorepo for the
+  extension that component declares: `nodejs` for `packages/blocks-engine`,
+  `wordpress` for the two PHP packages. Leaving it empty installs the default
+  branch instead of a release.
 
-Each `extension-ref` matches the extension declared by that component. The
-pin is required because an empty extension revision floats to the extension
-repository's default branch rather than a released version.
+## Mirror and Packagist
 
-## Subtree Verification
+Packagist indexes the read-only mirror
+`Automattic/blocks-engine-php-transformer`, never this monorepo. Issues stay
+disabled there. `php-transformer/tests/packaging/dist-shape.php` checks what the
+published package contains.
 
-Native Git subtree publication (`homeboy git subtree`) is available in
-released Homeboy `v0.383.4`. Verification used the actual release
-binary and disposable local bare repositories. Preview exited 0 without
-creating refs; `--apply` exited 0 and published a tree identical to the
-source subtree; a re-run reported `already-identical`; `--branch-only` left
-tags untouched; normal mode published the configured tag; and sibling
-components remained excluded. The success-path serialization failure found
-in Homeboy `v0.383.0` is fixed in `v0.383.4`.
+Plugins that ship the package inside a ZIP own any dependency prefixing; the
+package itself is published unprefixed.
 
-The historical `backfill.sh` remains only as disaster recovery after loss of
+`php-transformer/tools/packagist-split/backfill.sh` remains only as disaster recovery after loss of
 the mirror repository. It calls the same native Homeboy subtree command for
 each historical `php-transformer-v*` source tag and for `origin/trunk`; routine
 trunk mirroring uses the job above.
@@ -63,20 +75,14 @@ The PHP subtree destination uses the existing
 `PHP_TRANSFORMER_MIRROR_DEPLOY_KEY` repository secret through the action's
 `ssh-key` input. GitHub host verification is pinned in the workflow.
 
-Npm publication for the JavaScript package remains blocked on the upstream
-credential contract tracked in `Extra-Chill/homeboy-action#492`. No released
-contract report was available while updating this PR, so no raw consumer-side
-`npm publish` step is added. After an action release carries that contract,
-operators must provision the repository's npm publishing credential or trusted
-publishing configuration according to that released contract.
+Releases of `@automattic/blocks-engine` are GitHub releases with an attached
+tarball. They do not reach npm: the newest version there is 0.2.2, from June
+2026, because the repository has no npm publishing credential. Install a newer
+version from the release tarball.
 
-## Activation Checklist
+## Required Secrets
 
-- `PHP_TRANSFORMER_MIRROR_DEPLOY_KEY` in `Automattic/blocks-engine`, with
-  write access to `Automattic/blocks-engine-php-transformer`.
-- `HOMEBOY_APP_ID` and `HOMEBOY_APP_PRIVATE_KEY` are optional; provision them
-  only if release commits and tags should use a GitHub App identity.
-- Npm credentials remain blocked until the released action contract exists.
-
-No merge, release, publication, tag, or secret change is performed by this
-repository change.
+- `PHP_TRANSFORMER_MIRROR_DEPLOY_KEY`: a deploy key with write access to
+  `Automattic/blocks-engine-php-transformer`.
+- `HOMEBOY_APP_ID` and `HOMEBOY_APP_PRIVATE_KEY`: optional; they make release
+  commits and tags use a GitHub App identity.

@@ -96,7 +96,9 @@ final class ContextTextPaint
         // observed by, so the wrapper is the only owner their font can have.
         // A quote's paragraphs inherit its font, so the quote owns it for them,
         // as a list item or a group does for the text and buttons it holds.
-        $ownsFont = $paragraph || $group || $quote || 'core/list-item' === $name;
+        // A heading states its own too: preset binding drops it again where
+        // the theme's heading style gives the same font.
+        $ownsFont = $paragraph || $group || $quote || in_array($name, array( 'core/heading', 'core/list-item' ), true);
         $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
@@ -128,11 +130,15 @@ final class ContextTextPaint
         // A paragraph made around a lone link does not carry the link's
         // classes, so no class-list observation gives it their recipe either.
         $aroundLink = $paragraph && null !== $fontShorthand && 'a' === strtolower($sourceElement->tagName);
-        if ( $setsFont && ( $aroundLink || '!context' === ( $origins[$fontProperty] ?? null ) || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        // `.item .title` restating `.title` or `h3` is one more rule that can
+        // keep a Global Styles font from the heading.
+        $restatedByContext = 'core/heading' === $name && $this->styleResolver->contextRuleSets($sourceElement, $fontProperty);
+        if ( $setsFont && ( $aroundLink || '!context' === ( $origins[$fontProperty] ?? null ) || $restatedByContext || $this->styleResolver->deviceSheetSets($sourceElement, $fontProperty) ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
-            && ( null === $fontShorthand || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font-family') ) ) {
+            && ! $this->styleResolver->conditionalStyle()->variesFontFamily($sourceElement, null === $fontShorthand
+                ? $this->styleResolver->customProperties->resolve((string) $resting['font-family'], $sourceElement)
+                : $this->styleResolver->conditionalStyle()->viewportInvariantFontFamily($sourceElement, $fontShorthand)) ) {
             if ( null === $fontShorthand ) {
                 $wanted['font-family'] = array( 'font', 'font-family' );
             } else {
@@ -158,6 +164,10 @@ final class ContextTextPaint
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
         if ( '' !== $everyWidthColor ) {
             $declarations['color'] = $everyWidthColor;
+        }
+        // variesFontFamily() read the same family at every breakpoint.
+        if ( isset($wanted['font-family']) ) {
+            $declarations['font-family'] = $resting['font-family'];
         }
         $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
         foreach ( $wanted as $property => $spellings ) {
@@ -335,8 +345,9 @@ final class ContextTextPaint
     /**
      * Whether the group wraps text no text element holds
      * (`<div><div><span>12 €</span></div></div>`), which imports as synthetic
-     * paragraphs. An icon or a select beside the text is not that text: the
-     * icon takes no text paint, and the select keeps the paint it had.
+     * paragraphs. An icon, a select or an empty link beside the text is not
+     * that text: the icon takes no text paint, the select keeps the paint it
+     * had, and the link (a fade or a click area over the text) has no text.
      */
     private static function wrapsLooseText(DOMElement $sourceElement): bool
     {
@@ -348,7 +359,8 @@ final class ContextTextPaint
         while ( null !== ( $element = array_pop($pending) ) ) {
             $text = $text || SourceDom::hasDirectText($element);
             foreach ( $element->childNodes as $child ) {
-                if ( ! $child instanceof DOMElement || in_array(strtolower($child->tagName), array( 'svg', 'img', 'select' ), true) ) {
+                if ( ! $child instanceof DOMElement || in_array(strtolower($child->tagName), array( 'svg', 'img', 'select' ), true)
+                    || ( 'a' === strtolower($child->tagName) && null === $child->firstElementChild && '' === trim($child->textContent) ) ) {
                     continue;
                 }
                 if ( ! in_array(strtolower($child->tagName), array( 'div', 'span' ), true) ) {

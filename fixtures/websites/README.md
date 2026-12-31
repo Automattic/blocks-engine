@@ -28,7 +28,8 @@ The corpus is organized into three stages:
   after an SSI fixture-matrix run grades it `solved_candidate` and the move is
   reviewed and performed as `git mv`.
 
-See `../solved/README.md` for the promotion and regression contract.
+See [the solved corpus](../solved/README.md) for the promotion and regression contract, and the importer's
+[fixture matrix guide](https://github.com/Automattic/static-site-importer/blob/main/docs/lab/fixture-matrix.md) for how to run the corpus.
 
 Each fixture directory contains:
 

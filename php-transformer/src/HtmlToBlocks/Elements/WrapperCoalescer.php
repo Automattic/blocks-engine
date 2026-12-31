@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
@@ -123,23 +124,21 @@ final class WrapperCoalescer
     public function compressProjectedGroupChains(array $blocks): array
     {
         $this->documentFloor = $this->foldedDepth($blocks, 1);
+        $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
+        $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+        // Folding for the ratio is worth its shells only when folding every
+        // run it may fold brings the document within that budget. The
+        // policy counts a shell with content as content, not as a wrapper.
+        $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+        $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+        $this->wrapperBudgetExceeded = array() !== $runs
+            && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         return $this->compressGroupChains($blocks, 1, 1);
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
     private function compressGroupChains(array $blocks, int $depth, int $savedDepth, bool $insideDialog = false, bool $insideRegionChain = false): array
     {
-        if (1 === $depth) {
-            $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
-            // Folding for the ratio is worth its shells only when folding every
-            // run it may fold brings the document within that budget. The
-            // policy counts a shell with content as content, not as a wrapper.
-            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
-            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
-            $this->wrapperBudgetExceeded = array() !== $runs
-                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
-        }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
         // height of the tallest of them at its most compressed.
@@ -1592,8 +1591,8 @@ final class WrapperCoalescer
     /** Elements {@see self::rulesAreCompiled()} reads before it keeps the wrapper unproven. */
     private const COMPILED_RULES_ELEMENT_BUDGET = 4000;
 
-    /** @var array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}|null */
-    private ?array $authoredSelectors = null;
+    /** @var array<string, array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}> By the frame scopes left out. */
+    private array $authoredSelectors = array();
 
     private const USER_ACTION_STATE = '/(?<![:\\\\]):(?:hover|focus-visible|focus-within|focus|visited|active|target)(?![\w-])/i';
 
@@ -1616,7 +1615,10 @@ final class WrapperCoalescer
      */
     public function rulesAreCompiled(DOMElement $wrapper): bool
     {
-        $authored = $this->authoredSelectors ??= $this->indexAuthoredSelectors();
+        // An inlined frame's rules reach no element outside it, wherever a
+        // wrapper around the frame goes.
+        $otherFrames = $this->session->authorStyleAnalysis()->otherFrameScopes($wrapper);
+        $authored = $this->authoredSelectors[implode(' ', $otherFrames)] ??= $this->indexAuthoredSelectors($otherFrames);
         foreach (SourceDom::classNames($wrapper) as $class) {
             if (isset($authored['tokens']['.' . $class])) return false;
         }
@@ -1659,16 +1661,17 @@ final class WrapperCoalescer
      * matched without its pseudo-element and pseudo-classes, so it matches
      * at least where it could; one the matcher cannot read matches anywhere.
      *
+     * @param list<string> $otherFrames Scopes whose rules are left out.
      * @return array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}
      */
-    private function indexAuthoredSelectors(): array
+    private function indexAuthoredSelectors(array $otherFrames): array
     {
         $index = array('tokens' => array(), 'local' => array(), 'descendant' => array(), 'structural' => array());
         $universal = CssSelectorMatcher::parse('*');
         foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
             foreach ($rule['selectors'] as $entry) {
                 $text = trim((string) preg_replace('~/\*.*?\*/~s', '', (string) $entry['selector']));
-                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text)) continue;
+                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text) || AuthorStyleAnalysis::isScopedTo($text, $otherFrames)) continue;
                 $bare = (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', '[]', $text);
                 if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $bare, $tokens, PREG_SET_ORDER)) {
                     foreach ($tokens as $token) $index['tokens'][$token[1] . stripslashes($token[2])] = true;
@@ -2312,7 +2315,7 @@ final class WrapperCoalescer
 
     private function sourceDigest(DOMElement $element): string
     {
-        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+        return SourceDom::fallbackSummary($element, $this->session->authorSelectorProjectionState()->tagMarkers())['digest'];
     }
 
     /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
