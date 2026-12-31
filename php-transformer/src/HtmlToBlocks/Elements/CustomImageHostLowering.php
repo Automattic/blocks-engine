@@ -158,10 +158,10 @@ final class CustomImageHostLowering implements ElementConverter
     }
 
     /**
-     * Lowers `a > box… > host > img`, where the link has no identity of its
-     * own: the image carries the link (core/image's own href, as for a link
-     * straight around the host) and each presentation box between the link
-     * and the host stays a native container in source order. Returns null,
+     * Lowers `a > box… > host > img`: each presentation box between the link
+     * and the host stays a native container in source order. A link given
+     * here has no box of its own and goes on the image (core/image's own
+     * href, as for a link straight around the host). Returns null,
      * keeping the retained link shell, when the host has no native image, its
      * own box would still need a layout shell, or a box is neither a div nor a
      * span whose display is authored.
@@ -169,7 +169,7 @@ final class CustomImageHostLowering implements ElementConverter
      * @param list<DOMElement> $boxes Outermost first.
      * @return array<string, mixed>|null
      */
-    public function linkedNativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, DOMElement $link): ?array
+    public function nativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, ?DOMElement $link = null): ?array
     {
         foreach ($boxes as $box) {
             // An authored display lays a span out exactly as a div.
