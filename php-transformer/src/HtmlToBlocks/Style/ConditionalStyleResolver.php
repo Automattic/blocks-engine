@@ -177,6 +177,9 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         // read per side, so a side every device agrees on stays native.
         foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
             if (1 === preg_match('/^(margin|padding)-(?:top|right|bottom|left)$/', $property, $box)) {
+                // The capture swaps the whole style attribute per device, so a
+                // side it states here stays native and leaves with it.
+                if (SourceDeclarations::declares($sourceInline, $property)) continue;
                 // Keep only the invariant sides of a shorthand. Otherwise the
                 // block mapper expands it and puts the withheld side back inline.
                 $declarations = self::splitBoxForDeviceSide($declarations, $box[1]);
