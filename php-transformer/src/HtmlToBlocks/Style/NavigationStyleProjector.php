@@ -186,7 +186,8 @@ final class NavigationStyleProjector
         return '' === $css ? array() : array( new CascadeRule(CascadeLayer::DIRECT_NAVIGATION_REPAIR, $css) );
     }
 
-    public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss = '', string $serializedBlocks = ''): void
+    /** @param list<string> $closedStateRepairs */
+    public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss, string $serializedBlocks, array $closedStateRepairs): void
     {
         $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         $rules = array_merge(
@@ -355,9 +356,7 @@ final class NavigationStyleProjector
             $rules[] = ':root body{overflow:auto!important;height:auto!important;min-height:100%!important;width:auto!important}';
         }
 
-        foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
-            $rules[] = $repairRule;
-        }
+        array_push($rules, ...$closedStateRepairs);
         array_push($rules, ...( new OffCanvasDrawers($this->session, $this->styleResolver->authorViewport) )->editorRestRules());
 
         $this->context->materializeStylesheetAsset($rules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor');

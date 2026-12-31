@@ -122,8 +122,9 @@ final class AuthorStylesheetMaterialization
     /**
      * @param array<int, array<string, mixed>> $sourceProvenance
      * @param list<array{path: string, content: string, bytes: int, hash: string, source_hash: string}> $authorStylesheetProjections
+     * @return list<string> Closed-state repairs shared by the front end and editor.
      */
-    public function materialize(string $html, string $staticCss, bool $includeAuthorStyles = true, string $serializedBlocks = '', array $sourceProvenance = array(), array $authorStylesheetProjections = array(), ?string $sourceLayerOrder = null): void
+    public function materialize(string $html, string $staticCss, bool $includeAuthorStyles = true, string $serializedBlocks = '', array $sourceProvenance = array(), array $authorStylesheetProjections = array(), ?string $sourceLayerOrder = null): array
     {
         $beforeAuthorCssParts = array();
         $authorCssParts = array();
@@ -215,7 +216,11 @@ final class AuthorStylesheetMaterialization
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationItemStateAnchorRules($serializedBlocks, $sourceProvenance));
         $afterAuthorCss->absorb($this->navigationStyleProjector->directNavigationSupportCss($serializedBlocks));
         $afterAuthorCss->absorb($this->session->generatedSupportStylesheetState()->buttonAfterAuthorCss());
-        $afterAuthorCss->addAll(CascadeLayer::CLOSED_STATE_REPAIR, $this->styleResolver->hiddenState()->closedStateRepairCssRules());
+        $closedStateRepairs = $this->styleResolver->hiddenState()->closedStateRepairCssRules(
+            $this->emittedStyleMarkup,
+            '' !== trim($authorCss) ? $authorCss : $this->canvasCss()
+        );
+        $afterAuthorCss->addAll(CascadeLayer::CLOSED_STATE_REPAIR, $closedStateRepairs);
         // A captured reveal whose driver did not survive import must still
         // settle at the appearance it was travelling towards, not at the hidden
         // keyframe it starts from (#239). Read the projected author CSS the
@@ -282,6 +287,8 @@ final class AuthorStylesheetMaterialization
             $includeAuthorStyles,
             array() !== $this->session->authorStyleAnalysis()->stylesheetAssets()
         );
+
+        return $closedStateRepairs;
     }
 
     private function namesAuthorOwnedLayer(string $layerOrderStatement): bool

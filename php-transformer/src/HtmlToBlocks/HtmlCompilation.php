@@ -1643,7 +1643,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $authorStylesheetProjections = $timer->measure('transform.serialization.author_stylesheet_projections', fn (): array => $authorStylesheets->projections());
         $runtimeScriptProjections = RuntimeScriptProjections::collect($this->session);
         $timer->start('transform.stylesheet_materialization');
-        $authorStylesheets->materialize(
+        $closedStateRepairs = $authorStylesheets->materialize(
             $html,
             $staticCss,
             true !== ($options['skip_author_stylesheet_materialization'] ?? false),
@@ -1658,7 +1658,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->navigationStyleProjector->materializeEditorStaticStateStylesheet(
             $authorStylesheets->canvasCss()
             . ( '' === $authorStylesheets->contentBoxCss() ? '' : "\n\n" . $authorStylesheets->contentBoxCss() ),
-            $serializedBlocks
+            $serializedBlocks,
+            $closedStateRepairs
         );
         // Publish declaration addresses only after every generated support
         // family has contributed. Provisional source bindings never escape
