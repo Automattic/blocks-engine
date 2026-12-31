@@ -34,6 +34,7 @@ final class CapturedDialogProjector
      * says nothing about how the panel looks: a node's number, a control's
      * recorded value, and the binding of a control that closes the dialog.
      */
+    private const INLINE_HIDDEN_PATTERN = '/(?<![\w-])display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)/i';
     private const ONE_COPY_EVIDENCE = array(BoxTree::NODE_ATTRIBUTE, CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
 
     private const TRIGGER_COPY_DEVICES = array('mobile', 'tablet');
@@ -1147,7 +1148,7 @@ final class CapturedDialogProjector
                 }
                 // A panel with a resting snapshot is adopted whole: the panel
                 // itself, at its resting presentation, becomes the dialog.
-                $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
+                $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
                 // A control the capture saw close the panel is its close control
                 // whatever its label or tag, so none is added beside it.
@@ -1529,7 +1530,7 @@ final class CapturedDialogProjector
         $root = (new DOMXPath($envelope))->query('//*[@data-dialog-root="true"]')?->item(0);
         $native = $root instanceof DOMElement ? $this->soleElementChild($root) : null;
         if (! $native instanceof DOMElement || 'dialog' !== strtolower($native->tagName) || $native->hasAttribute('open')) return null;
-        $content = HtmlSerialization::parseFragment($this->restPanel($document, $panel, $resting, $trigger));
+        $content = HtmlSerialization::parseFragment($this->restPanel($document, $panel, $resting, array($trigger)));
         $rest = (new DOMXPath($content))->query('//*[@id=' . $this->xpathLiteral($panel->getAttribute('id')) . ']')?->item(0);
         if (! $rest instanceof DOMElement) return null;
         // A closed `<dialog>` shows nothing, so the class it has while open is
@@ -1547,10 +1548,12 @@ final class CapturedDialogProjector
      * The panel's markup at its resting presentation, without capture-only
      * attributes. The dialog wrapping it opens it to its opened presentation.
      *
-     * @param array{closed:array{class:?string, style:?string}} $resting
+     * @param array{closed:array{class:?string, style:?string}, hidden?:bool} $resting
+     * @param non-empty-list<DOMElement> $triggers
      */
-    private function restPanel(DOMDocument $document, DOMElement $panel, array $resting, DOMElement $trigger): string
+    private function restPanel(DOMDocument $document, DOMElement $panel, array $resting, array $triggers): string
     {
+        $trigger = $triggers[0];
         $copy = $panel->cloneNode(true);
         if (! $copy instanceof DOMElement) return '';
         foreach (array('class', 'style') as $name) {
@@ -1599,8 +1602,76 @@ final class CapturedDialogProjector
             }
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT, CaptureEvidence::DIALOG_ANCHOR) as $attribute) $copy->removeAttribute($attribute);
+        if (true === ($resting['hidden'] ?? null) || self::hidesInline((string) ($resting['closed']['style'] ?? ''))) $this->keepEntriesPerTrigger($copy, $triggers);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * One panel can list different entries for each of its triggers: a menu
+     * that lists what did not fit in its row holds more on a phone. The entries
+     * are one list with some of them hidden, so keep that one list, and name on
+     * each entry the triggers it stays hidden for.
+     *
+     * @param list<DOMElement> $triggers
+     */
+    private function keepEntriesPerTrigger(DOMElement $panel, array $triggers): void
+    {
+        $entries = array();
+        $hiddenFor = array();
+        foreach ($triggers as $index => $trigger) {
+            $html = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true)['html'] ?? null;
+            $state = is_string($html) ? HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $html . '</div>') : null;
+            $root = null !== $state ? (new DOMXPath($state))->query('//*[@data-dialog-root="true"]')?->item(0) : null;
+            $pairs = $root instanceof DOMElement ? $this->pairedElements($panel, $root) : null;
+            if (null === $pairs) return;
+            foreach ($pairs as $at => [$entry, $seen]) {
+                $entries[$at] = $entry;
+                if ($seen->hasAttribute('hidden') || self::hidesInline($seen->getAttribute('style'))) $hiddenFor[$at][] = $index + 1;
+            }
+        }
+        foreach ($hiddenFor as $at => $numbers) {
+            if (count($numbers) === count($triggers)) continue;
+            $entry = $entries[$at];
+            $entry->removeAttribute('hidden');
+            $entry->removeAttribute('aria-hidden');
+            $style = trim(preg_replace(self::INLINE_HIDDEN_PATTERN, '', $entry->getAttribute('style')) ?? '');
+            if ('' === $style) $entry->removeAttribute('style'); else $entry->setAttribute('style', $style);
+            $classes = array_map(static fn(int $number): string => RenderMetadataVocabulary::DIALOG_HIDDEN_FOR_TRIGGER . $number, $numbers);
+            $entry->setAttribute('class', trim($entry->getAttribute('class') . ' ' . implode(' ', $classes)));
+        }
+    }
+
+    private static function hidesInline(string $style): bool
+    {
+        return 1 === preg_match(self::INLINE_HIDDEN_PATTERN, $style);
+    }
+
+    /**
+     * The elements of two copies of one content, side by side; null when their
+     * elements or text differ.
+     *
+     * @return list<array{DOMElement, DOMElement}>|null
+     */
+    private function pairedElements(DOMElement $one, DOMElement $other): ?array
+    {
+        $filled = static fn(DOMNode $node): bool => $node instanceof DOMElement || '' !== trim($node->textContent ?? '');
+        $children = array_values(array_filter($this->contentNodes($one), $filled));
+        $others = array_values(array_filter($this->contentNodes($other), $filled));
+        if (count($children) !== count($others)) return null;
+        $pairs = array();
+        foreach ($children as $index => $child) {
+            $twin = $others[$index];
+            if (! $child instanceof DOMElement || ! $twin instanceof DOMElement) {
+                if ($child->nodeType !== $twin->nodeType || trim($child->textContent) !== trim($twin->textContent)) return null;
+                continue;
+            }
+            $inner = $child->tagName === $twin->tagName ? $this->pairedElements($child, $twin) : null;
+            if (null === $inner) return null;
+            array_push($pairs, array($child, $twin), ...$inner);
+        }
+
+        return $pairs;
     }
 
     /**
@@ -1704,8 +1775,9 @@ final class CapturedDialogProjector
     /** Whether two elements hold the same source markup, whatever evidence and close marks either copy carries. */
     private function sameMarkup(DOMElement $one, DOMElement $other): bool
     {
-        $children = $this->contentNodes($one);
-        $others = $this->contentNodes($other);
+        $filled = static fn(DOMNode $node): bool => $node instanceof DOMElement || '' !== trim($node->textContent ?? '');
+        $children = array_values(array_filter($this->contentNodes($one), $filled));
+        $others = array_values(array_filter($this->contentNodes($other), $filled));
         if (count($children) !== count($others)) return false;
         $authored = static function (DOMElement $element): array {
             $attributes = array();

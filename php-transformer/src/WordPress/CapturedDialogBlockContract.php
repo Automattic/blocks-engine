@@ -309,6 +309,17 @@ class CapturedDialogBlockContract
         var node = control( trigger );
         return ! node.getClientRects().length && trigger.offsetWidth && trigger.offsetHeight ? trigger : node;
     }
+    // A row item can open the menu on one device and be an ordinary link on
+    // another. While its link shows, the item leads there and opens nothing.
+    function isPlainItem( trigger ) {
+        var link = control( trigger );
+        return trigger.matches( 'li' ) && link !== trigger && link.matches( 'a[href]' ) && link.getClientRects().length > 0 && Array.from( trigger.querySelectorAll( '.__DESKTOP_ONLY__,.__MOBILE_ONLY__' ) ).some( function( node ) { return ! node.contains( link ) && ! node.getClientRects().length; } );
+    }
+    // The source can list different entries for each of a panel's triggers.
+    function showEntries( dialog, trigger ) {
+        var number = tokens( dialog.getAttribute( 'data-blocks-engine-triggers' ) ).indexOf( trigger.id ) + 1;
+        dialog.querySelectorAll( '[class*="__HIDDEN_FOR__"]' ).forEach( function( entry ) { entry.classList.toggle( 'captured-dialog-hidden-entry', entry.classList.contains( '__HIDDEN_FOR__' + number ) ); } );
+    }
     // A source close control is a native button once converted, so it is
     // recognized by its accessible name as well as the explicit marker. A
     // control the capture bound as its panel's close keeps that binding.
@@ -423,6 +434,7 @@ class CapturedDialogBlockContract
         // that opens a panel says whether it is open.
         function expanded( value ) { triggers.forEach( function( trigger ) {
             var node = control( trigger );
+            if ( isPlainItem( trigger ) ) { node.removeAttribute( 'aria-expanded' ); return; }
             if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value && ( ! dropdown || trigger === opener ) ? 'true' : 'false' );
         } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
@@ -485,6 +497,7 @@ class CapturedDialogBlockContract
             restoreOpener = applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
+            showEntries( dialog, trigger );
             var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
             if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
             if ( ! alreadyOpen ) {
@@ -499,7 +512,7 @@ class CapturedDialogBlockContract
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
             if ( ! isOverflowTrigger( trigger ) ) return;
-            function reveal() { if ( ! returningFocus && ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger ); }
+            function reveal() { if ( ! returningFocus && ! isPlainItem( trigger ) && ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger ); }
             function dismiss() {
                 if ( opener === trigger && dialog.hasAttribute( 'open' ) && ! trigger.matches( ':hover,:focus-within' ) && ! dialog.matches( ':hover,:focus-within' ) ) close();
             }
@@ -579,6 +592,7 @@ class CapturedDialogBlockContract
         var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
         if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
+            if ( isPlainItem( trigger ) ) return;
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
             var index;
             if ( binding ) {
@@ -649,6 +663,7 @@ JS;
         $style = 'dialog[data-blocks-engine-triggers]:not([open]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]:not([open]):not([data-blocks-engine-resting="authored"]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers][data-blocks-engine-trigger-rendered]:not([open]){display:none!important}'
+            . '.captured-dialog-hidden-entry{display:none!important}'
             . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content,dialog[data-blocks-engine-triggers] > .captured-dialog-closed-content{display:none!important}'
             . ':is([data-blocks-engine-resting],dialog[data-blocks-engine-triggers]) > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
@@ -678,7 +693,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_TRIGGER_LABEL__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_TRIGGER_LABEL, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_TRIGGER_LABEL__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__', '__DESKTOP_ONLY__', '__MOBILE_ONLY__', '__HIDDEN_FOR__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_TRIGGER_LABEL, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS, RenderMetadataVocabulary::DIALOG_HIDDEN_FOR_TRIGGER), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

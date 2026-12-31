@@ -49,6 +49,23 @@ $assert($first === $placed('left: 167.5px; top: 163px; display: block'), 'an anc
 $assert(str_contains($placed('left: 24px; right: 24px; margin-left: 8px'), 'left: 24px; right: 24px; margin-left: 8px'), 'offsets that size the panel stay');
 $assert(str_contains($placed('left: 24px; top: 250px', '{}'), 'left: 24px; top: 250px'), 'a panel without an offset keeps its position');
 
+// One menu lists what did not fit in its row, which is more on a phone. It
+// stays one list, and each of its two buttons shows the entries it showed.
+$pages = array('Breads', 'Cakes', 'Pies', 'Soups', 'Stews');
+$entries = static fn(int $hidden): string => '<div><ul>' . implode('', array_map(static fn(string $page, int $at): string => '<li' . ($at < $hidden ? ' aria-hidden="true" style="display: none;"' : ' aria-hidden="false"') . '>Our <a href="/' . strtolower($page) . '">' . $page . '</a></li>', $pages, array_keys($pages))) . '</ul></div>';
+$more = static fn(int $hidden): string => 'role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" ' . CaptureEvidence::DIALOG_TRIGGER . '="menu" ' . CaptureEvidence::DIALOG_PANEL_STATE . '="' . htmlspecialchars(json_encode(array('html' => $entries($hidden))), ENT_QUOTES) . '"';
+$rest = htmlspecialchars('{"resting":{"class":"menu","style":"display: none;","hidden":false},"opened":{"class":"menu","style":"display: block"}}', ENT_QUOTES);
+$only = static fn(string $device): string => 'class="data-blocks-engine-capture-' . $device . '-only"';
+$artifact = (require __DIR__ . '/../fixtures/source-placed-scoped-dropdown.php')();
+$artifact['files']['index.html'] = '<!doctype html><html><head><style>body{margin:0}.row{display:flex;height:40px;margin:0;padding:0;list-style:none}.row>li{width:90px}.menu{position:absolute;top:60px;left:0;width:200px}'
+    . '@media(max-width:745px){.data-blocks-engine-capture-desktop-only{display:none!important}}@media(min-width:746px){.data-blocks-engine-capture-mobile-only{display:none!important}}</style></head><body><header><ul class="row"><li><a href="/breads">Breads</a></li>'
+    . '<li ' . $more(1) . '><a href="/cakes" ' . $only('desktop') . '>Cakes</a><div ' . $only('mobile') . '>&#8942;</div></li><li ' . $only('desktop') . '><a href="/pies">Pies</a></li><li ' . $only('desktop') . ' ' . $more(3) . '><div>&#8942;</div></li></ul>'
+    . '<div class="menu data-blocks-engine-capture-dropdown" id="menu" ' . CaptureEvidence::DIALOG_PANEL . '="menu" ' . CaptureEvidence::EXISTING_PANEL . '="' . $rest . '">' . $entries(3) . '</div></header><main><h1>Example</h1></main></body></html>';
+unset($artifact['files']['interaction-states.json']);
+$compiled = (new ArtifactCompiler())->compile($artifact)->toArray();
+$menu = $compiled['serialized_blocks'];
+foreach ($pages as $page) $assert(1 === preg_match_all('/<li[^>]*>Our <a href="\/' . strtolower($page) . '"/', strstr($menu, 'data-blocks-engine-triggers') ?: ''), "$page is one entry of the saved menu");
+
 $definition = (new CapturedDialogBlockContract())->definition('custom/captured-dialog');
 $card = static fn(int $index): string => '<article><button id="more-' . $index . '" type="button" aria-label="More" aria-expanded="false" aria-controls="panel-' . $index . '">+</button></article>';
 $panel = static fn(int $index): string => '<div id="panel-' . $index . '" class="menu" style="top:' . (322 * $index) . 'px;right:24px" data-blocks-engine-presentation="dropdown"'
@@ -58,6 +75,8 @@ file_put_contents(sys_get_temp_dir() . '/captured-dropdown-trigger-anchor.json',
     'css' => 'body{margin:0}header{height:90px}article{position:relative;height:180px}article button{position:absolute;top:20px;right:40px;width:24px;height:24px;padding:0}'
         . '.menu{position:absolute;width:200px;height:52px}@media(max-width:600px){header{height:40px}article{height:300px}article:nth-of-type(2) button{right:auto;left:16px}}' . $definition['assets']['style.css'],
     'script' => $definition['view_js'],
+    'perDevice' => render_core_dialogs($menu),
+    'perDeviceCss' => implode("\n", array_map(static fn(array $file): string => str_ends_with((string) $file['path'], '.css') ? (string) ($file['content'] ?? '') : '', $compiled['assets'] ?? array())),
     // A list item that shows a menu icon here and holds a link only another device shows.
     'overflow' => '<ul><li id="more"><a href="#gone" style="display:none">Cakes</a><span>&#8942;</span></li></ul><div id="menu" class="menu" style="left:0;top:0;display:none" data-blocks-engine-presentation="dropdown"'
         . ' data-blocks-engine-placement="in-place" data-blocks-engine-dialog-anchor="-150 0" data-blocks-engine-triggers="more" data-blocks-engine-resting-state="'

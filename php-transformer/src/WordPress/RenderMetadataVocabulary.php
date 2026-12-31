@@ -33,6 +33,9 @@ final class RenderMetadataVocabulary
     public const DIALOG_OPEN_CONTENT = 'captured-dialog-open-content';
     public const DIALOG_STATE_CLASSES = array(self::DIALOG_CLOSED_CONTENT, self::DIALOG_OPEN_CONTENT);
 
+    /** Class prefix on an entry of a captured dialog: hidden while the dialog is opened by its trigger with this number, counted from one. */
+    public const DIALOG_HIDDEN_FOR_TRIGGER = 'captured-dialog-hidden-for-trigger-';
+
     /** Group metadata holding the class list of a dialog state envelope rendered around it. */
     public const DIALOG_STATE_WRAPPER = 'blocksEngineDialogStateWrapper';
 

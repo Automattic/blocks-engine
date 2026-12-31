@@ -50,6 +50,33 @@ try {
     }), ['', 50, 300, 200], `${touch ? 'tap' : 'click'}: the menu opens beside its icon and no link is followed`);
     await page.close();
   }
+  // One saved menu, two buttons: each lists what its device's row leaves out.
+  for (const [width, row, listed] of [[390, ['Breads'], ['Cakes', 'Pies', 'Soups', 'Stews']], [1280, ['Breads', 'Cakes', 'Pies'], ['Soups', 'Stews']]]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width < 600 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><style>${fixture.perDeviceCss}${fixture.css}</style></head><body>${fixture.perDevice}<script>${fixture.script}</script></body></html>` }));
+    const shown = () => page.evaluate(() => {
+      const links = [...document.querySelectorAll('header a')].filter(link => link.getClientRects().length), inMenu = link => link.closest('[data-blocks-engine-triggers]');
+      return [links.filter(link => !inMenu(link)), links.filter(inMenu)].map(list => list.map(link => link.textContent));
+    });
+    await page.goto('https://example.test/');
+    assert.deepEqual(await shown(), [row, []], `${width}: the menu rests closed`);
+    const more = page.getByText('\u22ee').filter({ visible: true });
+    await (width < 600 ? more.tap() : more.click());
+    assert.deepEqual(await shown(), [row, listed], `${width}: the menu lists the entries this device's row leaves out`);
+    await page.mouse.move(600, 800);
+    await page.goto('https://example.test/');
+    if (width > 600) {
+      const cakes = page.getByRole('link', { name: 'Cakes' });
+      await cakes.hover();
+      assert.deepEqual(await shown(), [row, []], 'an item that opens the menu on a phone does not open it here');
+      await cakes.click();
+      assert.equal(page.url(), 'https://example.test/cakes', 'that item leads to its page');
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 } finally {
   await browser.close();
 }
