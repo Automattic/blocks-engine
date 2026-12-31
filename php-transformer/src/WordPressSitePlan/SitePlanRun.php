@@ -411,8 +411,8 @@ final class SitePlanRun
     private function assembled(): array
     {
         $data = $this->data;
-        // Reprojection from a terminal result measures bindings again on its own templates.
-        $data['diagnostics'] = array_values(array_filter($data['diagnostics'], static fn (array $diagnostic): bool => WordPressSitePlan::TEMPLATE_PART_BINDING_MISMATCH !== ($diagnostic['code'] ?? null)));
+        // Reprojection from a terminal result measures bindings again on its own documents.
+        $data['diagnostics'] = array_values(array_filter($data['diagnostics'], static fn (array $diagnostic): bool => !in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true)));
         $documents = $this->initialDocuments;
         $assets = $this->initialAssets;
         $tokens = $this->initialTokens;

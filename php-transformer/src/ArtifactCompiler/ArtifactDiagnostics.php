@@ -18,8 +18,8 @@ final class ArtifactDiagnostics
     {
         $warningDiagnostics = array();
         foreach ( $diagnostics as $diagnostic ) {
-            // A placement error costs quality, not the materializable theme.
-            if ( 'error' === ($diagnostic['severity'] ?? '') && WordPressSitePlan::TEMPLATE_PART_BINDING_MISMATCH !== ($diagnostic['code'] ?? '') ) {
+            // These template part errors cost quality, not the materializable theme.
+            if ( 'error' === ($diagnostic['severity'] ?? '') && !in_array($diagnostic['code'] ?? null, WordPressSitePlan::TEMPLATE_PART_FINDING_CODES, true) ) {
                 return 'failed';
             }
 
