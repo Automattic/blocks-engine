@@ -2801,7 +2801,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if (Classification\FormControlClassifier::isUnansweredPictureButton($button) && !$this->runtimeIslands->isRuntimeDomTarget($button)) $attributes['inert'] = '';
         return $this->createBlock('core/group', array(
             'tagName' => 'button',
-            'className' => SourceDom::attr($button, 'class'),
+            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class'), NativeButtonChrome::KEPT_BUTTON_CLASS),
             'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
         ), $children, $button);
     }

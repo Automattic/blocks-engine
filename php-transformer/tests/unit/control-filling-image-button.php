@@ -74,4 +74,23 @@ foreach ( array( 'span{display:inline-flex}' => false, '[hidden]{display:none!im
     if ( $hides !== str_contains($markup, '"hidden":""') ) $fail('outside a button, an author display decides whether `hidden` hides: ' . $css);
 }
 
+// #10746: layout belongs on the kept control, not on a core/button label.
+$flex = 'display:flex;gap:8px;align-items:center';
+$failures = array();
+foreach ( array(
+    'flex holder' => array($flex, '.icon{flex:0 0 24px}', ' class="icon"', '', 'Add to bag'),
+    'grid track' => array('display:grid;grid-template-columns:24px auto', '', '', '', 'Add to bag'),
+    'icon only' => array('display:grid;place-items:center;width:40px;height:40px;padding:8px', '', '', '', '', ' aria-label="Add to bag"'),
+    'named icon' => array($flex, '.icon{flex:0 0 24px}', ' class="icon"', 'Bag', 'Add to bag'),
+) as $case => $fixture ) {
+    [$layout, $css, $holder, $alt, $label] = $fixture;
+    $result = ( new HtmlTransformer() )->transform('<style>img{width:100%;height:auto}button{' . $layout . '}' . $css . '</style><main><h1>Shop</h1><button' . ($fixture[5] ?? '') . '><span' . $holder . '><img src="bag.png" alt="' . $alt . '"></span>' . $label . '</button></main>')->toArray();
+    $markup = $result['serialized_blocks'];
+    if ( ! str_contains($markup, '"blocksEngineControlTagName":"button"') || ! str_contains($markup, '<img src="bag.png" alt="' . $alt . '"') || str_contains($markup, '<!-- wp:button ') ) $fail($case . ': keep the native control and its editable icon');
+    if ( '' === $label && ! str_contains($markup, '"aria-label":"Add to bag"') ) $fail($case . ': keep the accessible name');
+    $sheet = implode('', array_column($result['assets'], 'content'));
+    if ( ! str_contains($markup, 'class="wp-block-group blocks-engine-kept-button') || ! str_contains($sheet, ':is(button,:where(.editor-styles-wrapper .blocks-engine-kept-button)){' . $layout . '}') || ! str_contains($sheet, 'width:fit-content;box-sizing:border-box') ) $failures[] = $case;
+}
+if ( array() !== $failures ) $fail('button layout must match both the published button and the editor group: ' . implode(', ', $failures));
+
 echo "Control-filling image button passed\n";
