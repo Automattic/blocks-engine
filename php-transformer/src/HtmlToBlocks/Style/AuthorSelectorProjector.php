@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\AnchorLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommentForm;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -3304,7 +3305,7 @@ final class AuthorSelectorProjector
         }
         [ $subject, $position ] = $sibling;
         $arms = array();
-        $classes = $itemSlot ? array(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) : array(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS);
+        $classes = $itemSlot ? array(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) : array(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS);
         foreach ( $classes as $class ) {
             $carrier = ':where(.' . $class . ')' . $position;
             $prefix = substr($selector, 0, $start);
@@ -3371,9 +3372,11 @@ final class AuthorSelectorProjector
             if ($index === count($parsed['compounds']) - 1
                 || 'a' !== strtolower($span['name']) || '>' !== ($parsed['combinators'][$index - 1] ?? null)) continue;
             $start = (int) $span['start'];
-            $target = substr($selector, 0, $start) . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')>' . substr($selector, $start);
-            $target = $this->rewriteSourceTagTypes($target, CssSelectorMatcher::parse($target), $context);
-            if ($this->matchesEmittedMarkup($target, $context)) $arms[] = $target;
+            foreach ( array(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS) as $class ) {
+                $target = substr($selector, 0, $start) . ':where(.' . $class . ')>' . substr($selector, $start);
+                $target = $this->rewriteSourceTagTypes($target, CssSelectorMatcher::parse($target), $context);
+                if ($this->matchesEmittedMarkup($target, $context)) $arms[] = $target;
+            }
         }
         return array() === $arms ? null : implode(',', $arms);
     }

@@ -43,12 +43,14 @@ foreach ( array(
     'wrapped' => '<div class="button-shell"><a href="%s">Open</a></div>',
     'row' => '<div class="row">' . sprintf($button, '%s', '') . sprintf($button, '/other', '') . '</div>',
     'aria-label' => sprintf($button, '%s', ' aria-label="Open the details"'),
+    'aria-label with role' => sprintf($button, '%s', ' role="button" aria-label="Open the details"'),
     'SVG image' => '<p>Details <a href="%s"><svg viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg></a> here</p>',
     'GET form' => '<form method="get" action="%s"><label>Location <input name="location" value="north" placeholder="Choose a location" required></label><button type="submit">Apply filters</button></form>',
 ) as $shape => $html ) {
     $safe = $transformer->transform($source(sprintf($html, '/allowed')))->toArray();
     $marker = match ($shape) {
-        'aria-label' => 'wp:custom/accessible-link',
+        'aria-label' => 'href="/allowed" aria-label="Open the details">Open</a></p><!-- /wp:paragraph -->',
+        'aria-label with role' => 'wp:custom/accessible-link',
         'linked image' => 'wp:image',
         'file' => 'wp:file',
         'media-text' => 'wp:media-text',
