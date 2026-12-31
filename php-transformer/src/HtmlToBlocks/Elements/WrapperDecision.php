@@ -1027,6 +1027,8 @@ final class WrapperDecision
         $compiled = function () use (&$rulesCompiled, $wrapper): bool {
             return $rulesCompiled ??= $this->signals->rulesAreCompiled($wrapper);
         };
+        // The child's own id, when it also takes the wrapper's place in the rules that name the wrapper's.
+        $sharedId = '';
         $movedTag = '';
         $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, &$movedTag, $wrapper, $prove, $compiled): array {
             return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain, $compiled(), $movedTag);
@@ -1151,7 +1153,10 @@ final class WrapperDecision
             // that takes an anchor: an author rule whose ancestry the
             // stylesheet projection cannot keep is bound to its subject's id,
             // and the folded block is that subject now. Otherwise it is dropped.
-            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName): bool {
+            // With both ids referenced the child keeps its own, and rules that
+            // are all that reads the wrapper's name the child's instead: one id
+            // weighs what another does.
+            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$sharedId, &$projectedAttributes, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName, $compiled): bool {
                 if ('' === $wrapperId) return false;
                 $childIds = array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? '')))));
                 if (null === $identity->idReference($wrapper, $wrapperId)) {
@@ -1161,6 +1166,13 @@ final class WrapperDecision
                 foreach ($childIds as $childId) {
                     $reference = $identity->idReference($sourceChild, $childId);
                     if (null === $reference) continue;
+                    if (1 === count($childIds) && 1 === preg_match('/^[a-z_][\w-]*$/iD', $childId) && $identity->childBlockTakesIdentity($blockName, true)
+                        && $identity->isIdReadByRulesOnly($wrapper, $wrapperId) && ! $compiled()) {
+                        $movedId = '';
+                        $sharedId = $childId;
+                        $projectedAttributes['id'] = $wrapperId;
+                        return false;
+                    }
                     $detail = $childId . ':' . $reference;
                     return true;
                 }
@@ -1263,10 +1275,10 @@ final class WrapperDecision
             'moved_id' => $movedId,
             'moved_tag' => $movedTag,
             'moved_attributes' => $movedAttributes,
-            'projected_attributes' => $projectedAttributes,
+            'projected_attributes' => array_diff_key($projectedAttributes, array('id' => true)),
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
-            'arms' => $proven()['arms'],
+            'arms' => '' === $sharedId ? $proven()['arms'] : array_map(static fn (array $arms): array => array_map(static fn (string $arm): string => RestatedWrapperFold::armNaming($arm, $sharedId), $arms), $proven()['arms']),
             'exclusions' => $proven()['exclusions'],
             'spared' => $proven()['spared'],
             'restates_nothing' => $restatesNothing,
