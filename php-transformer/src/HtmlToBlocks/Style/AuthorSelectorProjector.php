@@ -1953,6 +1953,10 @@ final class AuthorSelectorProjector
                 $richTextLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->controlMarker($path)) ) {
                 $controls[] = $marker;
+                // A post's own term link leaves its button behind when the
+                // label row becomes core/post-terms, which prints a bare
+                // `<a>`: only the authored arm reaches that link.
+                $hasNonProjected = $hasNonProjected || self::isTermLink($element);
                 if ( $controlWrapper && LayoutParticipation::BOX_LINK === LayoutParticipation::resolve($element, $this->styleResolver)->participatingBox() ) {
                     $linkOwnedControls[$marker] = true;
                 }
@@ -2082,6 +2086,13 @@ final class AuthorSelectorProjector
             }
         }
         return $arms;
+    }
+
+    /** Whether the element is a `rel="tag"` link, which core/post-terms can print in its place. */
+    private static function isTermLink(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName)
+            && in_array('tag', SourceDom::tokens(strtolower(SourceDom::attr($element, 'rel'))), true);
     }
 
     /**
