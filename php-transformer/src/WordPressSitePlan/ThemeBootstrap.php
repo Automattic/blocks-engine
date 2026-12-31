@@ -1206,8 +1206,9 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         }
         if ($hasListingQuery) {
             $listingCss = self::LISTING_QUERY_CSS;
+            // The summary stands for a <button>, which does not inherit its line height.
             if (self::markupContains($documents, 'blocks-engine-listing-share')) {
-                $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
+                $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none;line-height:normal}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
             }
             $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
             // Core's title sheet resets a title link's font, spacing and
