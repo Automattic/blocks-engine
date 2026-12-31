@@ -2297,22 +2297,35 @@ final class SourceBlockAttributeProjector
                 $declarations[$property] = $this->styleResolver->customProperties->resolve($value);
             }
         }
-        foreach ( $this->styleResolver->specificityResolvedGapDeclarations($anchor) as $property => $value ) {
-            if ( ! str_contains(strtolower($value), '!important') ) {
-                $declarations[$property] = $this->styleResolver->customProperties->resolve($value);
+        $responsiveGaps = array();
+        $gaps = $this->styleResolver->specificityResolvedGapDeclarations($anchor);
+        foreach ( array('row-gap', 'column-gap') as $property ) {
+            $value = $gaps[$property] ?? '';
+            $spacing = $this->styleResolver->conditionalStyle()->responsiveSpacing($anchor, $property, 'normal');
+            if ( ! CssValueInspector::isImportant($value) && ('' !== $value || array() !== $spacing['conditional']) ) {
+                $declarations[$property] = array() === $spacing['conditional'] ? $this->styleResolver->customProperties->resolve($value) : $spacing['base'];
+            }
+            foreach ( $spacing['conditional'] as $query => $gap ) {
+                $responsiveGaps[] = array($query, $property . ':' . $gap);
             }
         }
-        if ( array() === $declarations ) {
+        if ( array() === $declarations && array() === $responsiveGaps ) {
             return $attrs;
         }
         $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')), 0, 16);
+        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')
+            . (array() === $responsiveGaps ? '' : serialize($responsiveGaps))), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
-        $generatedStyles->registerSyntheticHeaderAnchor(
-            $className,
-            'p.' . $className . '>a{' . $css . '}'
-                . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '')
-        );
+        $selector = 'p.' . $className . '>a';
+        $rules = $selector . '{' . $css . '}' . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '');
+        foreach ( $responsiveGaps as [$query, $gap] ) {
+            $rule = $selector . '{' . $gap . '}';
+            foreach ( array_reverse(explode('{', $query)) as $condition ) {
+                $rule = $condition . '{' . $rule . '}';
+            }
+            $rules .= "\n" . $rule;
+        }
+        $generatedStyles->registerSyntheticHeaderAnchor($className, $rules);
         return $attrs;
     }
 

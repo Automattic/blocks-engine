@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -807,10 +808,69 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function restatablePadding(DOMElement $element, ?callable $excludeSelector = null, bool $inline = true): array
     {
-        $isPadding = static fn (string $property): bool => 1 === preg_match('/^padding(?:-|$)/', $property);
+        return $this->paddingLists($element, $this->spacingEntries($element, static fn (string $property): bool => 1 === preg_match('/^padding(?:-|$)/', $property), $excludeSelector, $inline));
+    }
+
+    /**
+     * Replay a spacing axis after native markup replaces its source box.
+     * Read shorthand and longhand together so their relative cascade survives.
+     *
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    public function responsiveSpacing(DOMElement $element, string $axis, string $default = '0'): array
+    {
+        $gap = in_array($axis, array('row-gap', 'column-gap'), true);
+        $shorthand = $gap ? 'gap' : 'margin';
+        $entries = $this->spacingEntries($element, static fn (string $property): bool => $property === $axis || $property === $shorthand);
+        $base = $default;
+        $conditional = array();
+        foreach ( $entries as $entry ) {
+            $variants = $this->substitutedVariants($entry['value'], $element);
+            $values = array($entry['condition'] => $variants['base'] ?: $entry['value']);
+            foreach ( $variants['conditional'] as $query => $value ) {
+                $values['' === $entry['condition'] || $query === $entry['condition'] ? $query : $entry['condition'] . '{' . $query] = $value;
+            }
+            foreach ( $values as $query => $value ) {
+                if ( preg_match('~[{}<>;]|/\*|(?:expression|url)\s*\(~i', $value) || preg_match('~[};]|</|/\*~', $query) ) {
+                    continue;
+                }
+                if ( $shorthand === $entry['property'] ) {
+                    $parts = CssValueSplitter::splitTopLevelWhitespace($value);
+                    $index = match ($axis) {
+                        'column-gap', 'margin-right' => 1,
+                        'margin-left' => isset($parts[3]) ? 3 : 1,
+                        default => 0,
+                    };
+                    $value = $parts[$index] ?? $parts[0] ?? $default;
+                }
+                if ( in_array(strtolower($value), array('normal', 'auto', 'initial', 'unset', 'revert', 'revert-layer'), true) ) {
+                    $value = $default;
+                }
+                if ( '' === $query ) {
+                    $base = $value;
+                    $conditional = array();
+                } else {
+                    unset($conditional[$query]);
+                    $conditional[$query] = $value;
+                }
+            }
+        }
+        if ( array() === array_filter($conditional, static fn (string $value): bool => CssValueInspector::comparable($value) !== CssValueInspector::comparable($base)) ) {
+            $conditional = array();
+        }
+        return array('base' => $base, 'conditional' => $conditional);
+    }
+
+    /**
+     * @param callable(string): bool $accept
+     * @param ?callable(string): bool $excludeSelector
+     * @return list<array{condition:string, property:string, value:string}>
+     */
+    private function spacingEntries(DOMElement $element, callable $accept, ?callable $excludeSelector = null, bool $inline = true): array
+    {
         $entries = array();
-        $collect = function (array $declarations, array $fact) use (&$entries, $isPadding): void {
-            foreach ( array_filter($declarations, $isPadding, ARRAY_FILTER_USE_KEY) as $property => $value ) {
+        $collect = static function (array $declarations, array $fact) use (&$entries, $accept): void {
+            foreach ( array_filter($declarations, $accept, ARRAY_FILTER_USE_KEY) as $property => $value ) {
                 $entries[] = $fact + array(
                     'property' => $property,
                     'value' => CssValueInspector::withoutImportant((string) $value),
@@ -845,6 +905,15 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
             ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
 
+        return $entries;
+    }
+
+    /**
+     * @param list<array{condition:string, property:string, value:string}> $entries
+     * @return list<array{condition:string, declarations:array<string,string>}>
+     */
+    private function paddingLists(DOMElement $element, array $entries): array
+    {
         $lists = array();
         $add = static function (string $condition, string $property, string $value) use (&$lists): void {
             // An unconditional shorthand replaces everything stated before it.
