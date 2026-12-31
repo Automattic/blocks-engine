@@ -566,7 +566,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             // Keep the line-box reset in the same carrier because core/image
             // metadata does not serialize typography.lineHeight.
             $figureRule = '{margin:0;width:100%;height:100%;line-height:0}';
-            $objectFit = '' === $sourceObjectFit ? 'contain' : $sourceObjectFit;
+            $objectFit = '' === $sourceObjectFit ? $this->drawingFit($element) : $sourceObjectFit;
             // WordPress core's `.wp-block-image img { height:auto }` is loaded
             // after theme styles. Include the native wrapper class so the fill
             // rule wins without forcing intrinsic media outside this explicit
@@ -687,7 +687,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
             }
             $fillFigureRule = '{margin:0;width:100%;height:100%;line-height:0}';
-            $fillObjectFit = '' === $sourceObjectFit ? 'contain' : $sourceObjectFit;
+            $fillObjectFit = '' === $sourceObjectFit ? $this->drawingFit($element) : $sourceObjectFit;
             $fillImgRule = '>img{width:100%;height:100%;-o-object-fit:' . $fillObjectFit . ';object-fit:' . $fillObjectFit . '}';
             // A percentage SVG width resolved against the SVG's definite
             // containing block. Give the figure that box so the image's
@@ -892,6 +892,20 @@ final class SvgMaterializer implements SvgElementMaterializer
             }
             $copy->parentNode->replaceChild($replacement, $copy);
         }
+    }
+
+    /**
+     * The fit under which an image shows this drawing as the inline SVG does.
+     *
+     * The materialized file keeps its preserveAspectRatio, which places the
+     * drawing in the whole box. `contain` first gives the image a smaller box
+     * of the drawing's own shape, so a stretched, cropped or edge-aligned
+     * drawing would be centred at its own proportions.
+     */
+    private function drawingFit(DOMElement $element): string
+    {
+        $placement = strtolower(trim(SourceDom::attr($element, 'preserveaspectratio')));
+        return in_array($placement, array( '', 'xmidymid', 'xmidymid meet' ), true) ? 'contain' : 'fill';
     }
 
     private function collapsedRestingRichTextPresentation(DOMElement $element): bool
