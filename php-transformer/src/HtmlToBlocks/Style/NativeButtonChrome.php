@@ -19,6 +19,9 @@ use DOMElement;
  */
 final class NativeButtonChrome
 {
+    /** Group save wrapper that publishes as a native button. */
+    public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
+
     /** Declarations that replace one family of the user-agent chrome. */
     private const FAMILY_PROPERTY = array(
         'background' => '/^background(?:-.+)?$/',

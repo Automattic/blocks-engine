@@ -241,82 +241,9 @@ This package intentionally omits `replace` and `provide` declarations for the ol
 Preferred downstream constraint from Packagist:
 
 ```sh
-composer require automattic/blocks-engine-php-transformer:^0.4
+composer require automattic/blocks-engine-php-transformer
 ```
 
-If the first release is only available as a Blocks Engine monorepo archive, downstream consumers can avoid local path repositories with this repository entry, replacing `<release-tag>` with the pushed release tag:
+To test an unreleased change, use a Composer path repository that points at this directory, and replace it with a released version before merging.
 
-```json
-{
-  "repositories": [
-    {
-      "type": "package",
-      "package": {
-        "name": "automattic/blocks-engine-php-transformer",
-        "version": "0.1.0",
-        "type": "library",
-        "dist": {
-          "type": "zip",
-          "url": "https://codeload.github.com/Automattic/blocks-engine/zip/refs/tags/<release-tag>"
-        },
-        "autoload": {
-          "psr-4": {
-            "Automattic\\BlocksEngine\\PhpTransformer\\": "php-transformer/src/"
-          }
-        },
-        "require": {
-          "php": ">=8.3",
-          "league/commonmark": "^2.5",
-          "league/html-to-markdown": "^5.1"
-        }
-      }
-    }
-  ],
-  "require": {
-    "automattic/blocks-engine-php-transformer": "^0.1.0"
-  }
-}
-```
-
-Before the first tag is available, review branches may use a Composer VCS or path repository with an inline alias. Merge-ready downstream PRs should replace those review-only constraints with one of the no-local-path release shapes above.
-
-### Release Readiness Checklist
-
-Reviewer-safe checks before approving the first package release PR:
-
-- Run `composer validate --strict` and `composer test` from `php-transformer/`.
-- Confirm `VERSION`, `php-transformer.php`, and the intended tag all resolve to `0.1.0`.
-- Confirm Packagist or the subtree split indexes `php-transformer/` as the package root, not the repository root.
-- Confirm downstream merge candidates use `automattic/blocks-engine-php-transformer:^0.1.0` instead of path repositories, unpublished branches, or inline aliases.
-- Keep the transformer metadata free of downstream wrapper package names, `replace`, and `provide` declarations.
-
-Operator-only release checklist after the release-readiness PR merges:
-
-- Choose the exact merged commit that should own the `0.1.0` tag.
-- Run the Homeboy release dry-run from that merged commit.
-- Create the package tag from the accepted release path.
-- Publish or connect the Packagist/subtree-split package root if that is the chosen distribution path.
-- Update downstream wrapper/product PRs from review-only constraints to tagged constraints.
-- Decide whether GitHub Releases are part of this first package publication path.
-
-Homeboy owns the local release preflight and subtree publication for this package through `php-transformer/homeboy.json`. Run Homeboy with `php-transformer/` as the component path so release automation detects the monorepo path and uses `php-transformer-v*` tags, without adding wrapper-package names to this package metadata.
-
-Recommended post-merge dry-run:
-
-```sh
-homeboy release php-transformer --dry-run --skip-publish --no-github-release
-```
-
-When running from outside the package directory, pass the package path explicitly:
-
-```sh
-homeboy release php-transformer --path /path/to/blocks-engine/php-transformer --dry-run --skip-publish --no-github-release
-```
-
-Recommended first release command after the dry-run passes and the merge commit is ready to tag:
-
-```sh
-homeboy release php-transformer --skip-publish --no-github-release
-```
-
-Use `--skip-publish` because Composer/Packagist consumption should follow the repository tag, and use `--no-github-release` when GitHub Releases are not part of the first package publication path. Do not run release commands from downstream wrapper branches or while path repositories, unpublished branch constraints, or local-only evidence are still required by merge candidates.
+Releases are automated: Homeboy releases the package from `trunk` after its tests pass, using `php-transformer/homeboy.json`. See [Component releases](https://github.com/Automattic/blocks-engine/blob/trunk/docs/release-components.md).

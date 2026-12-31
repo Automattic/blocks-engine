@@ -312,33 +312,70 @@ final class CssSelectorMatchCache
     /** @var array<int, true> Selectors the matcher cannot read, whatever the element. */
     private array $unsupportedSelectors = array();
 
-    private const MAX_ANCESTOR_TOKEN_ELEMENTS = 128;
+    private const MAX_ANCESTOR_TOKEN_ELEMENTS = 256;
 
-    /** @var WeakMap<DOMElement, array<string, true>>|null Tokens of an element and its ancestors. */
+    private const MAX_ANCESTOR_ANSWERS = 32768;
+
+    /** @var WeakMap<DOMElement, array<string, true>>|null What an element itself offers its descendants. */
     private ?WeakMap $ancestorTokens = null;
+
+    /**
+     * Whether an element or one of its ancestors offers a token. Siblings ask
+     * about the same parent, and a form asks for a page's every selector.
+     *
+     * @var WeakMap<DOMElement, array<string, bool>>|null
+     */
+    private ?WeakMap $ancestorAnswers = null;
+
+    private int $ancestorAnswerCount = 0;
+
+    /** Elements whose offered tokens were read, counting an element again each time it is read again. */
+    public int $ancestorTokenReads = 0;
 
     /** An assumed class or attribute is not in the document the tokens are read from. */
     private bool $assumesState = false;
 
     public int $ancestorRejections = 0;
 
-    /** @return array<string, true> */
-    private function lineageTokens(DOMElement $element): array
+    /** Whether the element or one of its ancestors offers the token. */
+    private function lineageOffers(DOMElement $element, string $token): bool
     {
+        $this->ancestorAnswers ??= new WeakMap();
         $this->ancestorTokens ??= new WeakMap();
-        if ( isset($this->ancestorTokens[$element]) ) {
-            return $this->ancestorTokens[$element];
+        $offers = false;
+        $asked = array();
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $known = $this->ancestorAnswers[$node][$token] ?? null;
+            if ( null !== $known ) {
+                $offers = $known;
+                break;
+            }
+            $asked[] = $node;
+            if ( ! isset($this->ancestorTokens[$node]) ) {
+                // One cache per route can be alive at once: keep the
+                // neighbourhood being read, not the document.
+                if ( count($this->ancestorTokens) >= self::MAX_ANCESTOR_TOKEN_ELEMENTS ) {
+                    $this->ancestorTokens = new WeakMap();
+                }
+                ++$this->ancestorTokenReads;
+                $this->ancestorTokens[$node] = CssSelectorMatcher::ancestorTokens($node);
+            }
+            if ( isset($this->ancestorTokens[$node][$token]) ) {
+                $offers = true;
+                break;
+            }
         }
-        $tokens = CssSelectorMatcher::ancestorTokens($element);
-        if ( $element->parentNode instanceof DOMElement ) {
-            $tokens += $this->lineageTokens($element->parentNode);
+        $this->ancestorAnswerCount += count($asked);
+        if ( $this->ancestorAnswerCount > self::MAX_ANCESTOR_ANSWERS ) {
+            $this->ancestorAnswers = new WeakMap();
+            $this->ancestorAnswerCount = count($asked);
         }
-        // Each entry copies its whole lineage, and one cache per route can be
-        // alive at once: keep the neighbourhood being read, not the document.
-        if ( count($this->ancestorTokens) >= self::MAX_ANCESTOR_TOKEN_ELEMENTS ) {
-            $this->ancestorTokens = new WeakMap();
+        foreach ( $asked as $node ) {
+            $answers = $this->ancestorAnswers[$node] ?? array();
+            $answers[$token] = $offers;
+            $this->ancestorAnswers[$node] = $answers;
         }
-        return $this->ancestorTokens[$element] = $tokens;
+        return $offers;
     }
 
     /**
@@ -352,16 +389,16 @@ final class CssSelectorMatchCache
             return false;
         }
         $parent = $element->parentNode;
-        $tokens = $parent instanceof DOMElement ? ($this->ancestorTokens[$parent] ?? null) : array();
-        if ( null === $tokens ) {
-            // A detached subtree can still be attached elsewhere.
-            if ( ! $parent->isConnected ) {
-                return false;
-            }
-            $tokens = $this->lineageTokens($parent);
+        if ( ! $parent instanceof DOMElement ) {
+            return array() !== $required;
+        }
+        $answers = $this->ancestorAnswers[$parent] ?? null;
+        // A detached subtree can still be attached elsewhere.
+        if ( null === $answers && ! $parent->isConnected ) {
+            return false;
         }
         foreach ( $required as $token ) {
-            if ( ! isset($tokens[$token]) ) {
+            if ( ! ( $answers[$token] ?? $this->lineageOffers($parent, $token) ) ) {
                 return true;
             }
         }
@@ -874,6 +911,8 @@ final class CssSelectorMatchCache
         $this->requiredAncestorTokens = array();
         $this->unsupportedSelectors = array();
         $this->ancestorTokens = null;
+        $this->ancestorAnswers = null;
+        $this->ancestorAnswerCount = 0;
         $this->releaseMatchedCandidateLists();
         $this->selectorContexts = array();
         $this->contextIds = array();

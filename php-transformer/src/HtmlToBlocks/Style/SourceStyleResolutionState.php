@@ -16,6 +16,12 @@ use DOMElement;
 final class SourceStyleResolutionState
 {
     public readonly CssSelectorMatchCache $selectorMatchCache;
+    private ?DeviceDocumentCopies $deviceCopies = null;
+
+    public function deviceCopies(): DeviceDocumentCopies
+    {
+        return $this->deviceCopies ??= new DeviceDocumentCopies();
+    }
 
     /** @var array<string, array<string, mixed>> */
     public array $ruleCandidateIndexes = array();
@@ -115,6 +121,47 @@ final class SourceStyleResolutionState
     /** @var array<string, array{node: DOMElement, declarations: array<string, string>}> */
     private array $authoredInheritedDeclarations = array();
 
+    /** @var \WeakMap<DOMElement, array<string, true>>|null */
+    private ?\WeakMap $liveColorSchemeProperties = null;
+    /** Local conditional rule lists read to derive inherited color-scheme facts. */
+    public int $colorSchemePropertyReads = 0;
+    /** Candidate state rules checked when deciding whether a block restates its source. */
+    public int $importantStateRuleChecks = 0;
+
+    /**
+     * Color-scheme tokens inherited by this node, including its own declarations.
+     * The facts have the same DOM lifetime as the matched conditional rules.
+     *
+     * @return array<string, true>
+     */
+    public function liveColorSchemeProperties(DOMElement $element): array
+    {
+        if (array() === $this->conditionalRules) {
+            return array();
+        }
+        $this->liveColorSchemeProperties ??= new \WeakMap();
+        if (isset($this->liveColorSchemeProperties[$element])) {
+            return $this->liveColorSchemeProperties[$element];
+        }
+        $parent = $element->parentNode;
+        $live = $parent instanceof DOMElement ? $this->liveColorSchemeProperties($parent) : array();
+        ++$this->colorSchemePropertyReads;
+        foreach ($this->matchingRules($element, 'conditional') as $rule) {
+            if (!str_contains(implode(' ', $rule['conditions'] ?? array()), 'prefers-color-scheme')) {
+                continue;
+            }
+            foreach ($rule['cascadedDeclarations'] ?? array() as $name => $_declared) {
+                if (str_starts_with((string) $name, '--')) {
+                    $live[$name] = true;
+                }
+            }
+        }
+        if ($element->isConnected) {
+            $this->liveColorSchemeProperties[$element] = $live;
+        }
+        return $live;
+    }
+
     /** @var (Closure(): list<array<string, mixed>>)|null */
     private ?Closure $hiddenStateRules = null;
 
@@ -129,6 +176,7 @@ final class SourceStyleResolutionState
     public function invalidateSelectorMatches(): void
     {
         $this->selectorMatchCache->clear();
+        $this->deviceCopies = null;
         $this->structuralDeclarations = array();
         $this->stateStyleFamilies = array();
         $this->cascadedDeclarations = array();
@@ -136,6 +184,7 @@ final class SourceStyleResolutionState
         $this->cascadedCustomProperties = array();
         $this->authoredInheritedDeclarations = array();
         $this->ariaControlledTargetIds = array();
+        $this->liveColorSchemeProperties = null;
     }
 
     /**
@@ -150,6 +199,7 @@ final class SourceStyleResolutionState
         $this->classPromotions = $classPromotions;
         $this->staticRules = $analysis['static'];
         $this->conditionalRules = $analysis['conditional'];
+        $this->liveColorSchemeProperties = null;
         $this->functionalConditionalRules = null;
         $this->navigationStateRules = $analysis['navigation_state'];
         $this->ruleCandidateIndexes = array();
@@ -178,6 +228,7 @@ final class SourceStyleResolutionState
         // Rule keys carry source order, so filtering preserves them.
         $this->staticRules = array_filter($this->staticRules, $isMatchable);
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
+        $this->liveColorSchemeProperties = null;
         $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
         $this->generatedContentAttributeRules = null;
@@ -269,7 +320,7 @@ final class SourceStyleResolutionState
                 // A panel's content keeps living under the visitor's state: a
                 // value read from the captured one would be frozen into it.
                 if ( $this->matches($element, $selector)
-                    && ( array() === $sheetDevices || array() !== array_intersect($reading ??= DeviceDocumentCopies::devicesReading($element), $sheetDevices) )
+                    && ( array() === $sheetDevices || array() !== array_intersect($reading ??= $this->deviceCopies()->devicesReading($element), $sheetDevices) )
                     && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
                 }
@@ -328,6 +379,7 @@ final class SourceStyleResolutionState
     /** Add this document's selector-matching work to the shared analysis counters. */
     public function recordMatchWork(HtmlTransformerAnalysisCache $analysisCache): void
     {
+        $analysisCache->importantStateRuleChecks += $this->importantStateRuleChecks;
         $analysisCache->sourceSelectorMatchExecutions += $this->selectorMatchCache->matchExecutions;
         $analysisCache->sourceSelectorMatchHits += $this->selectorMatchCache->matchHits;
         $analysisCache->sourceSelectorMatchMisses += $this->selectorMatchCache->matchMisses;
@@ -388,7 +440,10 @@ final class SourceStyleResolutionState
             'conditional' => $this->conditionalRules,
             'hidden-state' => null === $this->hiddenStateRules ? array() : ($this->hiddenStateRules)(),
             'static-conditional' => array_merge($this->staticRules, $this->conditionalRules),
-            'static-conditional-pseudo' => array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
+            'static-conditional-pseudo-readers' => array_filter(
+                array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
+                static fn (array $rule): bool => array() !== ($rule['customPropertyReferences'] ?? array())
+            ),
             'cascaded-values' => $this->cascadedValueRules,
             'state-custom-property-readers' => $this->stateCustomPropertyReaderRules,
             'image-shape' => $this->imageShapeRules,

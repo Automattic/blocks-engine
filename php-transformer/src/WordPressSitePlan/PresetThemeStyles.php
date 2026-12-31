@@ -103,6 +103,11 @@ final class PresetThemeStyles
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
 
+    /** Whether the emitted theme states no link colour of its own, so one the owner chooses is the only one. */
+    private bool $linkColorUnstated = false;
+
+    private readonly InheritedLinkColors $inheritedLinkColors;
+
     /** @var array<string,string> Emitted heading element text colours, as hex keyed by level (`h2`). */
     private array $headingColorDefaults = array();
     /** Colours author rules give a heading level at a bare `h2` rule's weight, as hex; null for any other value. @var array<string,list<?string>> */
@@ -156,6 +161,7 @@ final class PresetThemeStyles
     public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array(), array $bodyClasses = array())
     {
         $this->bodyClasses = array_fill_keys($bodyClasses, true);
+        $this->inheritedLinkColors = new InheritedLinkColors($markups);
         foreach ($usageBySource as $source => $usage) {
             $root = ArrayField::array($usage, 'root');
             $this->documentBodyColors[(string) $source] = CssColor::hex((string) ($root['color'] ?? ''));
@@ -369,7 +375,7 @@ final class PresetThemeStyles
      *
      * @param array<string,mixed> $theme
      */
-    public function readThemeDefaults(array $theme): void
+    public function readThemeDefaults(array $theme, bool $statesLinkColor = false): void
     {
         $this->inheritedFontCompetitor = null;
         $button = $theme['styles']['elements']['button']['typography']['fontFamily'] ?? null;
@@ -391,6 +397,7 @@ final class PresetThemeStyles
             $link = strtolower(trim($palette[str_replace('var:preset|color|', '', $link)] ?? $link));
             if (in_array($link, self::CSS_WIDE_KEYWORDS, true) || null !== CssColor::hex($link)) $this->linkColorDefault = $link;
         }
+        $this->linkColorUnstated = !$statesLinkColor && (null === $link || InheritedLinkColors::inherits($this->linkColorDefault));
         $this->headingColorDefaults = array();
         foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $level) {
             $color = $styles['elements'][$level]['color']['text'] ?? $styles['elements']['heading']['color']['text'] ?? null;
@@ -478,7 +485,7 @@ final class PresetThemeStyles
                     break;
                 }
             }
-            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && (isset($raised['a']['color']) || !$this->hasLinkClassArm($prelude, $body)) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->hasInheritedLinkArm($prelude, $body) && (isset($raised['a']['color']) || !$this->hasLinkClassArm($prelude, $body)) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -532,6 +539,13 @@ final class PresetThemeStyles
                         $retained = array_values(array_filter($declarations, fn(array $pair): bool => 'color' !== $pair[0] || !$this->rendersLinkColorDefault($pair[1])));
                         if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
                     }
+                }
+                // A rule that makes links look like their text keeps doing so
+                // without weight, until the owner gives links a colour.
+                if ($this->isInheritedLinkArm($selector, $body)) {
+                    $rules[] = array('prelude' => ':where(' . $selector . ')', 'body' => 'color:inherit');
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'color' !== $pair[0])));
+                    if ('' === $kept) continue;
                 }
                 // A bare heading rule's colour is likewise the heading element
                 // default, which Global Styles prints as a bare `h2` rule.
@@ -887,6 +901,23 @@ final class PresetThemeStyles
         return false;
     }
 
+    /** Whether a selector list has an arm isInheritedLinkArm() accepts. */
+    private function hasInheritedLinkArm(string $prelude, string $body): bool
+    {
+        if (!$this->linkColorUnstated || !InheritedLinkColors::inherits(PresetValues::declared(PresetValues::declarationPairs($body), 'color'))) return false;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if ($this->isInheritedLinkArm(trim($selector), $body)) return true;
+        return false;
+    }
+
+    /** Whether a rule passes the text colour on to links, and can do so without weight (InheritedLinkColors). */
+    private function isInheritedLinkArm(string $selector, string $body): bool
+    {
+        $declarations = PresetValues::declarationPairs($body);
+        return $this->linkColorUnstated && InheritedLinkColors::inherits(PresetValues::declared($declarations, 'color'))
+            && null === PresetValues::declared($declarations, 'all') && !$this->isLinkArm($selector)
+            && $this->inheritedLinkColors->yields($selector, $this->colorRules);
+    }
+
     /** Whether a selector list has a bare heading arm whose level has an emitted colour. */
     private function hasHeadingColorArm(string $prelude): bool
     {
@@ -1160,7 +1191,7 @@ final class PresetThemeStyles
      *
      * @return list<string>
      */
-    private static function subjectArms(string $subject): array
+    public static function subjectArms(string $subject): array
     {
         $subject = trim($subject);
         if (1 !== preg_match('/^:(?:is|where)\(/', $subject, $open)) return array($subject);
@@ -1186,7 +1217,7 @@ final class PresetThemeStyles
      *
      * @return list<string>
      */
-    private static function requiredSubjectClasses(string $subject): array
+    public static function requiredSubjectClasses(string $subject): array
     {
         // A single-compound `:where()`/`:is()` still requires its classes.
         $subject = (string) preg_replace('/:(?:where|is)\(\s*((?:[^\s(),\\\\]|\\\\.)+)\s*\)/', '$1', $subject);
@@ -1447,8 +1478,9 @@ final class PresetThemeStyles
      * no preset of its own.
      *
      * @param array<string,true> $tokens The element's tokens (PresetCascade::tagTokens()).
+     * @param bool $contextual Whether the block states this font itself, which it does for one that a rule gives it by its place (`.brand h1`).
      */
-    public function inheritsFont(string $html, string $value, array $tokens): bool
+    public function inheritsFont(string $html, string $value, array $tokens, bool $contextual = false): bool
     {
         if (!preg_match('/^<(h[1-6]|p|div|ul|ol|li|blockquote)\b/i', $html, $match)) return false;
         $tag = strtolower($match[1]);
@@ -1459,20 +1491,34 @@ final class PresetThemeStyles
         // quotes): their font participates in the cascade of descendant blocks,
         // not just this text. Heading defaults have their own projection.
         if ('p' === $tag && array() !== $this->fontRules) return false;
-        return null !== $default && $this->values->sameFont($value, $default) && !$this->classKeepsFont($tag, $tokens);
+        return null !== $default && $this->values->sameFont($value, $default) && !$this->classKeepsFont($tag, $tokens, $contextual);
+    }
+
+    /**
+     * The heading element's font preset when a heading's own stack renders the
+     * same typeface with other fallbacks: no preset holds that stack.
+     */
+    public function headingTypefaceSlug(string $html, string $value): ?string
+    {
+        if (!preg_match('/^<(h[1-6])\b/i', $html, $match)) return null;
+        $tag = strtolower($match[1]);
+        return $this->rendersDefaultTypeface($tag, $value) ? $this->fontDefaultSlugs[$tag] ?? null : null;
     }
 
     /**
      * Whether a rule on one of the element's classes still states its default
      * font in the published stylesheet, because yieldDefaults() cannot prove
      * that dropping it renders the same. It would hide a Global Styles edit
-     * from the element, so the block has to state the font to own it.
+     * from the element, so the block has to state the font to own it. A
+     * descendant rule on the heading level itself (`.brand h1`) names no class
+     * to match, so it counts for a font the block has by its place.
      *
      * @param array<string,true> $tokens
      */
-    private function classKeepsFont(string $tag, array $tokens): bool
+    private function classKeepsFont(string $tag, array $tokens, bool $contextual): bool
     {
         $target = isset($this->fontDefaults[$tag]) ? $tag : 'body';
+        $heading = 1 === preg_match('/^h[1-6]$/', $tag);
         foreach ($this->fontRules as $rule) {
             $unread = $this->statesUnreadFont($rule);
             if (!$unread && (null === $rule['value'] || $rule['inherits'] || !$this->rendersDefaultFont($target, $rule['value']))) continue;
@@ -1481,10 +1527,15 @@ final class PresetThemeStyles
                 $classes = self::requiredSubjectClasses($arm);
                 $matches = $matches || (array() !== $classes && array() === array_filter($classes, static fn(string $class): bool => !isset($tokens['class:' . $class])));
             }
+            if ($contextual && !$matches && $heading && $tag === strtolower(PresetCascade::subjectCompound($rule['selector'])) && $tag !== strtolower(trim($rule['selector']))) {
+                // bindStylesheet() yields it as it does the bare heading rule.
+                if (!$unread && $rule['unconditional'] && $this->rendersDefaultFont($tag, $rule['value']) && !$this->hasCompetingFont($tag)) continue;
+                $matches = true;
+            }
             if (!$matches) continue;
             if ($unread) return true;
             if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) {
-                if (1 === preg_match('/^h[1-6]$/', $tag) && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
+                if ($heading && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
                 continue;
             }
             $class = $this->soleClassArm(trim($rule['selector']));

@@ -1143,6 +1143,9 @@ final class BoxTreeWrapperEvidence
         return 'expanded_box_mismatch';
     }
 
+    /** Elements read for the containing block a wrapper gives up, for tests that count work. */
+    public static int $containingBlockReads = 0;
+
     /**
      * A relative containing block moves only onto an unpositioned equal
      * padding box. The wrapper's own offsets may move with it: they shifted
@@ -1157,16 +1160,20 @@ final class BoxTreeWrapperEvidence
         // Observe descendants too: missing evidence must not silently establish a
         // new containing block. One enclosed by an observed positioned element
         // below the child has its containing block there, observed or not.
-        $answered = array();
-        foreach ($wrapper->getElementsByTagName('*') as $descendant) {
-            if (null !== $this->usedValues($descendant, 'position')) continue;
-            // Siblings share their ancestors, and so the answer.
-            $enclosing = $descendant->parentNode;
-            if (isset($answered[spl_object_id($enclosing)])) continue;
-            foreach ($this->viewports as $viewport) {
-                if (! $this->enclosedByPositioned($descendant, $child, $viewport)) return false;
+        // Outside the child the wrapper itself is that element.
+        // Read downwards: a list of hundreds of items asks each element once,
+        // not every ancestor of every item again.
+        $open = array(array($child, $this->viewports));
+        while (null !== ($next = array_pop($open))) {
+            [$parent, $viewports] = $next;
+            foreach ($parent->childNodes as $node) {
+                if (! $node instanceof DOMElement) continue;
+                ++self::$containingBlockReads;
+                if (null === $this->usedValues($node, 'position')) return false;
+                if (null === $node->firstElementChild) continue;
+                $below = array_filter($viewports, fn (string $viewport): bool => ! $this->isObservedPositioned($node, $viewport));
+                if (array() !== $below) $open[] = array($node, $below);
             }
-            $answered[spl_object_id($enclosing)] = $enclosing;
         }
         return true;
     }
@@ -1221,10 +1228,15 @@ final class BoxTreeWrapperEvidence
     public function enclosedByPositioned(DOMElement $element, DOMElement $boundary, string $viewport): bool
     {
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement && $ancestor !== $boundary; $ancestor = $ancestor->parentNode) {
-            $observation = self::observation($this->node($ancestor) ?? array(), $viewport);
-            if (null !== $observation && 'static' !== self::style($observation['used_styles'], 'position')) return true;
+            if ($this->isObservedPositioned($ancestor, $viewport)) return true;
         }
         return false;
+    }
+
+    private function isObservedPositioned(DOMElement $element, string $viewport): bool
+    {
+        $observation = self::observation($this->node($element) ?? array(), $viewport);
+        return null !== $observation && 'static' !== self::style($observation['used_styles'], 'position');
     }
 
     /**

@@ -237,6 +237,9 @@ final class DesignUsageCollector
         if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
+        // A wider window never narrows a page's own text column: text set
+        // narrower there than on a phone is a caption's or a card's.
+        if (array() !== $this->proseColumns && end($this->proseColumns)['width'] < reset($this->proseColumns)['width']) $this->proseColumns = array();
         if (array() === $this->proseColumns) $this->proseWidth ??= $centeredProse;
         $this->phoneText ??= self::phoneText($this->proseColumnCandidates);
         // The text of listed entries says where the page sets text on a phone,

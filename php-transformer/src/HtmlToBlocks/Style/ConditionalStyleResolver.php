@@ -1323,6 +1323,33 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether a conditional rule, or another captured device's sheet, gives
+     * the element another font than its resting family. A breakpoint that
+     * scales a heading often restates the whole shorthand
+     * (`@media(min-width:700px){.brand h1{font:700 62px serif}}`), which
+     * leaves the family as it was.
+     */
+    public function variesFontFamily(DOMElement $element, ?string $family): bool
+    {
+        if ( array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'font-family' )) ) return true;
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            $families = array();
+            if ( isset($rule['declarations']['font-family']) ) {
+                $families[] = $this->customProperties->resolve((string) $rule['declarations']['font-family'], $element);
+            }
+            $shorthand = $rule['pendingFont'] ?? $rule['declarations']['font'] ?? null;
+            if ( null !== $shorthand ) {
+                $families[] = $this->viewportInvariantFontFamily($element, (string) $shorthand);
+            }
+            foreach ( $families as $restated ) {
+                if ( null === $family || null === $restated || CssValueInspector::comparable($restated) !== CssValueInspector::comparable($family) ) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a resting rule that sets one of the properties on the element
      * reads a custom property that a media-conditional rule redefines on the
      * element or an ancestor (`@media (prefers-color-scheme:dark){:root{
@@ -1700,10 +1727,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return array();
         }
         $state = $this->session->sourceStyleResolutionState();
-        $reading = DeviceDocumentCopies::devicesReading($element);
+        $reading = $state->deviceCopies()->devicesReading($element);
         $resting = $this->boxDeclarationsByCondition($element, $state->matchingRules($element, 'image-shape'), array( $property ), true);
         $differing = array();
-        foreach ( array_diff(DeviceDocumentCopies::devicesShowing($element, $devices), $reading) as $device ) {
+        foreach ( array_diff($state->deviceCopies()->showing($element, $devices), $reading) as $device ) {
             $entries = $this->boxDeclarationsByCondition($element, $state->matchingRulesOnDevice($element, 'image-shape', $device), array( $property ), true);
             if ( $entries !== $resting && array() !== $entries ) {
                 $differing[$device] = $entries;

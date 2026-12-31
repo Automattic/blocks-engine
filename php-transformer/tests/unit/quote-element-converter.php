@@ -74,7 +74,7 @@ $assert(1 === $lateCalls && 'core/image' === ($figure->block['blockName'] ?? '')
 // RichText shows a literal line ending as a line break, so one after a `<br>`
 // would give the author a second break that visitors never see.
 $serialized = ( new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer() )->transform("<blockquote><span>One.<br>\nTwo</span><cite>Jane<br>\nCEO</cite></blockquote>")->toArray()['serialized_blocks'];
-$assert(str_contains($serialized, 'One.<br> Two') && str_contains($serialized, 'Jane<br> CEO'), 'quote-text-drops-unpainted-line-endings');
+$assert(str_contains($serialized, 'One.<br>Two') && str_contains($serialized, 'Jane<br>CEO'), 'quote-text-drops-unpainted-line-endings');
 $preserved = ( new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer() )->transform("<blockquote style=\"white-space:pre-line\">One\nTwo</blockquote>")->toArray()['serialized_blocks'];
 $assert(str_contains($preserved, "One\nTwo"), 'quote-text-keeps-painted-line-endings');
 
