@@ -986,6 +986,7 @@ final class ThemeJsonProjection
             'font_size' => array(array('typography', 'fontSize'), $size),
             'font_weight' => array(array('typography', 'fontWeight'), static fn(string $value): string => $value),
             'line_height' => array(array('typography', 'lineHeight'), static fn(string $value): string => $value),
+            'border_color' => array(array('border', 'color'), $color),
             'hover_color' => array(array(':hover', 'color', 'text'), $color),
             'hover_background' => array(array(':hover', 'color', 'background'), $color),
         );
@@ -993,7 +994,7 @@ final class ThemeJsonProjection
             $paths[$state . '_color'] = array(array(':' . $state, 'color', 'text'), $color);
             $paths[$state . '_background'] = array(array(':' . $state, 'color', 'background'), $color);
         }
-        foreach (array('text_transform' => array('typography', 'textTransform'), 'letter_spacing' => array('typography', 'letterSpacing'), 'radius' => array('border', 'radius'), 'padding' => array('spacing', 'padding')) as $field => $path) $paths[$field] = array($path, static fn(string $value): string => $value);
+        foreach (array('text_transform' => array('typography', 'textTransform'), 'letter_spacing' => array('typography', 'letterSpacing'), 'radius' => array('border', 'radius'), 'border_width' => array('border', 'width'), 'border_style' => array('border', 'style'), 'padding' => array('spacing', 'padding')) as $field => $path) $paths[$field] = array($path, static fn(string $value): string => $value);
         $paths['padding'] = array(array('spacing', 'padding'), static function (string $value) use ($system): array|string {
             $padding = $system->buttonPadding($value);
             // Preserve the shorthand when no side has a matching spacing preset.

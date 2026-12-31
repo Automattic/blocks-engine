@@ -133,6 +133,13 @@ final class FormFallbackFindingBuilder
             $finding['suggested_repair_class'] = 'preserve_runtime_island';
             $finding['actionability'] = 'preserve_source_script_with_readable_controls';
             $finding['materialization_target'] = array();
+        } elseif ( ! $purchase ) {
+            // The provider renders each submit as a button of the site.
+            foreach ( $controls as $index => $control ) {
+                if ( 'submit' === ($control['type'] ?? null) && isset($controlElements[$index]) ) {
+                    $this->session->transformationEvidenceState()->recordProviderFormSubmit($controlElements[$index]);
+                }
+            }
         }
         if ( array() !== $choiceGroups ) {
             $finding['choice_groups'] = $choiceGroups;

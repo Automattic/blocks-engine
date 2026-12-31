@@ -1304,6 +1304,25 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether every media-conditional rule that styles the family repeats the
+     * resting rules' own declarations, as a capture that keeps one stylesheet
+     * per device does. The family then renders the same under each condition.
+     */
+    public function conditionalStyleFamilyRepeatsResting(DOMElement $element, string $family): bool
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $inFamily = static function (array $rule) use ($family): array {
+            $declared = array_filter($rule['declarations'], static fn (string $property): bool => $family === ResponsivePropertyFamily::of($property), ARRAY_FILTER_USE_KEY);
+            ksort($declared);
+            return $declared;
+        };
+        $resting = array_unique(array_filter(array_map($inFamily, $state->matchingRules($element, 'static'))), SORT_REGULAR);
+        $conditional = array_filter(array_map($inFamily, $state->matchingRules($element, 'conditional')));
+
+        return 1 === count($resting) && array() === array_filter($conditional, static fn (array $declared): bool => $declared !== reset($resting));
+    }
+
+    /**
      * Whether a conditional rule, or another captured device's sheet, gives
      * the element another font than its resting family. A breakpoint that
      * scales a heading often restates the whole shorthand

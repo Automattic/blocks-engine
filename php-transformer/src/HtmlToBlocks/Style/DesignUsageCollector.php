@@ -134,6 +134,10 @@ final class DesignUsageCollector
     private array $buttonContextFamilies = array();
     /** @var \SplObjectStorage<DOMElement,null> Source controls emitted as core/button, deduplicated by DOM identity. */
     private \SplObjectStorage $buttonElements;
+    /** @var \SplObjectStorage<DOMElement,null> Submits only a form provider emits as core/button. */
+    private \SplObjectStorage $providerSubmits;
+    /** @var list<array<string,string>> Looks of the submits a form provider emits. */
+    private array $submitLooks = array();
     private float $rootPx = 16.0;
     private int $elements = 0;
 
@@ -172,18 +176,21 @@ final class DesignUsageCollector
 
     /**
      * @param list<DOMElement> $buttonElements Controls owned by emitted core/button blocks.
+     * @param list<DOMElement> $providerSubmits Submits a form provider emits as core/button.
      * @return array<string,mixed>
      */
-    public function collect(DOMElement $body, array $buttonElements = array()): array
+    public function collect(DOMElement $body, array $buttonElements = array(), array $providerSubmits = array()): array
     {
         $this->buttonElements = new \SplObjectStorage();
+        $this->providerSubmits = new \SplObjectStorage();
         foreach ($buttonElements as $element) $this->buttonElements->offsetSet($element);
+        foreach ($providerSubmits as $element) if (!$this->buttonElements->offsetExists($element)) $this->providerSubmits->offsetSet($element);
         $this->text = $this->backgrounds = $this->spacing = $this->widths = $this->classStyles = array();
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
         ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates, 'centered' => $centeredProse] = DeclarativeProseColumns::collect($body, $this->resolver);
-        $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
+        $this->headingTypography = $this->buttonLooks = $this->submitLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
         $html = $body->parentNode instanceof DOMElement && 'html' === strtolower($body->parentNode->tagName) ? $body->parentNode : null;
@@ -293,6 +300,7 @@ final class DesignUsageCollector
             'class_styles' => $this->classStyleRows(),
             'heading_typography' => $this->headingTypography,
             'button_looks' => $this->buttonLooks,
+            'submit_looks' => $this->submitLooks,
             'button_context_families' => $this->buttonContextFamilies,
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
@@ -538,6 +546,33 @@ final class DesignUsageCollector
         $width = self::clean($declarations['border-width'] ?? '');
         if ('' === $width) foreach ($border as $token) if (null !== CssLength::toPx($token, $this->rootPx, $fontPx)) $width = $token;
         return '' === $width || (CssLength::toPx($width, $this->rootPx, $fontPx) ?? 1.0) > 0.0;
+    }
+
+    /** @param array<string,string> $declarations */
+    private function paintsSurface(array $declarations, ?string $background, float $fontPx): bool
+    {
+        return $this->paintsBox($declarations, $background, $fontPx)
+            || 1 === preg_match('/gradient\(|url\(/i', ($declarations['background-image'] ?? '') . ' ' . ($declarations['background'] ?? ''));
+    }
+
+    /**
+     * The border every side of a control paints (`1px solid #111111`), `none`
+     * without one, or null where the sides differ or a part has no fixed value.
+     *
+     * @param array<string,string> $declarations
+     * @param array<string,mixed> $context
+     */
+    private function uniformBorder(array $declarations, array $context): ?string
+    {
+        $painted = array();
+        foreach (CssValueInspector::borderSides(array_map(self::clean(...), $declarations)) as $side) {
+            $width = 'none' === $side['style'] || 'hidden' === $side['style'] ? 0.0
+                : (array('thin' => 1.0, 'medium' => 3.0, 'thick' => 5.0)[$side['width']] ?? CssLength::toPx($side['width'], $this->rootPx, (float) $context['size']));
+            $color = 'currentcolor' === strtolower($side['color']) ? $context['color'] : $side['color'];
+            if (null === $width || ($width > 0.0 && null === CssColor::hex((string) $color))) return null;
+            $painted[0.0 === $width ? 'none' : CssLength::format($width) . ' ' . $side['style'] . ' ' . (CssColor::opaque((string) $color) ? CssColor::hex((string) $color) : $color)] = true;
+        }
+        return 1 === count($painted) ? (string) array_key_first($painted) : null;
     }
 
     /** @param array<string,mixed> $parent */
@@ -829,6 +864,11 @@ final class DesignUsageCollector
             $contextFamily = is_string($parent['family']) ? $parent['family'] : '';
             $this->buttonContextFamilies[$contextFamily] = ($this->buttonContextFamilies[$contextFamily] ?? 0) + 1;
         }
+        // A provider submit counts only where it shows a button: one that is
+        // plain text or stays hidden is no evidence of the site's buttons.
+        $isSubmit = $this->providerSubmits->offsetExists($element) && $this->paintsSurface($declarations, $background, (float) $context['size'])
+            && !$this->resolver->hiddenState()->isVisuallyHiddenAtRest($element);
+        $isButton = $isSubmit || $this->buttonElements->offsetExists($element);
         // A button look is a styled control: an authored corner. Its size
         // joins the look only when the button states one; an inherited size
         // belongs to the surrounding text, not to the button. A styled
@@ -836,16 +876,16 @@ final class DesignUsageCollector
         // core/button restates (ButtonPatternContext::nativePresentationStyle()),
         // so it votes that corner; one painting the user-agent chrome does not.
         $corner = $declarations['border-radius'] ?? null;
-        if (null === $corner && $nativeButton && $this->buttonElements->offsetExists($element)
+        if (null === $corner && $nativeButton && $isButton
             && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
             && !NativeButtonChrome::userAgentFaceAndRadius($element, $this->resolver)) $corner = '0px';
         // A link that paints a box renders the same square default, which its
         // core/button also restates (GeneratedBlockStyleProjector). A bare text
         // link shows no corner, so it states no button look.
-        if (null === $corner && 'a' === $tag && $this->buttonElements->offsetExists($element)
+        if (null === $corner && 'a' === $tag && $isButton
             && array() === preg_grep('/^border-(?:top|bottom|start|end)-(?:left|right|start|end)-radius$/', array_keys($declarations))
             && $this->paintsBox($declarations, $background, (float) $context['size'])) $corner = '0px';
-        if ($this->buttonElements->offsetExists($element) && null !== $corner) {
+        if ($isButton && null !== $corner) {
             $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);
             if (array() === array_filter($padding, static fn(string $value): bool => '' === $value || str_starts_with($value, '!'))) $lookDeclarations['padding'] = ($padding['padding-top'] === $padding['padding-bottom'] && $padding['padding-right'] === $padding['padding-left'])
@@ -870,6 +910,9 @@ final class DesignUsageCollector
             // A control nothing shows until it is focused (a skip link) is
             // no evidence of the colours the site's own buttons have.
             $hidden = $this->resolver->hiddenState()->isVisuallyHiddenAtRest($element);
+            // A submit's media rule that repeats its resting value varies nothing.
+            $varies = fn(DOMElement $owner, string $family): bool => (in_array($family, $textContext['conditional'], true) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family))
+                && !($isSubmit && $this->resolver->conditionalStyle()->conditionalStyleFamilyRepeatsResting($owner, $family));
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
                 $owner = $labelOwners[$property] ?? $element;
@@ -877,7 +920,7 @@ final class DesignUsageCollector
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
                 if ($color && $hidden) continue;
-                $conditional = in_array($family, $textContext['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family)
+                $conditional = $varies($owner, $family) || ($color && self::schemeDependent((string) $value))
                     || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($owner, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
                 if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($owner, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $textContext['size']) : $value;
                 if ($color && !$conditional) foreach (array('hover', 'focus', 'focus-visible', 'focus-within', 'active') as $state) {
@@ -892,7 +935,10 @@ final class DesignUsageCollector
                     elseif (self::opaqueRelativeColor($stateValue)) $look[$state . '_' . $field] = $stateValue;
                 }
             }
-            $this->buttonLooks[] = $look;
+            $border = $varies($element, 'border') ? null : $this->uniformBorder($declarations, $context);
+            if (null !== $border) $look['border'] = $border;
+            if ($isSubmit) $this->submitLooks[] = $look;
+            else $this->buttonLooks[] = $look;
         }
         $mass = $this->walkChildren($element, $context);
         if (isset(self::HEADING_EM[$tag])) {
