@@ -203,7 +203,7 @@ final class SolidFillLayerLowering
     }
 
     /** Whether a link, label, ARIA relation or page script names the fill by its id. */
-    private function referenced(DOMElement $fill): bool
+    public function referenced(DOMElement $fill): bool
     {
         $id = trim($fill->getAttribute('id'));
         if ('' === $id) return false;

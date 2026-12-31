@@ -1476,9 +1476,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
-        // An empty solid fill the capture proves covers its paint-free layer
-        // becomes the layer's background before any element is lowered.
-        (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
+        // The title of a frame a picture fills is the picture's.
+        (new Elements\ImageFrameTitleLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->runtimeIslands))->lower($body);
+        // Before any element is lowered, a solid layer the capture proves lies
+        // behind a box's content becomes the box's background, and an empty
+        // solid fill that covers its paint-free layer becomes the layer's.
+        $fills = new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands);
+        if (0 < (new Elements\CoveringLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->styleResolver, $this->runtimeIslands, $fills, $this->session->authorSelectorProjectionState()))->lower($body)) {
+            $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        }
+        $fills->lower($body);
         // Author-written desktop/mobile copies of one content lower to one block.
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();

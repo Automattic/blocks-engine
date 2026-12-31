@@ -2400,6 +2400,8 @@ final class ShellExtraction
         $overrides = TemplateSlugs::overrides($parts, array_keys($frames));
         $groups = array();
         $wrappers = array();
+        $slugs = array();
+        $markups = array();
         foreach ($pages as $index => $page) {
             if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || in_array($page['source_path'], $archiveSources, true)) continue;
             $route = TemplateSlugs::forPage($page);
@@ -2407,7 +2409,12 @@ final class ShellExtraction
             $slug = $entry || isset($overrides[$route]) || isset($page['route_template']) ? $route : 'page';
             $base = $frames[$slug] ?? $plain;
             if (ShellCandidateDiscovery::containsMainLandmark($base['opening'])) continue;
-            $wrapper = PageMainFrame::split((string) $page['canonical_block_markup']);
+            $slugs[$index] = $slug;
+            $markups[$index] = (string) $page['canonical_block_markup'];
+        }
+        foreach (PageMainFrame::sharedSplits($markups) as $index => $wrapper) {
+            $page = $pages[$index];
+            $slug = $slugs[$index];
             if (null !== $wrapper) {
                 $found = $this->bindings->runtimeBindingsInRanges($declarations, $page, $wrapper['ranges'], true);
                 if ($found['blocked'] || array() !== $found['refs']) $wrapper = null;
