@@ -1206,13 +1206,13 @@ final class AuthorStylesheetProjector
             $imageRule .= $this->hiddenImageFigureDisplayRule($prelude, $declarations, $context);
             $imageRule .= $this->sharedImagePaintRule($prelude, $declarations, $context);
         }
-        // Keep the normal bridge defaults, then the authored replaced-box
-        // declarations at this rule's cascade position. Do not promote them
-        // above SvgMaterializer's inline-geometry carrier or replay SVG paint.
+        // Replay the authored replaced-box declarations at this rule's cascade
+        // position. Do not inherit crop here: a shared selector such as `*`
+        // can reach photos too, and must not reset a crop it never declared.
         $svgLeafDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($this->imageApplicableSvgDeclarations($declarations), $svgFigureBox));
         $svgImageRule = '' === $svgImagePrelude
             ? ''
-            : $svgImagePrelude . '{' . implode(';', array_filter(array( $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)), $svgLeafDeclarations ))) . '}'
+            : $svgImagePrelude . '{' . implode(';', array_filter(array( $this->imageProjectionBridgeDeclarations($declarations, ! $this->everySubjectStaysOnImage($prelude, $context), inheritCrop: false), $svgLeafDeclarations ))) . '}'
                 . $this->lineImageFigureRule($svgImagePrelude, $declarations, $context);
         $svgImageRule .= $this->syntheticSvgParagraphImageRule($prelude, $declarations, $context);
         $svgImageRule .= $this->flexItemImageBoxRule(
@@ -4494,7 +4494,7 @@ final class AuthorStylesheetProjector
         $fillBody = array() === $fill ? '' : ';' . implode(';', $fill);
         if ( count($moved) === count($selectors) ) {
             $boxlessFill = $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
-            $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, true, true, true, '' === $boxlessFill) . '}';
+            $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, true, true, true, '' === $boxlessFill) . '}';
             // The bridge restates the ratio on the replaced image, where the
             // source declared it. Left on the auto-height figure as well, it
             // would size that box itself and ignore a definite image height
@@ -4520,7 +4520,7 @@ final class AuthorStylesheetProjector
             return $rule;
         }
         $boxlessFill = array() === $moved ? '' : $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
-        $bridge = $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill, false);
+        $bridge = $this->imageProjectionBridgeDeclarations($declarations, false, false, array() !== $moved, '' === $boxlessFill, false);
         $rule = $boxlessFill . ('' === $bridge ? '' : $imagePrelude . '{' . $bridge . '}');
         // An arm that reaches the leaf through its figure's marker stands in for
         // an authored selector that no longer matches (it names a heading or
@@ -4713,7 +4713,7 @@ final class AuthorStylesheetProjector
     }
 
     /** @param array<string, string> $declarations */
-    private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true, bool $inheritCrop = true): string
+    private function imageProjectionBridgeDeclarations(array $declarations, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true, bool $inheritCrop = true): string
     {
         // The bridge's block display is a default, stated once at zero weight
         // ({@see EngineSupportCss::beforeAuthorCss()}). Only a rule that sets
@@ -4760,8 +4760,7 @@ final class AuthorStylesheetProjector
         // here would replace that rule's, or another rule's, at a higher
         // specificity, just as inheriting the figure's corners would.
         if ( $inheritCrop ) {
-            $objectFit = $this->explicitObjectFit($declarations);
-            $bridge[] = 'object-fit:' . ($preserveObjectFit && '' !== $objectFit ? $objectFit : 'inherit');
+            $bridge[] = 'object-fit:inherit';
             $bridge[] = 'object-position:inherit';
         }
         if ( $inheritRadius ) {

@@ -92,7 +92,7 @@
     {
       "path": "assets.3.content",
       "assert": "contains",
-      "value": ".icon.wp-block-image > img,.icon.wp-block-image > a > img{display:block;object-fit:inherit;object-position:inherit;border-radius:inherit;display:block;margin:0 auto;opacity:.55}"
+      "value": ".icon.wp-block-image > img,.icon.wp-block-image > a > img{display:block;border-radius:inherit;display:block;margin:0 auto;opacity:.55}"
     },
     {
       "path": "serialized_blocks",
