@@ -7,6 +7,10 @@ const code = 'require $argv[1] . "/vendor/autoload.php"; $fixture = require $arg
 const { fixture, plan } = JSON.parse(execFileSync('php', ['-r', code, root], { encoding: 'utf8' }));
 const theme = JSON.parse(plan.writes.find(write => write.target_path === 'theme.json').payload.data);
 const globals = theme.settings.color.palette.map(({ slug, color }) => `:root{--wp--preset--color--${slug}:${color}}.has-${slug}-background-color{background-color:var(--wp--preset--color--${slug})!important}`).join('');
+// The two matching buttons take their fill from the theme's button element, as WordPress prints it.
+const paint = value => value.replace(/^var:preset\|color\|(.+)$/, 'var(--wp--preset--color--$1)');
+const button = theme.styles.elements.button;
+const element = `:root :where(.wp-element-button,.wp-block-button__link){background-color:${paint(button.color.background)}}:root :where(.wp-element-button:hover,.wp-block-button__link:hover){background-color:${paint(button[':hover'].color.background)}}`;
 const css = plan.assets.filter(asset => asset.kind === 'css' && asset.stylesheet_target !== 'editor').map(asset => asset.content).join('\n');
 const markup = [...plan.template_parts, ...plan.pages].map(part => part.canonical_block_markup).join('');
 const browser = await chromium.launch({ headless: true });
@@ -25,7 +29,7 @@ try {
     await page.setContent(`<style>${fixture.files['assets/site.css']}</style>${fixture.files['index.html']}`);
     const source = await measure('a > button');
     assert.deepEqual(source, Array.from({ length: 2 }, () => ['rgb(37, 99, 235)', 'rgb(29, 78, 216)']));
-    await page.setContent(`<style id="global-styles">${globals}</style><style>${css}</style>${markup}`);
+    await page.setContent(`<style id="global-styles">${globals}${element}</style><style>${css}</style>${markup}`);
     const candidate = await measure('.wp-block-button__link');
     console.log(JSON.stringify({ source, candidate }));
     assert.deepEqual(candidate, source, 'Resting and hover colours match the reduced source fixture');

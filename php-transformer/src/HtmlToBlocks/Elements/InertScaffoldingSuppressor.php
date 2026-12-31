@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -28,7 +29,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
      * @var array<int, string>
      */
     private const RENDERED_EMPTY_BOX_PROPERTIES = array(
-        'align-self', 'animation', 'animation-name', 'aspect-ratio', 'background', 'background-color', 'background-image', 'content',
+        'align-self', 'animation', 'animation-name', 'aspect-ratio', 'backdrop-filter', 'background', 'background-color', 'background-image', 'content',
         'border', 'border-bottom', 'border-color', 'border-left', 'border-right', 'border-style', 'border-top', 'border-width',
         'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
         'box-shadow', 'flex', 'flex-basis', 'flex-grow', 'float', 'grid-area', 'grid-column', 'grid-row', 'height',
@@ -47,6 +48,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
     /**
      * @param Closure(DOMElement): ?DOMElement $soleElementChild
      * @param Closure(DOMElement): bool $shouldPreserveEmptyVisualElement
+     * @param Closure(DOMElement): bool $isUnaddressedBox
      */
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -54,6 +56,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly Closure $soleElementChild,
         private readonly Closure $shouldPreserveEmptyVisualElement,
+        private readonly Closure $isUnaddressedBox,
         private readonly HtmlTransformerSession $session
     ) {
     }
@@ -164,6 +167,72 @@ final class InertScaffoldingSuppressor implements ElementConverter
     }
 
     /**
+     * A wrapper that existed only to hold a menu panel core/navigation
+     * replaces, such as the layer a source keeps its closed phone menu in.
+     * With the panel gone it is an empty box nobody can see, often laid over
+     * the whole page, that a click in the editor can still select. It goes
+     * with the panel unless it draws something, takes room, is addressed, or
+     * holds anything else.
+     */
+    public function isReplacedMenuHolder(DOMElement $element): bool
+    {
+        return $this->holdsOnlyReplacedMenus($element)
+            && $this->isUnneededWithoutContent($element, false)
+            && ! $this->occupiesAuthorLayoutSlot($element)
+            && $this->session->authorStyleAnalysis()->isUnreadByOtherElements($element);
+    }
+
+    /** Whether every branch of the element ends in a menu panel, or its control, that core/navigation replaces. */
+    private function holdsOnlyReplacedMenus(DOMElement $element): bool
+    {
+        $holds = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( ! $this->session->navigationProjectionState()->isSuppressed($child)
+                    && ! ( 'div' === strtolower($child->tagName) && $this->holdsOnlyReplacedMenus($child) ) ) {
+                    return false;
+                }
+                $holds = true;
+            } elseif ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+        }
+
+        return $holds;
+    }
+
+    /** Whether nothing draws, needs room for or addresses the element's box, or the boxes in it that stay without the menu. */
+    private function isUnneededWithoutContent(DOMElement $element, bool $outOfFlow): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        $fixed = $conditional->hasPropertyValueAtEveryViewport($element, 'position', 'fixed');
+        $outOfFlow = $outOfFlow || $fixed || $conditional->hasPropertyValueAtEveryViewport($element, 'position', 'absolute');
+        // Out of flow, a box as large as its container takes no room.
+        $neutralSizes = $fixed ? array( '100%', '100vw', '100vh', '100dvh' ) : ( $outOfFlow ? array( '100%' ) : array() );
+        if ( ! ( $this->isUnaddressedBox )($element)
+            || $this->styleResolver->mayGeneratePseudoElementBox($element)
+            || $this->statesRenderedEmptyBox($element, $neutralSizes) ) {
+            return false;
+        }
+        // In flow, an empty flex, grid or clipping box still parts the
+        // margins around it, and an inline one opens a line.
+        foreach ( $outOfFlow ? array() : $conditional->authorDeclaredValuesAtAnyViewport($element, array( 'clear', 'contain', 'display', 'overflow', 'overflow-x', 'overflow-y' )) as $values ) {
+            if ( array() !== array_diff(array_map(CssValueInspector::comparable(...), $values), array( 'block', 'none', 'visible' )) ) {
+                return false;
+            }
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement
+                && ! $this->session->navigationProjectionState()->isSuppressed($child)
+                && ! $this->isUnneededWithoutContent($child, $outOfFlow) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Empty custom elements can be browser-injected scaffolding. Drop only a
      * transparent, unaddressed host with no content, runtime target, semantics,
      * or authored box; meaningful or styled custom elements remain explicit.
@@ -194,8 +263,12 @@ final class InertScaffoldingSuppressor implements ElementConverter
         return true;
     }
 
-    /** Does the author stylesheet ever give this empty box something to render? */
-    private function statesRenderedEmptyBox(DOMElement $element): bool
+    /**
+     * Does the author stylesheet ever give this empty box something to render?
+     *
+     * @param list<string> $neutralSizes Widths and heights that take no room where the box lies.
+     */
+    private function statesRenderedEmptyBox(DOMElement $element, array $neutralSizes = array()): bool
     {
         $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, self::RENDERED_EMPTY_BOX_PROPERTIES);
         $zeroBorder = $this->borderWidthRemainsZero($declared);
@@ -204,7 +277,11 @@ final class InertScaffoldingSuppressor implements ElementConverter
                 continue;
             }
             foreach ( $values as $value ) {
-                if ( ! $this->isNeutralDeclarationValue($this->styleResolver->customProperties->resolve($value, $element)) ) {
+                $value = $this->styleResolver->customProperties->resolve($value, $element);
+                if ( in_array($property, array( 'width', 'height', 'min-width', 'min-height' ), true) && in_array(CssValueInspector::comparable($value), $neutralSizes, true) ) {
+                    continue;
+                }
+                if ( ! $this->isNeutralDeclarationValue($value) ) {
                     return true;
                 }
             }
@@ -515,15 +592,18 @@ final class InertScaffoldingSuppressor implements ElementConverter
             $ancestors += self::selectorNames($ancestor);
         }
         $reveals = false;
+        $otherFrames = $this->session->authorStyleAnalysis()->otherFrameScopes($element);
         ( new CssStylesheetTransformer() )->visitStyleRules(
             $this->session->authorStyleAnalysis()->combinedCss(),
-            static function ( string $prelude, string $body, array $conditions = array() ) use ( $element, $own, $ancestors, &$reveals ): void {
+            static function ( string $prelude, string $body, array $conditions = array() ) use ( $element, $own, $ancestors, $otherFrames, &$reveals ): void {
                 if ( $reveals || array() === CssRuleAnalyzer::declarations($body, self::REVEALING_PROPERTIES) ) {
                     return;
                 }
                 foreach ( CssValueSplitter::splitTopLevel($prelude, array( ',' )) as $selector ) {
-                    // A pseudo-element rule styles a generated box, never the element.
-                    if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\s*$/i', $selector) ) {
+                    // A pseudo-element rule styles a generated box, and an
+                    // inlined frame's rule that frame's content: never the element.
+                    if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\s*$/i', $selector)
+                        || AuthorStyleAnalysis::isScopedTo($selector, $otherFrames) ) {
                         continue;
                     }
                     $parsed = CssSelectorMatcher::parse(trim($selector), false);

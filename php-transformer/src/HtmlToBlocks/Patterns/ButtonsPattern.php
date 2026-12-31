@@ -709,7 +709,8 @@ final class ButtonsPattern
      * that lays out part of the label (a wordmark row beside an icon) or
      * arranges several label runs (a name stacked over a tagline, a caption
      * beside its icon). A box around the whole label alone still folds unless
-     * it sits beside another item and positions or paints itself.
+     * it sits beside another item and positions or paints itself, or its
+     * captured classes are replayed per device.
      * A box kept inside a folded one states what rules
      * through the folded one gave it, as those no longer match.
      */
@@ -738,21 +739,24 @@ final class ButtonsPattern
                 $buttons->carryLabelBox($source, $node);
                 $wrappers[] = $node;
             } elseif ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
-                || ( '' !== $text && $styled && ( $text !== $label || $runs($node) > 1 ) ) ) {
+                || ( '' !== $text && ( $node->hasAttribute(CaptureEvidence::DEVICE_CLASS)
+                    || ( $styled && ( $text !== $label || $runs($node) > 1 ) ) ) ) ) {
                 $wrappers[] = $node;
             }
         }
         $owed = array();
         foreach ( $wrappers as $index => $node ) {
             $box = $this->labelBoxSource($node, $body, $control);
-            // An inline span ignores the size the icon's box had as a block.
-            $display = null !== $box && '' === trim($node->textContent ?? '') && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
+            $deviceBox = $node->hasAttribute(CaptureEvidence::DEVICE_CLASS);
             $folded = array();
             for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
+                $deviceBox = $deviceBox || $ancestor->hasAttribute(CaptureEvidence::DEVICE_CLASS);
                 if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
                     $folded = array_merge($folded, SourceDom::classNames($ancestor));
                 }
             }
+            // An inline span ignores the size its source box had as a block.
+            $display = null !== $box && ( $deviceBox || '' === trim($node->textContent ?? '') ) && $buttons->sizesDefaultBlock($box) ? 'display:block' : '';
             $inherited = array() === $folded || null === $box ? '' : $buttons->declarationsOwedToAncestorClasses($box, $folded);
             $owed[$index] = implode(';', array_filter(array( $display, $inherited )));
         }
@@ -1030,6 +1034,10 @@ final class ButtonsPattern
         $wrapped = $html;
         $identified = null;
         while ( preg_match('/^(<span\b[^>]*>)(.*)<\/span>$/is', $html, $matches) === 1 && $this->spanWrapsEntireContent($matches[2]) ) {
+            if ( str_contains($matches[1], ' ' . CaptureEvidence::DEVICE_CLASS . '=') ) {
+                // The device replay and descendant selectors still need this element.
+                return $wrapped;
+            }
             // A bare span among the wrappers is not restorable: RichText drops it.
             $identified = (null === $identified || $identified) && $this->hasSourceIdentity($matches[1]);
             $html = trim($matches[2]);

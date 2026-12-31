@@ -29,6 +29,7 @@ jobs:
   lint:
     name: Composer validate and lint (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +71,7 @@ jobs:
     # every unit and contract test on every PHP version.
     name: Package tests (PHP ${{ matrix.php-version }}, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -110,6 +112,7 @@ jobs:
   topology:
     name: Source topology baseline (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -151,6 +154,7 @@ jobs:
   visual-parity:
     name: Generic visual parity tools
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     defaults:
       run:
@@ -220,6 +224,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-image-flex-row-browser.mjs
 
+      - name: Verify a flex-row icon keeps one margin in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/flex-item-image-editor-margin-browser.mjs
+
       - name: Verify variable-font text keeps the source's advance at every requested weight
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/font-face-weight-range-browser.mjs
@@ -241,6 +249,9 @@ jobs:
       - name: Verify a captured button reveals its panel's items by class
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-class-disclosure-browser.mjs
+      - name: Verify the layer behind an opened panel
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-panel-backdrop-browser.mjs
 
       - name: Verify a captured button shows and focuses a field already in the page
         working-directory: php-transformer
@@ -249,6 +260,12 @@ jobs:
       - name: Verify a captured menu button shows its open label and keeps its name
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-menu-trigger-label-browser.mjs
+
+      - name: Verify a captured menu opens beside its button and a tap follows no link
+        working-directory: php-transformer
+        run: |
+          php tests/unit/captured-dropdown-trigger-anchor.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dropdown-trigger-anchor-browser.mjs
 
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer
@@ -420,6 +437,10 @@ jobs:
       - name: Verify the editor canvas paints the front end resting state
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/editor-resting-state-browser.mjs
+
+      - name: Verify a click on a shared header selects it in the page editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/shell-transport-editor-click-browser.mjs
 
       - name: Verify disabled buttons paint and behave as the source's
         working-directory: php-transformer
@@ -614,6 +635,12 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/linked-grid-item-image-strut-browser.mjs
 
+      - name: Verify a drawing that fills its frame keeps its own fit
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/filled-drawing-own-fit-browser.mjs
+
       - name: Verify a positioned logo keeps its container box
         working-directory: php-transformer
         env:
@@ -708,6 +735,7 @@ jobs:
   wordpress-site-plan:
     name: WordPress site plan integration (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -830,6 +858,7 @@ jobs:
   stylesheet-activation:
     name: WordPress stylesheet activation browser regression
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: php-transformer

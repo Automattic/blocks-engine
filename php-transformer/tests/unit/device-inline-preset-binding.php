@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
 // A device document's inline value replaces the element's style at runtime.
 // A core preset class is !important and would mask it, so a property another
@@ -14,7 +15,11 @@ $device = ' data-blocks-engine-capture-device-inline="' . htmlspecialchars('{"mo
 $body = '';
 foreach (range(1, 4) as $index) $body .= $heading('Plain ' . $index, '') . '<p style="font-size:80px">Copy ' . $index . '</p>';
 $body .= $heading('Scoped', $device);
-$html = '<!doctype html><html><head><title>Sizes</title></head><body><main>' . $body . '</main></body></html>';
+// On mobile this heading drops its own size and inherits the replayed ancestor's.
+$ancestor = ' ' . CaptureEvidence::DEVICE_INLINE . '="' . htmlspecialchars('{"mobile":"font-size:55px"}', ENT_QUOTES) . '"';
+$dropSize = ' ' . CaptureEvidence::DEVICE_INLINE . '="' . htmlspecialchars('{"mobile":"line-height:0.9em"}', ENT_QUOTES) . '"';
+$body .= '<section style="font-size:80px"' . $ancestor . '>' . $heading('Inheriting', $dropSize) . '</section>';
+$html = '<!doctype html><html><head><title>Sizes</title><style>section > h2{font-size:inherit}</style></head><body><main>' . $body . '</main></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
 $markup = '';
 foreach ($plan['pages'] as $page) $markup .= (string) ($page['canonical_block_markup'] ?? '');
@@ -23,8 +28,10 @@ $tag = static function (string $text) use ($markup): string {
     return $match[1];
 };
 if (1 !== preg_match('/has-[a-z0-9-]+-font-size/', $tag('Plain 1'))) throw new RuntimeException('Control: a repeated size binds its font-size preset. ' . $tag('Plain 1'));
-$scoped = $tag('Scoped');
-if (1 === preg_match('/has-[a-z0-9-]+-font-size/', $scoped) || 1 !== preg_match('/font-size:var\(--wp--preset--font-size--[a-z0-9-]+\)/', $scoped)) throw new RuntimeException('A device-overridden size names its preset inline, never as a class: ' . $scoped);
+foreach (array('Inheriting', 'Scoped') as $text) {
+    $scoped = $tag($text);
+    if (1 === preg_match('/has-[a-z0-9-]+-font-size/', $scoped) || 1 !== preg_match('/font-size:var\(--wp--preset--font-size--[a-z0-9-]+\)/', $scoped)) throw new RuntimeException('A device-overridden size names its preset inline, never as a class (' . $text . '): ' . $scoped);
+}
 if (!str_contains($markup, 'font-size:55px')) throw new RuntimeException('The device keeps its own size.');
 
 // The device runtime replaces the whole inline style, so a value the device

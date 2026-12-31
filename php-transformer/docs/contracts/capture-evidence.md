@@ -100,6 +100,7 @@ Two audiences read this vocabulary:
 | Name | Where | Value | Meaning |
 | --- | --- | --- | --- |
 | `data-blocks-engine-capture-embedded-document` | attribute on `<iframe>` | presence | `src` names an opaque captured document, not a page route. |
+| `data-blocks-engine-capture-frame-html` | class | fixed | Root of a frame's document that the capture put in the frame's place. Its parent is the frame's box, whose capture classes scope the document's styles: those rules never reach an element outside, and the page's rule match table never covers one inside. |
 
 Capture stores the original response bytes, including scripts, at
 `website/embedded-documents/<sha256 of the bytes>.html` (lowercase hex, up to
@@ -206,7 +207,7 @@ See [Verified editable collection filters](../collection-filters.md).
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
-| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | An open source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. On other pages, the marked box is omitted. The marker is not emitted. |
+| `data-blocks-engine-capture-comment-form` | attribute on the outermost composer box | `true` (exact) | A source comment composer, not its surrounding heading, divider or comments list. Mark every captured copy. On posts, a native comments area (`core/post-comments-form` and the comment list) in the single-post template replaces each captured box in its place; the theme renders one area and moves it to the copy the device shows. A box containing only a launch button keeps that button and reveals the form on activation. On other pages, the marked box is omitted. The marker is not emitted. |
 
 ### Choice groups and native controls
 
@@ -521,6 +522,13 @@ it the same way, and the author rules for those tokens stay in the theme CSS.
 A form's layout graph states grid tracks and gaps that those tokens change as
 `var(--blocks-engine-device-…,<desktop value>)`; the author rule also declares
 that property for its device, so a provider box inside the source box follows it.
+
+The compiler checks the replayed cascade before lifting values into block styles
+or presets. This includes selector matches changed by an ancestor's class swap,
+inherited declarations, and reads of custom properties that change on replay.
+The compiler carries the parent's resolved context forward for each device.
+Values that change stay under source ownership; a descendant's independent
+values can still bind to presets.
 
 ### Published for downstream importers
 

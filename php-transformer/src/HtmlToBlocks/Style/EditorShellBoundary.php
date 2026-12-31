@@ -3,9 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorInnerBlocksLayer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /**
@@ -30,6 +34,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 final class EditorShellBoundary
 {
     public const EDITOR_SCOPE = ':where(:root .editor-styles-wrapper)';
+
+    /** The unadorned element the editor renders around an empty Group. */
+    private const EMPTY_GROUP_LAYER = 'div:not([class],[id],[style])';
 
     /**
      * The layer as a weightless compound, `:where(<layers>)`, optionally
@@ -152,4 +159,167 @@ final class EditorShellBoundary
         return $cache[ $key ];
     }
 
+    /**
+     * `$selector` with its last child step also crossing the unadorned element
+     * the editor renders around an empty Group, or null when its subject is no
+     * emitted empty Group reached by a child step, or none whose parent can be
+     * the container before that step.
+     */
+    public static function emptyGroupSelector(string $selector, string $markup): ?string
+    {
+        $step = self::emptyGroupStep($selector, $markup, true);
+        return null === $step ? null : self::EDITOR_SCOPE . ' ' . $step[0] . '>:where(' . self::EMPTY_GROUP_LAYER . '):where(:has(>.wp-block-group__placeholder))>' . $step[1];
+    }
+
+    /**
+     * `$selector` kept off an empty Group it reaches only by taking the
+     * editor's element for the Group's parent, as `.row > * > *` does with a
+     * child of the row; null when its last step cannot. No element outside the
+     * editor matches the exclusion, which weighs nothing.
+     */
+    public static function withoutEmptyGroupLayer(string $selector, string $markup): ?string
+    {
+        $step = self::emptyGroupStep($selector, $markup);
+        if ( null === $step || 1 !== preg_match('/[\s>+~]([^\s>+~]+)$/', $step[0], $parent) ) {
+            return null;
+        }
+        $match = CssSelectorMatcher::matches(( new \DOMDocument() )->createElement('div'), CssSelectorMatcher::parse($parent[1]));
+        return $match['supported'] && $match['matches'] ? $step[0] . ':not(:where(' . self::EMPTY_GROUP_LAYER . ':has(>.wp-block-group__placeholder)))>' . $step[1] : null;
+    }
+
+    /**
+     * What stands before and after the last child step of `$selector`, or null
+     * when its subject is no emitted empty Group reached by a child step. With
+     * `$inContainer`, the Group's own parent must be able to be the container.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function emptyGroupStep(string $selector, string $markup, bool $inContainer = false): ?array
+    {
+        // Every rule of the page asks twice, and only a child step can match.
+        if ( ! str_contains($selector, '>') ) {
+            return null;
+        }
+        static $page = null, $steps = array();
+        if ( $page !== $markup ) {
+            $page = $markup;
+            $steps = array();
+        }
+        return ( $steps[ (int) $inContainer ][ $selector ] ??= array( self::findEmptyGroupStep($selector, $markup, $inContainer) ) )[0];
+    }
+
+    /** @return array{0:string,1:string}|null */
+    private static function findEmptyGroupStep(string $selector, string $markup, bool $inContainer): ?array
+    {
+        $selector = trim($selector);
+        if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
+            return null;
+        }
+        if ( ! self::subjectNamesEmptyGroup($selector, $markup) ) {
+            return null;
+        }
+        $step = null;
+        $state = CssSyntaxScanner::state();
+        for ( $index = 0, $length = strlen($selector); $index < $length; $index = $next ) {
+            $next = CssSyntaxScanner::consume($selector, $index, $state);
+            if ( null === $next ) {
+                return null;
+            }
+            if ( ! CssSyntaxScanner::isTopLevel($state) || $next !== $index + 1 ) {
+                continue;
+            }
+            if ( '>' === $selector[ $index ] ) {
+                $step = $index;
+            } elseif ( null !== $step && 1 === preg_match('/[\s+~]/', $selector[ $index ]) && '' !== trim(substr($selector, $step + 1, $index - $step - 1)) ) {
+                $step = null;
+            }
+        }
+        if ( null === $step || ! CssSyntaxScanner::isComplete($state) || '' === trim(substr($selector, 0, $step)) ) {
+            return null;
+        }
+        $subject = trim(substr($selector, $step + 1));
+        $parsed = CssSelectorMatcher::parse($subject);
+        $container = $inContainer ? CssSelectorCompoundInspector::rightmost(CssSelectorMatcher::parse(trim(substr($selector, 0, $step)))['compounds'] ?? array()) : array();
+        foreach ( self::emptyGroups($markup) as $element ) {
+            if ( ! self::canBeContainer($element->parentNode, $container) ) {
+                continue;
+            }
+            $match = CssSelectorMatcher::matches($element, $parsed);
+            if ( $match['supported'] && $match['matches'] ) {
+                return array( trim(substr($selector, 0, $step)), $subject );
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether some emitted empty Group has the class or id the subject starts
+     * with, plain or as all of a `:where()`. Anything harder to read counts
+     * as one: this only spares the scan of selectors that cannot match.
+     */
+    private static function subjectNamesEmptyGroup(string $selector, string $markup): bool
+    {
+        $subject = ltrim(substr($selector, (int) strrpos($selector, '>') + 1));
+        // With its brackets closed, the last `>` stands outside of any.
+        $plain = (string) preg_replace('/"[^"()\[\]]*"/', '', $subject);
+        if ( strpbrk($plain, '"\'\\/') || substr_count($plain, '(') !== substr_count($plain, ')') || substr_count($plain, '[') !== substr_count($plain, ']')
+            || 1 !== preg_match('/^(?::where\(([.#][\w-]+)\)|([.#][\w-]+))/', $subject, $name) ) {
+            return true;
+        }
+        static $page = null, $names = array();
+        if ( $page !== $markup ) {
+            $page = $markup;
+            $names = array();
+            foreach ( self::emptyGroups($markup) as $element ) {
+                $names[ '#' . $element->getAttribute('id') ] = true;
+                foreach ( SourceDom::tokens($element->getAttribute('class')) as $class ) $names[ '.' . $class ] = true;
+            }
+        }
+        return isset($names[ '' !== $name[1] ? $name[1] : $name[2] ]);
+    }
+
+    /**
+     * Whether a Group's emitted parent has the classes and ids a container
+     * compound requires. The rest of the compound can come and go with a state
+     * (`[open]`, `:hover`), and a Group without a parent in this markup can
+     * stand in any container.
+     *
+     * @param array<string, mixed> $container
+     */
+    private static function canBeContainer(?\DOMNode $parent, array $container): bool
+    {
+        if ( ! $parent instanceof \DOMElement || in_array(strtolower($parent->tagName), array( 'html', 'body' ), true) ) {
+            return true;
+        }
+        $classes = SourceDom::tokens($parent->getAttribute('class'));
+        foreach ( $container['ids'] ?? array() as $id ) {
+            if ( $id !== $parent->getAttribute('id') && ! in_array(EngineMarker::editorAnchorClass((string) $id), $classes, true) ) {
+                return false;
+            }
+        }
+        return array() === array_diff($container['classes'] ?? array(), $classes);
+    }
+
+    /**
+     * One element per distinct id and class list among the emitted empty
+     * Groups, for each distinct parent.
+     *
+     * @return array<string, \DOMElement>
+     */
+    private static function emptyGroups(string $markup): array
+    {
+        static $page = null, $cached = array();
+        if ( $page !== $markup ) {
+            $groups = array();
+            foreach ( ( new \DOMXPath(HtmlSerialization::parseDocument($markup)) )->query('//*[contains(concat(" ", normalize-space(@class), " "), " ' . HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS . ' ")]') ?: array() as $element ) {
+                if ( $element instanceof \DOMElement ) {
+                    $parent = $element->parentNode instanceof \DOMElement ? $element->parentNode : null;
+                    $groups[ $element->getAttribute('id') . ' ' . $element->getAttribute('class') . '<' . $parent?->tagName . ' ' . $parent?->getAttribute('id') . ' ' . $parent?->getAttribute('class') ] = $element;
+                }
+            }
+            $page = $markup;
+            $cached = $groups;
+        }
+        return $cached;
+    }
 }

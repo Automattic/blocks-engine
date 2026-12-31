@@ -52,6 +52,12 @@ final class SvgMaterializer implements SvgElementMaterializer
         return $this->session->capturedDisclosureIcon($svg);
     }
 
+    /** @return array{open: list<string>, focus: list<string>} {@see HtmlTransformerSession::capturedDisclosureClasses()} */
+    public function capturedDisclosureClasses(DOMElement $control): array
+    {
+        return $this->session->capturedDisclosureClasses($control);
+    }
+
     /** Product evidence uses the same sanitized payload and asset identity as blocks. */
     public function inlineSvgImageReference(DOMElement $element): ?array
     {
@@ -538,6 +544,10 @@ final class SvgMaterializer implements SvgElementMaterializer
         $parentDisplay = CssValueInspector::declared($parentPresentation, 'display');
         $isFlexOrGridItem = in_array($parentDisplay, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
         $sourceObjectFit = strtolower(trim((string) ($presentation['object-fit'] ?? '')));
+        // A drawing with a viewBox fits itself into its box by its own
+        // preserveAspectRatio. `contain` would fit it a second time: it undoes
+        // `slice` and `none`, and rounds the drawing's place on its own.
+        $ownFit = '' === $sourceObjectFit && 1 === preg_match('/\A[^<]*<svg\b[^>]*\sviewBox\s*=/i', $assetHtml);
         $isPositionedMediaBox = $parent instanceof DOMElement
             && in_array(strtolower(trim((string) ($parentPresentation['position'] ?? ''))), array( 'relative', 'absolute', 'fixed', 'sticky' ), true)
             && $this->declarationsOwnMediaBox($parentPresentation);
@@ -586,7 +596,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 $conditionedSizes .= $paintSelector . '>img,' . $paintSelector . '>a>img{width:calc(100% + 2px);height:calc(100% + 2px);max-width:none;max-height:none;margin:-1px}';
             }
             $fillClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $figureRule . $imgRule . $conditionedSizes);
-            $this->session->layoutGeometryState()->registerRule($fillClass, $this->parentFillCss($fillClass, $figureRule, $imgRule) . str_replace('.{carrier}', '.' . $fillClass, $conditionedSizes));
+            $this->session->layoutGeometryState()->registerRule($fillClass, $this->parentFillCss($fillClass, $figureRule, $imgRule, $ownFit) . str_replace('.{carrier}', '.' . $fillClass, $conditionedSizes));
             $attrs = array(
                 'url'       => $url,
                 'alt'       => $this->svgImageAlt($element),
@@ -728,7 +738,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             }
             $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum . $itemFlex . $itemPlacement);
             foreach ( $conditionedFills as $conditions ) {
-                $geometryCss .= $this->wrapInConditions($this->parentFillCss($geometryClass, $fillFigureRule, $fillImgRule), $conditions);
+                $geometryCss .= $this->wrapInConditions($this->parentFillCss($geometryClass, $fillFigureRule, $fillImgRule, $ownFit), $conditions);
             }
             if ( ! $richTextImage && null !== $this->svgPercentageWidth(trim(SourceDom::attr($element, 'width'))) ) {
                 // Core/image wraps linked media in an inline anchor. Let a responsive
@@ -1549,13 +1559,17 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /** The figure, link and img rules that make a core/image fill its parent. */
-    private function parentFillCss(string $class, string $figureRule, string $imgRule): string
+    private function parentFillCss(string $class, string $figureRule, string $imgRule, bool $ownFit): string
     {
         // WordPress core's `.wp-block-image img { height:auto }` is loaded
         // after theme styles; the native wrapper class lets the fill win.
         // One selector list reaches the linked image too, as core/image wraps
         // linked media in an anchor.
+        // Only the drawing's own file fits itself: a photo an owner puts in its
+        // place keeps the image rule's object-fit.
+        $drawing = '>img:where([src*="/inline-svg-"])';
         return '.' . $class . $figureRule . '.wp-block-image.' . $class . '>img,.wp-block-image.' . $class . '>a' . $imgRule
+            . ($ownFit ? '.wp-block-image.' . $class . $drawing . ',.wp-block-image.' . $class . '>a' . $drawing . '{object-fit:fill}' : '')
             . '.' . $class . '>a{display:block;width:100%;height:100%}';
     }
 

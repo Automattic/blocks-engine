@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 use DOMElement;
@@ -565,7 +567,8 @@ final class RichTextElementConverter implements ElementConverter
             }
         }
 
-        if ( ! $this->runtime->hasVisibleText($content)
+        $hiddenBlank = self::holdsOnlyHiddenBlanks($element);
+        if ( ( $hiddenBlank || ! $this->runtime->hasVisibleText($content) )
             && ! $this->context->hasMeaningfulTextlessInline($element)
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)
             && ! $this->richTextMaterializer->containsNativeSvgImageObject($content) ) {
@@ -585,7 +588,7 @@ final class RichTextElementConverter implements ElementConverter
                 return $this->createBlock->createBlock('core/group', $attributes, array(), $element);
             }
 
-            $text = trim($element->textContent ?? '');
+            $text = $hiddenBlank ? '' : trim($element->textContent ?? '');
             if ( '' !== $text ) {
                 $textBlocks = $this->context->convertText($text);
 
@@ -600,5 +603,29 @@ final class RichTextElementConverter implements ElementConverter
             array(),
             $element
         );
+    }
+
+    /**
+     * Whether the element's only text is a space or no-break space its own
+     * inline style hides on every device. It has no line on the page, but an
+     * editable paragraph gives it one.
+     */
+    private static function holdsOnlyHiddenBlanks(DOMElement $element): bool
+    {
+        $hidden = false;
+        foreach ( ( new \DOMXPath($element->ownerDocument) )->query('.//text()[normalize-space(.) != ""]', $element) ?: array() as $text ) {
+            if ( '' !== trim(str_replace("\u{00A0}", ' ', $text->nodeValue ?? '')) ) {
+                return false;
+            }
+            $hidden = false;
+            for ( $box = $text->parentNode; ! $hidden && $box instanceof DOMElement && ! $box->isSameNode($element); $box = $box->parentNode ) {
+                $display = strtolower(trim((string) ( SourceDeclarations::parse($box->getAttribute('style'))['display'] ?? '' )));
+                $hidden = 1 === preg_match('/^none(?:\s*!\s*important)?$/', $display) && ! $box->hasAttribute(CaptureEvidence::DEVICE_INLINE);
+            }
+            if ( ! $hidden ) {
+                return false;
+            }
+        }
+        return $hidden;
     }
 }

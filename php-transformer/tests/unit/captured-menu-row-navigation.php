@@ -27,8 +27,8 @@ $css = '.app{height:100vh;display:flex;flex-direction:column;overflow:hidden}.sc
 $routes = array('index.html' => 'Home', 'about/index.html' => 'About', 'rates/index.html' => 'Rates', 'contact/index.html' => 'Contact');
 $icon = static fn (string $path): string => '<svg viewBox="0 0 24 24" width="36" height="36"><path d="' . $path . '"/></svg>';
 
-$compile = static function (string $extraPanelLink = '') use ($css, $routes, $icon): array {
-    $files = array('website/site.css' => $css);
+$compile = static function (string $extraPanelLink = '', string $holderCss = '', string $holder = '%s') use ($css, $routes, $icon): array {
+    $files = array('website/site.css' => $css . $holderCss);
     foreach ($routes as $served => $title) {
         $items = '';
         foreach ($routes as $path => $label) {
@@ -37,10 +37,10 @@ $compile = static function (string $extraPanelLink = '') use ($css, $routes, $ic
         $files['website/' . $served] = '<!doctype html><html><head><link rel="stylesheet" href="/site.css"></head><body><main><div class="app">'
             . '<div><div class="bar"><div class="brand"><a href="/index.html"><img src="/logo.png" alt="Harbour Lights" width="36" height="36"></a></div><div class="row wide">' . $items . '</div>'
             . '<button type="button" class="opener phone" aria-label="Navigation Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="panel-1" data-blocks-engine-capture-dialog-trigger="panel-1">' . $icon('M4 6h16v1H4zM4 12h16v1H4z') . '</button></div></div>'
-            . '<div class="scroll"><section><h1>' . $title . ' page</h1><p>Text of ' . $title . '.</p></section></div></div>'
-            . '<div hidden id="panel-1" class="data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown" data-blocks-engine-capture-dialog-panel="panel-1" data-blocks-engine-capture-observed-placement="true">'
+            . '<div class="scroll"><section><h1>' . $title . ' page</h1><p>Text of ' . $title . '.</p></section></div>'
+            . sprintf($holder, '<div hidden id="panel-1" class="data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown" data-blocks-engine-capture-dialog-panel="panel-1" data-blocks-engine-capture-observed-placement="true">'
             . '<div class="root"><div role="none"></div><div class="track"><div data-focus-guard="true" tabindex="0"></div><div class="sheet"><div class="paint"></div>'
-            . '<div class="end"><button type="button" aria-label="Close menu">' . $icon('M6,6 L18,18 M6,18 L18,6') . '</button></div>' . $items . $extraPanelLink . '</div></div></div></div></main></body></html>';
+            . '<div class="end"><button type="button" aria-label="Close menu">' . $icon('M6,6 L18,18 M6,18 L18,6') . '</button></div>' . $items . $extraPanelLink . '</div></div></div></div>') . '</div></main></body></html>';
     }
 
     return (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
@@ -70,5 +70,27 @@ $assert(1 === preg_match('/\.is-menu-open[^{}]*__responsive-dialog\{[^{}]*;right
 // A panel with a link the row lacks is not that row's phone form.
 $kept = implode('', array_column($compile('<div class="q7x"><a href="/press/index.html"><p>Press</p></a></div>')['pages'], 'canonical_block_markup'));
 $assert(! str_contains($kept, 'wp:navigation ') && str_contains($kept, 'panel-1'), 'A panel that lists more than the row keeps its own button.');
+
+// The box a source keeps its closed panel in goes with the panel: left behind,
+// it is an invisible empty block over the page that the editor can select. It
+// stays when it draws something, takes room, is addressed or holds more.
+$over = '.over{position:absolute;inset:0;z-index:2;pointer-events:none}';
+foreach (array(
+    'a layer over the page' => array(false, $over, '<div class="over">%s</div>'),
+    'a layer around a box' => array(false, '.over{position:fixed;top:0;left:0;width:100vw;height:100vh}.box{position:relative;display:flex}', '<div class="over"><div class="box">%s</div></div>'),
+    'a box in the flow of the page' => array(false, '.over{position:relative;z-index:2}', '<div class="over">%s</div>'),
+    'a layer with paint' => array(true, $over . '@media (min-width:900px){.over{background:#eef}}', '<div class="over">%s</div>'),
+    'a layer with generated paint' => array(true, $over . '.over::before{content:"";position:absolute;inset:0;background:#eef}', '<div class="over">%s</div>'),
+    'a box with height' => array(true, '.over{height:40px}', '<div class="over">%s</div>'),
+    'an item between two gaps' => array(true, '.line{display:flex;gap:20px}.over{z-index:2}', '<div class="line"><p>One</p><div class="over">%s</div><p>Two</p></div>'),
+    'the target of a link' => array(true, $over, '<div class="over" id="end">%s</div><p><a href="#end">Skip</a></p>'),
+    'a script\'s element' => array(true, $over, '<div class="over" id="end">%s</div><script>document.getElementById("end").classList.add("ready")</script>'),
+    'a layer that holds more' => array(true, $over, '<div class="over">%s<p>Open daily</p></div>'),
+) as $case => [$stays, $holderCss, $holder]) {
+    $plan = $compile('', $holderCss, $holder);
+    $markup = implode('', array_column(array_merge($plan['template_parts'], $plan['pages']), 'canonical_block_markup'));
+    $assert(! str_contains($markup, 'panel-1'), 'The panel is replaced inside ' . $case . '.');
+    $assert($stays === (1 === preg_match('/class="[^"]*\bover\b/', $markup)), ucfirst($case) . ($stays ? ' stays.' : ' goes with the panel it held.'));
+}
 
 echo "captured-menu-row-navigation: passed\n";

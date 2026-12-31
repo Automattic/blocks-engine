@@ -22,8 +22,13 @@ final class RenderMetadataVocabulary
     /** Marks the comments area that stands for a captured comment composer; true in the default device's copy. The theme renders one area per post. */
     public const COMMENT_AREA = 'blocksEngineCommentArea';
 
+    /** The source composer box with an initially visible launch control. */
+    public const COMMENT_LAUNCHER_CLASS = 'comment-composer-launcher';
+
     /** Block metadata listing the preset-capable properties the source's own inline style declares and another device's style drops. Preset binding never gives them a preset class, which would outlive the swap; nothing renders it. */
     public const DEVICE_DROPPED_INLINE = 'blocksEngineDeviceDroppedInline';
+    /** CSS properties whose source cascade changes under device replay. */
+    public const DEVICE_DEPENDENT_PROPERTIES = 'blocksEngineDeviceDependentProperties';
 
     /** Tab list metadata listing, per tab, the attributes its button gets: core saves the buttons bare, so the theme publishes them there. */
     public const TAB_ATTRIBUTES = 'blocksEngineTabAttributes';
@@ -31,11 +36,7 @@ final class RenderMetadataVocabulary
     /** The two synthetic content envelopes emitted for a captured dialog's distinct states. */
     public const DIALOG_CLOSED_CONTENT = 'captured-dialog-closed-content';
     public const DIALOG_OPEN_CONTENT = 'captured-dialog-open-content';
-    public const DIALOG_STATE_CLASSES = array(self::DIALOG_CLOSED_CONTENT, self::DIALOG_OPEN_CONTENT);
 
-    /** Group metadata holding the class list of a dialog state envelope rendered around it. */
-    public const DIALOG_STATE_WRAPPER = 'blocksEngineDialogStateWrapper';
-
-    /** Original block depth of a shell used solely to fit native Groups into the depth budget. */
-    public const DEPTH_FOLD = 'blocksEngineDepthFold';
+    /** Marks a submenu that opens inside its menu, as the source's does, instead of over it: the theme keeps it open until its toggle closes it. */
+    public const NAVIGATION_IN_FLOW_SUBMENU = 'blocks-engine-navigation-in-flow-submenu';
 }

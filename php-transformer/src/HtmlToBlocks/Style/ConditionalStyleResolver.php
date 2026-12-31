@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -129,6 +130,14 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return $declarations;
         }
 
+        // Inline variable reads retain their source declaration; stylesheet
+        // winners stay in the stylesheet when replay can change them.
+        $sourceInline = SourceDeclarations::inline($element);
+        foreach ($declarations as $property => $value) {
+            if ($this->authorViewport->overlayChanges($element, $property) && !isset($sourceInline[$property])) {
+                unset($declarations[$property]);
+            }
+        }
         $conditionalFamilies = array() === $this->session->sourceStyleResolutionState()->conditionalRules()
             ? array()
             : $this->conditionalFamiliesInPlay($element);
@@ -807,10 +816,69 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function restatablePadding(DOMElement $element, ?callable $excludeSelector = null, bool $inline = true): array
     {
-        $isPadding = static fn (string $property): bool => 1 === preg_match('/^padding(?:-|$)/', $property);
+        return $this->paddingLists($element, $this->spacingEntries($element, static fn (string $property): bool => 1 === preg_match('/^padding(?:-|$)/', $property), $excludeSelector, $inline));
+    }
+
+    /**
+     * Replay a spacing axis after native markup replaces its source box.
+     * Read shorthand and longhand together so their relative cascade survives.
+     *
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    public function responsiveSpacing(DOMElement $element, string $axis, string $default = '0'): array
+    {
+        $gap = in_array($axis, array('row-gap', 'column-gap'), true);
+        $shorthand = $gap ? 'gap' : 'margin';
+        $entries = $this->spacingEntries($element, static fn (string $property): bool => $property === $axis || $property === $shorthand);
+        $base = $default;
+        $conditional = array();
+        foreach ( $entries as $entry ) {
+            $variants = $this->substitutedVariants($entry['value'], $element);
+            $values = array($entry['condition'] => $variants['base'] ?: $entry['value']);
+            foreach ( $variants['conditional'] as $query => $value ) {
+                $values['' === $entry['condition'] || $query === $entry['condition'] ? $query : $entry['condition'] . '{' . $query] = $value;
+            }
+            foreach ( $values as $query => $value ) {
+                if ( preg_match('~[{}<>;]|/\*|(?:expression|url)\s*\(~i', $value) || preg_match('~[};]|</|/\*~', $query) ) {
+                    continue;
+                }
+                if ( $shorthand === $entry['property'] ) {
+                    $parts = CssValueSplitter::splitTopLevelWhitespace($value);
+                    $index = match ($axis) {
+                        'column-gap', 'margin-right' => 1,
+                        'margin-left' => isset($parts[3]) ? 3 : 1,
+                        default => 0,
+                    };
+                    $value = $parts[$index] ?? $parts[0] ?? $default;
+                }
+                if ( in_array(strtolower($value), array('normal', 'auto', 'initial', 'unset', 'revert', 'revert-layer'), true) ) {
+                    $value = $default;
+                }
+                if ( '' === $query ) {
+                    $base = $value;
+                    $conditional = array();
+                } else {
+                    unset($conditional[$query]);
+                    $conditional[$query] = $value;
+                }
+            }
+        }
+        if ( array() === array_filter($conditional, static fn (string $value): bool => CssValueInspector::comparable($value) !== CssValueInspector::comparable($base)) ) {
+            $conditional = array();
+        }
+        return array('base' => $base, 'conditional' => $conditional);
+    }
+
+    /**
+     * @param callable(string): bool $accept
+     * @param ?callable(string): bool $excludeSelector
+     * @return list<array{condition:string, property:string, value:string}>
+     */
+    private function spacingEntries(DOMElement $element, callable $accept, ?callable $excludeSelector = null, bool $inline = true): array
+    {
         $entries = array();
-        $collect = function (array $declarations, array $fact) use (&$entries, $isPadding): void {
-            foreach ( array_filter($declarations, $isPadding, ARRAY_FILTER_USE_KEY) as $property => $value ) {
+        $collect = static function (array $declarations, array $fact) use (&$entries, $accept): void {
+            foreach ( array_filter($declarations, $accept, ARRAY_FILTER_USE_KEY) as $property => $value ) {
                 $entries[] = $fact + array(
                     'property' => $property,
                     'value' => CssValueInspector::withoutImportant((string) $value),
@@ -845,6 +913,15 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
             ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
 
+        return $entries;
+    }
+
+    /**
+     * @param list<array{condition:string, property:string, value:string}> $entries
+     * @return list<array{condition:string, declarations:array<string,string>}>
+     */
+    private function paddingLists(DOMElement $element, array $entries): array
+    {
         $lists = array();
         $add = static function (string $condition, string $property, string $value) use (&$lists): void {
             // An unconditional shorthand replaces everything stated before it.
@@ -1304,6 +1381,53 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether every media-conditional rule that styles the family repeats the
+     * resting rules' own declarations, as a capture that keeps one stylesheet
+     * per device does. The family then renders the same under each condition.
+     */
+    public function conditionalStyleFamilyRepeatsResting(DOMElement $element, string $family): bool
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $inFamily = static function (array $rule) use ($family): array {
+            $declared = array_filter($rule['declarations'], static fn (string $property): bool => $family === ResponsivePropertyFamily::of($property), ARRAY_FILTER_USE_KEY);
+            ksort($declared);
+            return $declared;
+        };
+        $resting = array_unique(array_filter(array_map($inFamily, $state->matchingRules($element, 'static'))), SORT_REGULAR);
+        $conditional = array_filter(array_map($inFamily, $state->matchingRules($element, 'conditional')));
+
+        return 1 === count($resting) && array() === array_filter($conditional, static fn (array $declared): bool => $declared !== reset($resting));
+    }
+
+    /**
+     * Whether a conditional rule, or another captured device's sheet, gives
+     * the element another font than its resting family. A breakpoint that
+     * scales a heading often restates the whole shorthand
+     * (`@media(min-width:700px){.brand h1{font:700 62px serif}}`), which
+     * leaves the family as it was.
+     */
+    public function variesFontFamily(DOMElement $element, ?string $family): bool
+    {
+        if ( array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'font-family' ))
+            && ( null === $family || ! $this->authorViewport->keepsFontFamilyAcrossSwappedClasses($element, $family) ) ) return true;
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            $families = array();
+            if ( isset($rule['declarations']['font-family']) ) {
+                $families[] = $this->customProperties->resolve((string) $rule['declarations']['font-family'], $element);
+            }
+            $shorthand = $rule['pendingFont'] ?? $rule['declarations']['font'] ?? null;
+            if ( null !== $shorthand ) {
+                $families[] = $this->viewportInvariantFontFamily($element, (string) $shorthand);
+            }
+            foreach ( $families as $restated ) {
+                if ( null === $family || null === $restated || CssValueInspector::comparable($restated) !== CssValueInspector::comparable($family) ) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a resting rule that sets one of the properties on the element
      * reads a custom property that a media-conditional rule redefines on the
      * element or an ancestor (`@media (prefers-color-scheme:dark){:root{
@@ -1681,10 +1805,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return array();
         }
         $state = $this->session->sourceStyleResolutionState();
-        $reading = DeviceDocumentCopies::devicesReading($element);
+        $reading = $state->deviceCopies()->devicesReading($element);
         $resting = $this->boxDeclarationsByCondition($element, $state->matchingRules($element, 'image-shape'), array( $property ), true);
         $differing = array();
-        foreach ( array_diff(DeviceDocumentCopies::devicesShowing($element, $devices), $reading) as $device ) {
+        foreach ( array_diff($state->deviceCopies()->showing($element, $devices), $reading) as $device ) {
             $entries = $this->boxDeclarationsByCondition($element, $state->matchingRulesOnDevice($element, 'image-shape', $device), array( $property ), true);
             if ( $entries !== $resting && array() !== $entries ) {
                 $differing[$device] = $entries;

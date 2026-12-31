@@ -6,8 +6,7 @@ declare(strict_types=1);
 // template for heading-led content even without a main landmark.
 // The producer puts the shared footer into every frame template; the plan
 // validator must count the same templates as bound, including frames whose
-// shell list is empty. Before, it rejected the plan with "WordPress site plan
-// has an unproven template part binding." (#2822).
+// shell list is empty (#2822).
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -46,6 +45,7 @@ try {
 }
 
 if (is_array($plan)) {
+    $assert(!in_array(WordPressSitePlan::TEMPLATE_PART_BINDING_MISMATCH, array_column($plan['diagnostics'], 'code'), true), 'Frame templates have no placement mismatches.');
     $parts = array_column($plan['template_parts'], null, 'slug');
     $headers = array_filter($parts, static fn(array $part): bool => 'inline_shared_shell' === ($part['placement']['kind'] ?? null) && 'header' === ($part['area'] ?? null));
     $assert(2 === count($headers), 'both header variants are inline shared shells');

@@ -165,8 +165,9 @@ $assert(3 === $sourceSelectorCache->sourceSelectorMatchExecutions && 1 === $sour
 // reads its cached class tokens once more per element, the html root included
 // (Automattic/blocks-engine#3102).
 $assert(5 === $sourceSelectorCache->sourceSelectorClassTokenBuilds && 13 === $sourceSelectorCache->sourceSelectorClassTokenHits && 11 === $sourceSelectorCache->sourceSelectorAttributeReads, 'General style resolution reuses immutable class and common-attribute inputs.');
-// Each group reads its cached position once more for the editor layer marks.
-$assert(3 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 9 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
+// Each group reads its cached position once more for the editor layer marks,
+// and its own and its children's to find a wrapper of nothing but layers.
+$assert(3 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 12 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
 // Repeat lookups for an element and collection (the grid parent's static
 // rules, the root's conditional rules) are answered by the matched-rule memo,
 // so they never reach the candidate cache.
@@ -247,8 +248,9 @@ $assert(
     && $pressureElementCount + 2 === $pressureCache->sourceStructuralDeclarationBuilds
     // Media gallery lowering no longer resolves a subtree without an image
     // (#6789), so one repeated pass per paragraph is gone. The group reads
-    // its cached position once more for the editor layer marks.
-    && $pressureElementCount + 8 === $pressureCache->sourceStructuralDeclarationHits,
+    // its cached position once more for the editor layer marks, and its own
+    // and its first child's to find a wrapper of nothing but layers.
+    && $pressureElementCount + 11 === $pressureCache->sourceStructuralDeclarationHits,
     'Read-only conversion retains selector and structural declaration results across repeated passes.'
 );
 $assert(

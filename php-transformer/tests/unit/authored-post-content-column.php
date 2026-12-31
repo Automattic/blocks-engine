@@ -78,9 +78,26 @@ $boxed = '<!-- wp:group --><div class="wp-block-group"><!-- wp:post-content {"cl
 $width = AuthoredPostColumn::centeredWidth(array(array('viewport' => 402, 'left' => 18, 'width' => 366), array('viewport' => 1440, 'left' => 350, 'width' => 740)));
 if (740.0 !== $width) $fail('a column centred on desktop has a width');
 if (null !== AuthoredPostColumn::centeredWidth(array(array('viewport' => 1440, 'left' => 18, 'width' => 284)))) $fail('a column at one side is not a post column');
-$nested = AuthoredPostColumn::project(array(array('slug' => 'single', 'canonical_block_markup' => $boxed)), null, $width)[0]['canonical_block_markup'];
+$nested = AuthoredPostColumn::project(array(array('slug' => 'single', 'canonical_block_markup' => $boxed)), null, array('width' => $width, 'columns' => array()))[0]['canonical_block_markup'];
 preg_match('/<!-- wp:post-content (\{.*?\}) \/-->/', $nested, $slot);
 $attrs = json_decode($slot[1] ?? '', true);
 if ('740px' !== ($attrs['metadata']['blocksEngineAuthoredLayout']['layout']['contentSize'] ?? null)) $fail('a nested slot records the measured column: ' . $nested);
 if ('atelier-post-content' !== ($render(11, $attrs)['className'] ?? null)) $fail('a new post keeps the slot class that carries its text style');
+if (isset($attrs['metadata']['blocksEngineAuthoredLayout']['style'])) $fail('no gutter is invented without a measured box');
+
+// Bodies keep their own space to the box around the slot, less of it on a
+// phone. A new post has none, so the slot records what every viewport has.
+$article = '<!-- wp:group {"className":"sheet atelier-sheet"} --><div class="wp-block-group sheet atelier-sheet"><!-- wp:post-content /--></div><!-- /wp:group -->';
+$box = static fn(int $viewport, int $left, int $width, int $sheetLeft, int $sheetWidth): array => array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'wrappers' => array(
+    array('classes' => array('page'), 'left' => 0, 'width' => $viewport), array('classes' => array('sheet'), 'left' => $sheetLeft, 'width' => $sheetWidth), array('classes' => array('body-inset'), 'left' => $left, 'width' => $width),
+));
+$gutters = static function (array ...$columns) use ($article): ?array {
+    $markup = AuthoredPostColumn::project(array(array('slug' => 'single', 'canonical_block_markup' => $article)), null, array('width' => 740.0, 'columns' => $columns))[0]['canonical_block_markup'];
+    preg_match('/<!-- wp:post-content (\{.*?\}) \/-->/', $markup, $slot);
+    return json_decode($slot[1], true)['metadata']['blocksEngineAuthoredLayout']['style']['spacing']['padding'] ?? null;
+};
+$desktop = $box(1440, 350, 740, 251, 938);
+if (array('left' => '18px', 'right' => '18px') !== $gutters(array($box(402, 18, 284, 0, 320), $desktop))) $fail('the slot records the phone gutter');
+if (array('left' => '12px', 'right' => '16px') !== $gutters(array($box(402, 18, 284, 0, 320), $desktop), array($box(402, 12, 292, 0, 320), $desktop))) $fail('the least gutter of all posts is recorded');
+if (null !== $gutters(array($box(402, 18, 284, 0, 320), $box(1440, 350, 740, 350, 740)))) $fail('a box as wide as the column takes no gutter');
 echo "authored-post-content-column: passed\n";

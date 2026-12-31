@@ -53,12 +53,18 @@ final class AuthorStyleAnalysis
     private ?CssSelectorMatchCache $selectorMatchCache;
     /** @var list<array<string, mixed>> */
     private array $styleRules = array();
+
+    /** @var list<array<string, mixed>> Author rules before pruning against desktop classes. */
+    private array $unprunedStyleRules = array();
     /** @var list<array<string, mixed>>|null */
     private ?array $stateStyleRules = null;
     /** @var list<string>|null */
     private ?array $openedPanelClasses = null;
     /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
     private array $swappedClassRules = array();
+    /** @var list<array<string,mixed>> */
+    private array $overlayStyleRules = array();
+    public readonly bool $hasDeviceOverlay;
     /** @var list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> */
     private array $latentColorRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
@@ -124,6 +130,9 @@ final class AuthorStyleAnalysis
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
 
+    /** @var array<string, bool> {@see movesInState()} */
+    private array $movingStates = array();
+
     /** Elements tested against position- and neighbour-reading selectors by {@see positionalParents()} and {@see isUnreadByOtherElements()}; exposed for a performance test. */
     public static int $neighbourCandidateReads = 0;
     /** @var list<array{0: list<string>, 1: list<string>}>|null */
@@ -134,8 +143,9 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $selectorSubtreeHashes = null;
 
     /** @param list<array{path: string, source_path: string, content: string, source_hash: string, media: string, cascade_content?: string}> $stylesheetAssets */
-    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody)
+    public function __construct(string $html, string $combinedCss, array $stylesheetAssets, DOMElement $sourceBody, ?\SplObjectStorage $unshown = null)
     {
+        $this->hasDeviceOverlay = str_contains($html, CaptureEvidence::DEVICE_CLASS) || str_contains($html, CaptureEvidence::DEVICE_INLINE);
         $this->combinedCss = $combinedCss;
         $this->stylesheetAssets = $stylesheetAssets;
         $this->prunedStylesheetAssets = null;
@@ -167,7 +177,7 @@ final class AuthorStyleAnalysis
             $this->recordSelectorSignals($ancestor);
         }
         foreach ( $sourceBody->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement ) {
+            if ( ! $element instanceof DOMElement || isset($unshown[$element]) ) {
                 continue;
             }
             $this->sourceElements[] = $element;
@@ -189,6 +199,18 @@ final class AuthorStyleAnalysis
     }
 
     public function combinedCss(): string { return $this->combinedCss; }
+
+    /**
+     * Whether an author rule that tests a state, given as the start of its
+     * selector (`[aria-expanded`), could turn, move or fade something.
+     */
+    public function movesInState(string $selector): bool
+    {
+        return $this->movingStates[$selector] ??= str_contains($this->combinedCss, $selector)
+            // A failed match proves nothing, so it counts as one.
+            && 0 !== preg_match('/' . preg_quote($selector, '/') . '(?![\w-])[^{}]*\{[^{}]*(?:transform|rotate|translate|scale|opacity|transition|--[\w-]+\s*:)/i', $this->combinedCss);
+    }
+
     /** The authored sheets as the editor canvas applies them. */
     public function canvasCss(): string
     {
@@ -309,13 +331,15 @@ final class AuthorStyleAnalysis
      * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
      * @param array<string, list<array{0: string, 1: array<string, mixed>}>> $swappedClassRules {@see self::rulesNamingSwappedClasses()}
      * @param list<array{selector: string, parsed: array<string, mixed>, offscreen: bool, declarations: array<string, mixed>}> $latentColorRules {@see self::rulesColoringOtherStates()}
+     * @param list<array<string, mixed>>|null $unprunedRules Rules before pruning against the source DOM.
      */
-    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array()): void
+    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array(), array $latentColorRules = array(), ?array $unprunedRules = null): void
     {
         $this->latentColorRules = $latentColorRules;
         $this->neighbourReadingSelectors = null;
         $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
+        $this->unprunedStyleRules = $unprunedRules ?? $rules;
         $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
@@ -336,6 +360,46 @@ final class AuthorStyleAnalysis
         $this->observableIdentities = null;
         $this->siblingIdentities = null;
         $this->siblingPositions = null;
+    }
+
+    /** @var array<string, true>|null Capture classes of the boxes that hold an inlined frame's document. */
+    private ?array $frameScopes = null;
+
+    /**
+     * The scopes of the inlined frames the element is not in. The capture
+     * writes a frame's own styles under a class of the frame's box, and no
+     * script moves that class, so they reach no element outside in any state.
+     *
+     * @return list<string>
+     */
+    public function otherFrameScopes(DOMElement $element): array
+    {
+        if ( null === $this->frameScopes ) {
+            $this->frameScopes = array();
+            foreach ( $this->sourceElementsByClass(CaptureEvidence::INLINED_FRAME_ROOT_CLASS) as $root ) {
+                if ( ! $root->parentNode instanceof DOMElement ) continue;
+                foreach ( SourceDom::classNames($root->parentNode) as $class ) {
+                    if ( str_starts_with($class, CaptureEvidence::ATTRIBUTE_PREFIX) ) $this->frameScopes[$class] = true;
+                }
+            }
+        }
+        $scopes = $this->frameScopes;
+        for ( $node = $element; array() !== $scopes && $node instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( SourceDom::classNames($node) as $class ) unset($scopes[$class]);
+        }
+        return array_map('strval', array_keys($scopes));
+    }
+
+    /**
+     * Whether a selector names only elements inside one of these scopes.
+     *
+     * @param list<string> $scopes {@see self::otherFrameScopes()}
+     */
+    public static function isScopedTo(string $selector, array $scopes): bool
+    {
+        return array() !== $scopes
+            && 1 === preg_match('/^\s*(?::where\(\s*\.([\w-]+)\s*\)|\.([\w-]+))(?:\s+|\s*>\s*)(?![>+~\s])/', $selector, $scope)
+            && in_array($scope[2] ?? $scope[1], $scopes, true);
     }
 
     /** @return list<array<string, mixed>> */
@@ -366,6 +430,18 @@ final class AuthorStyleAnalysis
     public function swappedClassRules(string $class): array
     {
         return $this->swappedClassRules[$class] ?? array();
+    }
+
+    /** @param list<array<string,mixed>> $rules */
+    public function installOverlayStyleRules(array $rules): void
+    {
+        $this->overlayStyleRules = $rules;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function overlayStyleRules(): array
+    {
+        return $this->overlayStyleRules;
     }
 
     /**
@@ -589,6 +665,7 @@ final class AuthorStyleAnalysis
             $this->openedPanelClasses = array();
             foreach ( $this->sourceElements as $element ) {
                 array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE)));
+                array_push($this->openedPanelClasses, ...SourceDom::tokens($element->getAttribute(RouteStateProjector::OPEN_SECTION_ATTRIBUTE)));
                 if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
                 $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
                 array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));
@@ -683,14 +760,16 @@ final class AuthorStyleAnalysis
      * Whole author rules in source order whose subjects could name the element.
      * Unlike the projection index, retain all conditions and unsupported selectors.
      * Use value keys only when the caller matches the selectors as authored.
+     * An alternate matcher can see classes absent from the source DOM, so it
+     * must read the rules from before selector pruning.
      *
      * @return list<array<string, mixed>>
      */
-    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false): array
+    public function subjectRuleCandidates(DOMElement $element, bool $attributeValues = false, ?CssSelectorMatchCache $matches = null): array
     {
-        $mode = (int) $attributeValues;
+        $mode = (null !== $matches ? 2 : 0) + (int) $attributeValues;
         $index = $this->subjectRuleCandidateIndexes[$mode] ??= CssSubjectIndex::buildForSelectorLists(
-            $this->styleRules,
+            null !== $matches ? $this->unprunedStyleRules : $this->styleRules,
             static fn (array $rule): array => array_map(
                 static fn (array $selector): array => $selector['parsed'] ?? array(),
                 $rule['selectors']
@@ -698,7 +777,7 @@ final class AuthorStyleAnalysis
             $attributeValues
         );
         $collection = $this->subjectRuleCandidateCollections[$mode] ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
-        return $this->selectorMatchCache()->styleRuleCandidates($element, $collection, $index);
+        return ($matches ?? $this->selectorMatchCache())->styleRuleCandidates($element, $collection, $index);
     }
 
     /** @var array<string, array<string, mixed>> Properties by element key. */

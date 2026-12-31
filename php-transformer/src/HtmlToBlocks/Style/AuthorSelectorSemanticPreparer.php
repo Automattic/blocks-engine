@@ -32,13 +32,17 @@ final class AuthorSelectorSemanticPreparer
         private readonly HtmlTransformerAnalysisCache $analysisCache
     ) {}
 
-    /** @param array<string, mixed> $options */
+    /**
+     * @param array<string, mixed> $options
+     * @param \SplObjectStorage<DOMElement, true>|null $unshown Elements that leave the document before conversion.
+     */
     public function prepare(
         string $html,
         string $staticCss,
         DOMElement $sourceBody,
         array $options,
-        HtmlTransformerSession $session
+        HtmlTransformerSession $session,
+        ?\SplObjectStorage $unshown = null
     ): void {
         $stylesheetAssets = $this->stylesheetAnalysisComposer->authorStylesheetAssetsFromOptions($options);
         if ( array() === $stylesheetAssets ) {
@@ -63,7 +67,7 @@ final class AuthorSelectorSemanticPreparer
                 \Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner::closedAtEnd(...),
                 array_column(array_filter($stylesheetAssets, static fn(array $asset): bool => StylesheetActivation::active($asset)), 'content')
             ));
-        $authorStyles = new AuthorStyleAnalysis($html, $combinedAuthorCss, $stylesheetAssets, $sourceBody);
+        $authorStyles = new AuthorStyleAnalysis($html, $combinedAuthorCss, $stylesheetAssets, $sourceBody, $unshown);
         $this->runtimeScriptSources = array_values(array_filter(
             array_column($session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content'),
             'is_string'
@@ -84,6 +88,7 @@ final class AuthorSelectorSemanticPreparer
             $authorStyles->siteSelectorPruner
         );
         $authorStyleRules = $authorAnalysis['rules'];
+        if ($authorStyles->hasDeviceOverlay) $authorStyles->installOverlayStyleRules($authorStyleRules);
         $authorSelectors = array_merge(...array_column($authorStyleRules, 'selectors'));
         foreach ( array_keys($authorAnalysis['source_tags']) as $tagName ) {
             $projections->ensureTagMarker($tagName);
@@ -112,7 +117,7 @@ final class AuthorSelectorSemanticPreparer
                 $stateStyleRules[] = $rule;
             }
         }
-        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules), $authorStyles->rulesColoringOtherStates($authorStyleRules));
+        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null, $authorStyles->rulesNamingSwappedClasses($authorStyleRules), $authorStyles->rulesColoringOtherStates($authorStyleRules), $authorStyleRules);
         $sourceStyles->retainMatchableRules(static function (array $rule) use ($sourceStyles, $authorStyles): bool {
             $parsed = $sourceStyles->parsedSelector((string) ($rule['selector'] ?? ''));
             return null === $parsed || ! ($parsed['supported'] ?? false) || $authorStyles->selectorCanMatch($parsed)
@@ -207,6 +212,7 @@ final class AuthorSelectorSemanticPreparer
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorInlineSemanticPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
+        $staysOnParentLine = new \WeakMap();
         foreach ( $authorSelectors as $authorSelector ) {
             $host = CssSelectorMatcher::pseudoElementHost($authorSelector['selector']);
             $selector = $host['selector'] ?? $authorSelector['selector'];
@@ -269,7 +275,7 @@ final class AuthorSelectorSemanticPreparer
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( $directAuthorLayoutItem
                     || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
-                        && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
+                        && ! ($staysOnParentLine[$element] ??= $this->inlineStaysOnParentLine($element)))
                     || $emptyBlock
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
@@ -280,6 +286,12 @@ final class AuthorSelectorSemanticPreparer
                 }
             }
         }
+    }
+
+    private function inlineStaysOnParentLine(DOMElement $element): bool
+    {
+        ++$this->analysisCache->inlineSemanticLineChecks;
+        return $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element);
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */

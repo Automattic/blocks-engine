@@ -5,10 +5,7 @@ require_once __DIR__ . '/../fixtures/captured-components.php';
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
-use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CapturedDialogRuntime;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
 
 // A captured dialog has two snapshots of its content: at rest and opened.
 // When they differ only in evidence that shows nothing, they are one
@@ -75,40 +72,21 @@ foreach (array(
     $assert(1 === substr_count($markup, '{"className":"captured-dialog-closed-content"}') && 1 === substr_count($markup, '{"className":"captured-dialog-open-content"}'), "a different {$difference} keeps both states", $markup);
 }
 
-// At the depth budget, two divs still paint each distinct snapshot, but
-// the synthetic state envelope need not be a separate block.
+// Deep snapshots stay editable too: each keeps its state envelope and its
+// panel as Groups, never as a generated shell.
 $snapshot = static function (string $title): string {
     $layers = '';
-    for ($level = 1; $level <= 17; ++$level) {
-        $layers .= '<section class="note-layer-' . $level . '"><p>Layer ' . $level . '</p>';
-    }
+    for ($level = 1; $level <= 17; ++$level) $layers .= '<section class="note-layer-' . $level . '"><p>Layer ' . $level . '</p>';
     return '<div class="note-panel blocks-engine-source-div-panel-1"><h3 id="note-title">' . $title . '</h3>' . $layers . '<p>Paper or email.</p>' . str_repeat('</section>', 17) . '</div>';
 };
 [$markup, $dialog] = $compile($snapshot('Write a note'), $snapshot('Send a note'));
-$dialogFilters = array();
-function add_filter(string $name, callable $callback, int $priority, int $args): void
-{
-    global $dialogFilters;
-    $dialogFilters[$name] = $callback;
-}
-function add_action(string $name, callable $callback): void {}
-function esc_attr(string $value): string
-{
-    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-}
-eval(RenderMetadataPolicy::source() . CapturedDialogRuntime::bootstrap());
-foreach (array('Write a note', 'Send a note') as $i => $title) {
-    $group = $dialog['innerBlocks'][$i] ?? array();
-    $state = 0 === $i ? 'closed' : 'open';
-    $stateClass = 'captured-dialog-' . $state . '-content';
-    $wrapper = $group['attrs']['metadata'][RenderMetadataVocabulary::DIALOG_STATE_WRAPPER]['class'] ?? '';
-    $assert('core/group' === ($group['blockName'] ?? null)
-        && str_contains($wrapper, $stateClass)
-        && 'core/heading' === ($group['innerBlocks'][0]['blockName'] ?? null)
-        && str_contains($group['innerBlocks'][0]['innerHTML'] ?? '', $title), 'Each deep snapshot remains an editable Group with its state envelope in metadata.');
-    $content = '<div class="wp-block-group note-panel"><h3>' . $title . '</h3></div>';
-    $rendered = $dialogFilters['render_block_core/group']($content, $group);
-    $assert('<div class="' . esc_attr($wrapper) . '">' . $content . '</div>' === $rendered && str_contains($rendered, $stateClass), 'The front end restores the state envelope without changing the snapshot markup.', $rendered);
+$assert(!str_contains($markup, 'layout-shell'), 'a deep dialog holds no generated shell', $markup);
+foreach (array('closed' => 'Write a note', 'open' => 'Send a note') as $state => $title) {
+    $envelope = $dialog['innerBlocks']['closed' === $state ? 0 : 1] ?? array();
+    $panel = $envelope['innerBlocks'][0] ?? array();
+    $assert('core/group' === ($envelope['blockName'] ?? null) && str_contains($envelope['attrs']['className'] ?? '', 'captured-dialog-' . $state . '-content')
+        && 'core/group' === ($panel['blockName'] ?? null) && str_contains($panel['attrs']['className'] ?? '', 'note-panel')
+        && 'core/heading' === ($panel['innerBlocks'][0]['blockName'] ?? null) && str_contains($panel['innerBlocks'][0]['innerHTML'] ?? '', $title), "the deep {$state} snapshot stays editable Groups inside its state envelope", $markup);
 }
 
 if (0 !== $failures) exit(1);

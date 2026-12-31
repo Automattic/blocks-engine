@@ -196,6 +196,8 @@ final class GeneratedBlockStyleProjector
         $anchorColorInherits = ( ! isset($anchorDeclarations['color']) && ! $this->savesUserAgentChrome($anchor, $attrs) )
             || self::isInheritedCssWideValue((string) ($anchorDeclarations['color'] ?? ''));
         $anchorTextAlignmentInherits = ! isset($anchorDeclarations['text-align']) || self::isInheritedCssWideValue((string) $anchorDeclarations['text-align']);
+        $liveColor = $this->styleResolver->authorViewport->overlayChanges($anchor, 'color');
+        $liveAlignment = $this->styleResolver->authorViewport->overlayChanges($anchor, 'text-align');
         $inheritedColor = '';
         $inheritedTextAlignment = '';
 
@@ -210,13 +212,13 @@ final class GeneratedBlockStyleProjector
             // rule unconditionally (the same primitive `inheritedTextAlignment()`
             // already walks ancestors with), so the walk sees it too.
             $declarations = $this->styleResolver->structuralPresentationDeclarations($ancestor);
-            if ( '' === $inheritedColor && $anchorColorInherits && isset($declarations['color']) ) {
+            if ( ! $liveColor && '' === $inheritedColor && $anchorColorInherits && isset($declarations['color']) ) {
                 $inheritedColor = $this->styleResolver->customProperties->resolve((string) $declarations['color'], $ancestor);
             }
-            if ( '' === $inheritedTextAlignment && $anchorTextAlignmentInherits && isset($declarations['text-align']) ) {
+            if ( ! $liveAlignment && '' === $inheritedTextAlignment && $anchorTextAlignmentInherits && isset($declarations['text-align']) ) {
                 $inheritedTextAlignment = CssValueInspector::declared($declarations, 'text-align');
             }
-            if ( '' !== $inheritedColor && '' !== $inheritedTextAlignment ) {
+            if ( ($liveColor || '' !== $inheritedColor) && ($liveAlignment || '' !== $inheritedTextAlignment) ) {
                 break;
             }
         }
@@ -239,7 +241,7 @@ final class GeneratedBlockStyleProjector
 
         return array(
             'attrs' => $attrs,
-            'text_alignment' => $textAlignment,
+            'text_alignment' => $liveAlignment ? '' : $textAlignment,
             'color_changed' => $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
         );
     }

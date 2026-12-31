@@ -34,19 +34,28 @@ final class TabsPattern implements PatternRecognizerInterface
             ? $this->ariaControls($tabList)
             : $this->radioControls($element);
         $panels = $this->panelElements($element);
-        $panelHost = null;
         $panelHosts = array();
         if ( $tabList instanceof DOMElement && array() === $panels ) {
             $panelHosts = $this->panelHostElements($element, $tabList);
-            $panelHost = $panelHosts[0] ?? null;
             $panels = array() === $panelHosts ? array() : $this->panelElements($panelHosts[count($panelHosts) - 1]);
         }
         $allowPositionalPairing = $tabList instanceof DOMElement
             && ($this->hasTabIdentity($element) || $this->hasTabIdentity($tabList));
-        if ( count($controls) < 2 || count($controls) !== count($panels) ) {
+        if ( count($controls) < 2 ) {
             return null;
         }
-        $siblings = $this->unconsumedSiblings($element, $tabList, $panelHost instanceof DOMElement ? array( $panelHost ) : $panels);
+        // Keep working role/class and radio pairings; use explicit IDs when those do not match.
+        if ( ! $this->panelsMatchControls($controls, $panels, $allowPositionalPairing) ) {
+            if ( ! $tabList instanceof DOMElement ) {
+                return null;
+            }
+            $named = $this->namedPanels($element, $tabList, array_column($controls, 'element'));
+            if ( null === $named ) {
+                return null;
+            }
+            [$panels, $panelHosts] = $named;
+        }
+        $siblings = $this->unconsumedSiblings($element, $tabList, isset($panelHosts[0]) ? array( $panelHosts[0] ) : $panels);
         if ( null === $siblings || ( array() !== $siblings['between'] && $context->mayLayOutChildren($element) ) ) {
             return null;
         }
@@ -55,7 +64,7 @@ final class TabsPattern implements PatternRecognizerInterface
         $activeIndex = null;
         foreach ( $controls as $index => $control ) {
             $label = $control['label'];
-            if ( '' === trim(strip_tags($label)) || ! $this->controlMatchesPanel($control['target'], $panels[$index], $allowPositionalPairing) ) {
+            if ( '' === trim(strip_tags($label)) ) {
                 return null;
             }
             $labels[] = array( 'label' => $label );
@@ -342,6 +351,67 @@ final class TabsPattern implements PatternRecognizerInterface
         }
 
         return $panels;
+    }
+
+    /**
+     * Resolve one distinct panel ID per tab, in button order. Reuse only the
+     * sibling and panel-only wrapper shapes the pattern can already preserve.
+     *
+     * @param list<DOMElement> $tabs
+     * @return array{list<DOMElement>, list<DOMElement>}|null Panels and their hosts, outermost host first.
+     */
+    private function namedPanels(DOMElement $element, DOMElement $tabList, array $tabs): ?array
+    {
+        $panels = array();
+        $parent = null;
+        foreach ( $tabs as $tab ) {
+            $id = $this->trimmedAttribute($tab, 'aria-controls');
+            if ( '' === $id || isset($panels[$id]) || 1 !== count(SourceDom::tokens($id)) ) {
+                return null;
+            }
+            $panel = $element->ownerDocument?->getElementById($id);
+            if ( ! $panel instanceof DOMElement || $panel->isSameNode($tabList) ) {
+                return null;
+            }
+            $parent ??= $panel->parentNode;
+            if ( $panel->parentNode !== $parent ) {
+                return null;
+            }
+            $panels[$id] = $panel;
+        }
+
+        $hosts = array();
+        $childCount = count($panels);
+        for ( $host = $parent; $host instanceof DOMElement; $host = $host->parentNode ) {
+            if ( $host->isSameNode($element) ) {
+                return array( array_values($panels), array_reverse($hosts) );
+            }
+            if ( $host->isSameNode($tabList) || SourceDom::hasDirectText($host) || $childCount !== count($this->directChildElements($host)) ) {
+                return null;
+            }
+            $hosts[] = $host;
+            $childCount = 1;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param list<array{target: string}> $controls
+     * @param list<DOMElement> $panels
+     */
+    private function panelsMatchControls(array $controls, array $panels, bool $allowPositionalPairing): bool
+    {
+        if ( count($controls) !== count($panels) ) {
+            return false;
+        }
+        foreach ( $controls as $index => $control ) {
+            if ( ! $this->controlMatchesPanel($control['target'], $panels[$index], $allowPositionalPairing) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** With a context, an inline SVG icon is kept as the image object RichText holds; without, only text and markup. */

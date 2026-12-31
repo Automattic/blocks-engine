@@ -7,16 +7,18 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\CommentAreaRuntime;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
-$compile = static function (string $mark): array {
+$compile = static function (string $mark, bool $collapsed = false): array {
     $articleHead = '<meta property="og:type" content="article"><meta property="article:published_time" content="2026-02-01T00:00:00Z">';
     $document = static fn (string $title, string $head, string $body): string => "<!doctype html><html><head><title>{$title}</title>{$head}</head><body>{$body}</body></html>";
-    $box = static fn (string $class, string $style = '', string $gate = ''): string => '<div class="' . $class . '" style="' . $style . '"' . $mark . $gate . '><button type="button">Draft a note</button></div>';
+    $contents = $collapsed
+        ? '<div class="launcher-frame"><button class="launcher" type="button"><span>Draft a note</span></button></div>'
+        : '<textarea aria-label="Comment"></textarea><button type="submit">Draft a note</button>';
+    $box = static fn (string $class, string $style = '', string $gate = ''): string => '<div class="' . $class . '" style="' . $style . '"' . $mark . $gate . '>' . $contents . '</div>';
     $phone = '<main><article><h1>Field notes</h1><p>Phone article copy.</p><h2>Reader discussion</h2><hr>' . $box('narrow-composer') . '</article></main>';
     $desktop = '<main><article><h1>Field notes</h1><p>Wide article copy.</p><h2>Reader discussion</h2><hr>' . $box('wide-composer', 'width:80%;margin:12px auto 0', ' ' . CaptureEvidence::DEVICE_HIDE . '="mobile"') . '</article></main>';
     $css = '<style>.wide-composer{max-width:38rem}.narrow-composer{width:100%}</style>';
@@ -62,12 +64,30 @@ $globalCss = implode("\n", array_column(array_filter($plan['assets'], static fn 
 $assert(1 === preg_match('~\.notebook-wide-composer\{width:80%[^}]*\}~', $globalCss)
     && 1 === preg_match('~\.notebook-wide-composer\{margin-left:auto[^;]*;margin-right:auto[^}]*\}~', $globalCss), 'The source width and centering reach the form on a new post.');
 
+$collapsed = $compile($marker, true);
+$collapsedTemplates = array_column($collapsed['templates'], 'canonical_block_markup', 'slug');
+$collapsedSingle = $collapsedTemplates['single'];
+$collapsedDom = new DOMDocument();
+$collapsedDom->loadHTML($collapsedSingle, LIBXML_NOERROR | LIBXML_NOWARNING);
+$launchers = (new DOMXPath($collapsedDom))->query('//div[contains(concat(" ", normalize-space(@class), " "), " comment-composer-launcher ")]');
+$assert(2 === $launchers->length && 2 === substr_count($collapsedSingle, $form), 'Both collapsed copies keep the launcher and native form.');
+foreach ($launchers as $launcher) {
+    $assert('Draft a note' === $launcher->firstElementChild?->getElementsByTagName('button')->item(0)?->textContent
+        && 'wp-block-comments' === $launcher->lastElementChild?->getAttribute('class'), 'The source launcher stands immediately before its native comments area.');
+}
+$assert(!str_contains($single, 'comment-composer-launcher'), 'An already expanded composer still renders the form directly.');
+$assert('pass' === (new Runtime())->validateBlockSerialization($collapsedSingle)['status'], 'The launcher and form remain editor-valid native blocks.');
+foreach (array_merge($collapsed['pages'], $collapsed['template_parts']) as $unit) {
+    $assert(!str_contains($unit['canonical_block_markup'], 'comment-composer-launcher'), 'The launcher travels with its form into the single template, not into page content or parts.');
+}
+
 // Core's form and comments print fixed ids, so a post renders one area and the
 // other device copy only its place.
-$bootstrap = ThemeBootstrap::functionsPhp(array(), pages: $plan['pages'], templates: $plan['templates'], parts: $plan['template_parts']);
-$assert(str_contains($bootstrap, "'blocks-engine-comment-area'"), 'The theme ships the runtime that keeps one comments area.');
+$bootstrap = array_column($collapsed['writes'], 'payload', 'target_path')['functions.php']['data'];
+$assert(str_contains($bootstrap, "'blocks-engine-comment-area'") && str_contains($bootstrap, '.comment-composer-launcher'), 'The generated theme ships the comments runtime and names the published launcher class.');
 $filters = array();
 function add_filter(string $hook, callable $callback): void { $GLOBALS['filters'][$hook][] = $callback; }
+function add_action(string $hook, callable $callback): void {}
 function get_the_ID(): int { return 7; }
 function wp_register_script(): void {}
 function wp_enqueue_script(): void {}

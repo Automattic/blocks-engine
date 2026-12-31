@@ -53,11 +53,15 @@ final class FormPresentationGraphBuilder
     private const MAX_UNSUPPORTED_RULE_PROPERTIES = 64;
     /**
      * The inherited text properties a label or button caption reads from its
-     * text carrier when it declares none itself, including the caption's case.
+     * text carrier when it declares none itself, including the caption's case
+     * and font smoothing.
      */
     private const TYPOGRAPHY_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'text-transform',
+        ...self::SMOOTHING_PROPERTIES,
     );
+    /** How the browser smooths glyph edges, which sets how heavy the text looks. */
+    private const SMOOTHING_PROPERTIES = array('-webkit-font-smoothing', '-moz-osx-font-smoothing');
     /** The paint properties one control renders itself: its text colour and background fill. */
     private const PAINT_PROPERTIES = array(
         'color', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
@@ -108,7 +112,7 @@ final class FormPresentationGraphBuilder
     /** The text properties a visible group caption reports; a legend needs typography, not the wrapper's box. */
     private const GROUP_CAPTION_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight',
-        'letter-spacing', 'line-height', 'text-align', 'text-transform',
+        'letter-spacing', 'line-height', 'text-align', 'text-transform', ...self::SMOOTHING_PROPERTIES,
         // The distance the source keeps between the caption and what follows it.
         'margin', 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end',
     );
@@ -180,7 +184,9 @@ final class FormPresentationGraphBuilder
         'text-align', 'text-decoration', 'text-indent', 'text-transform', 'vertical-align', 'width',
         'align-self', 'bottom', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'inset', 'justify-self',
         'left', 'margin-block', 'margin-inline', 'order', 'position', 'right', 'top', 'transform', 'z-index',
-        'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'justify-content', 'gap'
+        'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'justify-content', 'gap',
+        // Whether a text area shows a resize handle.
+        'resize', ...self::SMOOTHING_PROPERTIES,
     );
     /** Side shorthands read from the source and reported as their longhands. */
     private const BORDER_SIDES = array('border-top', 'border-right', 'border-bottom', 'border-left');
@@ -243,6 +249,8 @@ final class FormPresentationGraphBuilder
     private int $matchedMemoHits = 0;
     /** Selector match memo for one source document; a cache-owning caller shares it across the passes of one compile. */
     private readonly CssSelectorMatchCache $matchCache;
+    /** @var array<string, CssSelectorMatchCache> Captured device to a memo that sees the purchase form with that device's classes. */
+    private array $deviceMatches = array();
     /** Custom-property resolution over {@see $matchCache}'s source document. */
     private readonly FormCustomPropertyResolver $customProperties;
 
@@ -645,7 +653,7 @@ final class FormPresentationGraphBuilder
      *
      * @param list<DOMElement> $elements
      */
-    private function cascadeFilter(array $elements, bool $retainUnsupported = true): Closure
+    private function cascadeFilter(array $elements, bool $retainUnsupported = true, bool $everyDevice = false): Closure
     {
         $cache = $this->matchCache;
         // Controls share most of their ancestors; each element is visited once.
@@ -662,7 +670,14 @@ final class FormPresentationGraphBuilder
         // Each selector is matched only against the visited elements that
         // carry its rightmost compound's id, class, tag or attribute key.
         $index = $cache->subjectElementIndex(array_values($visits));
-        return static fn (array $selector, string $selectorText): bool => $cache->anySubjectMatches($index, $selectorText, $selector, $retainUnsupported);
+        $devices = $everyDevice ? $this->deviceMatches = (new DeviceClassLayout($visits))->matchesByDevice() : array();
+        if (array() === $devices) return static fn (array $selector, string $selectorText): bool => $cache->anySubjectMatches($index, $selectorText, $selector, $retainUnsupported);
+        $deviceIndexes = array_map(static fn (CssSelectorMatchCache $matches): array => $matches->subjectElementIndex(array_values($visits)), $devices);
+        return static function (array $selector, string $selectorText) use ($cache, $index, $retainUnsupported, $devices, $deviceIndexes): bool {
+            if ($cache->anySubjectMatches($index, $selectorText, $selector, $retainUnsupported)) return true;
+            foreach ($devices as $device => $matches) if ($matches->anySubjectMatches($deviceIndexes[$device], $selectorText, $selector, false)) return true;
+            return false;
+        };
     }
 
     /** @param list<array<string, mixed>> $stylesheets @return array<string, mixed> */
@@ -672,12 +687,15 @@ final class FormPresentationGraphBuilder
         $this->diagnostics = array();
         $this->truncated = false;
         $this->unrepresentable = array();
+        $this->deviceMatches = array();
         $isPurchaseForm = 'form' === strtolower($form->tagName) && ('commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) || FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form));
+        // Only a purchase region's provider rebuilds the controls without their wrappers.
+        $providerRebuilds = $isPurchaseForm || 'form' !== strtolower($form->tagName);
         $groupCaptions = $this->captionElements($form);
         // Line breaks, and what stands between two choices, decide whether controls share a line.
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements'], iterator_to_array($form->getElementsByTagName('br'), false), $this->elementsBetweenChoices($form));
         if ( null !== $this->controlCaption ) $controlsForCustomProperties[] = $this->controlCaption['caption'];
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties, everyDevice: $providerRebuilds), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -686,7 +704,7 @@ final class FormPresentationGraphBuilder
             self::MAX_RULES,
             self::MAX_SELECTORS,
             self::MAX_CONDITION_DEPTH,
-            $this->cascadeFilter($controlsForCustomProperties, retainUnsupported: false)
+            $this->cascadeFilter($controlsForCustomProperties, retainUnsupported: false, everyDevice: $providerRebuilds)
         );
         $this->diagnostics = $analysis['diagnostics'];
         $this->truncated = $analysis['truncated'];
@@ -741,7 +759,7 @@ final class FormPresentationGraphBuilder
                     }
                 }
                 $styles = $this->styles($matched['base'], $element, null, $customPropertyAnalysis['rules'], true);
-                $provenance = $this->provenance($matched['base'], null);
+                $provenance = array_merge($this->provenance($matched['base'], null), $this->provenance(self::inlineVariableFacts($matched['base'], $element), null));
                 $conditional = $this->effectiveConditional($matched['conditional'], $matched['base']);
                 foreach ($matched['base'] as $property => $fact) {
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
@@ -2138,18 +2156,12 @@ final class FormPresentationGraphBuilder
      */
     private function withStackedSpacing(array $rowMembers, array $members, array $controls, int $rowIndex, array $rules, array $customRules, array &$variants): array
     {
-        $spacing = (new StackedControlSpacing(
-            fn (DOMElement $element): array => $this->matched($element, $rules, true, StackedControlSpacing::BOX_PROPERTIES),
-            function (string $value, DOMElement $element) use ($rules, $customRules): ?float {
-                if (str_contains($value, 'var(')) {
-                    // A length that changes with a condition has no single value here.
-                    if (array() !== $this->customProperties->conditionsChanging($value, $element, $customRules, true)) return null;
-                    $value = $this->customProperties->resolve($value, $element, null, $customRules, true);
-                }
-                return CssLength::toPx($value, 16.0, 1 === preg_match('/\dem\b/i', $value) ? $this->fontPixels($element, $rules, $customRules) : null);
-            },
-            fn (array $facts): array => $this->shorthandCascade($facts),
-        ))->measure($members, $controls);
+        $spacing = $this->stackedSpacing($members, $controls, $rules, $customRules);
+        $devices = array();
+        foreach ($this->deviceMatches as $device => $matches) {
+            $onDevice = static fn (array $rule): bool => !isset($rule['capture_devices']) || in_array($device, $rule['capture_devices'], true);
+            $devices[$device] = (new self(selectorMatchCache: $matches))->stackedSpacing($members, $controls, array_values(array_filter($rules, $onDevice)), array_values(array_filter($customRules, $onDevice)));
+        }
         // Each contributing source rule is evidence for the summed margin.
         $evidence = function (array $sides, ?array $condition): array {
             $provenance = array();
@@ -2162,6 +2174,11 @@ final class FormPresentationGraphBuilder
             $member['styles'] += $styles($measured['base']);
             ksort($member['styles']);
             $member['provenance'] = array_slice(array_merge($member['provenance'], $evidence($measured['base'], null)), 0, self::MAX_PROVENANCE);
+            // A side the device leaves without a stated space keeps the shared value.
+            foreach ($devices as $device => $deviceSpacing) {
+                $own = array_diff_assoc($styles($deviceSpacing[$member['index']]['base']), $member['styles']);
+                if (array() !== $own) $member['devices'][$device] = $own;
+            }
             $rowMembers[$position] = $member;
             foreach ($measured['variants'] as $variant) {
                 if (count($variants) >= self::MAX_VARIANTS) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; break 2; }
@@ -2170,6 +2187,32 @@ final class FormPresentationGraphBuilder
             }
         }
         return $rowMembers;
+    }
+
+    /**
+     * The block space around each stacked member, read with this builder's own
+     * view of the document.
+     *
+     * @param array<int, DOMElement> $members
+     * @param array<int, DOMElement> $controls
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     * @return array<int, array{base: array<string, array{value: float, facts: list<array<string, mixed>>}>, variants: list<array{condition: string, sides: array<string, array{value: float, facts: list<array<string, mixed>>}>}>}>
+     */
+    private function stackedSpacing(array $members, array $controls, array $rules, array $customRules): array
+    {
+        return (new StackedControlSpacing(
+            fn (DOMElement $element): array => $this->matched($element, $rules, true, StackedControlSpacing::BOX_PROPERTIES),
+            function (string $value, DOMElement $element) use ($rules, $customRules): ?float {
+                if (str_contains($value, 'var(')) {
+                    // A length that changes with a condition has no single value here.
+                    if (array() !== $this->customProperties->conditionsChanging($value, $element, $customRules, true)) return null;
+                    $value = $this->customProperties->resolve($value, $element, null, $customRules, true);
+                }
+                return CssLength::toPx($value, 16.0, 1 === preg_match('/\dem\b/i', $value) ? $this->fontPixels($element, $rules, $customRules) : null);
+            },
+            fn (array $facts): array => $this->shorthandCascade($facts),
+        ))->measure($members, $controls);
     }
 
     /**
@@ -2378,7 +2421,15 @@ final class FormPresentationGraphBuilder
             if (isset($owners[$row['index']]) || !is_array($row['members']) || !array_is_list($row['members']) || count($row['members']) < 2 || count($row['members']) > self::MAX_CONTROLS) throw new InvalidArgumentException('Form control row members are invalid.');
             $owners[$row['index']] = array();
             foreach ($row['members'] as $member) {
-                self::assertRowFact($member, array('index', 'source_selector', 'styles', 'provenance'), self::ROW_ITEM_PROPERTIES);
+                $hasDevices = is_array($member) && array_key_exists('devices', $member);
+                self::assertRowFact($member, array_merge(array('index', 'source_selector', 'styles', 'provenance'), $hasDevices ? array('devices') : array()), self::ROW_ITEM_PROPERTIES);
+                if ($hasDevices) {
+                    if (!is_array($member['devices']) || array() === $member['devices']) throw new InvalidArgumentException('Form control row member devices are invalid.');
+                    foreach ($member['devices'] as $device => $deviceStyles) {
+                        if (1 !== preg_match('/^[a-z][a-z0-9_-]{0,63}$/D', (string) $device) || !is_array($deviceStyles) || array() === $deviceStyles) throw new InvalidArgumentException('Form control row member device is invalid.');
+                        self::assertRowStyles($deviceStyles, array('margin-top', 'margin-bottom'));
+                    }
+                }
                 if (isset($owners[$row['index']][$member['index']])) throw new InvalidArgumentException('Form control row member is duplicated.');
                 $owners[$row['index']][$member['index']] = true;
             }
@@ -3191,6 +3242,28 @@ final class FormPresentationGraphBuilder
     public function matchedMemoHits(): int
     {
         return $this->matchedMemoHits;
+    }
+
+    /**
+     * The facts whose value reads a custom property the element's own `style`
+     * attribute sets. The rule alone does not carry such a value: without that
+     * attribute it paints nothing, so the attribute owns the value too.
+     *
+     * @param array<string, array<string, mixed>> $facts
+     * @return array<string, array<string, mixed>>
+     */
+    private static function inlineVariableFacts(array $facts, DOMElement $element): array
+    {
+        $inline = $element->getAttribute('style');
+        $names = array_column(CssRuleAnalyzer::declarations($inline, array( '--*' )), 'name');
+        $owned = array();
+        foreach ( array() === $names ? array() : $facts as $property => $fact ) {
+            preg_match_all('/var\(\s*(--[^\s,)]+)/i', $fact['value'], $read);
+            if ( '[style]' !== $fact['selector'] && array() !== array_intersect($read[1], $names) ) {
+                $owned[$property] = array( 'path' => 'inline-style', 'hash' => hash('sha256', $inline), 'selector' => '[style]' ) + $fact;
+            }
+        }
+        return $owned;
     }
 
     /** @param list<array<string, mixed>> $rules */

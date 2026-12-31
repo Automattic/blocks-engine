@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
@@ -72,6 +73,8 @@ final class PresetCascade
 
     /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
     private array $deviceClassColors = array();
+    /** @var array<string,list<array{plain:list<string>,functional:string,value:string}>> Rules that give an element with these classes a font family or a custom property, by property. */
+    private array $classValueRules = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -245,6 +248,83 @@ final class PresetCascade
         return false;
     }
 
+    /**
+     * Record the values a rule gives an element with certain classes. Rules
+     * grouped as `:is(.a.b,.c)` are one rule per alternative.
+     *
+     * @param array<string,string> $values
+     */
+    private function indexClassValues(string $selector, array $values): void
+    {
+        $compound = self::subjectCompound($selector);
+        $classes = '(?:\.(?:\\\\.|[\w-])+)+';
+        $compounds = array($compound);
+        if (1 === preg_match('/:(?:is|where)\(\s*(' . $classes . '(?:\s*,\s*' . $classes . ')*)\s*\)/', $compound, $group)) {
+            $compounds = array_map(static fn(string $alternative): string => str_replace($group[0], trim($alternative), $compound), explode(',', $group[1]));
+        }
+        foreach ($compounds as $compound) {
+            $functional = '';
+            $plain = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $match) use (&$functional): string {
+                $functional .= $match[0];
+                return '';
+            }, $compound);
+            preg_match_all('/\.((?:\\\\.|[\w-])+)/', $plain, $names);
+            if (array() === $names[1] && '' === $functional) continue;
+            foreach ($values as $property => $value) $this->classValueRules[$property][] = array('plain' => array_map(stripslashes(...), $names[1]), 'functional' => $functional, 'value' => trim($value));
+        }
+    }
+
+    /**
+     * Whether the classes an element takes on every captured device give it
+     * one font family: a rule all devices match states it, and no rule that
+     * only some of them match states another.
+     *
+     * @param string $evidence The element's recorded classes by device ({@see CaptureEvidence::DEVICE_CLASS}).
+     */
+    public function devicesShareFamily(string $evidence): bool
+    {
+        $record = json_decode($evidence, true);
+        if (!is_array($record) || array() === $record || $record !== array_filter($record, is_string(...))) return false;
+        $devices = array_values(array_map(static fn(string $classes): array => preg_split('/\s+/', trim($classes)) ?: array(), $record));
+        $common = 1 < count($devices) ? array_intersect(...$devices) : $devices[0];
+
+        return $this->devicesShareValue('font-family', $devices, $common, array_diff(array_merge(...$devices), $common), array());
+    }
+
+    /**
+     * @param non-empty-list<list<string>> $devices Classes by device.
+     * @param array<int,string> $common Classes every device has.
+     * @param array<int,string> $swapped Classes only some devices have.
+     * @param array<string,true> $reading Properties being compared, to end a cycle.
+     */
+    private function devicesShareValue(string $property, array $devices, array $common, array $swapped, array $reading): bool
+    {
+        if (isset($reading[$property])) return false;
+        $reading[$property] = true;
+        $values = array();
+        $isShared = $isPartial = false;
+        foreach ($this->classValueRules[$property] ?? array() as $rule) {
+            foreach ($swapped as $class) {
+                // Alternatives and exclusions are not read, only noticed.
+                if (1 === preg_match('/\.' . preg_quote($class, '/') . '(?![\w-])/', $rule['functional'])) return false;
+            }
+            if (array() === $rule['plain'] || array() === array_filter($devices, static fn(array $classes): bool => array() === array_diff($rule['plain'], $classes))) continue;
+            $values[$rule['value']] = true;
+            if (array() === array_diff($rule['plain'], $common)) $isShared = true;
+            else $isPartial = true;
+        }
+        // A custom property no per-device class sets is the same everywhere.
+        if (!$isPartial && 'font-family' !== $property) return true;
+        if (!$isShared || 1 !== count($values)) return false;
+        // Equal text still differs where a custom property it reads does.
+        preg_match_all('/var\(\s*(--[\w-]+)/', (string) array_key_first($values), $variables);
+        foreach (array_unique($variables[1]) as $variable) {
+            if (!$this->devicesShareValue($variable, $devices, $common, $swapped, $reading)) return false;
+        }
+
+        return true;
+    }
+
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
     {
         $finalClasses = $tokens;
@@ -386,11 +466,13 @@ final class PresetCascade
         $nested = str_contains($body, '{') ? (new CssStylesheetTransformer())->splitStyleRuleBody($body) : array(array('declarations' => $body));
         $important = array();
         $declared = array();
+        $variables = array();
         foreach ($nested as $part) {
             if (isset($part['declarations'])) {
                 foreach (CssValueSplitter::splitTopLevel((string) $part['declarations'], array(';')) as $declaration) {
                     $parts = explode(':', $declaration, 2);
                     if (2 !== count($parts)) continue;
+                    if (str_starts_with(ltrim($parts[0]), '--')) $variables[trim($parts[0])] = PresetValues::withoutImportant($parts[1]);
                     foreach (self::families(strtolower(trim($parts[0]))) as $family) {
                         $declared[$family][] = PresetValues::withoutImportant($parts[1]);
                         if (PresetValues::isImportant($parts[1])) $important[$family][] = PresetValues::withoutImportant($parts[1]);
@@ -413,6 +495,8 @@ final class PresetCascade
             if (preg_match_all('/\[\s*style\s*([*^$~|]?=)\s*["\']?([^"\'\]]*)/i', $selector, $matches, PREG_SET_ORDER)) {
                 $this->indexStyleReader($selector, $matches);
             }
+            if (isset($declared['font-family'])) $variables['font-family'] = (string) end($declared['font-family']);
+            if (array() !== $variables) $this->indexClassValues($selector, $variables);
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
             if ($paintsBackground) {
                 $subject = self::subjectTokens($selector);
@@ -724,11 +808,78 @@ final class PresetCascade
             }
         }
         if (array() === $families) return;
-        $compound = self::subjectCompound($selector);
-        // A reader on an ancestor, or an unrecognised subject, keeps the
-        // conservative fallback. When it has a type token the fallback
-        // requires it; otherwise it requires any one of the loose tokens.
-        $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
+        // `[style*="padding-top"]` cannot see another side being added.
+        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
+        $tested = self::styleTestedCompounds($selector);
+        $compounds = null === $tested ? array() : $tested['others'];
+        if (isset($tested['subject'])) $compounds[] = $tested['subject'];
+        // When no compound is known to hold the test, any block may be read.
+        foreach (array_unique($compounds) ?: array(null) as $compound) $this->indexStyleTestedCompound($compound, $families, $side);
+    }
+
+    /**
+     * The compounds whose own element has its style text tested, or null when
+     * that is not known. A test in an `:is()`, `:where()` or `:not()` argument
+     * is on the element of the compound around it when it stands in the
+     * argument's last compound. In an earlier one, or in `:has()`, it is on
+     * another element.
+     *
+     * @return array{subject:?string,others:list<string>}|null
+     */
+    private static function styleTestedCompounds(string $selector): ?array
+    {
+        $tokens = CssSelectorTokenizer::tokenize(trim($selector));
+        if (!$tokens['supported']) return null;
+        $subject = null;
+        $others = array();
+        $last = count($tokens['compounds']) - 1;
+        foreach ($tokens['compounds'] as $index => $compound) {
+            if (1 !== preg_match('/\[\s*style\b/i', $compound)) continue;
+            $tested = false;
+            $state = CssSyntaxScanner::state();
+            for ($offset = 0, $length = strlen($compound); $offset < $length;) {
+                if (CssSyntaxScanner::isTopLevel($state)) {
+                    if (1 === preg_match('/\G\[\s*style\b/i', $compound, $match, 0, $offset)) $tested = true;
+                    if (1 === preg_match('/\G:([\w-]+)\(/', $compound, $match, 0, $offset)) {
+                        $open = $offset + strlen($match[0]) - 1;
+                        $close = CssSyntaxScanner::matchingClose($compound, $open);
+                        if (null === $close) return null;
+                        $argument = substr($compound, $open + 1, $close - $open - 1);
+                        $offset = $close + 1;
+                        if (1 !== preg_match('/\[\s*style\b/i', $argument)) continue;
+                        $function = strtolower($match[1]);
+                        if (!in_array($function, array('is', 'where', 'not', 'has'), true)) return null;
+                        foreach (CssStylesheetTransformer::splitSelectorList($argument) ?? array('') as $alternative) {
+                            $nested = self::styleTestedCompounds('has' === $function ? (string) preg_replace('/^\s*[>+~]/', '', $alternative) : $alternative);
+                            if (null === $nested) return null;
+                            array_push($others, ...$nested['others']);
+                            if (null === $nested['subject']) continue;
+                            if ('has' === $function) $others[] = $nested['subject'];
+                            else $tested = true;
+                        }
+                        continue;
+                    }
+                }
+                $offset = CssSyntaxScanner::consume($compound, $offset, $state);
+                if (null === $offset) return null;
+            }
+            if (!$tested) continue;
+            if ($index === $last) $subject = $compound;
+            else $others[] = $compound;
+        }
+        return array('subject' => $subject, 'others' => $others);
+    }
+
+    /**
+     * @param string|null $compound The compound whose element is read; null when it is not known.
+     * @param array<string,bool> $families Whether each family is tested for presence only.
+     */
+    private function indexStyleTestedCompound(?string $compound, array $families, ?string $side): void
+    {
+        // An unrecognised compound keeps the conservative fallback. When it
+        // has a type token the fallback requires it; otherwise it requires
+        // any one of the loose tokens.
+        $subject = null === $compound ? null : self::subjectTokens($compound);
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
         // `:where(p,h1)` names the only types an untyped subject can have.
@@ -742,8 +893,6 @@ final class PresetCascade
         // after the selector matcher's shared parse cache evicts them.
         $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
         $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
-        // `[style*="padding-top"]` cannot see another side being added.
-        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
         foreach ($families as $family => $presenceOnly) {
             $index = count($this->styleTextRules[$family] ?? array());
             $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly, 'side' => $side);
@@ -760,8 +909,11 @@ final class PresetCascade
     /** @return array<string,mixed>|null */
     private static function parseStyleReader(string $compound): ?array
     {
-        if (!preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers) || 1 !== count(array_unique($readers[0]))) return null;
-        $compound = str_replace($readers[0][0], '[data-be-style-reader]', $compound);
+        if (!preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers)) return null;
+        $compound = str_replace($readers[0], '[data-be-style-reader]', $compound);
+        // The element is matched with every test holding and with none. Tests
+        // that differ are covered by that only when none is negated.
+        if (1 < count(array_unique($readers[0])) && 1 === preg_match('/:not\(/i', $compound)) return null;
         // Start-tag tokens keep attribute values lowercased only.
         if (1 === preg_match('/\[[^\]]*=/', $compound)) return null;
         $parsed = CssSelectorMatcher::parse($compound, cache: false);

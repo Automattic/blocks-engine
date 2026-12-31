@@ -2164,22 +2164,27 @@ final class ShellExtraction
         }
         // Without a heading/main landmark, repeated wrapper structure can
         // still prove the content boundary. Require the exact frame on every
-        // route that references a shared part; a route-specific chain retains
-        // in-place transport. A route without a reference (it keeps a header
-        // of its own) has no such boundary, so it does not count.
+        // route that references the same parts; a route-specific chain retains
+        // in-place transport. A route with a header of its own, in its content
+        // or as a part only it renders, says nothing about the others' frame.
         $invariant = array();
-        $referencing = 0;
+        $rendered = array();
         foreach ($pages as $index => $page) {
             $markup = (string) ($page['canonical_block_markup'] ?? '');
-            if (!empty($page['synthetic']) || !preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $markup, $slugs) || array() === array_intersect_key($areas, array_flip($slugs[1]))) continue;
-            ++$referencing;
+            if (!empty($page['synthetic']) || !preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $markup, $slugs) || array() === ($shells = array_intersect_key($areas, array_flip($slugs[1])))) continue;
+            $rendered[$index] = $shells;
             $candidate = $this->shellFrame($markup, $areas, true);
             if (null !== $candidate) $invariant[$index] = self::withContentDialogs($candidate);
         }
         // Which part a route puts in the frame (a header variant of its own) is
         // not a difference of the frame.
         $identity = static fn(array $frame): string => (string) preg_replace_callback('/"slug":"([^"]+)"/', static fn(array $match): string => isset($areas[$match[1]]) ? '"slug":"' . $areas[$match[1]] . '"' : $match[0], RouteShellVariants::frameIdentity($frame));
-        $invariant = $referencing >= 2 && count($invariant) === $referencing && 1 === count(array_unique(array_map($identity, $invariant))) ? $invariant : array();
+        $identities = array_map($identity, $invariant);
+        $invariant = array_filter($invariant, static function (int $index) use ($identities, $rendered): bool {
+            $same = array_keys($identities, $identities[$index], true);
+            $shells = array_replace(...array_map(static fn(int $route): array => $rendered[$route], $same));
+            return count($same) >= 2 && array() === array_filter(array_diff_key($rendered, array_flip($same)), static fn(array $other): bool => array() !== array_intersect_key($other, $shells));
+        }, ARRAY_FILTER_USE_KEY);
         // A header that some routes render bare at the top level and others
         // inside a wrapper is inline only because of that wrapper. On those
         // routes the header leading the page or its sole-child wrapper chain
@@ -2986,14 +2991,24 @@ final class ShellExtraction
         // A main that encloses the content gap is the page frame: a masthead
         // as its first child or a page-final footer as its last stays in that
         // main, which moves with them into the template. A main beside the
-        // gap would leave the content outside its own landmark.
-        foreach ($nodes as $node) if ('group' === $node['name'] && 1 === preg_match('/"tagName":"main"/', $node['attributes']) && ($node['end'] <= $start || $node['offset'] >= $end)) return null;
+        // gap would leave the content outside its own landmark. A closed popup
+        // (a side cart) can hold a main of its own, which is never the page's.
+        foreach ($nodes as $id => $node) if ('group' === $node['name'] && 1 === preg_match('/"tagName":"main"/', $node['attributes']) && ($node['end'] <= $start || $node['offset'] >= $end) && !self::isInCapturedModalDialog($markup, $nodes, $id)) return null;
         // A frame belongs to one captured device document. When the shells sit
         // in one of several device documents, the others are page content, not
         // chrome around it.
         preg_match_all('/' . '(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')' . '(?:":"|=")([^"]+)"/', $opening . $closing, $documents);
         if (count(array_unique($documents[1])) > 1) return null;
         return array('opening' => $opening, 'closing' => $closing, 'content' => $content) + ($routeFooter ? array('route_footer' => true) : array());
+    }
+
+    /** @param array<int,array{name:string,attributes:string,offset:int,end:int,parent:?int,children:array<int,int>}> $nodes */
+    private static function isInCapturedModalDialog(string $markup, array $nodes, int $id): bool
+    {
+        for ($up = $id; null !== $up; $up = $nodes[$up]['parent']) {
+            if (ShellCandidateDiscovery::isCapturedModalDialogBlock(substr($markup, $nodes[$up]['offset'], $nodes[$up]['end'] - $nodes[$up]['offset']))) return true;
+        }
+        return false;
     }
 
     /**

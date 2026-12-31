@@ -52,6 +52,19 @@ $sheets = implode("\n", array_map(static fn (array $asset): string => 'css' === 
 $assert(1 === preg_match('/\.icon\.wp-block-image:where\(\.blocks-engine-synthetic-flex-image-figure\)[^{]*\{[^}]*width:24px/', $sheets), 'The live image figure keeps its projected box rule.');
 $assert(!str_contains($sheets, 'wp-block-post-featured-image'), 'Theme stylesheets ship no selector requiring a featured image no route renders.');
 
+// Another part of the site lists posts with their pictures. The icon's arms
+// still name a carrier no featured image has.
+$flex = SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS;
+$figure = static fn (string $subject, string $block): string => $subject . '.' . $block . ':where(.' . $flex . ')';
+$sheet = static fn (string ...$arms): array => array(array('kind' => 'css', 'target_path' => 'a.css', 'content' => implode(',', $arms) . '{width:24px}'));
+$icon = $figure('.icon', 'wp-block-image') . '>img';
+$other = array('.cover.wp-block-post-featured-image>img', '.icon:not(' . $figure('', 'wp-block-post-featured-image') . ')');
+$listed = $sheet($icon, $figure('.icon', 'wp-block-post-featured-image') . '>img', ...$other);
+$featured = static fn (string $class): string => '<!-- wp:image {"className":"icon ' . $flex . '"} --><!-- wp:post-featured-image {"className":"cover' . $class . '"} /-->';
+$pruned = AbsentCarrierSelectors::prune($listed, $featured(''))[0]['content'];
+$assert($sheet($icon, ...$other)[0]['content'] === $pruned, 'Only the arm for a featured image with the icon\'s carrier goes: ' . $pruned);
+$assert($listed === AbsentCarrierSelectors::prune($listed, $featured(' ' . $flex)), 'A featured image with the carrier keeps its arm.');
+
 // A source button in a grid lowers to a layout-neutral core/button. Support
 // CSS restores each source display through a modifier class, and ships every
 // modifier so per-route sheets can coexist. Once the plan's markup is final,

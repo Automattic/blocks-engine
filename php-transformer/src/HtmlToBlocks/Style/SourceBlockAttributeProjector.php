@@ -115,6 +115,8 @@ final class SourceBlockAttributeProjector
     public const IMAGE_OVERLAY_PANEL_CLASS = 'blocks-engine-image-overlay-panel';
     /** A layer the source pins to the viewport's bottom edge, which the canvas shows in flow. */
     public const BOTTOM_PINNED_LAYER_CLASS = 'blocks-engine-bottom-pinned-layer';
+    /** An unpositioned wrapper of nothing but absolute layers, which an element around it contains. */
+    public const LAYER_WRAPPER_CLASS = 'blocks-engine-layer-wrapper';
     /** The editable label of a native control whose source width fills its containing block. */
     public const FULL_WIDTH_CONTROL_LABEL_CLASS = 'blocks-engine-full-width-control-label';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
@@ -1081,9 +1083,48 @@ final class SourceBlockAttributeProjector
         if ( 'fixed' === $this->declaredPosition($sourceElement)
             && in_array($this->declaredStructuralValue($sourceElement, 'top'), array( '', 'auto' ), true)
             && 1 === preg_match('/^[^-a]/', $this->declaredStructuralValue($sourceElement, 'bottom')) ) {
-            $attrs['className'] = SourceDom::mergeClassNames($className, self::BOTTOM_PINNED_LAYER_CLASS);
+            $attrs['className'] = $className = SourceDom::mergeClassNames($className, self::BOTTOM_PINNED_LAYER_CLASS);
+        }
+        if ( $this->wrapsOnlyAbsoluteLayers($sourceElement) && $this->hasPositionedAncestor($sourceElement) ) {
+            $attrs['className'] = SourceDom::mergeClassNames($className, self::LAYER_WRAPPER_CLASS);
         }
         return $attrs;
+    }
+
+    /**
+     * Whether the element is unpositioned and holds absolute layers and
+     * nothing in flow, directly or in wrappers of the same kind. Its own box
+     * is empty, and its layers size to a positioned element around it.
+     */
+    private function wrapsOnlyAbsoluteLayers(DOMElement $element): bool
+    {
+        if ( 0 === $element->childElementCount || ! in_array($this->declaredPosition($element), array( '', 'static' ), true) ) {
+            return false;
+        }
+        $layers = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+            if ( ! $child instanceof DOMElement || 'none' === $this->declaredStructuralValue($child, 'display') ) {
+                continue;
+            }
+            if ( 'absolute' !== $this->declaredPosition($child) && ! $this->wrapsOnlyAbsoluteLayers($child) ) {
+                return false;
+            }
+            $layers = true;
+        }
+        return $layers;
+    }
+
+    private function hasPositionedAncestor(DOMElement $element): bool
+    {
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( ! in_array($this->declaredPosition($ancestor), array( '', 'static' ), true) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether the layer is pinned over its parent, or shares a grid area, with an image before it. */
@@ -2256,22 +2297,35 @@ final class SourceBlockAttributeProjector
                 $declarations[$property] = $this->styleResolver->customProperties->resolve($value);
             }
         }
-        foreach ( $this->styleResolver->specificityResolvedGapDeclarations($anchor) as $property => $value ) {
-            if ( ! str_contains(strtolower($value), '!important') ) {
-                $declarations[$property] = $this->styleResolver->customProperties->resolve($value);
+        $responsiveGaps = array();
+        $gaps = $this->styleResolver->specificityResolvedGapDeclarations($anchor);
+        foreach ( array('row-gap', 'column-gap') as $property ) {
+            $value = $gaps[$property] ?? '';
+            $spacing = $this->styleResolver->conditionalStyle()->responsiveSpacing($anchor, $property, 'normal');
+            if ( ! CssValueInspector::isImportant($value) && ('' !== $value || array() !== $spacing['conditional']) ) {
+                $declarations[$property] = array() === $spacing['conditional'] ? $this->styleResolver->customProperties->resolve($value) : $spacing['base'];
+            }
+            foreach ( $spacing['conditional'] as $query => $gap ) {
+                $responsiveGaps[] = array($query, $property . ':' . $gap);
             }
         }
-        if ( array() === $declarations ) {
+        if ( array() === $declarations && array() === $responsiveGaps ) {
             return $attrs;
         }
         $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')), 0, 16);
+        $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css . ($paragraphInherits ? '|inherits' : '')
+            . (array() === $responsiveGaps ? '' : serialize($responsiveGaps))), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
-        $generatedStyles->registerSyntheticHeaderAnchor(
-            $className,
-            'p.' . $className . '>a{' . $css . '}'
-                . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '')
-        );
+        $selector = 'p.' . $className . '>a';
+        $rules = $selector . '{' . $css . '}' . ($paragraphInherits ? 'p.' . $className . ':not(.has-text-color){color:inherit!important}' : '');
+        foreach ( $responsiveGaps as [$query, $gap] ) {
+            $rule = $selector . '{' . $gap . '}';
+            foreach ( array_reverse(explode('{', $query)) as $condition ) {
+                $rule = $condition . '{' . $rule . '}';
+            }
+            $rules .= "\n" . $rule;
+        }
+        $generatedStyles->registerSyntheticHeaderAnchor($className, $rules);
         return $attrs;
     }
 

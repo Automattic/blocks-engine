@@ -1463,8 +1463,10 @@ final class NavigationItemExtractor
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $colorMarker = '' === $iconMarker && null !== $toggle ? ($navigationContext?->submenuToggleLinkColorMarker($item, $toggle) ?? '') : '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker . $colorMarker);
+            $inFlow = $navigationContext?->inFlowSubmenuMarker($item, $submenuContainer, $toggle) ?? '';
             $panelPlace = $navigationContext?->submenuPanelPlacementMarker($item, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, trim($panelPlace . ' ' . ( $navigationContext?->submenuPanelBoxMarker($item, $submenuContainer, '' !== $panelPlace) ?? '' )));
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $inFlow);
             if ( true === $navigationContext?->clipsSubmenuAtRest($item, $submenuContainer) ) {
                 $itemAttrs = $this->responsive->withClassName($itemAttrs, NavigationPatternContext::CLIPPED_SUBMENU_CLASS);
             }
@@ -1540,11 +1542,11 @@ final class NavigationItemExtractor
             if ( '' !== $resolvedTextColor ) {
                 $itemAttrs['style']['color']['text'] = $resolvedTextColor;
             }
-            if ( $submenuContainer instanceof DOMElement ) {
-                $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($navigationContext->submenuPaintBox($submenuContainer)));
-                if ( '' !== $resolvedBackgroundColor ) {
-                    $itemAttrs['style']['color']['background'] = $resolvedBackgroundColor;
-                }
+        }
+        if ( null !== $navigationContext && $submenuContainer instanceof DOMElement ) {
+            $resolvedBackgroundColor = $this->navigationBackgroundColorFromStyle($navigationContext->resolvedStyle($navigationContext->submenuPaintBox($submenuContainer)));
+            if ( '' !== $resolvedBackgroundColor ) {
+                $itemAttrs['style']['color']['background'] = $resolvedBackgroundColor;
             }
         }
 

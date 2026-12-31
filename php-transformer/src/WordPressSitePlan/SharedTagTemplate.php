@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Consolidate the most common proven tag design without flattening archive variants. */
 final class SharedTagTemplate
@@ -131,19 +132,21 @@ final class SharedTagTemplate
         foreach ($groups as $design => $variants) {
             $design = (string) $design;
             [$body, $chrome, $parts] = self::withoutSiteChrome($design);
+            $pagers = 0;
+            if ($ignoreObservations) $body = self::withoutOwnPager($body, $pagers);
             if ($ignoreObservations) $body = self::withoutSelectedImageSource(self::withoutCardObservations($body));
             $family = hash('sha256', EngineMarker::withoutDocumentSeeds($body));
             $chrome = hash('sha256', EngineMarker::withoutDocumentSeeds($chrome));
             $siteUses = 0;
             foreach ($parts as $part) $siteUses += count(array_filter($markups, static fn(string $markup): bool => str_contains($markup, $part)));
-            foreach ($variants as $group) foreach ($group as $index => $member) $families[$family][$index] = array('design' => $design, 'member' => $member, 'chrome' => $chrome, 'site_uses' => $siteUses);
+            foreach ($variants as $group) foreach ($group as $index => $member) $families[$family][$index] = array('design' => $design, 'member' => $member, 'chrome' => $chrome, 'site_uses' => $siteUses, 'pagers' => $pagers);
         }
         $largest = array();
         foreach ($families as $family) if (count($family) > max(1, count($largest))) $largest = $family;
         if (array() === $largest) return array('', array());
         $uses = array_count_values(array_column($largest, 'chrome'));
         $order = array_keys($largest);
-        usort($order, static fn(int $a, int $b): int => array($uses[$largest[$b]['chrome']], $largest[$b]['site_uses'], $a) <=> array($uses[$largest[$a]['chrome']], $largest[$a]['site_uses'], $b));
+        usort($order, static fn(int $a, int $b): int => array(-$largest[$b]['pagers'], $uses[$largest[$b]['chrome']], $largest[$b]['site_uses'], $a) <=> array(-$largest[$a]['pagers'], $uses[$largest[$a]['chrome']], $largest[$a]['site_uses'], $b));
         return array($largest[$order[0]]['design'], array($order[0] => $largest[$order[0]]['member']));
     }
 
@@ -177,6 +180,31 @@ final class SharedTagTemplate
             }
         }
         return array($body . trim(substr($design, $end)), $chrome, $parts);
+    }
+
+    /**
+     * A pager beside the list links back to its own archive when the source
+     * had no further page to show, and is empty or missing on other archives.
+     * The loop pages itself, so the archives are one design either way.
+     */
+    private static function withoutOwnPager(string $body, int &$pagers): string
+    {
+        $index = new BlockMarkupIndex($body);
+        $start = (int) strrpos($body, '<!-- /wp:query -->');
+        $pagers = 0;
+        $end = 0;
+        $compared = '';
+        foreach ($index->ranges() as $range) {
+            if ($range['offset'] < max($start, $end)) continue;
+            $slice = substr($body, $range['offset'], $range['length']);
+            if ('group' !== PostBlocks::sourceBlockName($slice) || preg_match('/<(?:img|svg|video|audio|iframe|button|input)\b/i', $slice)) continue;
+            $links = preg_match_all('/<a\b/i', $slice);
+            if ($links !== substr_count($slice, 'href="#blocks-engine-archive-term"') || ('' !== ListingExcerptProjection::text(preg_replace('~<a\b.*?</a>~s', '', $slice) ?? ''))) continue;
+            $compared .= substr($body, $end, $range['offset'] - $end);
+            $pagers += $links;
+            $end = $range['offset'] + $range['length'];
+        }
+        return $compared . substr($body, $end);
     }
 
     /**
@@ -217,10 +245,11 @@ final class SharedTagTemplate
                     if ('' === $className) unset($attrs['className']); else $attrs['className'] = $className;
                 }
                 if (is_array($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null)) {
-                    unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS]);
+                    unset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_CLASS], $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::RUNTIME_STATE_CLASSES]);
                     if (array() === $attrs['metadata']['blocksEngineRuntimeAttributes']) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
-                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
                 }
+                unset($attrs['metadata'][RenderMetadataVocabulary::DEVICE_DEPENDENT_PROPERTIES]);
+                if (array() === ($attrs['metadata'] ?? null)) unset($attrs['metadata']);
                 $family = $attrs['fontFamily'] ?? null;
                 if (is_string($family) && !isset($attrs['style']['typography']['fontFamily'])) {
                     $attrs['style']['typography']['fontFamily'] = 'var:preset|font-family|' . $family;
@@ -385,9 +414,9 @@ final class SharedTagTemplate
             $body .= self::cardDesign(substr($markup, $start, $end - $start), $postRoutes, $normalizeCard);
             $cursor = $end;
         }
-        // Match only a button that points back to this archive, not tag links
-        // in navigation or the sidebar's term list.
-        $body = preg_replace_callback('~<!-- wp:button(?: \{.*?\})? -->.*?<!-- /wp:button -->~s', static function (array $button) use ($route): string {
+        // Match only a button, or a paragraph outside a list, that points back
+        // to this archive, not tag links in navigation or the sidebar's term list.
+        $body = preg_replace_callback('~<!-- wp:(button|paragraph)(?: \{.*?\})? -->.*?<!-- /wp:\1 -->~s', static function (array $button) use ($route): string {
             return str_replace('href="' . $route . '"', 'href="#blocks-engine-archive-term"', $button[0]);
         }, $body . substr($markup, $cursor));
         return $before . $body;
@@ -452,6 +481,10 @@ add_filter( 'render_block', static function ( string $html ): string {
         if ( '#blocks-engine-archive-post-comments' === $href ) {
             $url = get_permalink();
             if ( $url ) $tag->set_attribute( 'href', $url . '#comments' );
+            $comments = max( (int) get_comments_number(), (int) get_post_meta( get_the_ID(), 'blocks_engine_listing_comments', true ) );
+            while ( $tag->next_token() && 'A' !== $tag->get_tag() ) {
+                if ( '#text' === $tag->get_token_name() && preg_match( '/^\s*\d+\s*$/', $tag->get_modifiable_text() ) ) $tag->set_modifiable_text( ' ' . $comments . ' ' );
+            }
         } elseif ( '#blocks-engine-archive-term' === $href && is_tag() ) {
             $url = get_term_link( get_queried_object() );
             if ( is_string( $url ) ) $tag->set_attribute( 'href', $url );

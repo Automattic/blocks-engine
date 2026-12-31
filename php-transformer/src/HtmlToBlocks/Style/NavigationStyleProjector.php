@@ -186,14 +186,23 @@ final class NavigationStyleProjector
         return '' === $css ? array() : array( new CascadeRule(CascadeLayer::DIRECT_NAVIGATION_REPAIR, $css) );
     }
 
-    public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss = '', string $serializedBlocks = ''): void
+    /** @param list<string> $closedStateRepairs */
+    public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss, string $serializedBlocks, array $closedStateRepairs): void
     {
         $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         $rules = array_merge(
             $this->session->generatedSupportStylesheetState()->navigationEditorTypographyRules(),
-            $this->session->generatedSupportStylesheetState()->navigationEditorItemStyleRules()
+            $this->session->generatedSupportStylesheetState()->navigationEditorItemStyleRules(),
+            $this->editorCurrentLabelRules($projectedAuthorCss)
         );
         $engineRules = array();
+        // Published, core's menu list repeats the menu's classes, and an item
+        // that inherits its flex from the list gets the menu's. The editor's
+        // list has no such classes.
+        if ( str_contains($serializedBlocks, 'blocks-engine-list-navigation')
+            && preg_match('/[;{\s]flex(?:-(?:grow|shrink|basis))?\s*:\s*inherit\b/i', $this->session->authorStyleAnalysis()->combinedCss()) ) {
+            $engineRules[] = ':root .editor-styles-wrapper .wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{flex:inherit}';
+        }
         $boxlessFigures = $this->session->layoutGeometryState()->boxlessImageFigureCarriersFor($serializedBlocks);
         if ( array() !== $boxlessFigures ) {
             $engineRules[] = ':root .editor-styles-wrapper figure.wp-block-image:is(' . implode(',', array_map(static fn(string $class): string => '.' . $class, $boxlessFigures)) . '):not([hidden]){display:block}';
@@ -347,13 +356,57 @@ final class NavigationStyleProjector
             $rules[] = ':root body{overflow:auto!important;height:auto!important;min-height:100%!important;width:auto!important}';
         }
 
-        foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
-            $rules[] = $repairRule;
-        }
+        array_push($rules, ...$closedStateRepairs);
         array_push($rules, ...( new OffCanvasDrawers($this->session, $this->styleResolver->authorViewport) )->editorRestRules());
 
         $this->context->materializeStylesheetAsset($rules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor');
         $this->context->materializeStylesheetAsset($engineRules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor', EngineMarker::ENGINE_OWNED_STYLESHEET_ROLE);
+    }
+
+    /**
+     * A shared menu's editable label holds the text alone, without the source
+     * element inside it that takes the current item's text paint. Give that
+     * paint to the labels that stand for such an element, by its classes.
+     *
+     * @return list<string>
+     */
+    private function editorCurrentLabelRules(string $projectedAuthorCss): array
+    {
+        if ( ! str_contains($projectedAuthorCss, '[aria-current="page"]') ) {
+            return array();
+        }
+        $rules = array();
+        $state = $this->session->generatedSupportStylesheetState();
+        ( new CssStylesheetTransformer() )->visitStyleRules(
+            $projectedAuthorCss,
+            static function (string $prelude, string $body, array $ancestors) use (&$rules, $state): void {
+                if ( ! str_contains($prelude, '[aria-current="page"]') || str_contains($body, '{') ) {
+                    return;
+                }
+                $paint = array_filter(SourceDeclarations::parse($body), static fn (string $property): bool => 1 === preg_match('/^(?:color|font-(?:weight|style)|text-decoration(?:-(?:line|color|style|thickness))?)$/', $property), ARRAY_FILTER_USE_KEY);
+                $selectors = array();
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    // The label's descendant, as one compound of classes that ends the selector.
+                    if ( 1 !== preg_match('/^(.*\[aria-current="page"\].*\S) \.wp-block-navigation-item__label ((?:\.[\w-]+)+)(?::not\([^()\s]*\))*$/s', trim($selector), $match) ) {
+                        continue;
+                    }
+                    $markers = $state->navigationEditorLabelMarkers(explode('.', substr($match[2], 1)));
+                    if ( array() !== $markers ) {
+                        $selectors[] = $match[1] . '>.wp-block-navigation-item__label[contenteditable]:not(:has(*)):where(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker . '>*>*', $markers)) . ')';
+                    }
+                }
+                if ( array() === $paint || array() === $selectors ) {
+                    return;
+                }
+                $rule = implode(',', $selectors) . '{' . implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($paint), $paint)) . '}';
+                foreach ( array_reverse($ancestors) as $ancestor ) {
+                    $rule = $ancestor . '{' . $rule . '}';
+                }
+                $rules[$rule] = $rule;
+            }
+        );
+
+        return array_values($rules);
     }
 
     /**

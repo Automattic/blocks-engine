@@ -270,6 +270,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private readonly NavigationToggleSuppressor $navigationToggleSuppressor;
 
     private readonly RuntimeIslandAnalyzer $runtimeIslands;
+    private ?Elements\HiddenDisclosures $hiddenDisclosures = null;
     private readonly Elements\GeneratedComponentLowering $generatedComponents;
     private readonly Elements\LayoutShellLowering $layoutShells;
     private readonly Elements\SyntheticImageFigureFlow $syntheticImageFigureFlow;
@@ -504,6 +505,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceElementClassifier,
             $this->emptyVisualRetention->soleElementChild(...),
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
+            $this->emptyVisualRetention->isUnaddressedBox(...),
             $this->session
         );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);
@@ -685,7 +687,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             fn (DOMElement $button): string => NativeButtonChrome::userAgentTextClasses($button, $this->styleResolver)
         );
-        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
+        $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands, $this->styleResolver->authorViewport);
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
             $this->styleResolver,
@@ -1151,9 +1153,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 return $roundTrips($table) || $this->tableAttributesBuilder->reconcileTextlessCellElements(
                     $table,
                     $this->emptyVisualRetention->isPseudoPaintedRichTextInline(...),
+                    $this->emptyElementFootprint->rendersNothing(...),
                     // An empty element can still be a link target, script mount point or event owner.
-                    fn (DOMElement $element): bool => ! $this->emptyElementFootprint->rendersNothing($element)
-                        || array() !== array_filter(
+                    fn (DOMElement $element): bool => array() !== array_filter(
                             SourceDom::subtreeElements($element),
                             fn (DOMElement $node): bool => '' !== SourceDom::attr($node, 'id') || '' !== SourceDom::attr($node, 'name')
                                 || $this->emptyVisualRetention->blockEmptyVisualIdentity($node)
@@ -1264,6 +1266,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function release(): void
     {
         $this->wrapperCoalescer->release();
+        $this->styleResolver->authorViewport->releaseOverlay();
         $this->session->release();
     }
 
@@ -1408,6 +1411,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         CapturedNavigationPanels::restoreRestingStates($body);
         // Capture evidence, not content: read before anything serializes the source.
         $this->session->installCapturedGlyphColors(CapturedGlyphColor::detach($body));
+        $this->session->installCapturedDisclosureClasses(CapturedDisclosureIcon::detachStateClasses($body));
         $this->session->installCapturedDisclosureIcons(CapturedDisclosureIcon::detach($body));
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
@@ -1460,7 +1464,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         (new Elements\ListingSortPopupLowering($commerce, $authorDeclares))->lower($body, static fn (): bool => (bool) ($options['source_has_purchase_affordance'] ?? $commerce->hasPurchaseAffordance($body)));
         Elements\DatePickerLowering::lower($body);
         $timer->start('transform.author_selector_preparation');
-        $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session);
+        // The boxes of options no visitor can open stay while markers are
+        // named, which read the elements around them, but no rule is read for them.
+        $optionLists = new Elements\UnopenedOptionLists($this->session, $authorDeclares);
+        $unopenedOptions = $this->session->usesFallbackReductionMode() ? array() : $optionLists->options($body, (string) ($options['declarative_state_html'] ?? $html));
+        $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session, $optionLists::boxes($unopenedOptions));
+        $optionLists->keepText($unopenedOptions);
         $this->session->fallbackEmitter()->configure($this->session->transformationProvenanceState()->fallback(), $this->session->runtimeBehaviorState()->runtimeScriptMetadata(), $this->session->runtimeSelectorState(), $this->session->authorSelectorProjectionState()->tagMarkers());
         // Author-selector preparation marks source nodes for later projection.
         // General style matching begins only after those source mutations settle.
@@ -1474,7 +1483,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
-        (new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState()))->wrapPairs($body);
+        $this->hiddenDisclosures = new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState());
+        $this->hiddenDisclosures->wrapPairs($body);
         // A menu row's "More" panel becomes the submenu of the item that opens it.
         if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -1638,7 +1648,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $authorStylesheetProjections = $timer->measure('transform.serialization.author_stylesheet_projections', fn (): array => $authorStylesheets->projections());
         $runtimeScriptProjections = RuntimeScriptProjections::collect($this->session);
         $timer->start('transform.stylesheet_materialization');
-        $authorStylesheets->materialize(
+        $closedStateRepairs = $authorStylesheets->materialize(
             $html,
             $staticCss,
             true !== ($options['skip_author_stylesheet_materialization'] ?? false),
@@ -1653,7 +1663,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->navigationStyleProjector->materializeEditorStaticStateStylesheet(
             $authorStylesheets->canvasCss()
             . ( '' === $authorStylesheets->contentBoxCss() ? '' : "\n\n" . $authorStylesheets->contentBoxCss() ),
-            $serializedBlocks
+            $serializedBlocks,
+            $closedStateRepairs
         );
         // Publish declaration addresses only after every generated support
         // family has contributed. Provisional source bindings never escape
@@ -1723,7 +1734,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $conversionSelectorCache = clone $selectorCache;
         $timer->start('transform.validation.design_usage');
         $designUsageCollector = new DesignUsageCollector($this->styleResolver, $this->session->boxTreeWrapperEvidence());
-        $designUsage = $designUsageCollector->collect($body, $buttonElements);
+        $designUsage = $designUsageCollector->collect($body, $buttonElements, $this->session->transformationEvidenceState()->providerFormSubmits());
         foreach ( $designUsageCollector->schemeColorFindings() as $finding ) {
             $diagnostics[] = ConversionFindingContract::withClassification($finding + array('source' => HtmlTransformer::class));
         }
@@ -2287,7 +2298,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         $tagName = strtolower($element->tagName);
         // No block took this part as the panel its button opens.
-        if ( Elements\HiddenDisclosures::opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
+        if ( $this->hiddenDisclosures?->opensByButton($element) && ! $this->runtimeIslands->isRuntimeDomTarget($element) ) {
             $element->removeAttribute('hidden');
         }
 
@@ -2308,7 +2319,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             && ( $interactionHost || in_array($element, $this->retainedCustomWrapperHooks, true)
                 || 'contents' === strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? ''))) )
         ) {
-            $block = $this->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
+            // A host that lays its children out in a grid follows the same
+            // choice between core's grid and the author's CSS as any other box.
+            $attrs = $this->authorLayoutOwnership->isCssOwnedGridElement($element)
+                ? $this->authorLayoutOwnership->cssOwnedGroupAttributes($element)
+                : $this->styleResolver->presentationAttributes($element);
+            $block = $this->createBlock('core/group', $attrs, $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
             $block['_native_custom_wrapper_hook'] = true;
             return $block;
         }
@@ -2796,7 +2812,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if (Classification\FormControlClassifier::isUnansweredPictureButton($button) && !$this->runtimeIslands->isRuntimeDomTarget($button)) $attributes['inert'] = '';
         return $this->createBlock('core/group', array(
             'tagName' => 'button',
-            'className' => SourceDom::attr($button, 'class'),
+            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class'), NativeButtonChrome::KEPT_BUTTON_CLASS),
             'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
         ), $children, $button);
     }

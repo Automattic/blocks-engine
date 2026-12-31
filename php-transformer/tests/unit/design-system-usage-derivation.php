@@ -779,7 +779,7 @@ $activationElements = $activationTheme['styles']['elements'] ?? array();
 $assert(!isset($activationElements['heading']['typography']['fontWeight']) && !isset($activationElements['h1']['typography']['fontWeight']), 'element-styles: a heading weight a selectable stylesheet varies stays source-owned (' . json_encode($activationElements) . ')');
 $assert(str_starts_with((string) ($elements['h1']['typography']['fontSize'] ?? ''), 'var:preset|font-size|') && ($elements['h1']['typography']['fontSize'] ?? null) !== ($elements['h3']['typography']['fontSize'] ?? null), 'element-styles: heading levels that differ in size get their own size preset');
 $elementMarkup = implode('', array_column($elementPlan['pages'], 'canonical_block_markup'));
-$assert(2 === preg_match_all('/<!-- wp:button \{(?![^}]*"color")(?![^}]*Color")[^>]*--><div [^>]*><a class="wp-block-button__link wp-element-button" style="(?![^"]*color)[^"]*"/', $elementMarkup), 'element-styles: buttons render through the element style without duplicate literal colours');
+$assert(2 === preg_match_all('/<!-- wp:button \{(?![^}]*"color")(?![^}]*Color")[^>]*--><div [^>]*><a class="wp-block-button__link wp-element-button"(?![^>]*style="[^"]*color)/', $elementMarkup), 'element-styles: buttons render through the element style without duplicate literal colours');
 $elementMetrics = $elementPlan['theme']['design_system']['metrics'] ?? array();
 $assert(0 === ($elementMetrics['refusal_reasons']['state_variant'] ?? null) && 1.0 === (float) ($elementMetrics['restyle_coverage'] ?? 0), 'element-styles: no state-variant refusals remain (' . json_encode($elementMetrics['refusal_reasons'] ?? null) . ')');
 // A unanimous heading colour is an element default only when it reads on

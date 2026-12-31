@@ -44,6 +44,25 @@ try {
     await page.evaluate(() => window.pendingFrames.splice(0).forEach(callback => callback()));
     assert.equal(await page.locator('header').getAttribute('class'), 'rest', 'a pending frame reads the current position rather than replaying stale state');
     assert.equal(await state(0), 'rest');
+
+    // A control that leaves by itself some time after it appeared.
+    await page.setContent(`<button class="rest" data-blocks-engine-scroll-state="true" data-blocks-engine-scroll-state-config='${JSON.stringify({ ...JSON.parse(config), hideAfterMs: 600 })}'>Up</button><main style="height:3000px"></main>`);
+    await page.addScriptTag({ content: script });
+    const shown = () => page.locator('button').getAttribute('class');
+    const scroll = top => page.evaluate(top => {
+        window.scrollTo({ top, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        window.pendingFrames.splice(0).forEach(callback => callback());
+    }, top);
+    await scroll(200);
+    assert.equal(await shown(), 'scrolled');
+    await page.waitForTimeout(400);
+    await scroll(260);
+    assert.equal(await shown(), 'scrolled', 'it stays for its time');
+    await page.waitForTimeout(400);
+    assert.equal(await shown(), 'rest', 'a scroll in between does not keep it longer');
+    await scroll(380);
+    assert.equal(await shown(), 'scrolled', 'the next scroll brings it back');
     console.log('Scroll-state restoration browser contract passed.');
 } finally {
     await browser.close();

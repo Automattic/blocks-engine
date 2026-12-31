@@ -197,11 +197,12 @@ final class PresetBinding
      * font defaults. Before projection, binding conservatively keeps them.
      *
      * @param array<string,mixed> $theme
+     * @param bool $statesLinkColor Whether the written theme has a link colour `$theme` leaves out.
      */
-    public function useThemeDefaults(array $theme): void
+    public function useThemeDefaults(array $theme, bool $statesLinkColor = false): void
     {
         $this->blocks->useProjectedFontDefaults();
-        $this->theme->readThemeDefaults($theme);
+        $this->theme->readThemeDefaults($theme, $statesLinkColor);
     }
 
     /** @param array<int,array<string,mixed>> $assets Every stylesheet of the site, before any is bound. */

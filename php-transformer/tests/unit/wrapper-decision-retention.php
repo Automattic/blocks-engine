@@ -42,7 +42,7 @@ $assert     = static function (bool $condition, string $label, string $detail = 
 // Inventory: every table's guards belong to a known stage, in a pinned order.
 $tables = WrapperDecision::retentionGuardStages();
 $assert(array( 'inert_scaffolding', 'wrapper_retention', 'empty_visual_retention' ) === array_keys($tables), 'retention-tables');
-$assert(9 === count($tables['inert_scaffolding']), 'inert-scaffolding-guard-count', (string) count($tables['inert_scaffolding']));
+$assert(10 === count($tables['inert_scaffolding']), 'inert-scaffolding-guard-count', (string) count($tables['inert_scaffolding']));
 $assert(9 === count($tables['wrapper_retention']), 'wrapper-retention-guard-count', (string) count($tables['wrapper_retention']));
 $assert(10 === count($tables['empty_visual_retention']), 'empty-visual-retention-step-count', (string) count($tables['empty_visual_retention']));
 foreach ( $tables as $table => $guards ) {
@@ -87,6 +87,7 @@ $suppressor = new InertScaffoldingSuppressor(
     $classifier,
     static fn (DOMElement $element): ?DOMElement => $element->firstElementChild,
     static fn (DOMElement $element): bool => false,
+    static fn (DOMElement $element): bool => true,
     $session
 );
 

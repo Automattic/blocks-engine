@@ -167,9 +167,9 @@ final class PatternContext
      *
      * @param DOMElement|null $header The source element the summary replaces, when it wraps the toggle.
      */
-    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null, bool $panelFirst = false): string
     {
-        return $this->disclosure?->disclosureSummaryMarker($summary, $header) ?? '';
+        return $this->disclosure?->disclosureSummaryMarker($summary, $header, $panelFirst) ?? '';
     }
 
     /**

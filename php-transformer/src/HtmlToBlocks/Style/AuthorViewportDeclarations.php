@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -39,13 +40,42 @@ final class AuthorViewportDeclarations
     private ?array $breakpointSource = null;
     /** @var list<float> */
     private array $breakpoints = array();
-    private readonly DeviceDocumentCopies $deviceCopies;
+    private ?DeviceOverlayCascade $overlay = null;
+    private ?AuthorStyleAnalysis $overlaySource = null;
+
+    /** @return array<string,true> Values owned by the captured overlay, not native supports. */
+    public function overlayDifferences(DOMElement $element): array
+    {
+        $author = $this->session->authorStyleAnalysis();
+        if (!$author->hasDeviceOverlay) return array();
+        if ($author !== $this->overlaySource) {
+            $this->overlaySource = $author;
+            $this->overlay = new DeviceOverlayCascade($this->cascade, $author, $this->session->sourceStyleResolutionState()->selectorMatchCache);
+        }
+        return $this->overlay?->differing($element) ?? array();
+    }
+
+    public function soleDeviceStylesNoBorder(DOMElement $element): bool
+    {
+        $this->overlayDifferences($element);
+        return $this->session->authorStyleAnalysis()->hasDeviceOverlay && true === $this->overlay?->soleDeviceStylesNoBorder($element);
+    }
+
+    /** @return list<string> */
+    public function overlayChangingVariables(): array
+    {
+        return $this->overlay?->changingVariables() ?? array();
+    }
+
+    public function releaseOverlay(): void
+    {
+        $this->overlay = $this->overlaySource = null;
+    }
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly SourceCascade $cascade
     ) {
-        $this->deviceCopies = new DeviceDocumentCopies();
     }
 
     /**
@@ -268,6 +298,235 @@ final class AuthorViewportDeclarations
      */
     public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
     {
+        return array_values(array_unique(array_merge(
+            $this->propertiesOfSwappedClasses($element, $properties),
+            array_values(array_filter($properties, fn(string $property): bool => $this->overlayChanges($element, $property))),
+            $this->propertiesDifferingByDeviceSheet($element, $properties)
+        )));
+    }
+
+    public function overlayChanges(DOMElement $element, string $property): bool
+    {
+        $differences = $this->overlayDifferences($element);
+        if (isset($differences[$property])) return true;
+        if (str_starts_with($property, '--')) return false;
+        foreach ($differences as $changed => $_) {
+            if (str_starts_with($changed, '--')) continue;
+            if (str_starts_with($property, $changed . '-') || str_starts_with($changed, $property . '-')) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Prove a resting text colour is the same when each captured device supplies
+     * both its own stylesheet and its own classes. Testing a phone stylesheet
+     * against the desktop classes can instead see no colour declaration at all.
+     */
+    public function sharedSwappedTextColor(DOMElement $element, string $resting): ?string
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if (!is_array($devices) || count($devices) < 2 || $devices !== array_filter($devices, 'is_string')) return null;
+        $expected = CssColor::parse($resting);
+        if (null === $expected || null !== CssColor::lightDark($resting)) return null;
+        $analysis = $this->session->authorStyleAnalysis();
+        foreach (array_unique(array_merge(array_keys($devices), $analysis->captureDevices())) as $device) {
+            // A device-specific inline declaration could change a token
+            // or the colour itself. Leave that cascade to the stylesheet.
+            for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+                if ($node->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return null;
+            }
+            $matches = self::matchesWithDeviceClasses($element, (string) $device);
+            $color = $this->deviceRestingDeclaration($element, 'color', $device, $matches);
+            if (null === $color || '' === $color || CssValueInspector::isImportant($color)) return null;
+            $uncertain = false;
+            $steps = 128;
+            $resolve = function (DOMElement $start, string $value, array $reading = array()) use (&$resolve, &$uncertain, &$steps, $device, $matches): ?string {
+                return CssVariableExpander::expand($value, function (string $name) use ($start, $reading, &$resolve, &$uncertain, &$steps, $device, $matches): ?string {
+                    if ($uncertain || --$steps < 0 || isset($reading[$name])) {
+                        $uncertain = true;
+                        return null;
+                    }
+                    for ($node = $start; $node instanceof DOMElement; $node = $node->parentNode) {
+                        $declared = $this->deviceRestingDeclaration($node, $name, $device, $matches);
+                        if (null === $declared) {
+                            $uncertain = true;
+                            return null;
+                        }
+                        $declared = CssValueInspector::withoutImportant($declared);
+                        if ('' === $declared || in_array(strtolower($declared), array('inherit', 'unset'), true)) continue;
+                        if ('initial' === strtolower($declared)) return null;
+                        if (in_array(strtolower($declared), array('revert', 'revert-layer'), true)) {
+                            $uncertain = true;
+                            return null;
+                        }
+                        return $resolve($node, $declared, $reading + array($name => true));
+                    }
+                    return null;
+                });
+            };
+            $resolved = $resolve($element, $color);
+            if ($uncertain || null === $resolved || null !== CssColor::lightDark($resolved) || CssColor::parse($resolved) !== $expected) return null;
+        }
+        return $resting;
+    }
+
+    /**
+     * Prove that the winning font family is the resting one with each captured
+     * device's own stylesheet and classes. A rule for a class only one device
+     * has (`.title.compact{font:14px serif}`) may name another family and lose
+     * to a later rule. A family read from a custom property is left to the
+     * stylesheet.
+     */
+    public function keepsFontFamilyAcrossSwappedClasses(DOMElement $element, string $family): bool
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if (!is_array($devices) || count($devices) < 2 || $devices !== array_filter($devices, 'is_string') || $this->overlayChanges($element, 'font-family')) return false;
+        foreach (array_unique(array_merge(array_keys($devices), $this->session->authorStyleAnalysis()->captureDevices())) as $device) {
+            $matches = self::matchesWithDeviceClasses($element, (string) $device);
+            // A shorthand that still reads a token has no family of its own.
+            if ('' !== $this->deviceRestingDeclaration($element, 'font', $device, $matches)) return false;
+            $declared = $this->deviceRestingDeclaration($element, 'font-family', $device, $matches);
+            if (null === $declared || str_contains($declared, 'var(') || CssValueInspector::comparable($declared) !== CssValueInspector::comparable($family)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Selector matches with the classes one captured device gives the element
+     * and those around it. The capture replay leaves the served classes on a
+     * device the record does not name.
+     */
+    private static function matchesWithDeviceClasses(DOMElement $element, string $device): CssSelectorMatchCache
+    {
+        $matches = new CssSelectorMatchCache();
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $swapped = AuthorStyleAnalysis::swappedClasses($node);
+            if (!$swapped) continue;
+            $record = json_decode($node->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+            if (!isset($record[$device])) continue;
+            $classes = array_merge(array_diff(SourceDom::classNames($node), $swapped), SourceDom::tokens($record[$device]));
+            $matches->assumeAttribute($node, 'class', implode(' ', array_unique($classes)));
+        }
+        return $matches;
+    }
+
+    /** Null when the declaration can vary beyond the device's resting rules. */
+    private function deviceRestingDeclaration(DOMElement $element, string $property, string $device, CssSelectorMatchCache $matches): ?string
+    {
+        $rules = array();
+        foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($element, attributeValues: true, matches: $matches) as $rule) {
+            if (!isset($rule['declarations'][$property]) || ( !empty($rule['capture_devices']) && !in_array($device, $rule['capture_devices'], true) )) continue;
+            $selectors = array();
+            foreach ($rule['selectors'] as $record) {
+                $selector = $record['selector'];
+                $state = StyleResolver::selectorCarriesPseudoState($selector);
+                $match = $matches->matches($element, $selector, $record['parsed'], $state);
+                if (!$match['matches']) continue;
+                if ($state || !empty($rule['conditions'])) return null;
+                $selectors[] = $selector;
+            }
+            if (array() !== $selectors) {
+                $rules[] = array_replace($rule, array('selectors' => $selectors, 'conditions' => array()));
+            }
+        }
+        return $this->cascade->declarationsAtViewport($element, array($property), $rules, static fn (string $selector): bool => true)[$property] ?? '';
+    }
+
+    /**
+     * The given properties that a rule sets on the element with the classes of
+     * one captured device only ({@see CaptureEvidence::DEVICE_CLASS}). The
+     * overlay swaps the classes, which a value written inline would outrank.
+     *
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    private function propertiesOfSwappedClasses(DOMElement $element, array $properties): array
+    {
+        $swapped = $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ? AuthorStyleAnalysis::swappedClasses($element) ?? array() : array();
+        if ( array() === $swapped ) {
+            return array();
+        }
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        $devices = array_map(static fn (string $classes): array => SourceDom::tokens($classes), $record);
+        $inline = array_keys(SourceDeclarations::inline($element));
+        $related = static fn (string $property, string $declared): bool => $property === $declared || str_starts_with($property, $declared . '-') || str_starts_with($declared, $property . '-');
+        $differing = array();
+        $partial = array();
+        foreach ( $swapped as $class ) {
+            foreach ( $this->session->authorStyleAnalysis()->swappedClassRules($class) as [ $selector, $declarations ] ) {
+                if ( StyleResolver::selectorCarriesPseudoState($selector) ) {
+                    continue;
+                }
+                $compounds = CssSelectorMatcher::parse($selector)['compounds'] ?? array();
+                $subject = array() === $compounds ? array() : $compounds[ array_key_last($compounds) ]['classes'] ?? array();
+                $having = array_filter($devices, static fn (array $classes): bool => array() === array_diff($subject, $classes));
+                if ( ! in_array($class, $subject, true) || array() === $having || count($having) === count($devices) ) {
+                    continue;
+                }
+                // A rule the desktop classes match gives the resting value itself.
+                $partial[] = array( isset($having['desktop']), $declarations );
+            }
+        }
+        foreach ( $properties as $property ) {
+            foreach ( $partial as [ , $declarations ] ) {
+                foreach ( array_keys($declarations) as $declared ) {
+                    if ( $related($property, (string) $declared) && ( $property !== $declared || ! $this->restatesRestingValue($element, $property, $partial) ) ) {
+                        $differing[ $property ] = true;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_filter(
+            array_keys($differing),
+            static fn (string $property): bool => array() === array_filter($inline, static fn (string $declared): bool => $related($property, $declared))
+        ));
+    }
+
+    /**
+     * Whether every rule for another device's classes gives the property the
+     * value the element has at rest, down to the custom properties it reads.
+     *
+     * @param list<array{0: bool, 1: array<string, mixed>}> $partial Rules only some devices' classes match: whether the desktop's do, and their declarations.
+     * @param array<string, true> $reading Custom properties being compared, to end a cycle.
+     */
+    private function restatesRestingValue(DOMElement $element, string $property, array $partial, array $reading = array()): bool
+    {
+        if ( isset($reading[ $property ]) ) {
+            return false;
+        }
+        $reading[ $property ] = true;
+        $resting = null;
+        foreach ( $partial as [ $isDesktop, $declarations ] ) {
+            if ( ! isset($declarations[ $property ]) ) {
+                continue;
+            }
+            $value = $declarations[ $property ];
+            $resting ??= $this->reference($element, array( $property ))[ $property ] ?? '';
+            if ( $isDesktop || ! is_string($value) || '' === $resting || CssValueInspector::comparable($value) !== CssValueInspector::comparable($resting) ) {
+                return false;
+            }
+        }
+        if ( null === $resting ) {
+            // Read by a compared value, and no per-device class sets it.
+            return true;
+        }
+        preg_match_all('/var\(\s*(--[\w-]+)/', $resting, $variables);
+        foreach ( array_unique($variables[1]) as $variable ) {
+            if ( ! $this->restatesRestingValue($element, $variable, $partial, $reading) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    private function propertiesDifferingByDeviceSheet(DOMElement $element, array $properties): array
+    {
         $authorStyles = $this->session->authorStyleAnalysis();
         $devices = $authorStyles->captureDevices();
         if ( array() === $devices ) {
@@ -289,8 +548,9 @@ final class AuthorViewportDeclarations
         }
         // A device the element is not shown on gives it no value at all.
         $captured = $devices;
-        $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
-        [ $reference, $elsewhere ] = $this->deviceCopies->of($element, $devices);
+        $copies = $this->session->sourceStyleResolutionState()->deviceCopies();
+        $devices = $copies->showing($element, $devices);
+        [ $reference, $elsewhere ] = $copies->of($element, $devices);
         if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
             $reference = $devices[0];
         }

@@ -11,7 +11,9 @@ Generated shell references mark Core's transport element with
 `blocks-engine-shell-transport`. Frontend support CSS gives that transport
 `display: contents`, with zero added specificity. The source header/footer
 inside the part remains unchanged, including its tag and sticky/fixed rules.
-The editor retains Core's selection element. Generated PHP no longer strips
+The editor retains Core's selection element, whose own box lets clicks through:
+in a pinned layer it can cover the page. A click on the part's outermost blocks
+selects the part (`EditorShellTransportRuntime`). Generated PHP no longer strips
 outer HTML using a slug allowlist.
 
 A headingless, footer-only page can also move its wrapper chain to the
@@ -27,8 +29,9 @@ and every content section) moves the chain the same way, so every template
 references the header and post content keeps only the sections. Blocks beside
 the outermost wrapper (a fixed background video) are part of the frame, so
 every route must repeat them too. A route with a header of its own does not
-hold the other routes back: its header becomes a part that only its route
-template uses, or stays in its content when no part can hold it. The public
+hold the other routes back, even in another frame: its header becomes a part
+that only its route template uses, or stays in its content when no part can
+hold it. The public
 compiler contract is `route-invariant-shell-frame.php`.
 
 A shared header and footer nested in a site wrapper beside `main` (Squarespace's

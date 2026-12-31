@@ -11,6 +11,12 @@ use InvalidArgumentException;
 /** Keep linked metadata and plain card labels on their own post through native block bindings. */
 final class ListingFieldProjection
 {
+    /** Set to 'missing' on a post whose listed picture the source could not load. */
+    public const PICTURE_KEY = 'blocks_engine_listing_picture';
+
+    /** The comments a listing counted for a post. */
+    public const COMMENTS_KEY = 'blocks_engine_listing_comments';
+
     /** @param array<string,mixed> $metadata */
     public static function assertMetadata(array $metadata): void
     {
@@ -144,6 +150,58 @@ final class ListingFieldProjection
             return '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->';
         }, ltrim($buttons[0])) ?? $buttons[0];
         return array('markup' => $markup, 'values' => array_map(static fn(array $part): array => array($key . '_text' => $part['text'], $key . '_url' => $part['url']), $parts));
+    }
+
+    /**
+     * A card's link to its post's comments, with their number. The link and
+     * the number are the listed post's when the loop renders.
+     *
+     * @param list<string> $links Each card's block in the same slot.
+     * @param list<string> $routes Each card's own post route.
+     * @return array{markup:string,counts:list<string>}|null
+     */
+    public static function comments(array $links, array $routes): ?array
+    {
+        $counts = array();
+        $markup = null;
+        foreach ($links as $index => $link) {
+            if (!preg_match_all('~<a\b[^>]*\shref="([^"]*)#comments"[^>]*>(.*?)</a>~s', $link, $match) || 1 !== count($match[0])
+                || !ListingQueryLoops::hrefMatchesRoute(html_entity_decode($match[1][0], ENT_QUOTES | ENT_HTML5, 'UTF-8'), $routes[$index])
+                || !preg_match('/^\d+$/', ListingExcerptProjection::text($match[2][0]))) return null;
+            $counts[] = ListingExcerptProjection::text($match[2][0]);
+            $markup ??= str_replace('href="' . $match[1][0] . '#comments"', 'href="#blocks-engine-archive-post-comments"', $link);
+        }
+        return null === $markup ? null : array('markup' => $markup, 'counts' => $counts);
+    }
+
+    /** Give a card box the class list it has on a post without a picture. */
+    public static function withoutPicture(string $markup, string $classes): string
+    {
+        return preg_replace_callback('/^<!-- wp:([^ ]+) (\{.*?\}) -->/s', static function (array $match) use ($classes): string {
+            $attrs = BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . $match[2]);
+            // Class lists under this key follow every rename of the site's classes.
+            $attrs['metadata']['blocksEngineWithoutPicture'] = array('class' => $classes);
+            return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' -->';
+        }, $markup) ?? $markup;
+    }
+
+    public static function withoutPictureBootstrap(): string
+    {
+        return str_replace('PICTURE_KEY', self::PICTURE_KEY, <<<'PHP'
+add_filter( 'render_block', static function ( string $html, array $block, WP_Block $instance ): string {
+    $classes = $block['attrs']['metadata']['blocksEngineWithoutPicture']['class'] ?? null;
+    if ( ! is_string( $classes ) ) return $html;
+    $post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+    if ( has_post_thumbnail( $post_id ) || 'missing' === get_post_meta( $post_id, 'PICTURE_KEY', true ) ) return $html;
+    $saved = new WP_HTML_Tag_Processor( $block['innerHTML'] );
+    $tag = new WP_HTML_Tag_Processor( $html );
+    if ( ! $saved->next_tag() || ! $tag->next_tag() ) return $html;
+    $classes = preg_split( '/\s+/', $classes, -1, PREG_SPLIT_NO_EMPTY );
+    foreach ( array_diff( preg_split( '/\s+/', (string) $saved->get_attribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY ), $classes ) as $class ) $tag->remove_class( $class );
+    foreach ( $classes as $class ) $tag->add_class( $class );
+    return $tag->get_updated_html();
+}, 10, 3 );
+PHP);
     }
 
     public static function optional(string $markup, string $key): string

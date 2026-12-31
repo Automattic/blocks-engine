@@ -15,9 +15,7 @@ $assert = static function (bool $condition, string $message): void {
 /**
  * Each unit contributes an exact two-wrapper projected branch chain: a
  * single-child outer group holding a branch group with two children (a
- * paragraph and the next unit). Each pair has the same safe representation
- * while normalization preserves native descendants once their saved depth
- * and wrapper budgets permit it. No layout-geometry proof accompanies the artifact.
+ * paragraph and the next unit). No layout-geometry proof accompanies the artifact.
  */
 $units = 12;
 $deepMarkup = '<h3>Depth leaf heading</h3><p>Depth leaf paragraph</p>';
@@ -52,10 +50,9 @@ $assert(!in_array('editability_policy_failed', $deepCodes, true), 'A proof-free 
 $assert('failed' !== ($deepResult['status'] ?? null), 'A proof-free page over the depth cap does not fail the whole compile.');
 $assert(true === ($deepQuality['pass'] ?? null) && 'failed' !== ($deepQuality['status'] ?? null), 'The canonical plan quality gate passes without layout-geometry proofs.');
 $assert('passed' === ($deepQuality['editability_policy']['status'] ?? null), 'The plan editability policy verdict is passed, not failed.');
-$assert(is_int($deepMetrics['max_nesting_depth'] ?? null) && 20 >= $deepMetrics['max_nesting_depth'], 'Deterministic branch compression brings the measured nesting depth within the editability maximum.');
-$assert(5 === substr_count($deepBlocks, '<!-- wp:custom/layout-shell'), 'Only over-depth projected branches become shells when the document wrapper ratio is within budget.');
-$assert(str_contains($deepBlocks, '>Depth leaf heading<') && str_contains($deepBlocks, '>Depth leaf paragraph<') && str_contains($deepBlocks, '>Depth unit 2 content<'), 'Compressed output preserves the deep editable content.');
-$assert(str_contains($deepBlocks, 'id="dp-outer-1"') && str_contains($deepBlocks, 'id="dp-branch-' . $units . '"'), 'Compressed layout shells retain the source wrapper identities.');
+$assert(25 === ($deepMetrics['max_nesting_depth'] ?? null) && ! str_contains($deepBlocks, 'layout-shell'), 'Deep projected branches stay native Groups.');
+$assert(str_contains($deepBlocks, '>Depth leaf heading<') && str_contains($deepBlocks, '>Depth leaf paragraph<') && str_contains($deepBlocks, '>Depth unit 2 content<'), 'The deep editable content is preserved.');
+$assert(str_contains($deepBlocks, 'id="dp-outer-1"') && str_contains($deepBlocks, 'id="dp-branch-' . $units . '"'), 'The source wrapper identities are retained.');
 
 // The identical shallow subtree must use the same representation.
 $shallowMarkup = '<div id="dp-outer-1" class="blocks-engine-source-div-dp-outer1-1">'
@@ -104,8 +101,7 @@ $assert(! str_contains($formMarkup, '<!-- wp:html'), 'Endpoint-free responsive f
 $assert(2 === count($formResult['fallbacks'] ?? array()), 'Endpoint-free responsive forms produce provider fallbacks.');
 
 // Variant composition adds ordinary source wrappers rather than source-projection
-// markers. They must still compress when their safe, exact chain would otherwise
-// exceed the producer's List View depth limit.
+// markers. Deep chains of them stay native too.
 $variantChain = static function (string $variant, string $copy): string {
     $content = '<p id="hero-copy">' . $copy . '</p>';
     for ($depth = 20; 1 <= $depth; --$depth) {
@@ -129,12 +125,12 @@ $variantMetrics = $variantResult['source_reports']['editability_report']['metric
 $variantPolicy = $variantResult['source_reports']['editability_policy'] ?? array();
 $variantBlocks = (string) ($variantResult['serialized_blocks'] ?? '');
 
-$assert('passed' === ($variantPolicy['status'] ?? null) && !in_array('editability_policy_failed', array_column($variantResult['diagnostics'] ?? array(), 'code'), true) && 20 >= ($variantMetrics['max_nesting_depth'] ?? PHP_INT_MAX), 'Deep provider-neutral responsive counterparts pass the unchanged required editability policy.');
-$assert(2 === substr_count($variantBlocks, '<!-- wp:custom/layout-shell'), 'Each responsive counterpart branch compresses into one bounded layout shell.');
+$assert('passed' === ($variantPolicy['status'] ?? null) && !in_array('editability_policy_failed', array_column($variantResult['diagnostics'] ?? array(), 'code'), true) && 20 < ($variantMetrics['max_nesting_depth'] ?? 0), 'Deep provider-neutral responsive counterparts pass the unchanged required editability policy.');
+$assert(!str_contains($variantBlocks, 'layout-shell'), 'Each responsive counterpart branch stays native Groups.');
 foreach (array('desktop', 'mobile') as $variant) {
-    $assert(str_contains($variantBlocks, '<div class="wp-block-group ' . $variant . '-shell layer-1">') && str_contains($variantBlocks, '<div class="wp-block-group ' . $variant . '-shell layer-20">'), 'Layout-shell serialization retains the exact saved outer and inner wrapper markup for the ' . $variant . ' counterpart.');
+    $assert(str_contains($variantBlocks, '<div class="wp-block-group ' . $variant . '-shell layer-1">') && str_contains($variantBlocks, '<div class="wp-block-group ' . $variant . '-shell layer-20">'), 'Serialization retains the exact saved outer and inner wrapper markup for the ' . $variant . ' counterpart.');
 }
-$assert(2 === ($variantMetrics['responsive_counterpart_count'] ?? null) && str_contains($variantBlocks, '>Desktop copy<') && str_contains($variantBlocks, '>Mobile copy<'), 'Compression retains native editable counterpart leaves and their correspondence contract.');
+$assert(2 === ($variantMetrics['responsive_counterpart_count'] ?? null) && str_contains($variantBlocks, '>Desktop copy<') && str_contains($variantBlocks, '>Mobile copy<'), 'Counterpart leaves stay native and keep their correspondence contract.');
 
 // A generic outer wrapper can sit directly above an already-projected shell.
 // Merging it retains every source wrapper and direct child without requiring a

@@ -1177,8 +1177,8 @@ final class ThemeTemplates
     }
 
     /**
-     * Prove a template part is placed where its placement says, and nowhere
-     * else: every template it binds (its placement's template slugs, the
+     * Report mismatches between references and placement. Every template
+     * a part binds (its placement's template slugs, the
      * route overrides it applies to, the archives it covers, and for an inline
      * shell the templates whose frame or archive carries it) references it at
      * least once and at most once per captured document copy (shared template
@@ -1187,8 +1187,9 @@ final class ThemeTemplates
      * reference it.
      *
      * @param array<string,mixed> $part @param array<string,mixed> $plan @param array<string,bool> $overrideTemplateSlugs
+     * @return list<array{template_slug:string,part_slug:string,area:string,reference_count:int,allowed_reference_count:int,expected:bool}>
      */
-    public static function assertPartBound(array $part, array $plan, array $overrideTemplateSlugs): void
+    public static function partBindingMismatches(array $part, array $plan, array $overrideTemplateSlugs): array
     {
         // A shell reference held by shared frame chrome renders where the
         // template references that chrome, so it binds the template there.
@@ -1217,8 +1218,10 @@ final class ThemeTemplates
         // The new-page template renders the page lifecycle's shell. Shared
         // content already lists every template it was taken from.
         if ('shared_template_content' !== ($part['placement']['kind'] ?? null) && in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
+        $mismatches = array();
         foreach ( $plan['templates'] as $template ) {
-            $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
+            $markup = strtr($template['canonical_block_markup'], $inlined);
+            $references = substr_count($markup, '"slug":"' . $part['slug'] . '"');
             $bindingSlug = 'author' === $template['slug'] && array_key_exists('presentation_source_path', $template) ? 'archive' : $template['slug'];
             // An inline shell is bound where it sits, so a template that
             // keeps every captured document copy binds it once per copy.
@@ -1230,13 +1233,23 @@ final class ThemeTemplates
                 'shared_template_content' => PHP_INT_MAX,
                 default => 1,
             };
-            $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
+            $contentOwnsChrome = self::contentCarriesChrome($markup, $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
             $boundHere = in_array($template['slug'], $boundTemplates, true) || in_array($bindingSlug, $boundTemplates, true);
-            if ($boundHere && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
-            if (!$boundHere && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
+            $allowed = $boundHere ? $allowed : 0;
+            if (($boundHere && 0 === $references) || $references > $allowed) {
+                $mismatches[] = array(
+                    'template_slug' => $template['slug'],
+                    'part_slug' => $part['slug'],
+                    'area' => $part['area'],
+                    'reference_count' => $references,
+                    'allowed_reference_count' => $allowed,
+                    'expected' => $boundHere,
+                );
+            }
         }
+        return $mismatches;
     }
 
     /** Rendered elements rooting a captured document copy; at least one. */
