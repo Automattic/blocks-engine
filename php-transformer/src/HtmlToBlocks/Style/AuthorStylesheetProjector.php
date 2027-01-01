@@ -4508,9 +4508,15 @@ final class AuthorStylesheetProjector
             // reach one; every other arm keeps its plain reset.
             if ( isset($declarations['aspect-ratio']) ) {
                 $frameFigures = $this->ratioFrameFigureClassLists($context->emittedMarkup);
+                // An `img` arm ends in the guard that leaves materialized SVGs
+                // out. The figure states the same through what it holds.
+                $guard = $this->selectors->sourceImageTypeGuard($context);
+                $figureGuard = $this->selectors->sourceImageTypeGuard($context, true);
                 $figurePrelude = implode(',', array_unique(array_map(
-                    function (string $arm) use ($frameFigures): string {
-                        $figure = (string) preg_replace('/\s*>\s*(?:a\s*>\s*)?img\s*$/i', '', $arm);
+                    function (string $arm) use ($frameFigures, $guard, $figureGuard): string {
+                        $guarded = '' !== $guard && str_ends_with(rtrim($arm), $guard);
+                        $image = $guarded ? substr(rtrim($arm), 0, -strlen($guard)) : $arm;
+                        $figure = preg_replace('/\s*>\s*(?:a\s*>\s*)?img\s*$/i', '', $image) . ($guarded ? $figureGuard : '');
                         return $this->armMayMatchRatioFrameFigure($figure, $frameFigures)
                             ? $figure . ':where(:not(.' . SourceBlockAttributeProjector::RATIO_FRAME_IMAGE_FIGURE_CLASS . '))'
                             : $figure;
@@ -4739,7 +4745,12 @@ final class AuthorStylesheetProjector
         // synthetic figure. Keep them at the source rule's cascade position
         // instead of replaying a desktop winner in an important carrier.
         foreach (array('min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio') as $property) {
-            if (isset($declarations[$property])) $bridge[] = $property . ':' . $declarations[$property];
+            if (!isset($declarations[$property])) continue;
+            // A percentage already caps the figure that took the source class;
+            // on the image it would count from that figure, a second time. A
+            // figure without a box gets the authored value from its own rule.
+            $capped = $fillPercentageBox && str_ends_with($property, '-width') && 1 === preg_match('/^\d*\.?\d+%$/', CssValueInspector::declared($declarations, $property));
+            $bridge[] = $property . ':' . ($capped ? '100%' . (str_contains($declarations[$property], '!important') ? '!important' : '') : $declarations[$property]);
         }
         // The responsive max-width default belongs to zero-specificity base
         // support, not this authored position: an unrelated later rule must
