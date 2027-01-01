@@ -160,14 +160,14 @@ final class FormDispatcher
         $readableBuild = null;
         $readable = function (bool $allowFormEvents) use ($element, &$fallbacks, &$readableBuild, $reusable): ?array {
             if ( ! $reusable ) {
-                return $this->context->buildReadableFormBlock($element, $allowFormEvents, $fallbacks);
+                return $this->context->buildReadableFormBlock($element, $allowFormEvents, $fallbacks, true);
             }
             if ( null !== $readableBuild ) {
                 array_push($fallbacks, ...$readableBuild['findings']);
                 return $readableBuild['block'];
             }
             $before = count($fallbacks);
-            $block = $this->context->buildReadableFormBlock($element, $allowFormEvents, $fallbacks);
+            $block = $this->context->buildReadableFormBlock($element, $allowFormEvents, $fallbacks, true);
             $readableBuild = array( 'block' => $block, 'findings' => array_slice($fallbacks, $before) );
             return $block;
         };

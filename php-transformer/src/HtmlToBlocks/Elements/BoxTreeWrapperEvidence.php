@@ -2108,9 +2108,10 @@ final class BoxTreeWrapperEvidence
      * The one solid colour `$layer`, the first child of `$box`, lays behind the
      * rest of the box at every captured viewport, or null.
      *
-     * The box paints no background, border, radius or generated box, and holds
-     * no text of its own. The layer is absolutely placed over exactly the
-     * box, is not stacked, clipped to a shape or given an effect, and one box
+     * The box paints no background, radius or generated box, and holds no text
+     * of its own. A border hides what is behind it: each side is one opaque
+     * line, or none. The layer is absolutely placed over exactly what is
+     * inside it, is not stacked, clipped to a shape or given an effect, and one box
      * of its tree covers it with the colour; nothing else in it paints. The
      * layer is painted after the box's in-flow content and before what is
      * positioned after it, so every other rendered child of the box has to be
@@ -2136,8 +2137,12 @@ final class BoxTreeWrapperEvidence
                 || ! in_array(self::style($styles, 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)
                 || ! self::transparent(self::style($styles, 'background-color')) || 'none' !== self::style($styles, 'background-image')
                 || 'text' === self::style($styles, 'background-clip') || '0px' !== self::style($styles, 'border-radius')) return null;
-            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
-                if (! self::noBorder(self::style($styles, $property))) return null;
+            $inside = $observation['border_box'];
+            foreach (array('border-top' => array('y', 'height'), 'border-right' => array('', 'width'), 'border-bottom' => array('', 'height'), 'border-left' => array('x', 'width')) as $property => [$edge, $size]) {
+                $width = self::opaqueBorderWidth(self::style($styles, $property));
+                if (null === $width) return null;
+                if ('' !== $edge) $inside[$edge] += $width;
+                $inside[$size] -= $width;
             }
             $color = null;
             foreach ($parts as $part) {
@@ -2151,9 +2156,9 @@ final class BoxTreeWrapperEvidence
                 if (null !== self::paintReason($unclipped) || 'visible' !== self::style($painted, 'visibility')
                     || 'auto' !== self::style($painted, 'z-index') || '0px' !== self::style($painted, 'border-radius')
                     || ! in_array(self::style($painted, 'mix-blend-mode'), array('', 'normal'), true)) return null;
-                if ($part->isSameNode($layer) && ('absolute' !== self::style($painted, 'position') || ! self::sameBox($observation['border_box'], $own['border_box']))) return null;
+                if ($part->isSameNode($layer) && ('absolute' !== self::style($painted, 'position') || ! self::sameBox($inside, $own['border_box']))) return null;
                 if (self::transparent(self::style($painted, 'background-color'))) continue;
-                if (null !== $color || in_array(self::style($painted, 'display'), array('', 'none', 'contents'), true) || ! self::sameBox($observation['border_box'], $own['border_box'])) return null;
+                if (null !== $color || in_array(self::style($painted, 'display'), array('', 'none', 'contents'), true) || ! self::sameBox($inside, $own['border_box'])) return null;
                 $color = self::solidColor(self::style($painted, 'background-color'));
                 if (null === $color) return null;
             }
@@ -2165,8 +2170,8 @@ final class BoxTreeWrapperEvidence
                 if (null === $beside) return null;
                 if ('none' !== self::style($beside['used_styles'], 'display') && ! in_array(self::style($beside['used_styles'], 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)) return null;
                 foreach (array($sibling, ...SourceDom::descendantElements($sibling)) as $element) {
-                    $inside = self::observation($this->node($element) ?? array(), $viewport);
-                    if (null !== $inside && str_starts_with(self::style($inside['used_styles'], 'z-index'), '-')) return null;
+                    $stacked = self::observation($this->node($element) ?? array(), $viewport);
+                    if (null !== $stacked && str_starts_with(self::style($stacked['used_styles'], 'z-index'), '-')) return null;
                 }
             }
         }
@@ -2481,6 +2486,13 @@ final class BoxTreeWrapperEvidence
             if ('visible' !== self::style($styles, $property) && ! ($clipTransfers && 'clip' === self::style($styles, $property))) return $property;
         }
         return null;
+    }
+
+    /** The width of a border that is one opaque line, 0 where there is none, null where what is behind it may show. */
+    private static function opaqueBorderWidth(string $value): ?float
+    {
+        if (self::noBorder($value)) return 0.0;
+        return 1 === preg_match('/^(\d+(?:\.\d+)?)px solid rgb\(\d+,\d+,\d+\)$/', $value, $border) ? (float) $border[1] : null;
     }
 
     private static function noBorder(string $value): bool

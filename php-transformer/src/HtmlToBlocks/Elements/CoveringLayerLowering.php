@@ -134,13 +134,42 @@ final class CoveringLayerLowering
         foreach ($conditional->authorDeclaredValuesAtAnyViewport($layer, array('position'))['position'] ?? array() as $position) {
             if ('absolute' !== self::comparable($position)) return false;
         }
-        foreach ($conditional->authorDeclaredValuesAtAnyViewport($box, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-width', 'border-top', 'border-right', 'border-bottom', 'border-left')) as $values) {
+        foreach ($conditional->authorDeclaredValuesAtAnyViewport($box, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', ...self::BORDER_PROPERTIES)) as $property => $values) {
             foreach ($values as $value) {
-                if (1 !== preg_match('/^(?:(?:0(?:px)?|none)(?:\s+|$))+$/', self::comparable($value))) return false;
+                if (1 === preg_match('/^(?:(?:0(?:px)?|none)(?:\s+|$))+$/', self::comparable($value))) continue;
+                if (! str_starts_with($property, 'border') || ! self::isOpaqueBorder($property, self::comparable($value)) || $this->isChangedByState($box, self::BORDER_PROPERTIES)) return false;
             }
         }
 
         return true;
+    }
+
+    /** Everything that says how a box's border looks. */
+    private const BORDER_PROPERTIES = array(
+        'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
+        'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+        'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+        'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+    );
+
+    /** Whether nothing behind the border shows through it: its lines are solid or none, its colours are written and opaque. */
+    private static function isOpaqueBorder(string $property, string $value): bool
+    {
+        $rest = preg_replace('/rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)|rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*1(?:\.0+)?\s*\)|#(?:[0-9a-f]{3}|[0-9a-f]{6})(?![0-9a-f])/', '', $value, -1, $colors);
+        // A shorthand that names no colour takes the text's.
+        if (0 === $colors && str_contains((string) $rest, 'solid') && ! str_ends_with($property, '-style')) return false;
+
+        return 1 === preg_match('/^(?:\s*(?:solid|none|\d*\.?\d+(?:px)?))*\s*$/', (string) $rest);
+    }
+
+    /** @param list<string> $properties */
+    private function isChangedByState(DOMElement $box, array $properties): bool
+    {
+        foreach (self::STATES as $state) {
+            foreach ($properties as $property) if (null !== $this->styles->statePaintValue($box, $state, $property)) return true;
+        }
+
+        return false;
     }
 
     /** Whether an inline colour on the box shows at rest, in every state and at every width. */
