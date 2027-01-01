@@ -89,6 +89,9 @@ final class BlockMaterializer
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
                 }
             }
+            if (isset($runtimeAttributes[CaptureEvidence::DEVICE_INLINE])) {
+                $runtimeAttributes[CaptureEvidence::DEVICE_INLINE] = $this->authorViewport->withUnstyledBordersStated($sourceFacts->sourceElement, $runtimeAttributes[CaptureEvidence::DEVICE_INLINE]);
+            }
             // Keep the observation with native className for chrome comparison only.
             if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES)) {
                 $runtimeAttributes[CaptureEvidence::RUNTIME_STATE_CLASSES] = $sourceFacts->sourceElement->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES);
