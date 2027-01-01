@@ -1296,7 +1296,8 @@ final class RestatedWrapperFold
         // The room a minimum height leaves below the child becomes the child's:
         // like padding, it must stay unpainted and unsized at every width.
         if (! $inset && $evidence->minimumHeightMakesTaller($wrapper, $child)) {
-            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child, $evidence);
+            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child, $evidence)
+                ?? ($this->stacksContentFromTop($child, $evidence) ? null : self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'min-height:content'));
             if (null !== $failure) return $failure;
         }
         // A wrapper that adds no box hands the child its own containing block,
@@ -1560,6 +1561,38 @@ final class RestatedWrapperFold
             return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
         }
         return null;
+    }
+
+    /**
+     * Whether the content of a box stays where it is when the box grows
+     * downward, under any rule: the box stacks it as a block does. A box alone
+     * in it may have folded into it before, with its rules, and counts as it does.
+     */
+    private function stacksContentFromTop(DOMElement $box, BoxTreeWrapperEvidence $evidence): bool
+    {
+        for ($element = $box; null !== $element; $element = self::soleFilledElement($element)) {
+            $declared = $this->styleResolver?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array('display', 'align-content', 'place-content'));
+            if (null === $declared) return false;
+            foreach (array_merge($declared['display'] ?? array(), $evidence->usedValues($element, 'display') ?? array()) as $display) {
+                if (! in_array(self::plainValue($display), array('block', 'flow-root', 'list-item', 'inline', 'inline-block'), true)) return false;
+            }
+            foreach (array_merge($declared['align-content'] ?? array(), $declared['place-content'] ?? array()) as $place) {
+                if ('normal' !== self::plainValue($place)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** The one element in `$parent` that holds anything, with no text beside it. */
+    private static function soleFilledElement(DOMElement $parent): ?DOMElement
+    {
+        $sole = null;
+        foreach ($parent->childNodes as $node) {
+            if (XML_COMMENT_NODE === $node->nodeType || '' === trim($node->textContent) && ! ($node instanceof DOMElement && $node->hasChildNodes())) continue;
+            if (! $node instanceof DOMElement || null !== $sole) return null;
+            $sole = $node;
+        }
+        return $sole;
     }
 
     /**

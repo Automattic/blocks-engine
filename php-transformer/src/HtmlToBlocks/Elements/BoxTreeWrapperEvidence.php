@@ -1188,14 +1188,19 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
-    /** Whether, at some captured viewport, its minimum height makes the wrapper taller than its child. */
+    /**
+     * Whether, at some captured viewport, its minimum height makes the wrapper
+     * taller than its child, whatever the child states: a box folded into the
+     * child before may be the one {@see self::insetTransfersTo()} compared.
+     */
     public function minimumHeightMakesTaller(DOMElement $wrapper, DOMElement $child): bool
     {
         foreach ($this->viewports as $viewport) {
             $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
             $inner = self::observation($this->node($child) ?? array(), $viewport);
-            if (null !== $outer && null !== $inner && abs($outer['border_box']['height'] - $inner['border_box']['height']) > self::BOX_TOLERANCE
-                && $this->minimumHeightLeavesRoomBelow($outer, $inner)) return true;
+            $minimum = null === $outer ? null : self::pixels(self::style($outer['used_styles'], 'min-height'));
+            if (null !== $outer && null !== $minimum && $minimum > 0 && abs($minimum - $outer['border_box']['height']) <= self::BOX_TOLERANCE
+                && (null === $inner || $minimum - $inner['border_box']['height'] > self::BOX_TOLERANCE)) return true;
         }
         return false;
     }
