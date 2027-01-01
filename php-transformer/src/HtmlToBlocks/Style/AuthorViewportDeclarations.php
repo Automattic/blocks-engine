@@ -254,6 +254,76 @@ final class AuthorViewportDeclarations
     public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true, ?DOMElement $stateElement = null): array
     {
         $pseudoElement = strtolower($pseudoElement);
+        // A runtime state has a cache of its own, and a callback is opaque.
+        if ( array() !== $stateClasses || null !== $excludeSelector ) {
+            return $this->resolveAtViewport($element, $properties, $viewportWidth, $excludeCaptureDisclosure, $stateClasses, $pseudoElement, $viewportHeight, $excludeSelector, $inline, $stateElement);
+        }
+        $question = implode(',', $properties) . '|' . $viewportWidth . '|' . $viewportHeight . '|' . $pseudoElement . ( $excludeCaptureDisclosure ? '|x' : '|' ) . ( $inline ? 'i' : '' );
+
+        return $this->answered($element, 'viewport', $question, fn (): array => $this->resolveAtViewport($element, $properties, $viewportWidth, $excludeCaptureDisclosure, array(), $pseudoElement, $viewportHeight, null, $inline, null));
+    }
+
+    private const MAX_ANSWERS = 65536;
+
+    /** @var array<string, array<string, array<int|string, string>>> Answers per element, by what was asked. */
+    private array $answers = array();
+
+    private int $answerCount = 0;
+
+    /** @var list<array<string, mixed>>|null The rules {@see $answers} were read from. */
+    private ?array $answersRules = null;
+
+    /** A new match cache counts its revisions and element keys anew. */
+    private ?CssSelectorMatchCache $answersMatches = null;
+
+    private int $answersRevision = -1;
+
+    /**
+     * The answer to a question about an element's author styles, kept as long
+     * as the selector matches it rests on. What a conversion step can write on
+     * the element without dropping those matches is part of the question.
+     *
+     * @param \Closure(): array<int|string, string> $answer
+     * @return array<int|string, string>
+     */
+    private function answered(DOMElement $element, string $kind, string $question, \Closure $answer): array
+    {
+        $authorStyles = $this->session->authorStyleAnalysis();
+        $matches = $authorStyles->selectorMatchCache();
+        $rules = $authorStyles->styleRules();
+        if ( $matches !== $this->answersMatches || $rules !== $this->answersRules || $matches->revision() !== $this->answersRevision || $this->answerCount >= self::MAX_ANSWERS ) {
+            $this->answers = array();
+            $this->answerCount = 0;
+            $this->answersMatches = $matches;
+            $this->answersRules = $rules;
+            $this->answersRevision = $matches->revision();
+        }
+        if ( ! $element->isConnected ) {
+            return $answer();
+        }
+        $key = $matches->elementKey($element);
+        $question = $kind . '|' . $question;
+        foreach ( self::ANSWER_ATTRIBUTES as $attribute ) {
+            $question .= "\0" . $element->getAttribute($attribute);
+        }
+        if ( ! isset($this->answers[$key][$question]) ) {
+            $this->answers[$key][$question] = $answer();
+            ++$this->answerCount;
+        }
+
+        return $this->answers[$key][$question];
+    }
+
+    private const ANSWER_ATTRIBUTES = array( 'style', 'align', 'valign', CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_INLINE );
+
+    /**
+     * @param list<string> $properties
+     * @param list<string> $stateClasses
+     * @param ?callable(string): bool $excludeSelector
+     * @return array<string, string>
+     */
+    private function resolveAtViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure, array $stateClasses, string $pseudoElement, ?float $viewportHeight, ?callable $excludeSelector, bool $inline, ?DOMElement $stateElement): array
+    {
         $authorStyles = $this->session->authorStyleAnalysis();
         $styleRules = array() === $stateClasses ? $authorStyles->styleRules() : $authorStyles->stateStyleRules();
         if ( $excludeCaptureDisclosure ) {
@@ -298,11 +368,11 @@ final class AuthorViewportDeclarations
      */
     public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
     {
-        return array_values(array_unique(array_merge(
+        return $this->answered($element, 'devices', implode(',', $properties), fn (): array => array_values(array_unique(array_merge(
             $this->propertiesOfSwappedClasses($element, $properties),
             array_values(array_filter($properties, fn(string $property): bool => $this->overlayChanges($element, $property))),
             $this->propertiesDifferingByDeviceSheet($element, $properties)
-        )));
+        ))));
     }
 
     public function overlayChanges(DOMElement $element, string $property): bool
