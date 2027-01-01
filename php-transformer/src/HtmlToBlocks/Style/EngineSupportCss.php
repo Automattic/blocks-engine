@@ -325,18 +325,14 @@ final class EngineSupportCss
                 // Give Gutenberg a selectable block-root box over the same
                 // containing block the source image fills. Keep the image's
                 // authored flex/grid layout and percentage sizing intact.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
+                // Core positions every canvas block; an author position still wins.
+                . ':root .editor-styles-wrapper :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image){position:static}'
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
-                // A plain author `position` that is more specific still wins
-                // over that default, as it does on the front end. An
-                // `!important` one beats it whatever the specificity, so put
-                // only that figure in flow with an important reset (#8701).
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.' . SourceBlockAttributeProjector::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static!important}'
-                // A full-bleed source layer can sit underneath a later content
-                // group. A figure box alone cannot be clicked through that group.
-                // Put its immediate host in editor flow so both native blocks
-                // remain selectable, without changing front-end layer geometry.
-                . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . '){position:static!important;inset:auto!important}'
+                // Such an image, or the layer it fills, can sit underneath later
+                // content. That content's boxes let clicks through to it where
+                // they hold nothing themselves.
+                . self::clickThroughLayer(':root .editor-styles-wrapper :has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ')>.block-editor-block-list__block.block-editor-block-list__layout')
+                . self::clickThroughLayer(':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . ')~.block-editor-block-list__block.block-editor-block-list__layout')
                 // A linked image adds core's inline-block anchor between the
                 // figure and the image. Shrink-to-fit, it sizes from the image
                 // whose percentages size from it, so the fill collapses. Let
