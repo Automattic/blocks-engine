@@ -1293,6 +1293,12 @@ final class RestatedWrapperFold
                 ?? ($insetContainer ? $this->insetContainerFailure($wrapperRules, $childRules, $wrapper, $evidence) : null);
             if (null !== $failure) return $failure;
         }
+        // The room a minimum height leaves below the child becomes the child's:
+        // like padding, it must stay unpainted and unsized at every width.
+        if (! $inset && $evidence->minimumHeightMakesTaller($wrapper, $child)) {
+            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child, $evidence);
+            if (null !== $failure) return $failure;
+        }
         // A wrapper that adds no box hands the child its own containing block,
         // but not its box: a rule that would size, place or inset the child,
         // at any width, or lay it out as a flex or grid item, says otherwise.
