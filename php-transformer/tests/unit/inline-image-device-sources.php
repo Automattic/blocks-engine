@@ -64,5 +64,5 @@ $assert(1 !== preg_match('~<!-- wp:paragraph \{(?:(?!-->).)*blocksEngineInlineIm
 
 // A rule for the image's place still reaches it once it stands in the picture.
 [, $plan_view] = $compile('<p class="line">Text ' . $offered('<img alt="Menu" src="cake.png">') . ' more</p>', '.line > img{width:40px}');
-$assert(str_contains($plan_view, '> :where(picture) > img'), 'the rule for a child image reaches it in its picture');
+$assert(str_contains($plan_view, '.line>:where(picture)>img'), 'the rule for a child image reaches it in its picture');
 echo "Images in text, buttons and media blocks offer each device its file.\n";
