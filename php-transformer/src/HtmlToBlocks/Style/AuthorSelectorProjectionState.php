@@ -747,9 +747,24 @@ final class AuthorSelectorProjectionState
      */
     private array $restatedSelectorArms = array();
 
-    public function addRestatedSelectorArm(string $selector, string $arm): void
+    /** @var array<string, array<string, true>> By arm, the source paths of the folded wrappers it stands for. */
+    private array $restatedArmWrappers = array();
+
+    /** @param string $wrapperPath The source path of the wrapper whose fold needs the arm. */
+    public function addRestatedSelectorArm(string $selector, string $arm, string $wrapperPath): void
     {
         $this->restatedSelectorArms[self::restatedSelectorKey($selector)][trim($arm)] = true;
+        $this->restatedArmWrappers[self::restatedSelectorKey($arm)][$wrapperPath] = true;
+    }
+
+    /**
+     * The source paths of the folded wrappers the selector is an arm for.
+     *
+     * @return list<string>
+     */
+    public function restatedArmWrappers(string $selector): array
+    {
+        return array() === $this->restatedArmWrappers ? array() : array_map('strval', array_keys($this->restatedArmWrappers[self::restatedSelectorKey($selector)] ?? array()));
     }
 
     /** @return list<string> */
@@ -1764,32 +1779,6 @@ final class AuthorSelectorProjectionState
             return $this->stableAttributeMarkers[$path][$stableIdentity] ?? '';
         }
         return $this->attributeMarkers[$path] ?? (array_values($this->stableAttributeMarkers[$path] ?? array())[0] ?? '');
-    }
-
-    /** What the identity of a folded wrapper's own marker starts with. */
-    public const RESTATED_WRAPPER_IDENTITY = 'restated-wrapper-fold:';
-
-    /**
-     * The source paths of the folded wrappers whose marker the selector names.
-     *
-     * @return list<string>
-     */
-    public function restatedWrapperPathsNamedBy(string $selector): array
-    {
-        if ( ! str_contains($selector, '.blocks-engine-attribute-') ) {
-            return array();
-        }
-        $paths = array();
-        foreach ( $this->stableAttributeMarkers as $path => $markers ) {
-            foreach ( $markers as $identity => $marker ) {
-                if ( str_starts_with((string) $identity, self::RESTATED_WRAPPER_IDENTITY)
-                    && 1 === preg_match('/\.' . preg_quote($marker, '/') . '(?![\w-])/', $selector) ) {
-                    $paths[] = (string) $path;
-                    break;
-                }
-            }
-        }
-        return $paths;
     }
 
     /** @param list<string> $markers */

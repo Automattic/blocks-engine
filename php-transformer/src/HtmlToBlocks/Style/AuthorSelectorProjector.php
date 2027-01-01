@@ -2369,10 +2369,10 @@ final class AuthorSelectorProjector
         }
         $markers = array();
         $hasNonProjected = false;
-        // A folded wrapper's marker stands on the box that took its place, which
-        // no source element shows. It is there all the same: the rule reaches
-        // what that wrapper holds, never a control elsewhere on the page.
-        $folded = $context->selectorProjections->restatedWrapperPathsNamedBy(substr($selector, 0, (int) $rightmost['start']));
+        // A folded wrapper's classes, id or marker stand on the box that took its
+        // place, which no source element shows. They are there all the same: the
+        // rule reaches what that wrapper holds, never a control elsewhere.
+        $folded = $context->selectorProjections->restatedArmWrappers($selector);
         foreach ( $this->matchingSourceElements($leafSelector, $leafParsed, $context) as $element ) {
             $path = $context->authorStyles->sourcePath($element);
             $marker = $context->selectorProjections->controlMarker($path);
