@@ -53,7 +53,9 @@ final class SectionBuilder
     public array $photoSelectors = array();
     /** @var list<array<string,mixed>> */
     public array $diagnostics = array();
-    /** @var array{header:array<string,array{slug:string,markup:string}>,footer:array<string,array{slug:string,markup:string}>} */
+    /** The headers, footers and menus of the last page, when it was only looked through. @var list<array{SourceNode,string}> */
+    public array $found = array();
+    /** By area and the number of the group of pages that share it. @var array{header:array<int,array{slug:string,markup:string,pages:array<string,true>}>,footer:array<int,array{slug:string,markup:string,pages:array<string,true>}>} */
     public array $parts = array('header' => array(), 'footer' => array());
 
     /** Stands for SENT_FORM until the markup is finished. A source cannot know it. */
@@ -66,8 +68,11 @@ final class SectionBuilder
     private array $scripts = array();
     /** @var list<string> */
     private array $styles = array();
-    /** @var list<array{href:string,class:string,value:string,area:string,nth:int}> */
-    private array $current = array();
+    /** What SharedParts says of the page's parts. @var array<int,array{group:int,attributes:list<array<string,mixed>>}>|null */
+    private ?array $shared = null;
+    private int $nth = 0;
+    /** What the page has on tags of its parts instead of what all pages share. @var list<array<string,mixed>> */
+    private array $partAttributes = array();
 
     /**
      * @param \Closure(string):bool                             $isStyledId Whether a stylesheet names this id.
@@ -82,15 +87,18 @@ final class SectionBuilder
 
     /**
      * @param string $page Short unique name of the page.
-     * @return array{content:string,main:?array{open:string,close:string},sprite:string,scripts:list<string>,styles:list<string>,current:list<array<string,mixed>>}
+     * @param array<int,array{group:int,attributes:list<array<string,mixed>>}>|null $shared What SharedParts says of the page's parts, or null to only look for them.
+     * @return array{content:string,main:?array{open:string,close:string},sprite:string,scripts:list<string>,styles:list<string>,part_attributes:list<array<string,mixed>>}
      */
-    public function page(SourceNode $body, string $source, string $file, string $page, ?FormPurpose $forms = null): array
+    public function page(SourceNode $body, string $source, string $file, string $page, ?FormPurpose $forms = null, ?array $shared = null): array
     {
+        $this->shared = $shared;
+        $this->nth = 0;
         $this->forms = $forms;
         $this->source = $source;
         $this->file = $file;
         $this->page = $page;
-        $this->scripts = $this->styles = $this->current = array();
+        $this->scripts = $this->styles = $this->found = $this->partAttributes = array();
         $blocks = array();
         $main = null;
         $sprite = '';
@@ -99,13 +107,15 @@ final class SectionBuilder
         } else {
             $this->sections($body, null !== $body->findTag('main'), $blocks, $main, $sprite);
         }
+        foreach (null === $forms ? array() : FormPurpose::withoutForm($body) as $part) $this->note($part, 'original_html_fields_without_form', 'warning', 'has fields and a button like those of a message, but no form around them. WordPress stores nothing of what visitors write there.', array('reason' => 'no_form', 'advice' => 'If it is there to send the owner something, put the fields and a button with type="submit" in a form with data-send="wordpress".'));
 
-        return array('content' => $this->finished(implode("\n\n", $blocks)), 'main' => $main, 'sprite' => $this->finished($sprite), 'scripts' => $this->scripts, 'styles' => $this->styles, 'current' => $this->current);
+        return array('content' => $this->finished(implode("\n\n", $blocks)), 'main' => $main, 'sprite' => $this->finished($sprite), 'scripts' => $this->scripts, 'styles' => $this->styles, 'part_attributes' => $this->partAttributes);
     }
 
     /** @param list<string> $blocks @param array{open:string,close:string}|null $main */
     private function sections(SourceNode $container, bool $outside, array &$blocks, ?array &$main, string &$sprite): void
     {
+        $menus = 'body' === $container->tag ? self::menusAbove($container) : array();
         foreach ($container->realChildren() as $child) {
             if (!$child->isElement()) {
                 $blocks[] = $this->htmlBlock('Text', $this->inlineText($this->outer($child)), $outside);
@@ -122,10 +132,25 @@ final class SectionBuilder
                 $this->sections($child, false, $blocks, $main, $sprite);
             } elseif ('svg' === $child->tag && null !== $child->findTag('symbol')) {
                 $sprite .= $this->outer($child);
+            } elseif (in_array($child, $menus, true)) {
+                $blocks[] = $this->part($child, 'header', $outside);
             } else {
                 $blocks[] = $this->block($child, top: true, outside: $outside);
             }
         }
+    }
+
+    /** The menus above the page's own content that are in no header. @return list<SourceNode> */
+    private static function menusAbove(SourceNode $body): array
+    {
+        $menus = array();
+        $hasMain = null !== $body->findTag('main');
+        foreach ($body->realChildren() as $child) {
+            if ('main' === $child->tag || (!$hasMain && !in_array($child->tag, array('a', 'header', 'nav', 'script', 'style', 'svg'), true))) break;
+            if (!$child->opaque && !in_array($child->tag, array('header', 'footer'), true) && ('nav' === $child->tag || (null !== $child->findTag('nav') && null === $child->findTag('header')))) $menus[] = $child;
+        }
+
+        return $menus;
     }
 
     private function mainGroup(SourceNode $node): string
@@ -157,25 +182,45 @@ final class SectionBuilder
         return $this->htmlBlock($this->name($node), $this->inside($node, $inPart), $outside);
     }
 
-    private function part(SourceNode $node, string $area): string
+    /** A header, footer or menu that is a part of its own. Without `$shared` it is only noted, for SharedParts to compare. */
+    private function part(SourceNode $node, string $area, bool $outside = false): string
     {
-        $markup = $this->block($node, inPart: true);
-        $seen = array();
-        // The mark on the link of the page being viewed differs per page; the theme sets it.
-        $markup = (string) preg_replace_callback('/<a\b[^>]*>/', function (array $match) use (&$seen, $area): string {
-            $value = static fn(string $name): string => preg_match('/\s' . $name . '="([^"]*)"/', $match[0], $found) ? $found[1] : '';
-            $key = $value('href') . '|' . $value('class');
-            $seen[$key] = ($seen[$key] ?? -1) + 1;
-            if (!preg_match('/\s+aria-current=(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $match[0], $mark)) return $match[0];
-            $this->current[] = array('href' => $value('href'), 'class' => $value('class'), 'value' => end($mark), 'area' => $area, 'nth' => $seen[$key]);
+        if (null === $this->shared) {
+            $this->found[] = array($node, $area);
 
-            return self::inert(str_replace($mark[0], '', $match[0]));
-        }, $markup);
-        $markup = $this->finished($markup);
-        $this->parts[$area][$markup] ??= array('slug' => array() === $this->parts[$area] ? $area : $area . '-' . $this->page, 'markup' => $markup);
+            return '';
+        }
+        $shared = $this->shared[$this->nth++] ?? null;
+        // A menu in no header that no other page has stays in its page.
+        if (null === $shared) return $this->block($node, top: true, outside: $outside);
+        $markup = $this->block($node, inPart: true);
+        if (!isset($this->parts[$area][$shared['group']])) {
+            $taken = array_column($this->parts[$area], 'slug');
+            $slug = $name = array() === $taken ? $area : $area . '-' . $this->page;
+            for ($number = 2; in_array($slug, $taken, true); ++$number) $slug = $name . '-' . $number;
+            $this->parts[$area][$shared['group']] = array('slug' => $slug, 'markup' => $this->finished($markup), 'pages' => array());
+        }
+        $slug = $this->parts[$area][$shared['group']]['slug'];
+        $this->parts[$area][$shared['group']]['pages'][$this->file] = true;
+        foreach ($shared['attributes'] as $row) $this->partAttributes[] = array('slug' => $slug) + $row;
         $this->count('template-part');
 
-        return '<!-- wp:template-part ' . BlockAttributes::encode(array('slug' => $this->parts[$area][$markup]['slug'], 'area' => $area), JSON_THROW_ON_ERROR) . ' /-->';
+        return '<!-- wp:template-part ' . BlockAttributes::encode(array('slug' => $slug, 'area' => $area), JSON_THROW_ON_ERROR) . ' /-->';
+    }
+
+    /** Say which pages have a header or footer of their own, as a change to the others' does not reach them. */
+    public function reportParts(): void
+    {
+        foreach ($this->parts as $area => $parts) {
+            $pages = array();
+            foreach ($parts as $part) foreach (array_keys($part['pages']) as $file) $pages[$file][] = $part['slug'];
+            $ways = array_count_values(array_map(static fn(array $slugs): string => implode(', ', $slugs), $pages));
+            if (count($ways) < 2) continue;
+            arsort($ways);
+            $own = array_filter($pages, static fn(array $slugs): bool => implode(', ', $slugs) !== array_key_first($ways));
+            $files = array_map(strval(...), array_keys($own));
+            $this->diagnostics[] = array('code' => 'original_html_parts_differ', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'area' => $area, 'message' => sprintf('Some pages have a %s of their own, because its words, links or parts differ from those of the other pages: %s.', $area, implode(', ', array_map(static fn(string|int $file, array $slugs): string => $file . ' (' . implode(', ', $slugs) . ')', array_keys($own), $own))), 'advice' => sprintf('A change to one %s does not reach the others. Make a change that is for the whole site in each of them.', $area));
+        }
     }
 
     /** A core block that says the same as the element, or null when none does. */
@@ -316,10 +361,11 @@ final class SectionBuilder
         $send = 'If it is there to send the owner something, add data-send="wordpress" to the form.';
         match ($found['purpose']) {
             FormPurpose::PRIVATE => $this->leave($form, 'info', 'asks for a password, a card or a sign-in, which WordPress must not store or mail.' . $keep, $found['purpose'], 'If visitors are to sign in or pay here, put a block or plugin made for that in its place.'),
-            FormPurpose::OWN_SCRIPT => $this->leave($form, 'info', 'has a script that passes it on to another address.' . $keep, $found['purpose'], 'If WordPress is to receive it instead, add data-send="wordpress" to the form.'),
+            FormPurpose::OWN_SCRIPT => $this->leave($form, 'info', 'has a script with another address in it, so the script may pass the form on.' . $keep, $found['purpose'], 'If the address is only a link the script shows, or WordPress is to receive the form instead, add data-send="wordpress" to the form.'),
             FormPurpose::KEPT_IN_BROWSER => $this->leave($form, 'info', 'has a script that keeps what is written in the visitor\'s browser.' . $keep, $found['purpose'], $send),
             FormPurpose::FIELD_NOT_RECEIVED => $this->leave($form, 'warning', 'has an answer WordPress would not receive: something to fill in that is not a field of the form to a browser, or that the design\'s script only puts in when it is sent.' . $keep, $found['purpose'], 'Make each answer a field of the form with a name, filled in before it is sent. Then add data-send="wordpress" to the form.'),
             FormPurpose::UNCLEAR => $this->leave($form, 'warning', 'asks for no email address, phone number, or name with room to write, and goes to no mail address, so it may not be a message.' . $keep, $found['purpose'], $send),
+            FormPurpose::NO_SEND_BUTTON => $this->leave($form, 'warning', 'asks visitors for an answer, but has no button that sends a form, only one its script hears.' . $keep, $found['purpose'], 'If it is there to send the owner something, give its button type="submit" and add data-send="wordpress" to the form.'),
             FormPurpose::UPLOAD => $this->note($form, 'original_html_form_with_upload_not_sent', 'warning', 'asks for a file, which WordPress would not receive from it. The form is kept as the design wrote it and is not sent.', array('advice' => 'If it can do without the file, take that field out and add data-send="wordpress" to the form.')),
             default => null,
         };
@@ -336,9 +382,9 @@ final class SectionBuilder
     private function note(SourceNode $form, string $code, string $severity, string $says, array $more = array()): void
     {
         $id = $form->attribute('id') ?? '';
-        $name = '' !== $id ? 'form#' . $id : ('' !== $form->classes() ? 'form.' . str_replace(' ', '.', $form->classes()) : 'form');
+        $name = $form->tag . ('' !== $id ? '#' . $id : ('' !== $form->classes() ? '.' . str_replace(' ', '.', $form->classes()) : ''));
         $words = (string) preg_replace('/^(.{' . self::EXCERPT . '}).+/us', '$1…', Whitespace::collapse($form->text()));
-        $this->diagnostics[] = array('code' => $code, 'severity' => $severity, 'source_path' => $this->file, 'selector' => $name, 'excerpt' => $words) + $more + array('message' => 'The form "' . $name . '" ' . $says);
+        $this->diagnostics[] = array('code' => $code, 'severity' => $severity, 'source_path' => $this->file, 'selector' => $name, 'excerpt' => $words) + $more + array('message' => 'The ' . ('form' === $form->tag ? 'form' : 'part') . ' "' . $name . '" ' . $says);
     }
 
     private function emit(SourceNode $node, bool $inPart): string

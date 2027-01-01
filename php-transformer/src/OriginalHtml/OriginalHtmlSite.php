@@ -76,11 +76,21 @@ final class OriginalHtmlSite
         };
 
         $builder = new SectionBuilder($addresses, $isStyledId, isset($options['photo']) ? $options['photo'](...) : null, isset($options['keeps']) ? $options['keeps'](...) : null, $options['forms_connected'] ?? false);
-        $compiled = array();
+        $compiled = $drawn = array();
         $inlineStyles = array();
         $names = new PageTitle($titles[$entry], array_values(array_diff_key($titles, array($entry => ''))), $siteName);
+        $scout = new SectionBuilder($addresses, $isStyledId);
+        $shared = new SharedParts($addresses);
         foreach ($pages as $file => $html) {
-            $compiled[] = array('name' => $names->without($titles[$file]), 'description' => $descriptions[$file], 'article' => $articles[$file] ?? null) + $this->page($builder, $addresses, $file, $html, $routes[$file], $inlineStyles, $diagnostics, self::scripts($html, $files));
+            $tree = (new SourceTreeParser())->parse($html);
+            if (self::isDrawnByScript($tree)) $drawn[] = (string) $file;
+            $scout->page($tree['body'], $html, $file, '');
+            $shared->add($file, $html, $scout->found);
+        }
+        $shared->settle();
+        if (array() !== $drawn) $diagnostics[] = array('code' => 'original_html_page_drawn_by_script', 'severity' => 'warning', 'source_path' => $drawn[0], 'source_paths' => $drawn, 'message' => sprintf('These pages have almost nothing in their HTML. A script draws them in the browser, so there is nothing to edit in WordPress: %s.', implode(', ', $drawn)), 'advice' => 'Ask the tool that made the design for finished HTML pages, with the words and photos in the files, and import those.');
+        foreach ($pages as $file => $html) {
+            $compiled[] = array('name' => $names->without($titles[$file]), 'description' => $descriptions[$file], 'article' => $articles[$file] ?? null) + $this->page($builder, $addresses, $file, $shared->source($file, $html), $shared->of($file), $routes[$file], $inlineStyles, $diagnostics, self::scripts($html, $files));
         }
 
         $photoSelectors = array_map(strval(...), array_keys($builder->photoSelectors));
@@ -99,6 +109,7 @@ final class OriginalHtmlSite
         }
         foreach ($inlineStyles as $name => $style) $written[$name] = (new EditorStylesheet($photoSelectors))->convert($style);
 
+        $builder->reportParts();
         $parts = array();
         foreach ($builder->parts as $area => $variants) foreach ($variants as $part) $parts[] = array('slug' => $part['slug'], 'area' => $area, 'content' => $part['markup']);
 
@@ -135,6 +146,15 @@ final class OriginalHtmlSite
             if ('' !== $article['author']) $diagnostics[] = array('code' => 'original_html_article_author', 'severity' => 'info', 'source_path' => $file, 'author' => $article['author'], 'message' => sprintf('The article names its author, %s. The name stays in the page; no user is made for it.', $article['author']));
         }
         foreach ($found['unclear'] as $file => $reason) $diagnostics[] = array('code' => 'original_html_article_unclear', 'severity' => 'info', 'source_path' => $file, 'reason' => $reason, 'message' => sprintf('The page looks somewhat like an article but stays a page, because %s.', $reason), 'advice' => isset($found['fixed'][$file]) ? 'If it holds an article, make a post with its text.' : 'If it is an article, give the design\'s file structured data that calls it a BlogPosting, with datePublished, and import again.');
+        if (array() !== $found['undated']) {
+            $numbers = array_filter($found['undated'], Articles::isInNumbers(...));
+            $why = array_filter(array(
+                array() === $numbers ? '' : 'The date is in numbers, which do not say for certain which is the day and which the month.',
+                $numbers === $found['undated'] ? '' : 'The date has no year.',
+            ));
+            $files = array_map(strval(...), array_keys($found['undated']));
+            $diagnostics[] = array('code' => 'original_html_articles_undated', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'message' => sprintf('Pages that look like articles stay pages, because their date could not be read: %s. %s', implode(', ', array_map(static fn(string $file, string $date): string => $file . ' ("' . $date . '")', $files, $found['undated'])), implode(' ', $why)), 'advice' => 'If they are articles, give each of the design\'s files structured data that calls it a BlogPosting, with datePublished, and import again.');
+        }
         $seen = array_values(array_intersect($found['by_structure'], array_map(strval(...), array_keys($found['articles']))));
         if (array() !== $seen) $diagnostics[] = array('code' => 'original_html_articles_by_structure', 'severity' => 'info', 'source_path' => $seen[0], 'source_paths' => $seen, 'message' => sprintf('Dated pages that a list of the design names like articles became posts: %s.', implode(', ', $seen)), 'advice' => 'If one is no article, give the design\'s file structured data that calls it something else, such as an Event, and import again.');
         $lists = $finder->listing(array_map(strval(...), array_keys($found['articles'])));
@@ -146,6 +166,21 @@ final class OriginalHtmlSite
         }
 
         return $found['articles'];
+    }
+
+    /** Whether a page is only an empty place for its script to fill. @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree */
+    private static function isDrawnByScript(array $tree): bool
+    {
+        $words = '';
+        $isEmpty = false;
+        foreach ($tree['body']->findAll(static fn(SourceNode $node): bool => true) as $node) {
+            if (preg_match('/^(?:h[1-6]|img|picture|video|audio|iframe|object|embed|input|select|textarea)$/', $node->tag)) return false;
+            if ('text' === $node->type && !in_array($node->parent?->tag, array('script', 'style', 'noscript'), true)) $words .= ' ' . $node->value;
+            if ($node->isElement() && !isset(SourceTreeParser::VOID[$node->tag]) && !in_array($node->tag, array('script', 'style', 'noscript', 'template'), true) && array() === $node->realChildren()) $isEmpty = true;
+        }
+
+        return $isEmpty && preg_match_all('/[\p{L}\p{N}]+/u', $words) <= 5
+            && null !== $tree['html']->find(static fn(SourceNode $node): bool => 'script' === $node->tag && 1 === preg_match('~^(?:|module|(?:text|application)/(?:java|ecma)script)$~', strtolower(trim((string) $node->attribute('type')))));
     }
 
     private static function meta(SourceNode $head, string $name): string
@@ -178,16 +213,17 @@ final class OriginalHtmlSite
     }
 
     /**
+     * @param array<int,array{group:int,attributes:list<array<string,mixed>>}> $shared
      * @param array{path:string,parent:string,slug:string} $route
      * @param array<string,string> $inlineStyles
      * @param list<array<string,mixed>> $diagnostics
      * @return array<string,mixed>
      */
-    private function page(SectionBuilder $builder, SiteAddresses $addresses, string $file, string $html, array $route, array &$inlineStyles, array &$diagnostics, string $scripts): array
+    private function page(SectionBuilder $builder, SiteAddresses $addresses, string $file, string $html, array $shared, array $route, array &$inlineStyles, array &$diagnostics, string $scripts): array
     {
         $tree = (new SourceTreeParser())->parse($html);
         $name = '' === $route['path'] ? 'home' : str_replace('/', '-', $route['path']);
-        $page = $builder->page($tree['body'], $html, $file, $name, new FormPurpose($scripts));
+        $page = $builder->page($tree['body'], $html, $file, $name, new FormPurpose($scripts), $shared);
         $whole = static fn(SourceNode $node): string => $addresses->markup(substr($html, (int) $node->start, $node->end - (int) $node->start), $file);
 
         $head = array();
@@ -237,7 +273,7 @@ final class OriginalHtmlSite
                 'foot_scripts' => implode('', $page['scripts']),
                 'sprite' => $page['sprite'],
                 'editor_styles' => $editor,
-                'current' => $page['current'],
+                'part_attributes' => $page['part_attributes'],
             ),
         );
     }

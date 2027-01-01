@@ -66,7 +66,7 @@ $check(str_contains($editor, '.trio>figure:not(:where(.wp-block-image)):not(:fir
 
 // The header and footer are shared, and each page knows its own link.
 $check(array('header', 'footer') === array_column($site['template_parts'], 'slug'), 'Both pages share one header and one footer: ' . implode(', ', array_column($site['template_parts'], 'slug')));
-$check(!str_contains($site['template_parts'][0]['content'], 'aria-current') && '/visit/' === ($visit['frame']['current'][0]['href'] ?? ''), 'The mark on the current link is kept per page.');
+$check(!str_contains($site['template_parts'][0]['content'], 'aria-current') && array(array('slug' => 'header', 'tag' => 'a', 'link' => '/visit/', 'nth' => 0, 'set' => array('aria-current' => array(null, 'page')))) === $visit['frame']['part_attributes'], 'The mark on the current link is kept per page.');
 
 // Main with a layout of its own, and forms.
 $check(str_starts_with($visit['content'], '<!-- wp:template-part') && str_contains($visit['content'], '<main class="wp-block-group wide">'), 'A main with a class is a group.');

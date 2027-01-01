@@ -96,7 +96,7 @@ final class Articles
     /**
      * @param string       $entry   The home page, which is never an article.
      * @param list<string> $parents Files that have pages below them.
-     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,unclear:array<string,string>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`.
+     * @return array{articles:array<string,array{date:?string,author:string,categories:list<string>,tags:list<string>}>,unclear:array<string,string>,undated:array<string,string>,fixed:array<string,string>,by_structure:list<string>} The unclear ones no structured data would make articles are also in `fixed`. Those found by their place in a list, not because the site calls them articles, are also in `by_structure`.
      */
     public function find(string $entry, array $parents): array
     {
@@ -111,7 +111,7 @@ final class Articles
             $dated = array_map(strval(...), array_keys(array_filter($alike)));
             $lists[$from] = array('alike' => count($alike) > 1, 'dated' => count($dated) > 1, 'newest_first' => $this->newestFirst((string) $from, $dated), 'marked' => !$this->sameLabel($dated));
         }
-        $articles = $unclear = array();
+        $articles = $unclear = $undated = array();
         foreach ($this->pages as $file => $page) {
             $file = (string) $file;
             if ($file === $entry) continue;
@@ -125,7 +125,10 @@ final class Articles
                 $newestFirst = $newestFirst || $lists[$from]['newest_first'];
                 $marked = $marked || $lists[$from]['marked'];
             }
-            if (!$page['structured'] && !$listed && (null === $page['date'] || !$inList)) continue;
+            if (!$page['structured'] && !$listed && (null === $page['date'] || !$inList)) {
+                if ($inList && null !== $page['unread'] && null === ($page['against'] ?? $page['doubt'])) $undated[$file] = $page['unread'];
+                continue;
+            }
             $reason = $page['against'] ?? ($page['structured'] ? null : $page['doubt']) ?? match (true) {
                 in_array($file, $parents, true) => 'it has pages below it',
                 $page['structured'] => null !== $page['date'] || $inList ? null : 'it gives no date and is in no list of similar pages',
@@ -143,7 +146,7 @@ final class Articles
         }
         if (array() !== $articles) $this->terms($articles);
 
-        return array('articles' => $articles, 'unclear' => $unclear, 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
+        return array('articles' => $articles, 'unclear' => $unclear, 'undated' => $undated, 'fixed' => array_filter($unclear, fn(string|int $file): bool => null !== $this->pages[$file]['against'], ARRAY_FILTER_USE_KEY), 'by_structure' => array_map(strval(...), array_keys(array_filter($articles, fn(string|int $file): bool => !$this->pages[$file]['structured'], ARRAY_FILTER_USE_KEY))));
     }
 
     /** How many of the given pages each page lists. @param list<string> $files @return array<string,int> */
@@ -191,13 +194,13 @@ final class Articles
 
     /**
      * @param array{html:SourceNode,head:SourceNode,body:SourceNode} $tree
-     * @return array{structured:bool,date:?string,marked:bool,several:bool,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,doubt:?string}
+     * @return array{structured:bool,date:?string,marked:bool,several:bool,unread:?string,author:string,categories:list<string>,tags:list<string>,label:string,against:?string,doubt:?string}
      */
     private function read(array $tree, string $file): array
     {
         $data = $this->structured($tree);
         $main = $tree['body']->findTag('main') ?? $tree['body'];
-        $page = $data + array('marked' => false, 'several' => false, 'label' => '', 'against' => null, 'doubt' => null);
+        $page = $data + array('marked' => false, 'several' => false, 'unread' => null, 'label' => '', 'against' => null, 'doubt' => null);
         $nodes = self::reading($main);
         $headings = array_values(array_filter($nodes, static fn(SourceNode $node): bool => 'h1' === $node->tag && $node->hasText()));
         if (1 !== count($headings)) {
@@ -234,6 +237,7 @@ final class Articles
                 foreach (self::parts($node->value) as $part) if (null !== $day = self::day($part)) $dates[$day] = $node;
             }
         }
+        foreach ($top as $node) if ('text' === $node->type && null === self::ancestor($node, array('h1'))) foreach (self::parts($node->value) as $part) if (self::isUnreadDate($part)) $page['unread'] ??= $part;
         $given = null !== $page['date'];
         if (!$given && 1 === count($dates)) $page['date'] = (string) array_key_first($dates);
         if (1 === count($dates)) $page['label'] = self::label(reset($dates), $title);
@@ -436,6 +440,17 @@ final class Articles
         $date = PublicationDate::normalize($text) ?? PublicationDate::fromVisibleText($text);
 
         return null === $date ? null : substr($date, 0, 10);
+    }
+
+    /** Whether a text is a date that day() leaves alone: in numbers only, where day and month look alike, or without its year. */
+    private static function isUnreadDate(string $text): bool
+    {
+        return null === self::day($text) && (self::isInNumbers($text) || (1 === preg_match('/^(?:\D*\b\d{1,2}\b\D*)$/u', $text) && (null !== self::day($text . ' 2000') || null !== self::day($text . ', 2000') || null !== self::day($text . ' de 2000'))));
+    }
+
+    public static function isInNumbers(string $text): bool
+    {
+        return 1 === preg_match('~^\d{1,2}([./-])\d{1,2}\1(?:\d{2}|\d{4})$~', $text);
     }
 
     /** A machine's date: a day, or a moment in UTC when the source gives one. */

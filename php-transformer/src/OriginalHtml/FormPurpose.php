@@ -27,6 +27,8 @@ final class FormPurpose
     /** Visitors answer something in it that no browser sends, or that its script only puts in when it is sent. */
     public const FIELD_NOT_RECEIVED = 'field_not_received';
     public const UNCLEAR = 'unclear';
+    /** It asks for an answer, but no button in it sends it: only a script hears the press. */
+    public const NO_SEND_BUTTON = 'no_send_button';
 
     /** A card's number or code, in a field that does not say so with `autocomplete`: by the name its script knows it by, or by an example of the shape of a card's number. The host checks the same. */
     private const CARD_NAME = '~(?:^|[^a-z])(?:cvc|cvv|csc)2?(?![a-z])|(?:card|(?:^|[^a-z])cc)[^a-z]*(?:num|no(?![a-z])|exp|cvc|cvv|csc)~i';
@@ -51,10 +53,9 @@ final class FormPurpose
             $types[$type] = true;
             if (in_array($type, array('submit', 'image'), true)) $hasButton = true;
             if (self::isAway(Whitespace::trim($node->attribute('formaction') ?? ''))) return $other;
+            if (self::isPrivate($node)) $private = true;
             // What browsers fill in here for the visitor says what it is, in any language.
             $fill = (string) $node->attribute('autocomplete');
-            if (preg_match('~(?:^|\s)(?:cc-[a-z-]+|username|current-password|new-password|one-time-code)(?:\s|$)~i', $fill)) $private = true;
-            if (preg_match(self::CARD_NAME, $node->attribute('name') . ' ' . $node->attribute('id')) || preg_match(self::CARD_EXAMPLE, (string) $node->attribute('placeholder'))) $private = true;
             if ('button' === $node->tag || in_array($type, array('submit', 'image', 'hidden', 'button', 'reset', 'search'), true) || null !== $node->attribute('readonly')) continue;
             $name = $node->attribute('name') ?? $node->attribute('id') ?? '';
             // The theme names a field that has no name, so that it is sent.
@@ -63,8 +64,8 @@ final class FormPurpose
             if (in_array($type, array('email', 'tel'), true) || preg_match('~(?:^|\s)(?:email|tel|tel-national)(?:\s|$)~i', $fill)) $reply = true;
             if (preg_match('~(?:^|\s)(?:name|given-name|family-name)(?:\s|$)~i', $fill)) $named = true;
         }
-        if (!$hasButton) return $other;
-        if ($private || isset($types['password'])) return array('purpose' => self::PRIVATE, 'reply' => $reply);
+        if (!$hasButton) return isset($types['button']) && ($reply || $hasText) && !$private ? array('purpose' => self::NO_SEND_BUTTON, 'reply' => $reply) : $other;
+        if ($private) return array('purpose' => self::PRIVATE, 'reply' => $reply);
         if (count($fields) < 2 && !isset($types['email'])) return $other;
         $handlers = $this->handlers($form);
         $isMessage = $reply || ($named && $hasText) || 0 === stripos($action, 'mailto:') || str_contains($handlers, 'mailto:');
@@ -77,6 +78,35 @@ final class FormPurpose
             !$isMessage => self::UNCLEAR,
             default => self::SENT,
         });
+    }
+
+    /** Whether a field asks for a password, a card or a sign-in. */
+    private static function isPrivate(SourceNode $field): bool
+    {
+        return 'password' === strtolower((string) $field->attribute('type'))
+            || 1 === preg_match('~(?:^|\s)(?:cc-[a-z-]+|username|current-password|new-password|one-time-code)(?:\s|$)~i', (string) $field->attribute('autocomplete'))
+            || 1 === preg_match(self::CARD_NAME, $field->attribute('name') . ' ' . $field->attribute('id'))
+            || 1 === preg_match(self::CARD_EXAMPLE, (string) $field->attribute('placeholder'));
+    }
+
+    /**
+     * Parts of a page that ask for an email address, a phone number or a text and have a button, but are in no form.
+     *
+     * @return list<SourceNode>
+     */
+    public static function withoutForm(SourceNode $body): array
+    {
+        $found = array();
+        foreach ($body->findAll(static fn(SourceNode $node): bool => ('textarea' === $node->tag || ('input' === $node->tag && in_array(strtolower((string) $node->attribute('type')), array('email', 'tel'), true))) && null === $node->attribute('readonly') && null === $node->attribute('form')) as $field) {
+            $part = null;
+            for ($up = $field->parent; null !== $up && !in_array($up->tag, array('main', 'body'), true); $up = $up->parent) {
+                if ('form' === $up->tag) continue 2;
+                if (null === $part && null !== $up->find(static fn(SourceNode $node): bool => 'button' === $node->tag || ('input' === $node->tag && in_array(strtolower((string) $node->attribute('type')), array('button', 'submit'), true)))) $part = $up;
+            }
+            if (null !== $part && null === $part->find(self::isPrivate(...))) $found[spl_object_id($part)] = $part;
+        }
+
+        return array_values($found);
     }
 
     /** Whether an address is that of another service. */
