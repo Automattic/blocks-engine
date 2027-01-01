@@ -712,6 +712,16 @@ final class AuthorStylesheetProjector
     }
 
     /**
+     * The arms of an author's selector as a projection writes them that made none of the folds of this one.
+     *
+     * @return list<string>
+     */
+    public function unmovedArms(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        return array_values(array_unique(array_map('trim', $this->selectors->unmovedArms($selector, $context))));
+    }
+
+    /**
      * A restated wrapper fold keeps declarations its child's own values
      * shadowed off the child ({@see AuthorSelectorProjectionState::restatedSelectorExclusions()}).
      * The rule splits in place: the other declarations keep the authored

@@ -15,8 +15,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $css = 'div,h2,p{margin:0;padding:0}button{border:0;background:#fff}.rows{display:grid}'
     . '.around>.outer{position:relative;left:63px}.inner{display:grid;grid-template-rows:min-content 1fr;position:static}.inner>.rows{align-self:start}'
-    . '[data-part$=Content]>:not([data-part$=-grid]){pointer-events:auto}';
-$page = static function (string $name, string $inside = '', string $beside = '') use ($css): array {
+    . '%s';
+$page = static function (string $name, string $inside = '', string $beside = ''): array {
     $html = '<html><head><link rel="stylesheet" href="s.css"></head><body><button class="skip">Skip to content</button><header><p>Head</p></header><main data-blocks-engine-node-id="m"><p>Intro</p>'
         . '<div class="around" data-blocks-engine-node-id="h"><div class="outer" data-part="aContent" data-blocks-engine-node-id="w"><div class="inner" data-part="bContent" data-blocks-engine-node-id="c">'
         . '<div class="rows" data-blocks-engine-node-id="r"><h2 data-blocks-engine-node-id="t">' . $name . '</h2><p data-blocks-engine-node-id="p">One session</p>' . $inside . '</div></div>' . $beside . '</div></div></main><footer><p>Foot</p></footer></body></html>';
@@ -32,8 +32,9 @@ $page = static function (string $name, string $inside = '', string $beside = '')
         )),
     );
 };
-$compile = static function (array ...$pages) use ($css): array {
-    return (new ArtifactCompiler())->compile(array('files' => array_merge(array(array('path' => 's.css', 'kind' => 'css', 'content' => $css)), ...$pages)))->toArray();
+$rule = '';
+$compile = static function (array ...$pages) use ($css, &$rule): array {
+    return (new ArtifactCompiler())->compile(array('files' => array_merge(array(array('path' => 's.css', 'kind' => 'css', 'content' => sprintf($css, $rule))), ...$pages)))->toArray();
 };
 $control = static function (string $markup, string $label): string {
     return 1 === preg_match('/<!-- wp:button \{(?:(?!-->).)*?(blocks-engine-control-[a-f0-9]+-\d+)(?:(?!<!-- \/wp:button).)*>' . $label . '<\/button>/s', $markup, $match) ? $match[1] : '';
@@ -41,18 +42,21 @@ $control = static function (string $markup, string $label): string {
 $moved = static fn (array $result): string => implode("\n", array_map(static fn (array $asset): string => 1 <= preg_match_all('/[^{}]*\{[^{}]*pointer-events:auto[^}]*\}/', (string) ($asset['content'] ?? ''), $rules) ? implode("\n", $rules[0]) : '', $result['assets']));
 $failures = array();
 
-$kept = $compile($page('index', '', '<p>Beside</p>'));
-$folded = $compile($page('index'));
-if (str_contains($kept['serialized_blocks'], 'outer inner') || ! str_contains($folded['serialized_blocks'], 'outer inner')) $failures[] = 'the two pages do not differ in the folded box';
-$name = $control($kept['serialized_blocks'], 'Skip to content');
-if ('' === $name || $name !== $control($folded['serialized_blocks'], 'Skip to content')) $failures[] = 'a button outside the folded box is named after that box';
-if (str_contains($moved($folded), 'blocks-engine-control-')) $failures[] = 'the rule of the folded box names a button outside it';
+// Once folded, the box is named by its attribute's marker, or by the classes of both boxes.
+foreach (array('an attribute' => '[data-part$=Content]>:not([data-part$=-grid]){pointer-events:auto}', 'two classes' => '.outer>.inner>:not(.none){pointer-events:auto}') as $case => $rule) {
+    $kept = $compile($page('index', '', '<p>Beside</p>'));
+    $folded = $compile($page('index'));
+    if (str_contains($kept['serialized_blocks'], 'outer inner') || ! str_contains($folded['serialized_blocks'], 'outer inner')) $failures[] = $case . ': the two pages do not differ in the folded box';
+    $name = $control($kept['serialized_blocks'], 'Skip to content');
+    if ('' === $name || $name !== $control($folded['serialized_blocks'], 'Skip to content')) $failures[] = $case . ': a button outside the folded box is named after that box';
+    if (str_contains($moved($folded), 'blocks-engine-control-')) $failures[] = $case . ': the rule of the folded box names a button outside it';
 
-$inside = $compile($page('index', '<button class="own" data-blocks-engine-node-id="b">Book</button>'));
-if (! str_contains($inside['serialized_blocks'], 'outer inner')) $failures[] = 'the box with a button of its own no longer folds';
-$own = $control($inside['serialized_blocks'], 'Book');
-if ('' === $own || ! str_contains($moved($inside), $own)) $failures[] = 'the rule of the folded box lost the button inside it';
-if ($name !== $control($inside['serialized_blocks'], 'Skip to content')) $failures[] = 'a button outside the folded box is named after the button inside it';
+    $inside = $compile($page('index', '<button class="own" data-blocks-engine-node-id="b">Book</button>'));
+    if (! str_contains($inside['serialized_blocks'], 'outer inner')) $failures[] = $case . ': the box with a button of its own no longer folds';
+    $own = $control($inside['serialized_blocks'], 'Book');
+    if ('' === $own || ! str_contains($moved($inside), $own)) $failures[] = $case . ': the rule of the folded box lost the button inside it';
+    if ($name !== $control($inside['serialized_blocks'], 'Skip to content')) $failures[] = $case . ': a button outside the folded box is named after the button inside it';
+}
 
 if (array() !== $failures) {
     fwrite(STDERR, "restated-wrapper-fold-control-identity:\n- " . implode("\n- ", $failures) . "\n");

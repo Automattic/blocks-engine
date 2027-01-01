@@ -21,7 +21,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -835,9 +834,18 @@ final class WrapperCoalescer
         // name: two wrappers told apart by a value keep separate rules.
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
-            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', AuthorSelectorProjectionState::RESTATED_WRAPPER_IDENTITY . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        // A rule that moved names both boxes at once, and the marker of the one
+        // left: elsewhere a box can have the classes of both without a fold.
+        $foldedClass = '';
+        if (array() !== array_filter(array_merge(array(), ...array_values($decision['arms'])), RestatedWrapperFold::namesFoldedBox(...))) {
+            $foldedClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-arms:' . json_encode($decision['arms'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
         foreach ($decision['arms'] as $selector => $arms) {
-            foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
+            foreach ($arms as $arm) {
+                $written = '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass);
+                $projections->addRestatedSelectorArm($selector, '' === $foldedClass ? $written : RestatedWrapperFold::markedArm($written, $foldedClass), $arm, $element->getNodePath() ?? '');
+            }
         }
         // A wrapper declaration the child's own value shadowed stays off the
         // child: the rule spares the element carrying this marker.
@@ -877,7 +885,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $sparedClass, $rigidClass)), ...$linkCarriers);
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $foldedClass, $exclusionClass, $sparedClass, $rigidClass)), ...$linkCarriers);
         if ('core/buttons' === ($childBlock['blockName'] ?? null) && in_array('width', array_merge(...array_values($decision['exclusions'])), true)) {
             foreach (SourceDom::tokens((string) $childAttrs['className']) as $class) $this->session->generatedSupportStylesheetState()->releaseButtonsBlockWidth($class);
         }

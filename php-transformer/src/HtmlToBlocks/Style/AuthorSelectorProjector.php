@@ -390,6 +390,12 @@ final class AuthorSelectorProjector
         return $projected;
     }
 
+    /** @return array<int, string> The selector's own arms, without those of folded wrappers and whatever it spares. */
+    public function unmovedArms(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        return array_merge(...array_map(static fn (string $arm): array => CssStylesheetTransformer::splitSelectorList($arm) ?? array($arm), $this->rememberedSelectorArms($selector, $context, false, true, true)));
+    }
+
     /**
      * {@see projectSelectorArms()}, once per context, selector and flags,
      * with a colour-only rule apart where its arms differ. The
@@ -2363,10 +2369,10 @@ final class AuthorSelectorProjector
         }
         $markers = array();
         $hasNonProjected = false;
-        // A folded wrapper's marker stands on the box that took its place, which
-        // no source element shows. It is there all the same: the rule reaches
-        // what that wrapper holds, never a control elsewhere on the page.
-        $folded = $context->selectorProjections->restatedWrapperPathsNamedBy(substr($selector, 0, (int) $rightmost['start']));
+        // A folded wrapper's classes, id or marker stand on the box that took its
+        // place, which no source element shows. They are there all the same: the
+        // rule reaches what that wrapper holds, never a control elsewhere.
+        $folded = $context->selectorProjections->restatedArmWrappers($selector);
         foreach ( $this->matchingSourceElements($leafSelector, $leafParsed, $context) as $element ) {
             $path = $context->authorStyles->sourcePath($element);
             $marker = $context->selectorProjections->controlMarker($path);

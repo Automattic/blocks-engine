@@ -743,22 +743,50 @@ final class AuthorSelectorProjectionState
      * to keep matching the same elements. Keyed by the authored selector,
      * whitespace-normalized; every rule with that selector gains the arms.
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, array<string, true>>> By selector and the arm as it was proven, the arms as they are written.
      */
     private array $restatedSelectorArms = array();
 
-    public function addRestatedSelectorArm(string $selector, string $arm): void
+    /** @var array<string, array<string, true>> By arm, the source paths of the folded wrappers it stands for. */
+    private array $restatedArmWrappers = array();
+
+    /**
+     * @param string $proven The arm as the proof of the fold read it.
+     * @param string $wrapperPath The source path of the wrapper whose fold needs the arm.
+     */
+    public function addRestatedSelectorArm(string $selector, string $arm, string $proven, string $wrapperPath): void
     {
-        $this->restatedSelectorArms[self::restatedSelectorKey($selector)][trim($arm)] = true;
+        $this->restatedSelectorArms[self::restatedSelectorKey($selector)][trim($proven)][trim($arm)] = true;
+        $this->restatedArmWrappers[self::restatedSelectorKey($arm)][$wrapperPath] = true;
     }
 
-    /** @return list<string> */
+    /**
+     * The source paths of the folded wrappers the selector is an arm for.
+     *
+     * @return list<string>
+     */
+    public function restatedArmWrappers(string $selector): array
+    {
+        return array() === $this->restatedArmWrappers ? array() : array_map('strval', array_keys($this->restatedArmWrappers[self::restatedSelectorKey(self::splitExclusionGuard($selector)[0])] ?? array()));
+    }
+
+    /** @return list<string> The arms as they are written, with the exception the selector has. */
     public function restatedSelectorArms(string $selector): array
     {
         if ( array() === $this->restatedSelectorArms ) {
             return array();
         }
-        return array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
+        [$selector, $exception] = self::splitExclusionGuard($selector);
+        return array_map(
+            static fn (int|string $arm): string => $arm . $exception,
+            array_keys(array_merge(array(), ...array_values($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array())))
+        );
+    }
+
+    /** @return list<string> The arms of the selector as the proofs of their folds read them, for the fold of a box around one. */
+    public function provenSelectorArms(string $selector): array
+    {
+        return array() === $this->restatedSelectorArms ? array() : array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
     }
 
     /**
@@ -793,6 +821,20 @@ final class AuthorSelectorProjectionState
     }
 
     /**
+     * The selector as authored, and the guard {@see restatedExclusionGuard()}
+     * put behind it: what moved with a fold is known by the authored one.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function splitExclusionGuard(string $selector): array
+    {
+        $selector = trim($selector);
+        return str_ends_with($selector, '))') && 1 === preg_match('/:where\(:not\(\.blocks-engine-attribute-[\w-]+(?:,\.blocks-engine-attribute-[\w-]+)*\)\)$/', $selector, $guard)
+            ? array( substr($selector, 0, -strlen($guard[0])), $guard[0] )
+            : array( $selector, '' );
+    }
+
+    /**
      * The guard {@see restatedExclusionGuard()} put on the selectors of a
      * rule, for an arm built from the matched elements instead of from the
      * selector's text.
@@ -811,6 +853,42 @@ final class AuthorSelectorProjectionState
     }
 
     /**
+     * What the rules keep off folded children, for the other projections of
+     * the same stylesheets ({@see \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\FoldedBoxRuleReach}).
+     *
+     * A rule kept off a child is kept off it in the form that moved with
+     * another fold too.
+     *
+     * @param callable(string): list<string> $projected How a projection without the folded child writes a selector.
+     * @return array<string, array{properties: list<string>|null, tokens: list<string>, selectors: array<string, list<string>>}> By marker; null properties for a rule kept off what is inside.
+     */
+    public function foldedBoxRules(callable $projected): array
+    {
+        $rules = array();
+        $selectors = array();
+        // Another projection may have compiled the rule to the same class, or kept the author's selector.
+        $written = fn (string $selector): array => array_values(array_unique(array_merge(
+            ...array_map($projected, array_unique(array( $selector, $this->sourceSelector($selector), ...$this->restatedSelectorArms($selector) )))
+        )));
+        foreach ( $this->restatedSelectorExclusions as $selector => $properties ) {
+            foreach ( $properties as $property => $markers ) {
+                foreach ( $markers as $marker => $_ ) {
+                    $rules[$marker] ??= array( 'properties' => array(), 'tokens' => array(), 'selectors' => array() );
+                    if ( ! in_array($property, $rules[$marker]['properties'], true) ) $rules[$marker]['properties'][] = $property;
+                    foreach ( $selectors[$selector] ??= $written((string) $selector) as $arm ) $rules[$marker]['selectors'][$arm][] = $property;
+                }
+            }
+        }
+        foreach ( $this->restatedSparedInside as $selector => $markers ) {
+            foreach ( $markers as $marker => $tokens ) {
+                $rules[$marker] ??= array( 'properties' => null, 'tokens' => $tokens, 'selectors' => array() );
+                foreach ( $selectors[$selector] ??= $written((string) $selector) as $arm ) $rules[$marker]['selectors'][$arm] = array();
+            }
+        }
+        return $rules;
+    }
+
+    /**
      * The markers of folded children that do not stand for their wrapper in
      * an authored selector, with the classes and id they took from it. The
      * selector reaches inside them through its restated arms only.
@@ -825,9 +903,20 @@ final class AuthorSelectorProjectionState
         $this->restatedSparedInside[self::restatedSelectorKey($selector)][$marker] = $tokens;
     }
 
-    public function sparesInsideRestated(string $selector): bool
+    /**
+     * Whether the selector is kept out of a box one of the wrappers at the paths folded into.
+     *
+     * @param list<string> $wrapperPaths
+     */
+    public function sparesInsideRestated(string $selector, array $wrapperPaths): bool
     {
-        return array() !== $this->restatedSparedInside && isset($this->restatedSparedInside[self::restatedSelectorKey($selector)]);
+        $markers = array() === $this->restatedSparedInside ? array() : $this->restatedSparedInside[self::restatedSelectorKey($selector)] ?? array();
+        foreach ( array() === $markers ? array() : $wrapperPaths as $path ) {
+            foreach ( $this->stableAttributeMarkers[$path] ?? array() as $marker ) {
+                if ( isset($markers[$marker]) ) return true;
+            }
+        }
+        return false;
     }
 
     /** The authored selector, kept out of the folded children it must reach nothing inside of. */
@@ -836,7 +925,7 @@ final class AuthorSelectorProjectionState
         if ( array() === $this->restatedSparedInside ) {
             return $selector;
         }
-        $markers = $this->restatedSparedInside[self::restatedSelectorKey($selector)] ?? array();
+        $markers = $this->restatedSparedInside[self::restatedSelectorKey(self::splitExclusionGuard($selector)[0])] ?? array();
         return array() === $markers ? $selector : (self::sparingSelector($selector, $markers) ?? $selector);
     }
 
@@ -1735,32 +1824,6 @@ final class AuthorSelectorProjectionState
             return $this->stableAttributeMarkers[$path][$stableIdentity] ?? '';
         }
         return $this->attributeMarkers[$path] ?? (array_values($this->stableAttributeMarkers[$path] ?? array())[0] ?? '');
-    }
-
-    /** What the identity of a folded wrapper's own marker starts with. */
-    public const RESTATED_WRAPPER_IDENTITY = 'restated-wrapper-fold:';
-
-    /**
-     * The source paths of the folded wrappers whose marker the selector names.
-     *
-     * @return list<string>
-     */
-    public function restatedWrapperPathsNamedBy(string $selector): array
-    {
-        if ( ! str_contains($selector, '.blocks-engine-attribute-') ) {
-            return array();
-        }
-        $paths = array();
-        foreach ( $this->stableAttributeMarkers as $path => $markers ) {
-            foreach ( $markers as $identity => $marker ) {
-                if ( str_starts_with((string) $identity, self::RESTATED_WRAPPER_IDENTITY)
-                    && 1 === preg_match('/\.' . preg_quote($marker, '/') . '(?![\w-])/', $selector) ) {
-                    $paths[] = (string) $path;
-                    break;
-                }
-            }
-        }
-        return $paths;
     }
 
     /** @param list<string> $markers */
