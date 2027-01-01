@@ -135,7 +135,8 @@ final class TabTriggerPresentation
         $declarations = $this->withoutElementRuleRestatements($base, $declarations);
         $declarations = self::withoutUndrawnBorderPaint($declarations, $look, $selected, ...array_values($own));
         $width = $this->cellWidth($base);
-        if ('' !== $width) {
+        // Tabs without a look of their own need no class for a default width.
+        if ('' !== $width && ('auto' !== $width || array() !== $declarations)) {
             $declarations['width'] = $width;
         }
         // core/tab-list sets `flex-grow` and `flex-basis` on its buttons to
@@ -757,30 +758,15 @@ final class TabTriggerPresentation
     }
 
     /**
-     * The width a trigger takes as an item of its source tab list. core sizes
-     * its tab buttons `max-content`; a source grid item stretches to its cell
-     * unless the author sized or aligned it.
+     * The width a trigger has in the source. core sizes its tab buttons
+     * `max-content`; a button the author did not size is `auto`, which fills
+     * the cell of a grid, also of one that only a phone shows.
      */
     private function cellWidth(DOMElement $trigger): string
     {
         $authored = trim((string) ($this->presentation->authorStructuralDeclarations($trigger)['width'] ?? ''));
-        if ('' !== $authored) {
-            return CssValueInspector::carriableDeclarationValue($authored);
-        }
-        $list = $trigger->parentNode;
-        if (! $list instanceof DOMElement) {
-            return '';
-        }
-        $listDeclarations = $this->presentation->structuralPresentationDeclarations($list);
-        $itemDeclarations = $this->presentation->structuralPresentationDeclarations($trigger);
-        $stretches = static fn (string $value, array $stretching): bool => in_array(CssValueInspector::comparable($value), $stretching, true);
-        if (! in_array(CssValueInspector::declared($listDeclarations, 'display'), array('grid', 'inline-grid'), true)
-            || ! $stretches((string) ($listDeclarations['justify-items'] ?? ''), array('', 'normal', 'stretch', 'legacy'))
-            || ! $stretches((string) ($itemDeclarations['justify-self'] ?? ''), array('', 'auto', 'normal', 'stretch'))) {
-            return '';
-        }
 
-        return 'auto';
+        return '' === $authored ? 'auto' : CssValueInspector::carriableDeclarationValue($authored);
     }
 
     /**
