@@ -452,6 +452,8 @@ final class ButtonsPattern
             || ( $button->hasAttribute('data-blocks-engine-collection-choice')
                 && ! empty(json_decode($button->getAttribute('data-blocks-engine-collection-choice'), true)['active']['expansion']) )
             || $buttons->isRuntimeDomTarget($button) || $buttons->isRuntimeDomTarget($element)
+            // Its own conversion keeps what a press does.
+            || $buttons->hasCapturedAction($button)
             || null !== $this->guardedWrappedButtonAnchor($button)
             || $this->hasUnportedRuntimeHandler($button)
             || ! $buttons->isUnconditionalFlexRow($element) ) {
