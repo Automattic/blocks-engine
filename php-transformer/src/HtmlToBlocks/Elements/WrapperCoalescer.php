@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -823,7 +824,7 @@ final class WrapperCoalescer
         // name: two wrappers told apart by a value keep separate rules.
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
-            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', AuthorSelectorProjectionState::RESTATED_WRAPPER_IDENTITY . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         foreach ($decision['arms'] as $selector => $arms) {
             foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
         }
