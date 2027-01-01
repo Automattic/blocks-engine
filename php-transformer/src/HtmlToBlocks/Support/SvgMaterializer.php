@@ -1723,7 +1723,8 @@ final class SvgMaterializer implements SvgElementMaterializer
      * `.button svg{margin-right:8px}`, and the frame such a rule draws around
      * it (`.time svg{padding:6px;border:1px solid;border-radius:50%}`).
      * No such rule reaches the RichText image.
-     * Without specificity, any author rule that does reach it wins.
+     * At the weight of a tag it outranks a `*` reset, as the source rule does,
+     * and any author rule for the image wins.
      */
     private function richTextImagePlacement(DOMElement $element): string
     {
@@ -1758,16 +1759,25 @@ final class SvgMaterializer implements SvgElementMaterializer
         $rules[''] += array_map(CssValueInspector::withoutImportant(...), $agreed);
         $css = '';
         foreach ( $rules as $condition => $declarations ) {
-            if ( array() === $declarations ) {
-                continue;
-            }
-            $stated = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-            $carried = $this->carriedCustomPropertyDeclarations($element, $stated);
-            $rule = ':where(.{carrier}){' . ('' === $carried ? '' : $carried . ';') . $stated . '}';
-            $css .= '' === $condition ? $rule : $this->wrapInConditions($rule, explode('{', $condition));
+            $css .= $this->richTextImageRule($element, 'img:where(.{carrier})', array_filter($declarations, static fn (string $property): bool => ! str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), (string) $condition);
+            // A `*{margin:0}` reset carries the weight of a class in the output.
+            $css .= $this->richTextImageRule($element, 'img.{carrier}', array_filter($declarations, static fn (string $property): bool => str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), (string) $condition);
         }
 
         return $css;
+    }
+
+    /** @param array<string, string> $declarations */
+    private function richTextImageRule(DOMElement $element, string $selector, array $declarations, string $condition): string
+    {
+        if ( array() === $declarations ) {
+            return '';
+        }
+        $stated = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
+        $carried = $this->carriedCustomPropertyDeclarations($element, $stated);
+        $rule = $selector . '{' . ('' === $carried ? '' : $carried . ';') . $stated . '}';
+
+        return '' === $condition ? $rule : $this->wrapInConditions($rule, explode('{', $condition));
     }
 
     /**
