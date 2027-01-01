@@ -354,6 +354,10 @@ final class InlineContentElementConverter implements ElementConverter
         // supplying its source element does not make the carrier's strut safe.
         if ($this->isBlockifiedInlineItem($element)) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
+            // RichText dissolves a span; any other tag stays and is the item.
+            if (null === $sourceElement && 'span' !== strtolower($element->tagName)) {
+                $attrs['className'] .= ' ' . SourceBlockAttributeProjector::KEPT_TAG_ITEM_CLASS;
+            }
         }
         if ($retainAlignment) {
             $presentation = $this->styleResolver->presentationAttributes($element);

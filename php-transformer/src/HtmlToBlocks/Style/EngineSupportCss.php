@@ -258,6 +258,14 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+            if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::KEPT_TAG_ITEM_CLASS) ) {
+                // The kept element takes the rules for its tag (`footer
+                // small{order:3}`), so it has to be the item, as a link is. In
+                // the editor the paragraph needs a box to take focus.
+                $item = ':where(p.' . SourceBlockAttributeProjector::KEPT_TAG_ITEM_CLASS . ')';
+                $parts[] = $item . '{display:contents}'
+                    . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::KEPT_TAG_ITEM_CLASS . ')[contenteditable="true"]{display:block}';
+            }
         }
         if (str_contains($serializedBlocks, RichTextMaterializer::BLOCK_WRAPPER_CLASS)) {
             // Zero specificity: any author display (flex, none) still wins.
