@@ -74,6 +74,12 @@ final class DataAttributeReferences
             || self::documentScriptsMatch($session, $element, '/(?<![a-z0-9])' . $key . '(?![a-z0-9])/i');
     }
 
+    /** Whether a document script names the custom property. */
+    public static function isPropertyScriptReferenced(HtmlTransformerSession $session, DOMElement $element, string $property): bool
+    {
+        return self::documentScriptsMatch($session, $element, '/' . preg_quote($property, '/') . '(?![\\w-])/');
+    }
+
     /** Whether a document script names the id, as a whole string or in a selector. */
     public static function isIdScriptReferenced(HtmlTransformerSession $session, DOMElement $element, string $id): bool
     {

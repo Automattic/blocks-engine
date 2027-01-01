@@ -1214,9 +1214,11 @@ final class WrapperDecision
                 }
                 return false;
             }, 'no_box_tree_evidence'),
-            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, $movedTag, &$sourceChild, &$attrs, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, $identity, $movedTag, &$sourceChild, &$attrs, &$detail): bool {
                 // A frame that only fills its parent leaves with its sizes.
-                $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array() : $this->styleResolver->presentationAttributes($wrapper);
+                // A display that says nothing leaves with the wrapper too.
+                $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array()
+                    : $this->styleResolver->presentationAttributes($wrapper, $identity->inlineDisplayIsInitial($wrapper) ? array('display') : array());
                 $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'), '' === $movedTag ? array() : array('tagName'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);
