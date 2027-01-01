@@ -177,7 +177,7 @@ foreach (array(
     'nothing' => array($part, '', false),
 ) as $name => list($html, $script, $isEnding)) {
     $site = $compile($ask . $html, $script);
-    $check(str_contains($site['pages'][0]['content'], 'data-send="wordpress">') && !str_contains($site['pages'][0]['content'], 'data-send-step') && $isEnding === array_key_exists('original_html_form_own_ending_left_out', $codes($site)), 'Sent at once: ' . $name . ' ' . json_encode($site['diagnostics']));
+    $check(str_contains($site['pages'][0]['content'], 'data-send="wordpress"' . ('the mail app' === $name ? ' data-send-else="mail">' : '>')) && !str_contains($site['pages'][0]['content'], 'data-send-step') && $isEnding === array_key_exists('original_html_form_own_ending_left_out', $codes($site)), 'Sent at once: ' . $name . ' ' . json_encode($site['diagnostics']));
 }
 $check(array('Not sent yet.') === $near($compile($ask . $part, $steps['a part shown'])), 'The words of the review count as near.');
 
