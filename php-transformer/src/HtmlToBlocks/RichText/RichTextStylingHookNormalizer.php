@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceEle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -715,6 +716,12 @@ final class RichTextStylingHookNormalizer
                     $wrapper->removeAttribute('class');
                     break;
                 }
+            }
+            // The paragraph is the flex or grid item now, so the rules for the
+            // tag it took over (`footer span{order:3}`) follow it.
+            if ( 'span' === strtolower($wrapper->tagName) && $this->session->authorStyleAnalysis()->namesType('span')
+                && in_array(SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], EngineMarker::subjectTagClass('span'));
             }
             SourceDom::unwrapElement($wrapper);
         }
