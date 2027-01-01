@@ -873,7 +873,9 @@ final class AuthorSelectorProjector
             $carrier = ':where(.' . $class . ')';
             $span = $tokens['compound_spans'][$index];
             $inCarrier = static fn (string $at): string => substr($selector, 0, $span['start']) . $at . '>' . $subject . substr($selector, $span['end']);
-            if ( ! $this->matchesEmittedMarkup($inCarrier($carrier), $context) ) {
+            // A state (`:hover`) is not part of the emitted markup.
+            $resting = $inCarrier($carrier);
+            if ( ! $this->matchesEmittedMarkup(preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $resting) ?? $resting, $context) ) {
                 continue;
             }
             foreach ( $arms as $at => $arm ) {
