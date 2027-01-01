@@ -32,14 +32,16 @@ final class DeclarativeProseColumns
      * beside its image or sidebar); text in any other one (`cell`: cards,
      * panels) only shows how wide that cell is. `centered` is the width of a column that
      * normal flow centers through a fixed `width`, which no `max-width` states.
-     * `text` is a digest of all the text a column holds.
+     * `text` is a digest of all the text a column holds. `measure` is a
+     * fallback for a character-capped paragraph whose font determines its
+     * width; it preserves the cap in CSS rather than guessing glyph metrics.
      *
-     * @return array{centered:float|null,columns:list<array{viewport:int,left:float,width:float,text:string,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
+     * @return array{centered:float|null,measure:list<array{viewport:int,left:float,right:float,cap:string,font_size:string}>,columns:list<array{viewport:int,left:float,width:float,text:string,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
         $columns = array();
-        $candidates = array();
+        $candidates = $measures = array();
         // A paragraph authored later carries no source class: only the rules a
         // bare paragraph matches style it.
         $bare = $body->ownerDocument?->createElement('p') ?: null;
@@ -49,7 +51,7 @@ final class DeclarativeProseColumns
             $best = $page = null;
             $first = count($candidates);
             $total = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false, bool $cell = false) use (&$visit, &$page, &$total, &$candidates, $body, $resolver, $viewport, $bare, $rem, $titles): void {
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false, bool $cell = false) use (&$visit, &$page, &$total, &$candidates, &$measures, $body, $resolver, $viewport, $bare, $rem, $titles): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'left', 'right', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 // A length a custom property supplies (a site's max content
@@ -97,7 +99,14 @@ final class DeclarativeProseColumns
                     && ('p' !== $tag || null === $bare || $cap !== CssValueInspector::declared($resolver->authorViewport->atViewport($bare, array('max-width'), $viewport), 'max-width'))
                 ) {
                     $max = $length($cap);
-                    if (null === $max) return;
+                    if (null === $max) {
+                        if ('p' === $tag && !$inGrid && !$flexItem && !$rtl && !$fixed && null === $authored && 'auto' !== $ml && !isset($measures[$viewport])) {
+                            $start = $left + ($length($ml) ?? 0);
+                            $measure = self::characterMeasure($element, $body, $resolver, $viewport, $start, $width, $cap, $s, $titles);
+                            if (null !== $measure) $measures[$viewport] = $measure + array('element' => $element);
+                        }
+                        return;
+                    }
                     $width = min($width, $max);
                 }
                 // The end margin gives way when a box does not fill its
@@ -176,11 +185,40 @@ final class DeclarativeProseColumns
         // keeps its margins, at every viewport the column is resolved at. A
         // fixed width stays centered at every viewport, in a grid too.
         $positioned = array_filter($columns, static fn(array $column): bool => ($column['grid'] && !$column['fixed']) || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
+        $measure = array();
+        if (isset($measures[390], $measures[1440]) && $measures[390]['element']->isSameNode($measures[1440]['element'])
+            && $measures[390]['cap'] === $measures[1440]['cap'] && $measures[390]['font_size'] === $measures[1440]['font_size']) {
+            foreach ($measures as $box) $measure[] = array_diff_key($box, array('element' => true));
+        }
         if (array() === $positioned) {
             $widest = end($columns);
-            return array('columns' => array(), 'candidates' => $candidates, 'centered' => false !== $widest && $widest['fixed'] ? $widest['width'] : null);
+            return array('columns' => array(), 'candidates' => $candidates, 'measure' => $measure, 'centered' => false !== $widest && $widest['fixed'] ? $widest['width'] : null);
         }
-        return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'centered' => null);
+        return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'measure' => array(), 'centered' => null);
+    }
+
+    /**
+     * Carry a simple `ch` cap only for a block paragraph at the start edge
+     * using the surrounding font. The content width stays a browser decision.
+     *
+     * @param array<string,string> $styles
+     * @param \SplObjectStorage<DOMElement, ?string> $titles
+     * @return array{viewport:int,left:float,right:float,cap:string,font_size:string}|null
+     */
+    private static function characterMeasure(DOMElement $element, DOMElement $body, StyleResolver $resolver, int $viewport, float $left, float $available, string $cap, array $styles, \SplObjectStorage $titles): ?array
+    {
+        if (!preg_match('/^(?:\d+|\d*\.\d+)ch$/D', $cap) || (float) $cap <= 0 || $available <= 0 || $left < 0
+            || !in_array($styles['display'] ?? '', array('', 'block'), true) || 'relative' === ($styles['position'] ?? '')
+            || '' === trim($element->textContent) || self::isListed($element, $titles)) return null;
+        $right = $viewport - $left - $available;
+        if ($right < -0.001) return null;
+        $type = $resolver->authorViewport->atViewport($element, array('font-size', 'float'), $viewport);
+        $fontSize = $type['font-size'] ?? '';
+        if (!in_array($type['float'] ?? '', array('', 'none'), true) || !preg_match('/^(?:\d+|\d*\.\d+)(?:px|rem)$/D', $fontSize) || (float) $fontSize <= 0) return null;
+        foreach (array('font-family', 'font-weight', 'font-style', 'font-stretch') as $property) {
+            if ($resolver->typography()->resolvedInheritedTypographyValue($element, $property) !== $resolver->typography()->resolvedInheritedTypographyValue($body, $property)) return null;
+        }
+        return array('viewport' => $viewport, 'left' => round($left, 3), 'right' => round(max(0, $right), 3), 'cap' => $cap, 'font_size' => $fontSize);
     }
 
     /** The length of the body text an element shows at a viewport, outside page chrome. */
