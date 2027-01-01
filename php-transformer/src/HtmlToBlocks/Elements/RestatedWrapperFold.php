@@ -582,16 +582,19 @@ final class RestatedWrapperFold
             foreach (array_unique(array_map('strtolower', array_map('strval', array_keys(SourceDeclarations::parse($style))))) as $property) $swapped[$property] = ($swapped[$property] ?? 0) + 1;
         }
         // The wrapper's inline style would be the child's, which another device
-        // replaces whole: every device's own has to state what it states.
-        foreach (array_keys(RestatedWrapperIdentity::provableInlineDeclarations($wrapper) ?? array()) as $property) {
-            if (count($styles) !== ($swapped[strtolower((string) $property)] ?? 0)) return self::INLINE_RULE;
+        // replaces whole: every device's own has to state what it states, or
+        // none says anything about it and the fold states it on all of them.
+        $fontSwapped = isset($swapped['font']) || isset($swapped['font-size']);
+        foreach (RestatedWrapperIdentity::provableInlineDeclarations($wrapper) ?? array() as $property => $value) {
+            if (count($styles) === ($swapped[strtolower((string) $property)] ?? 0)) continue;
+            if ($fontSwapped && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value)) return self::INLINE_RULE;
+            foreach (array_keys($swapped) as $own) if (self::covers((string) $property, (string) $own) || self::covers((string) $own, (string) $property)) return self::INLINE_RULE;
         }
         if (array() === $swapped) return null;
 
         $this->stateSatisfied = true;
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
         $reached = array_diff_key($this->matched($wrapper, $cache, array()), $this->matched($child, $cache, array()));
-        $fontSwapped = isset($swapped['font']) || isset($swapped['font-size']);
         $important = array();
         foreach ($reached as $entry) {
             foreach ($entry['declarations'] as $property => $value) if (1 === preg_match('/!\s*important\s*$/i', (string) $value)) $important[strtolower((string) $property)] = true;

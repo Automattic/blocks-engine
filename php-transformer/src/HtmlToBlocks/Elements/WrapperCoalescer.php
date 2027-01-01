@@ -888,6 +888,17 @@ final class WrapperCoalescer
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
         $childAttrs = ArrayField::array($childBlock, 'attrs');
+        // A device's own inline style replaces the one the wrapper's is now part of.
+        $record = $sourceChild->getAttribute(CaptureEvidence::DEVICE_INLINE);
+        if ('' !== $record && ! $evidence->isPassThroughFrame($element, $sourceChild)) {
+            $stated = $record;
+            foreach (array_diff_key(RestatedWrapperIdentity::provableInlineDeclarations($element) ?? array(), SourceDeclarations::inline($sourceChild)) as $property => $value) {
+                if (('display' === $property && true === $this->restatedIdentity?->inlineDisplayIsInitial($element)) || (str_starts_with($property, 'padding') && CssValueInspector::isZeroLength($value))) continue;
+                $stated = SourceDeclarations::addedOnDevices($stated, $property . ':' . $value);
+            }
+            $sourceChild->setAttribute(CaptureEvidence::DEVICE_INLINE, $stated);
+            if ($record === ($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::DEVICE_INLINE] ?? null)) $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::DEVICE_INLINE] = $stated;
+        }
         // The wrapper's zero padding would erase padding the child has from
         // CSS alone; the child's block already states its own.
         foreach (ArrayField::array(ArrayField::array(ArrayField::array($decision['attrs'], 'style'), 'spacing'), 'padding') as $side => $value) {
