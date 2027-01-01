@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use DOMElement;
 
@@ -57,19 +59,50 @@ final class FillRenditionViewBox
         }
         $ratio = self::number($original[0]) . ' / ' . self::number($original[1]);
         $state = $this->session->layoutGeometryState();
-        $carrier = $state->allocateCarrier('fill-rendition-view-box' . "\n" . $ratio);
-        $state->registerRule($carrier, '.' . $carrier . ' img{object-view-box:' . self::viewBox($ratio) . '}');
+        $devices = $this->deviceViewBoxes($host, $image, $ratio);
+        $carrier = $state->allocateCarrier('fill-rendition-view-box' . "\n" . $ratio . ( array() === $devices ? '' : "\n" . json_encode($devices) ));
+        $rules = '.' . $carrier . ' img{object-view-box:' . self::viewBox($ratio) . '}';
+        foreach ($devices as [$media, $viewBox]) {
+            $rules .= '@media ' . $media . '{.' . $carrier . ' picture img{object-view-box:' . $viewBox . '}}';
+        }
+        $state->registerRule($carrier, $rules);
         return $carrier;
+    }
+
+    /**
+     * The view box of each file a device loads through a source of its own.
+     * The rendered `width`/`height` describe the default file, so the device's
+     * frame is computed from the shape of its own. A file that is no crop, or
+     * whose shape is unknown, gets none. The rule needs the `<picture>`, which
+     * goes when the image is replaced.
+     *
+     * @return list<array{string, string}> Media condition and view box. The picture takes its first matching source, the cascade the last matching rule.
+     */
+    private function deviceViewBoxes(DOMElement $host, DOMElement $image, string $ratio): array
+    {
+        $boxes = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($host);
+        $devices = array();
+        foreach (array_reverse(DeviceImageSources::selection($image, static fn (string $url): string => $url)['sources'] ?? array()) as $source) {
+            $media = trim($source['media'] ?? '');
+            if (1 === preg_match('/[{};<]/', $media)) {
+                continue;
+            }
+            $file = SrcsetParser::urls($source['srcset'] ?? '')[0] ?? '';
+            $shape = $this->imageUrls->intrinsicAspectRatio($file);
+            $crop = null !== $shape && (null === $boxes || false !== $this->imageUrls->matchesAnyRenderedShape($file, $boxes));
+            $devices[] = array('' === $media ? 'all' : $media, $crop ? self::viewBox($ratio, self::number($shape)) : 'none');
+        }
+        return $devices;
     }
 
     /**
      * The view box extending a centered crop of the rendered image back to an
      * original of aspect `$ratio`: a crop narrower than the original regains
      * its sides, a wider one its top and bottom, and an equal one nothing.
+     * `$rendition` is the crop's own aspect.
      */
-    public static function viewBox(string $ratio): string
+    public static function viewBox(string $ratio, string $rendition = 'attr(width type(<number>)) / attr(height type(<number>))'): string
     {
-        $rendition = 'attr(width type(<number>)) / attr(height type(<number>))';
         return 'inset(calc(min(0, 1 - ' . $rendition . ' / (' . $ratio . ')) * 50%) calc(min(0, 1 - (' . $ratio . ') / (' . $rendition . ')) * 50%))';
     }
 
