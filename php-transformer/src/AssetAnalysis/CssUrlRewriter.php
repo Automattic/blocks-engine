@@ -9,6 +9,20 @@ final class CssUrlRewriter
     /** @param callable(string):string $replace */
     public static function rewrite(string $content, callable $replace): string
     {
+        $output = '';
+        $offset = 0;
+        foreach (self::references($content) as [$reference, , , $valueStart, $valueLength]) {
+            $replacement = $replace($reference);
+            if ($replacement === $reference) continue;
+            $output .= substr($content, $offset, $valueStart - $offset) . $replacement;
+            $offset = $valueStart + $valueLength;
+        }
+        return 0 === $offset ? $content : $output . substr($content, $offset);
+    }
+
+    /** @return \Generator<int,array{string,int,int,int,int}> URL, function offset and length, value offset and length. */
+    public static function references(string $content): \Generator
+    {
         $offset = 0;
         while (false !== ($start = stripos($content, 'url(', $offset))) {
             if ($start > 0 && preg_match('/[A-Za-z0-9_-]/', $content[$start - 1])) {
@@ -49,15 +63,9 @@ final class CssUrlRewriter
                 $offset = $start + 4;
                 continue;
             }
-            $reference = self::unescape($value);
-            $replacement = $replace($reference);
-            if ($replacement !== $reference) {
-                $content = substr($content, 0, $valueStart) . $replacement . substr($content, $valueStart + strlen($value));
-                $cursor += strlen($replacement) - strlen($value);
-            }
+            yield array(self::unescape($value), $start, $cursor + 1 - $start, $valueStart, strlen($value));
             $offset = $cursor + 1;
         }
-        return $content;
     }
 
     private static function unescape(string $value): string

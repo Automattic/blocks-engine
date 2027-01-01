@@ -82,10 +82,10 @@ $presentPlan = $planOf($present);
 $assert(array() !== $presentPlan && !str_contains($markupOf($presentPlan), $placeholder) && array() === $mediaDiagnostics($presentPlan), 'A packaged image keeps its own declared token with no missing-media warning.');
 $assert(array() === array_values(array_filter($presentPlan['assets'] ?? array(), static fn (array $asset): bool => MissingMediaRecovery::TARGET_PATH === ($asset['target_path'] ?? null))), 'No placeholder asset is declared when nothing is missing.');
 
-// Negative references keep their existing handling: percent-encoded separators
-// stay an intake protection, and a missing script is not recoverable media.
+// Encoded separators do not resolve packaged media or get a placeholder.
+// A missing script declaration still has no self-contained plan.
 $encoded = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><h1>Encoded</h1><img src="..%2fsecret.png" alt="Encoded"></main>')))->toArray();
-$assert(array() === $planOf($encoded) && 'unresolved_local_browser_reference' === ($encoded['source_reports']['wordpress_site_plan_diagnostics'][0]['reason'] ?? null), 'Percent-encoded separators are rejected rather than recovered.');
+$assert(array() !== $planOf($encoded) && !str_contains($markupOf($planOf($encoded)), 'secret.png') && array() === $mediaDiagnostics($planOf($encoded)), 'The last recovery clears the encoded address without treating it as missing media.');
 $script = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><h1>Script</h1><script src="missing.js"></script></main>')))->toArray();
 $assert(array() === $planOf($script), 'A missing script is not recoverable media and still has no self-contained plan.');
 $navigation = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><h1>Nav</h1><p><a href="missing.html">Missing page</a></p></main>')))->toArray();

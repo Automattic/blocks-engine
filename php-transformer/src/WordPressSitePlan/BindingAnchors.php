@@ -97,20 +97,22 @@ final class BindingAnchors
     }
 
     /**
-     * Re-anchor unchanged blocks on the documents they land in after a rewrite.
-     * A null landing or a missing block aborts the projection.
+     * Re-anchor blocks on their destination after a rewrite. By default the
+     * bound bytes must be unchanged; callers with exact byte edits may supply
+     * the new search markup. A null landing or a missing block aborts projection.
      *
      * @param array<string,string> $before @param array<string,string> $after Markup keyed by source path.
      * @param callable(string,int,int):?array{string,int} $landing Destination path and offset for an original block range.
      * @param bool $resetProjectedAnchor Whether the destination is also the source for subsequent canonicalization.
+     * @param (callable(string,int,string):string)|null $rewriteSearch Given the original source, offset and search markup, return the new bound bytes.
      * @return array{declarations:array,records:array}|null
      */
-    public static function reproject(array $declarations, array $records, array $before, array $after, callable $landing, bool $resetProjectedAnchor = false): ?array
+    public static function reproject(array $declarations, array $records, array $before, array $after, callable $landing, bool $resetProjectedAnchor = false, ?callable $rewriteSearch = null): ?array
     {
         $indexes = array();
         $origins = array();
         $detached = false;
-        $rebase = static function (array $binding) use ($before, $after, $landing, $resetProjectedAnchor, &$indexes, &$origins, &$detached): array {
+        $rebase = static function (array $binding) use ($before, $after, $landing, $resetProjectedAnchor, $rewriteSearch, &$indexes, &$origins, &$detached): array {
             $source = $binding['source_path'] ?? null; $search = $binding['search_block_markup'] ?? null; $occurrence = $binding['occurrence'] ?? null;
             if (!is_string($source) || !isset($before[$source]) || !is_string($search) || !is_int($occurrence)) return $binding;
             $offset = $binding['position']['offset'] ?? null;
@@ -124,6 +126,7 @@ final class BindingAnchors
             }
             $origins[$target][$moved] = $origin;
             $index = $indexes[$target] ??= new BlockMarkupIndex($after[$target]);
+            if (null !== $rewriteSearch) $binding['search_block_markup'] = $rewriteSearch($source, $offset, $search);
             $rebased = self::atOffset($binding, $index, $moved);
             if (null === $rebased) {
                 $detached = true;

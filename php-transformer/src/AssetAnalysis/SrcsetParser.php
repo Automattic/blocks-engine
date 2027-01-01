@@ -18,6 +18,13 @@ final class SrcsetParser
     public static function parse(string $srcset): array
     {
         $candidates = array();
+        foreach (self::candidates($srcset) as [$url, $descriptor]) $candidates[] = array('url' => $url, 'descriptor' => $descriptor);
+        return $candidates;
+    }
+
+    /** @return \Generator<int,array{string,string,int,int}> URL, descriptor, start and end of the candidate including its comma. */
+    public static function candidates(string $srcset): \Generator
+    {
         $length = strlen($srcset);
         $offset = 0;
 
@@ -31,7 +38,7 @@ final class SrcsetParser
             $trailingCommas = strlen($url) - strlen(rtrim($url, ','));
             if ($trailingCommas > 0) {
                 $url = substr($url, 0, -$trailingCommas);
-                if ('' !== $url) $candidates[] = array('url' => $url, 'descriptor' => '');
+                if ('' !== $url) yield array($url, '', $urlStart, $offset);
                 continue;
             }
 
@@ -46,10 +53,8 @@ final class SrcsetParser
             }
             $descriptor = trim(substr($srcset, $descriptorStart, $offset - $descriptorStart));
             if ($offset < $length) ++$offset;
-            if ('' !== $url) $candidates[] = array('url' => $url, 'descriptor' => $descriptor);
+            if ('' !== $url) yield array($url, $descriptor, $urlStart, $offset);
         }
-
-        return $candidates;
     }
 
     /** @return array<int,string> */

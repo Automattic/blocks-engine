@@ -137,7 +137,7 @@ final class CssSyntaxScanner
      * the end of the value and is dropped with it. Publication may opt to
      * preserve /*! license banners while dropping build-only annotations.
      */
-    public static function withoutComments(string $value, bool $preserveLicenses = false): string
+    public static function withoutComments(string $value, bool $preserveLicenses = false, ?callable $onRemoval = null): string
     {
         if ( ! str_contains($value, '/*') ) {
             return $value;
@@ -170,9 +170,9 @@ final class CssSyntaxScanner
                 }
                 $before = $start > 0 ? $value[ $start - 1 ] : '';
                 $after  = $value[ $next ] ?? '';
-                if ( self::isNameCharacter($before) && self::isNameCharacter($after) ) {
-                    $output .= ' ';
-                }
+                $replacement = self::isNameCharacter($before) && self::isNameCharacter($after) ? ' ' : '';
+                if (null !== $onRemoval) $onRemoval($start, $next - $start, $replacement);
+                $output .= $replacement;
                 $state['comment'] = false;
                 $offset = $next;
                 continue;

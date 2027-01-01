@@ -894,6 +894,7 @@ final class SitePlanRun
         }
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
+        $referenceOrigins = array_column($assets, 'reference_origin', 'target_path');
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
         // Templates and written bytes are final: core's class on the Post
         // Content element must not pick up rules the page's source never used.
@@ -929,6 +930,35 @@ final class SitePlanRun
             $tokens = array_merge($tokens, $this->tokens($placeholderAssets));
             $assetWrites = array_merge($assetWrites, $themeAssetWrites->writes($placeholderAssets, $this->references));
         }
+        $browserRecovery = new LocalBrowserReferenceRecovery($this->links, array_column($this->initialDocuments, null, 'source_path'), RouteLinks::sourceUrl($data['provenance'] ?? array()));
+        // Explicit strict composition retains its opt-out of media recovery.
+        if (!$this->strictMissingMedia) {
+            $pages = $browserRecovery->documents($pages);
+            $parts = $browserRecovery->documents($parts);
+            $recoveredTemplates = $browserRecovery->documents($templates);
+            if ($recoveredTemplates !== $templates) {
+                $templates = $recoveredTemplates;
+                $taxonomyProjection = TaxonomyProjection::withFinalPresentation($taxonomyProjection, $templates);
+            }
+            unset($recoveredTemplates);
+            $syncedPatterns = $browserRecovery->documents($syncedPatterns);
+            $menus = $browserRecovery->documents($menus, 'block_markup');
+            $rebound = $browserRecovery->bindings($runtimeDeclarations, $runtimeEntityRecords);
+            if (null !== $rebound) {
+                $runtimeDeclarations = $rebound['declarations'];
+                $runtimeEntityRecords = $rebound['records'];
+            }
+            $assetIndexes = array();
+            foreach ($assets as $index => $asset) $assetIndexes[$asset['target_path']] = $index;
+            foreach ($assetWrites as &$write) {
+                $index = $assetIndexes[$write['target_path']] ?? null;
+                $rewritten = $browserRecovery->write($write, $assets[$index] ?? null, $referenceOrigins[$write['target_path']] ?? null);
+                if ($rewritten === $write) continue;
+                $write = $rewritten;
+                if (null !== $index) $assets[$index] = CompiledAssets::withRewrittenTextContent($assets[$index], $write['payload']['data']);
+            }
+            unset($write);
+        }
         // Asset bytes are final now. Integrity copied from the source must
         // describe them before script loading and the head bootstrap emit it.
         $integrity = new SubresourceIntegrity($assetWrites, $tokens);
@@ -938,8 +968,14 @@ final class SitePlanRun
         $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations, $rootDocuments);
         $postDateMonths = PostDateMonths::written($pages, array_filter(array_column($this->initialDocuments, 'block_markup', 'source_path'), 'is_string'));
         $bootstrap = ThemeBootstrap::bootstrap($assets, $scriptLoading['scripts'], $parts, $tokens, $templates, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $data['fallbacks'], ListingQueryPresentation::collectionCss($runtimeDeclarations, $runtimeEntityRecords), $postDateMonths, $syncedPatterns);
-        $writes = array_merge(ThemeScaffold::writes($assets, $templates, $parts, $scriptLoading['scripts'], $themeProjection['theme'], $tokens, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $bootstrap['source']), $assetWrites);
-        $unitFindings = array_merge($this->unitFindings->diagnostics(), NavigationInstanceDiagnostics::collect($assets, $navigationMarkup));
+        $writes = ThemeScaffold::writes($assets, $templates, $parts, $scriptLoading['scripts'], $themeProjection['theme'], $tokens, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $bootstrap['source']);
+        if (!$this->strictMissingMedia) foreach ($writes as &$write) {
+            // Template writes already contain the recovered document bytes.
+            if (!in_array($write['kind'], array('theme_template', 'theme_template_part'), true)) $write = $browserRecovery->write($write);
+        }
+        unset($write);
+        $writes = array_merge($writes, $assetWrites);
+        $unitFindings = array_merge($this->unitFindings->diagnostics(), NavigationInstanceDiagnostics::collect($assets, $navigationMarkup), $browserRecovery->diagnostics());
         unset($navigationMarkup);
         $recoveryDiagnostics = array_merge($this->routeTable->diagnostics(), $this->links->diagnostics(), $themeAssetWrites->diagnostics(), $this->heads->diagnostics(), $unitFindings, $this->missingMedia->diagnostics(), $this->missingFonts->diagnostics(), $this->missingImports->diagnostics(), $eventDiagnostics, $paginationDiagnostics);
         // All shell, navigation, listing and script binding projection is now
