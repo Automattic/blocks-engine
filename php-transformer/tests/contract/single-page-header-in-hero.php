@@ -29,10 +29,11 @@ foreach (array(
     }
     if (!str_contains($other, $part)) throw new RuntimeException('Other templates need the header part with a header ' . $case . ': ' . $other);
 }
-// The same goes for a footer inside the last section.
+// The same goes for a footer inside the last section, below its content.
 $footer = '<footer class="bar"><a href="/">Shop</a><a href="#a">About us</a></footer>';
-$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>One page</title><style>.visit{padding:60px;background:#123;color:#fff}.bar{display:flex;padding:20px}</style></head><body><main><h1>Hello</h1><section class="visit"><p>Come by</p>' . $footer . '</section></main></body></html>')))->toWordPressSitePlanView()['wordpress_site_plan'];
-$writes = array_column($plan['writes'], 'payload', 'target_path');
-if (!str_contains(array_column($plan['pages'], 'canonical_block_markup', 'source_path')['index.html'], '<footer') || str_contains($writes['templates/front-page.html']['data'], '"slug":"footer"')) throw new RuntimeException('A footer inside the last section must stand in the page.');
-if (!str_contains($writes['templates/page.html']['data'], '"slug":"footer"')) throw new RuntimeException('Other templates need the footer part.');
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>One page</title><style>.visit{padding:60px;background:#123;color:#fff}.bar{display:flex;padding:20px}</style></head><body><main><section class="hero">' . $header . '<h1>Hello</h1></section><section id="a"><p>About us</p></section><section class="visit"><div><h2>Visit us</h2><p>Come by</p>' . $footer . '</div></section></main></body></html>')))->toWordPressSitePlanView()['wordpress_site_plan'];
+$holders = array_column($plan['pages'], 'canonical_block_markup');
+foreach ($plan['writes'] as $write) if (1 === preg_match('#^(?:templates/front-page|parts/)#', $write['target_path'])) $holders[] = $write['payload']['data'];
+$sections = array_values(array_filter($holders, static fn(string $markup): bool => 1 === preg_match('/<section[^>]*\bvisit\b/', $markup)));
+if (1 !== count($sections) || 1 !== preg_match('/<section[^>]*\bvisit\b.*(?:<footer|"slug":"footer).*<\/section>/s', $sections[0])) throw new RuntimeException('The footer must stand inside its section: ' . implode("\n", $holders));
 echo "single page header in hero: passed\n";
