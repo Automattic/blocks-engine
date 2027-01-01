@@ -26,6 +26,7 @@ $cases = array(
     'no carrier' => array('<pre>Code</pre>', '', true),
     'single label' => array('<div><p>Label</p></div>', '', true),
     'media card' => array('<img src="cover.png" alt=""><h3>Title</h3><p>Summary</p>', 'h3', false),
+    'image and heading' => array('<img src="cover.png" alt="An illustrated cover"><h3>Title</h3>', 'h3', false),
     'icon row' => array('<svg viewBox="0 0 24 24"></svg><h3>Title</h3><p>Summary</p>', '', true),
     'headingless cue' => array('<div class="visual"></div><p>Text</p><span>→</span>', '', true),
     'role control' => array('<h3>Title</h3><p>Summary</p><span role="button" tabindex="0">Choose</span>', '', true),
@@ -50,8 +51,8 @@ foreach ($cases as $name => [$content, $carrier, $shell]) {
     $again = (new HtmlTransformer())->transform($saved)->toArray();
     // Gallery and image lowering can pick up their own save classes on a
     // second pass. The saved HTML and heading link must stay the same.
-    $stable = in_array($name, array('gallery card', 'media card'), true)
-        ? ('media card' === $name || str_contains($markup, '<!-- wp:gallery ')) && $saved === $stripComments($again['serialized_blocks'])
+    $stable = in_array($name, array('gallery card', 'media card', 'image and heading'), true)
+        ? ('gallery card' !== $name || str_contains($markup, '<!-- wp:gallery ')) && $saved === $stripComments($again['serialized_blocks'])
         : $markup === $again['serialized_blocks'];
     if (!$stable) {
         throw new RuntimeException($name . ': saved stretched cards must be a fixed point' . "\n" . $markup . "\n" . $again['serialized_blocks']);
@@ -63,6 +64,17 @@ foreach ($cases as $name => [$content, $carrier, $shell]) {
     $links = $xpath->query('//' . $carrier . '/a[@href="/x/" and @target="_blank" and @rel="noopener"]');
     if (1 !== $groups->length || 2 !== $links->length || 2 !== $xpath->query('//a')->length) {
         throw new RuntimeException($name . ': card identity and single preferred text destination must survive');
+    }
+    if ('image and heading' === $name) {
+        if (2 !== $xpath->query('//div[contains(@class,"blocks-engine-stretched-link")]/figure/img[@src="cover.png" and @alt="An illustrated cover"]')->length) {
+            throw new RuntimeException($name . ': the image must remain a separate block inside the linked card');
+        }
+        if (2 !== substr_count($markup, '"link":{"color":{"text":"inherit"}}')
+            || 2 !== $xpath->query('//h3[contains(concat(" ", @class, " "), " has-link-color ")]/a')->length) {
+            throw new RuntimeException($name . ': the heading link must inherit through its native colour control');
+        }
+    } elseif ('media card' === $name && str_contains($markup, 'has-link-color')) {
+        throw new RuntimeException($name . ': existing summary cards must keep their current colour cascade');
     }
     $css = implode("\n", array_column($out['assets'], 'content'));
     if (1 !== substr_count($css, ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) .blocks-engine-stretched-link-carrier>a::after{content:"";position:absolute;inset:0}')

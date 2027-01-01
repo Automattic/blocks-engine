@@ -792,8 +792,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
     /**
      * Heading-only links, editorial cards and headingless media cards can
      * expose their destination on native RichText. Media-led heading cards
-     * need a separate visual region; direct-image listings keep their
-     * specialized lowering paths.
+     * need a visual region separate from the text carrying the destination.
      */
     private function isStretchedLinkCard(DOMElement $anchor, ?DOMElement &$mediaTitle): bool
     {
@@ -892,9 +891,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         if ( ! $hasSummary ) {
-            // A single heading is already a complete link label. Leave other
-            // summary-less shapes to their existing lowering paths.
-            return $headingOnly;
+            // A heading is a complete label, with or without an adjacent
+            // image. The stretched hitbox covers both without a second link.
+            return $headingOnly || $this->wrapsImageAndHeading($anchor);
         }
         foreach ( $anchor->childNodes as $child ) {
             if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
@@ -1159,6 +1158,29 @@ final class AnchorLowering implements ButtonLinkLeftovers
         return true;
     }
 
+    /** Whether the link contains only a direct image and a heading. */
+    private function wrapsImageAndHeading(DOMElement $anchor): bool
+    {
+        $image = null;
+        $heading = null;
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $tag = strtolower($child->tagName);
+                if ( null === $image && 'img' === $tag ) {
+                    $image = $child;
+                } elseif ( null === $heading && 1 === preg_match('/^h[1-6]$/', $tag) ) {
+                    $heading = $child;
+                } else {
+                    return false;
+                }
+            } elseif ( $child instanceof \DOMText && '' !== trim($child->textContent) ) {
+                return false;
+            }
+        }
+
+        return null !== $image && null !== $heading && '' !== trim($heading->textContent);
+    }
+
     /**
      * Whether a card child is a text-only phrasing cue (a trailing "→" or
      * "View" label). It lowers to a non-interactive paragraph beside the
@@ -1239,7 +1261,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 $mediaTitle === $provenance->sourceElement((int) ($block['_source_provenance_id'] ?? 0));
             $stretched = $eligible && array() !== $linkAttrs
                 && $this->linkWrapperPropagator->propagateButtonLinks($children, $linkAttrs, $anchor->getElementsByTagName('button')->length)
-                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs, $matchesTitle);
+                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs, $matchesTitle, $this->wrapsImageAndHeading($anchor));
         }
         if ( $isFlowContent && ! $stretched ) {
             if ( ! $preserveContainers ) {
