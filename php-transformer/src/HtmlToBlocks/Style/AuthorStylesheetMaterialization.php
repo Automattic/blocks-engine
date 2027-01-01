@@ -158,7 +158,11 @@ final class AuthorStylesheetMaterialization
             }
         }
         $afterAuthorCss->add(CascadeLayer::SOURCE_BOX_MODEL_RESTATEMENT, $contentBoxSupportCss);
+        $replaysPicture = NativeImageLeafPresentation::replaysPicture($serializedBlocks);
         $geometryCss = $this->styleResolver->generatedGeometryCss($serializedBlocks);
+        if ( $replaysPicture ) {
+            $geometryCss = NativeImageLeafPresentation::reachingReplayedPictures($geometryCss);
+        }
         if ( '' !== $geometryCss ) {
             // Important carrier rules precede author CSS: they retain inline
             // precedence over normal selectors while authored !important rules
@@ -171,6 +175,10 @@ final class AuthorStylesheetMaterialization
         }
         $engineSupportCss = new EngineSupportCss();
         $engineResetParts = $engineSupportCss->beforeAuthorCss($serializedBlocks);
+        if ( $replaysPicture ) {
+            $engineResetParts = array_map(NativeImageLeafPresentation::reachingReplayedPictures(...), $engineResetParts);
+            $engineResetParts[] = NativeImageLeafPresentation::replayedPictureRelayCss();
+        }
         $engineResetStart = count($beforeAuthorCssParts);
         array_push($beforeAuthorCssParts, ...$engineResetParts);
         $coreDefaultResetParts = $engineSupportCss->coreDefaultResetCss($serializedBlocks);

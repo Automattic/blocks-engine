@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 /** Native image leaves and the placement facts whose reference box stays there. */
 final class NativeImageLeafPresentation
@@ -44,6 +45,49 @@ final class NativeImageLeafPresentation
             }
         }
         return $restated;
+    }
+
+    /**
+     * Let engine rules for the image leaf reach it inside a replayed `<picture>`.
+     *
+     * Every `figure > img` also gets its `figure > picture > img` form, which
+     * weighs the same, so the cascade between these rules stays as it was.
+     */
+    public static function reachingReplayedPictures(string $css): string
+    {
+        if ( 1 !== preg_match('/>\s*img(?![\w-])/', $css) ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body): string {
+            $arms = 1 === preg_match('/>\s*img(?![\w-])/', $prelude) ? CssStylesheetTransformer::splitSelectorList($prelude) : null;
+            $restated = array();
+            foreach ( $arms ?? array() as $arm ) {
+                $restated[] = $arm;
+                // A negated leaf would exclude less here, not reach more.
+                if ( 1 !== preg_match('/:not\([^)]*>\s*img(?![\w-])/', $arm) ) {
+                    $restated[] = preg_replace('/>\s*img(?![\w-])/', '>:where(picture)>img', $arm) ?? $arm;
+                }
+            }
+            return (null === $arms ? $prelude : implode(',', array_unique($restated))) . '{' . $body . '}';
+        });
+    }
+
+    /**
+     * Hand what the figure, or its link, leaves to the image through the
+     * replayed `<picture>` between them. An image reads `inherit` from its
+     * parent, and none of these properties is inherited by default.
+     *
+     * The crop belongs to the image alone, so any picture can carry it. The
+     * rest is box and paint, which only a picture without a box can hold
+     * without drawing it. Zero weight: what a source rule states on its own
+     * `<picture>` wins.
+     */
+    public static function replayedPictureRelayCss(): string
+    {
+        $inherit = static fn (string ...$properties): string => implode(';', array_map(static fn (string $property): string => $property . ':inherit', $properties));
+
+        return ':where(.blocks-engine-image picture){' . $inherit('object-fit', 'object-position', 'border-radius') . '}'
+            . ':where(.blocks-engine-image picture[style*="display:contents"]){' . $inherit('width', 'height', 'vertical-align', 'position', 'inset', 'z-index', ...EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT) . '}';
     }
 
     /** Whether the theme replays a `<picture>` around an image of this serialized markup. */
