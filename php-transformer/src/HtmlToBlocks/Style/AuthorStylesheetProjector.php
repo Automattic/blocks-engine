@@ -5207,11 +5207,22 @@ final class AuthorStylesheetProjector
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $selector = trim($selector);
             $parsed = $context->sourceStyles->parsedSelector($selector);
-            if ( ! $parsed['supported'] || ! $this->selectors->matchesOnlyNavigationRole($this->selectors->matchingSourceElements($selector, $parsed, $context), AuthorSelectorProjectionState::NAVIGATION_ANCHOR, $context) ) {
+            if ( ! $parsed['supported'] ) {
                 continue;
             }
+            $matches = $this->selectors->matchingSourceElements($selector, $parsed, $context);
             $anchor = $this->selectors->projectNavigationItemAnchorSelector($selector, $parsed, $context);
             $target = $this->selectors->projectNavigationItemAnchorSelector($selector, $parsed, $context, true);
+            // A bare class (`.hide-sm`) stands on the rendered item itself, and
+            // may stand on other elements too, but Core's item display outranks it.
+            if ( null === $anchor && null !== $target
+                && array() !== array_filter($matches, fn (DOMElement $match): bool => $this->selectors->matchesOnlyNavigationRole(array( $match ), AuthorSelectorProjectionState::NAVIGATION_ANCHOR, $context)) ) {
+                $targets[] = $target;
+                continue;
+            }
+            if ( ! $this->selectors->matchesOnlyNavigationRole($matches, AuthorSelectorProjectionState::NAVIGATION_ANCHOR, $context) ) {
+                continue;
+            }
             // Only where the authored rule itself landed on the rendered item.
             if ( null !== $anchor && null !== $target && trim($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) === $anchor ) {
                 $targets[] = $target;

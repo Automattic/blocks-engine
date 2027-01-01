@@ -728,6 +728,13 @@ final class RichTextStylingHookNormalizer
 
         $this->normalize($body);
 
+        // A bare span that only a phone rule styles stays (isLeftToTagRules()):
+        // it is the item then, as any other kept tag is.
+        if ( in_array(SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true)
+            && $body->firstChild instanceof DOMElement && 'span' === strtolower($body->firstChild->tagName) && $body->firstChild->isSameNode($body->lastChild) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], SourceBlockAttributeProjector::KEPT_TAG_ITEM_CLASS);
+        }
+
         // Edge spaces still present around the content are painted; the
         // serializer trims them. An unwrapped span's own edge spaces are kept
         // only when the source cascade paints them.
