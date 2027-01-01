@@ -721,6 +721,9 @@ final class WrapperCoalescer
                 if ('100%' === ($childBlock['attrs'][$size] ?? null)) return null;
                 // With the frame's own size, it no longer fills what it is in.
                 $childBlock['attrs']['className'] = implode(' ', array_diff(SourceDom::tokens((string) ($childBlock['attrs']['className'] ?? '')), array(SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)));
+                // Nor does its figure, which was given the frame's full height.
+                $images = 'height' === $size ? array($decision['source_child'], ...array_filter(SourceDom::descendantElements($decision['source_child']), static fn (DOMElement $element): bool => 'img' === strtolower($element->tagName))) : array();
+                foreach ($images as $image) $childBlock['attrs']['className'] = implode(' ', $this->styleResolver->imageBox()->withoutInjectedFigureHeight(SourceDom::tokens((string) $childBlock['attrs']['className']), $image));
             }
         }
         return null === $decision ? null : $this->restated($element, $childBlock, $decision);
