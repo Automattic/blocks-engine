@@ -1183,6 +1183,7 @@ final class DisclosureControlPresentation
     private function conditionalPresentation(DOMElement $control, bool $carrySummaryLayout = false, bool $carrierHoldsBox = false): array
     {
         $rules = array();
+        $order = array();
         // These are the same visual families the bare core trigger cannot
         // retain. Preserve viewport conditions instead of baking a scalar box.
         $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content', 'text-align');
@@ -1203,12 +1204,24 @@ final class DisclosureControlPresentation
             ));
         }
         foreach ( $properties as $property ) {
-            foreach ( $this->styles->conditionalStyle()->restatableConditionalValues($control, $property, $properties) as $condition => $value ) {
+            $values = $this->styles->conditionalStyle()->restatableConditionalValues($control, $property, $properties);
+            foreach ( $values as $condition => $value ) {
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
                 $rules[$condition] = array_merge($rules[$condition] ?? array(), $declarations);
             }
+            // Each property lists its conditions in cascade order, and only
+            // some of them. One the earlier properties did not name goes
+            // before the condition that follows it here, which has to win.
+            $next = count($order);
+            foreach ( array_reverse(array_map(strval(...), array_keys($values))) as $condition ) {
+                $at = array_search($condition, $order, true);
+                if ( false === $at ) {
+                    array_splice($order, $at = $next, 0, array($condition));
+                }
+                $next = min($next, $at);
+            }
         }
-        return array_map($this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(...), $rules);
+        return array_map($this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(...), array_replace(array_flip($order), $rules));
     }
 
     /**

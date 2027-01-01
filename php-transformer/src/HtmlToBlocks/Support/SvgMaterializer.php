@@ -698,7 +698,14 @@ final class SvgMaterializer implements SvgElementMaterializer
             // percentage resolves against it too. A shrink-to-fit figure makes
             // the percentage cyclic: an image that has not loaded yet (lazy)
             // contributes 0 width, so the figure and image stay 0x0.
-            $figureFillsContainer = ! $richTextImage && (
+            // A drawing its stylesheet takes out of the flow is the exception:
+            // there the figure carries the authored position and width, and
+            // the image fills it.
+            $figureOwnsWidth = ! $richTextImage && ! $fillsContainingBlockWidth && array() === $dimensions
+                && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true)
+                && null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
+                && array() === array_intersect_key(SourceDeclarations::inline($element), array( 'width' => true, 'position' => true ));
+            $figureFillsContainer = ! $richTextImage && ! $figureOwnsWidth && (
                 $fillsContainingBlockWidth
                 || null !== $this->svgPercentageWidth((string) ($dimensions['width'] ?? ''))
                 || null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
