@@ -29,6 +29,23 @@ foreach (array('margin' => 'margin-block-end:8px', 'padding' => 'padding-bottom:
     }
     $fixtures[$name] = array('source' => $html, 'native' => '<!doctype html><style>' . $css . '</style>' . $markup);
 }
+// A flex item uses its auto margin to absorb the row's remaining space.
+// The real link must stay the item when that is the only direct-child box rule.
+$flex = (new HtmlTransformer())->transform('<!doctype html><style>
+    .toolbar{display:flex;gap:16px}
+    .action{display:inline-flex;border-bottom:1px solid}
+    @media(max-width:640px){.toolbar>.action{margin-left:auto}}
+    </style><div class="toolbar"><p>Workshop</p><a class="action" href="/reserve">Reserve a seat</a></div>')->toArray();
+$markup = (string) $flex['serialized_blocks'];
+if (1 !== preg_match('~<p class="([^"]*blocks-engine-synthetic-paragraph[^"]*)"[^>]*><a[^>]*href="/reserve"~', $markup, $match)
+    || str_contains($match[1], 'blocks-engine-source-box-paragraph')) {
+    throw new RuntimeException('A responsive auto margin must not box the link inside a separate flex item.');
+}
+$css = implode("\n", array_column($flex['assets'] ?? array(), 'content'));
+if (1 !== preg_match('~@media\s*\(max-width:\s*640px\)\s*\{[^{}]*\.toolbar\s*>\s*:where\(\.blocks-engine-synthetic-paragraph\)\s*>\s*\.action[^{}]*\{margin-left:auto\}~', $css)) {
+    throw new RuntimeException('The breakpoint must still apply the authored margin to the retained link.');
+}
+
 if ($path = getenv('SYNTHETIC_PARENT_BOX_ARTIFACT')) {
     file_put_contents($path, json_encode($fixtures, JSON_THROW_ON_ERROR));
 }
