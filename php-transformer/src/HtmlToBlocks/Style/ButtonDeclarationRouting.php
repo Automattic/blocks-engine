@@ -58,7 +58,7 @@ final class ButtonDeclarationRouting
         $placement = array();
         $geometry = array();
         $inner = array();
-        $placementVars = $this->buttonPlacementCustomProperties($body);
+        $placementVars = $this->buttonPlacementCustomProperties($body, $controls);
         foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
             $colon = strpos($declaration, ':');
             $name = strtolower(trim(false === $colon ? $declaration : substr($declaration, 0, $colon)));
@@ -100,7 +100,7 @@ final class ButtonDeclarationRouting
         $controls ??= $this->buttonSizeSubjects($prelude, $context);
         $layout = array();
         $control = array();
-        $placementVars = $this->buttonPlacementCustomProperties($body);
+        $placementVars = $this->buttonPlacementCustomProperties($body, $controls);
         foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
             $colon = strpos($declaration, ':');
             $name = strtolower(trim(false === $colon ? $declaration : substr($declaration, 0, $colon)));
@@ -336,17 +336,28 @@ final class ButtonDeclarationRouting
     /**
      * Custom properties consumed by a placement declaration belong on the same
      * box. `translate: var(--shift)` on the wrapper is inert if `--shift` is
-     * left on the inner link.
+     * left on the inner link. That holds too where another rule of the button
+     * consumes it (`.tag{translate:0 var(--shift)} .small .tag{--shift:4px}`).
      *
+     * @param list<DOMElement> $controls
      * @return array<string, true>
      */
-    private function buttonPlacementCustomProperties(string $body): array
+    private function buttonPlacementCustomProperties(string $body, array $controls): array
     {
         $referenced = array();
-        foreach ( CssRuleAnalyzer::declarationList($body) as [ 'name' => $name, 'value' => $value ] ) {
-            if ( ! $this->isButtonPlacementProperty($name) ) {
-                continue;
+        $placements = array();
+        $declarations = CssRuleAnalyzer::declarationList($body);
+        foreach ( $declarations as [ 'name' => $name, 'value' => $value ] ) {
+            if ( $this->isButtonPlacementProperty($name) ) {
+                $placements[] = $value;
             }
+        }
+        if ( array() !== array_filter($declarations, static fn (array $declaration): bool => str_starts_with($declaration['name'], '--')) ) {
+            foreach ( $controls as $control ) {
+                array_push($placements, ...array_values($this->styleResolver->authorViewport->reference($control, array( 'transform', 'translate', 'rotate', 'scale' ))));
+            }
+        }
+        foreach ( $placements as $value ) {
             if ( preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $matches) ) {
                 foreach ( $matches[1] as $property ) {
                     $referenced[strtolower($property)] = true;
