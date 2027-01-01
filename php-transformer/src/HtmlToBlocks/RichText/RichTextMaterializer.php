@@ -91,6 +91,9 @@ final class RichTextMaterializer implements RichTextMaterialization
         'width',
     );
 
+    /** Tells a mark {@see content()} added from the source's own, while it pairs their inlines. */
+    private const ADDED_MARK_ATTRIBUTE = 'data-blocks-engine-added-mark';
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly SvgMaterializer $svgMaterializer,
@@ -319,7 +322,13 @@ final class RichTextMaterializer implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null, ?\SplObjectStorage $paintedInlines = null): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
+        $ownMarks = iterator_to_array($serialized->getElementsByTagName('mark'), false);
         $this->carryKeptTagColors($element, $serialized, $includeElement);
+        foreach ( $serialized->getElementsByTagName('mark') as $mark ) {
+            if ( ! in_array($mark, $ownMarks, true) ) {
+                $mark->setAttribute(self::ADDED_MARK_ATTRIBUTE, '');
+            }
+        }
         // Legacy libxml may put following text inside an HTML5 void <wbr>.
         foreach ( iterator_to_array($serialized->getElementsByTagName('wbr')) as $hint ) {
             while ( null !== $hint->firstChild ) {
@@ -357,7 +366,10 @@ final class RichTextMaterializer implements RichTextMaterialization
 
         $targetInlines = array();
         foreach ( $body->getElementsByTagName('*') as $targetInline ) {
-            if ( $targetInline instanceof DOMElement && ( self::isMaterializedInline($targetInline) || self::isBareAnchor($targetInline) ) ) {
+            // A mark added for a colour has no source inline to pair with.
+            if ( $targetInline instanceof DOMElement && $targetInline->hasAttribute(self::ADDED_MARK_ATTRIBUTE) ) {
+                $targetInline->removeAttribute(self::ADDED_MARK_ATTRIBUTE);
+            } elseif ( $targetInline instanceof DOMElement && ( self::isMaterializedInline($targetInline) || self::isBareAnchor($targetInline) ) ) {
                 $targetInlines[] = $targetInline;
             }
         }

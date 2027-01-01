@@ -45,6 +45,19 @@ final class RuntimeSelectorVocabulary
      */
     public static function isPresentationalAnimation(string $selector): bool
     {
+        if ( ! isset(self::$animations[$selector]) ) {
+            if ( count(self::$animations) >= self::MAX_SHAPES ) self::$animations = array();
+            self::$animations[$selector] = self::namesAnimation($selector);
+        }
+
+        return self::$animations[$selector];
+    }
+
+    /** @var array<string, bool> Answers of {@see isPresentationalAnimation()}: every element asks about the page's few script selectors. */
+    private static array $animations = array();
+
+    private static function namesAnimation(string $selector): bool
+    {
         $name = '';
         if ( preg_match('/\[(data-[A-Za-z][A-Za-z0-9_-]*)/', $selector, $match) ) {
             $name = substr(strtolower((string) $match[1]), 5);
@@ -100,6 +113,11 @@ final class RuntimeSelectorVocabulary
         return array_keys($selectors);
     }
 
+    private const MAX_SHAPES = 4096;
+
+    /** @var array<string, array{tag: string, class?: string, attributes: array<int, array{attribute: string, value: ?string}>}|null> What a selector asks for, by its text. */
+    private static array $shapes = array();
+
     /**
      * Whether a bounded runtime selector matches this element.
      *
@@ -115,10 +133,17 @@ final class RuntimeSelectorVocabulary
         if ( $selector === $tag && in_array($tag, $bareTags, true) ) {
             return true;
         }
-        if ( preg_match('/^([a-z][a-z0-9-]*)\.([A-Za-z][A-Za-z0-9_-]*)$/', $selector, $match) ) {
-            return $tag === strtolower((string) $match[1]) && in_array((string) $match[2], preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), true);
+        // A page asks every element about the same few selectors.
+        if ( ! array_key_exists($selector, self::$shapes) ) {
+            if ( count(self::$shapes) >= self::MAX_SHAPES ) self::$shapes = array();
+            self::$shapes[$selector] = preg_match('/^([a-z][a-z0-9-]*)\.([A-Za-z][A-Za-z0-9_-]*)$/', $selector, $match)
+                ? array('tag' => strtolower($match[1]), 'class' => $match[2], 'attributes' => array())
+                : self::parseCompoundAttributeSelector($selector);
         }
-        $parts = self::parseCompoundAttributeSelector($selector);
+        $parts = self::$shapes[$selector];
+        if ( isset($parts['class']) ) {
+            return $tag === $parts['tag'] && in_array($parts['class'], preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), true);
+        }
         if (null === $parts || ('' !== $parts['tag'] && $tag !== $parts['tag'])) return false;
         foreach ($parts['attributes'] as $attribute) {
             if (!$element->hasAttribute($attribute['attribute'])
