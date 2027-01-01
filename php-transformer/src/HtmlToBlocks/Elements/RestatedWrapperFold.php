@@ -199,6 +199,9 @@ final class RestatedWrapperFold
     /** Stands for the child in the folded document when it takes the wrapper's tag, for the proof under way. */
     private ?DOMElement $retagged = null;
 
+    /** @var list<string> The source paths of the wrappers already folded into the child, for the proof under way. */
+    private array $chainPaths = array();
+
     /** Matches in the folded document, for the proof under way. */
     private ?CssSelectorMatchCache $foldedMatches = null;
 
@@ -349,6 +352,7 @@ final class RestatedWrapperFold
             $awaited = array() === $tokens ? null : $this->awaitedRule($element, $tokens);
             if (null !== $awaited) return self::failure(self::UNOBSERVED_VIEWPORT, 'state:' . $awaited);
         }
+        $this->chainPaths = array_map(static fn (DOMElement $element): string => $element->getNodePath() ?? '', $chain['elements']);
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
         // Both truth assignments read the same two documents, the source as
         // the chain left it and the folded one, so each keeps its matches
@@ -957,7 +961,7 @@ final class RestatedWrapperFold
                     if (isset($descendantsAfter[$index][$key])) continue;
                     // An inner fold's box is spared in the output, not in the
                     // document read here: an arm could reach what is spared.
-                    if ($collapsed && $this->session->authorSelectorProjectionState()->sparesInsideRestated((string) $entry['selector'])) return $this->refusedBy($entry, 'spared:' . $entry['selector']);
+                    if ($collapsed && $this->session->authorSelectorProjectionState()->sparesInsideRestated((string) $entry['selector'], $this->chainPaths)) return $this->refusedBy($entry, 'spared:' . $entry['selector']);
                     $lost[] = array($node, $entry);
                 }
             }

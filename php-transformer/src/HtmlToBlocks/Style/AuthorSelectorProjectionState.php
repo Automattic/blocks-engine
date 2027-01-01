@@ -903,9 +903,20 @@ final class AuthorSelectorProjectionState
         $this->restatedSparedInside[self::restatedSelectorKey($selector)][$marker] = $tokens;
     }
 
-    public function sparesInsideRestated(string $selector): bool
+    /**
+     * Whether the selector is kept out of a box one of the wrappers at the paths folded into.
+     *
+     * @param list<string> $wrapperPaths
+     */
+    public function sparesInsideRestated(string $selector, array $wrapperPaths): bool
     {
-        return array() !== $this->restatedSparedInside && isset($this->restatedSparedInside[self::restatedSelectorKey($selector)]);
+        $markers = array() === $this->restatedSparedInside ? array() : $this->restatedSparedInside[self::restatedSelectorKey($selector)] ?? array();
+        foreach ( array() === $markers ? array() : $wrapperPaths as $path ) {
+            foreach ( $this->stableAttributeMarkers[$path] ?? array() as $marker ) {
+                if ( isset($markers[$marker]) ) return true;
+            }
+        }
+        return false;
     }
 
     /** The authored selector, kept out of the folded children it must reach nothing inside of. */
