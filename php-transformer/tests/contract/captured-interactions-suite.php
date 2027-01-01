@@ -137,7 +137,7 @@ $triggerRowSelectableSet = $compiler->compile(array(
 ))->toArray();
 $triggerRowMarkup = (string) ($triggerRowSelectableSet['serialized_blocks'] ?? '');
 $assert(str_contains($triggerRowMarkup, '<!-- wp:tab-list') && str_contains($triggerRowMarkup, 'role="tablist"'), 'a classed trigger row still serializes as core/tab-list');
-$assert(1 === preg_match('/<div class="wp-block-tab-list step-row[ "]/', $triggerRowMarkup), 'the projected tab-list carries the source trigger row class');
+$assert(1 === preg_match('/<div class="wp-block-tab-list step-row"/', $triggerRowMarkup), 'the projected tab-list carries the source trigger row class');
 $assert(1 !== preg_match('/<div class="wp-block-tab-list[^"]*blocks-engine-source-div-/', $triggerRowMarkup), 'the tab-list does not inherit a source-div marker from the region it was inserted into');
 $assert(! str_contains($triggerRowMarkup, 'data-blocks-engine-tablist-row'), 'the trigger-row identity is a projection seam and does not serialize');
 $assert(! str_contains($triggerRowMarkup, '<!-- wp:button'), 'the source trigger row is replaced by the tab-list rather than kept as duplicate buttons');
@@ -383,7 +383,7 @@ $assert(1 !== preg_match('/<!-- wp:tabs\s+\{[^}]*card-host/', $regionLayoutMarku
 $assert(1 !== preg_match('/<div class="wp-block-tabs[^"]*card-host/', $regionLayoutMarkup), 'the tabs wrapper does not inherit the shared region class');
 $assert(1 !== preg_match('/<!-- wp:tabs\s+\{[^}]*"layout"/', $regionLayoutMarkup), 'the tabs wrapper does not inherit a layout attribute from the shared region');
 $assert(1 !== preg_match('/<section[^>]*class="wp-block-tab-panel[^"]*card-host/', $regionLayoutMarkup), 'tab-panels do not inherit the shared region class either');
-$assert(1 === preg_match('/<div class="wp-block-tab-list step-row[ "]/', $regionLayoutMarkup), 'the tab-list still carries the source trigger row class');
+$assert(1 === preg_match('/<div class="wp-block-tab-list step-row"/', $regionLayoutMarkup), 'the tab-list still carries the source trigger row class');
 $assert(str_contains($regionLayoutMarkup, 'role="tab"') && str_contains($regionLayoutMarkup, 'role="tabpanel"'), 'projected tabs keep tab and tabpanel roles');
 $assert(array() === (new CanonicalSaveShapeValidator())->findings($regionLayoutSelectableSet['blocks'] ?? array()), 'region-layout selectable-set tabs retain a canonical save shape');
 $assert('pass' === ((new BlockValidityValidator())->validateBlocks($regionLayoutSelectableSet['blocks'] ?? array())['status'] ?? ''), 'region-layout selectable-set tabs remain Gutenberg-valid');
