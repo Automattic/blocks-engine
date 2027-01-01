@@ -64,6 +64,15 @@ $assert('core/group' === ($submit['blockName'] ?? null), 'The submit cell is a n
 $assert(1 === count($submit['innerBlocks'] ?? array()) && 'core/group' !== ($submit['innerBlocks'][0]['blockName'] ?? null)
     && str_contains((string) json_encode($submit['innerBlocks'][0]), 'Send'), 'The class-less button wrapper folds into the submit cell.');
 
+// A selector this engine cannot read still tests another value of the hook: no
+// element but one with that value is told apart by it.
+foreach (array('.gallery :is([data-resize],[data-hook="corner-handle"]):has(b){color:red}', '.gallery :host([data-hook^=figure-]){color:red}', "[data-hook='form-roots']::part(tip){color:red}") as $unreadable) {
+    $assert(! str_contains((string) json_encode($compile($unreadable)), '"form-root"'), 'A selector for another value does not observe the form root: ' . $unreadable);
+}
+foreach (array('.gallery :host([data-hook^=form]){color:red}', '.gallery :host([data-hook]){color:red}') as $unreadable) {
+    $assert(null !== $find($compile($unreadable), static fn (array $block): bool => 'form-root' === $hook($block)), 'An unreadable selector the hook may satisfy observes it: ' . $unreadable);
+}
+
 // The root's own box is styled: it keeps its group.
 $styled = $compile('[data-hook=form-root]{padding:4px}');
 $root = $find($styled, static fn (array $block): bool => 'form-root' === $hook($block));

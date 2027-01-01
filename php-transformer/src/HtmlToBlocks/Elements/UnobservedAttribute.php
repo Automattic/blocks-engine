@@ -19,7 +19,9 @@ use DOMElement;
  * (`[name]`, `[name=value]`, `:not([name])`). It is unobserved when no such
  * selector matches a single element of the page differently with and without
  * it. Unlike a name-only reference check, a rule testing another value of the
- * attribute (`[data-hook^=figure-]`) does not observe this element's value.
+ * attribute (`[data-hook^=figure-]`) does not observe this element's value: each
+ * of its tests fails here with the attribute as it does without, whatever else
+ * the selector says, readable or not.
  */
 final class UnobservedAttribute
 {
@@ -45,7 +47,7 @@ final class UnobservedAttribute
                 return false;
             }
             foreach ( $list as $selector ) {
-                if ( 1 === preg_match($test, $selector) ) {
+                if ( 1 === preg_match($test, $selector) && self::mayTestTrue($selector, $name, $element->getAttribute($name)) ) {
                     $selector = trim($selector);
                     $parsed = CssSelectorMatcher::parse($selector);
                     $state = $parsed['pseudo_state_suffix_span'] ?? null;
@@ -83,5 +85,39 @@ final class UnobservedAttribute
         }
 
         return true;
+    }
+
+    /** Whether a test of the attribute in the selector holds for the value, or cannot be read. */
+    private static function mayTestTrue(string $selector, string $name, string $value): bool
+    {
+        $tests = preg_match_all(
+            '/\[\s*' . preg_quote($name, '/') . '(?![a-z0-9_-])(?:\s*([~|^$*]?=)\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))(?:\s*[is])?\s*\])?/i',
+            $selector,
+            $matches,
+            PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL
+        );
+        if ( ! $tests ) {
+            return true;
+        }
+        // A letter case the document ignores only adds elements a test holds for.
+        $value = strtolower($value);
+        foreach ( $matches as $match ) {
+            $tested = strtolower($match[2] ?? $match[3] ?? $match[4] ?? '');
+            $holds = match ( $match[1] ?? null ) {
+                null => true,
+                '=' => $value === $tested,
+                '^=' => '' !== $tested && str_starts_with($value, $tested),
+                '$=' => '' !== $tested && str_ends_with($value, $tested),
+                '*=' => '' !== $tested && str_contains($value, $tested),
+                '~=' => in_array($tested, preg_split('/\s+/', trim($value)) ?: array(), true),
+                '|=' => $value === $tested || str_starts_with($value, $tested . '-'),
+                default => true,
+            };
+            if ( $holds ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
