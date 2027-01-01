@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
@@ -817,6 +818,11 @@ final class SourceBlockAttributeProjector
             $control = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claimTextLinks($sourceElement);
             if ( array() !== $control ) {
                 $attrs['style']['elements']['link'] = $control;
+            } elseif ( 'core/heading' === $name && SourceDom::hasClass($sourceElement, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS)
+                && SourceDom::hasClass($sourceElement, 'has-link-color') ) {
+                // A saved card title's default link colour lives in the block
+                // comment. Restore its inheritance when only save HTML remains.
+                $attrs['style']['elements']['link']['color']['text'] = 'inherit';
             }
 
             return $attrs;

@@ -311,9 +311,12 @@ final class LinkWrapperPropagator
      * @param array<string, string> $linkAttrs
      * @param (\Closure(array<string, mixed>): bool)|null $matchesCarrier An explicit source title, with no fallback to metadata.
      */
-    public function propagateStretchedLink(array &$blocks, array $linkAttrs, ?\Closure $matchesCarrier = null): bool
+    public function propagateStretchedLink(array &$blocks, array $linkAttrs, ?\Closure $matchesCarrier = null, bool $nativeLinkColor = false): bool
     {
         $linkAttrs['color'] = 'inherit';
+        if ( $nativeLinkColor ) {
+            $linkAttrs['nativeLinkColor'] = 'inherit';
+        }
         $linkAttrs['stretched'] = 'true';
         if ( null !== $matchesCarrier ) {
             return $this->propagateFirstTextLink($blocks, $linkAttrs, array('core/paragraph'), $matchesCarrier);
@@ -470,6 +473,12 @@ final class LinkWrapperPropagator
         $replacementAttrs = array_merge($attrs, array( 'content' => $wrapped ));
         if ( 'true' === ($linkAttrs['stretched'] ?? '') ) {
             $replacementAttrs['className'] = SourceDom::mergeClassNames((string) ($replacementAttrs['className'] ?? ''), self::STRETCHED_LINK_CARRIER_CLASS);
+        }
+        if ( 'core/heading' === ($block['blockName'] ?? '') && isset($linkAttrs['nativeLinkColor'])
+            && ! isset($replacementAttrs['style']['elements']['link']['color']['text']) ) {
+            // Keep the original heading paint, but let the heading's own
+            // WordPress link-colour control manage that inheritance.
+            $replacementAttrs['style']['elements']['link']['color']['text'] = $linkAttrs['nativeLinkColor'];
         }
         foreach ( SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES as $property => $carrierClass ) {
             if ( 'inherit' === (string) ($linkAttrs[$property] ?? '') ) {
