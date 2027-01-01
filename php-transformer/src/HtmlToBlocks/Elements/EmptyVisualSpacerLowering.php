@@ -190,8 +190,33 @@ final class EmptyVisualSpacerLowering
         $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
         $attrs['height'] = $this->styleResolver->customProperties->resolve($declarations['height']);
         $attrs['width'] = $this->styleResolver->customProperties->resolve($declarations['width']);
+        $sizes = $this->conditionalSizeRules($element);
+        if ( '' !== $sizes ) {
+            $carrier = $this->session->layoutGeometryState()->allocateCarrier("spacer-size\n" . $sizes);
+            $this->session->layoutGeometryState()->registerRule($carrier, str_replace('{carrier}', $carrier, $sizes));
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+        }
 
         return $this->blocks->createBlock('core/spacer', $attrs, array(), $element);
+    }
+
+    /**
+     * The sizes the source gives the element at some widths only. core/spacer
+     * saves its size inline, which outranks the author's own phone rule.
+     */
+    private function conditionalSizeRules(DOMElement $element): string
+    {
+        $rules = '';
+        foreach ( array( 'width', 'height' ) as $property ) {
+            foreach ( $this->styleResolver->conditionalStyle()->restatableConditionalValues($element, $property, array( 'width', 'height' )) as $condition => $value ) {
+                $size = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(array( $property => $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $element) ))[$property] ?? '';
+                if ( '' !== $size ) {
+                    $rules .= $condition . '{.{carrier}{' . $property . ':' . $size . '!important}' . str_repeat('}', substr_count((string) $condition, '{') + 1);
+                }
+            }
+        }
+
+        return $rules;
     }
 
     private function hasEmptyGridTrackDescendant(DOMElement $element): bool
