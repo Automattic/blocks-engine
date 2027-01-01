@@ -15,8 +15,9 @@ use SplObjectStorage;
  *
  * The script behind the button is not imported. A question directly followed by
  * its answer becomes a details or accordion block, but only when the two have a
- * wrapper of their own, so they get one here. Content that no block opens is
- * shown instead.
+ * wrapper of their own, so they get one here. A card with an unwired dialog
+ * trigger can keep its description in a native dialog. Otherwise, content that
+ * no block opens is shown instead.
  */
 final class HiddenDisclosures
 {
@@ -30,7 +31,8 @@ final class HiddenDisclosures
 
     public function __construct(
         private readonly SourceStyleResolutionState $styles,
-        private readonly AuthorSelectorProjectionState $projections
+        private readonly AuthorSelectorProjectionState $projections,
+        private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {
         $this->inferred = new SplObjectStorage();
     }
@@ -47,6 +49,9 @@ final class HiddenDisclosures
                 if ( $panel instanceof DOMElement && self::isRevealable($panel) && ! self::hasNamedToggle($panel)
                     && ! in_array(strtolower($panel->tagName), array( 'script', 'template' ), true)
                     && ! in_array(SourceDom::role($panel), array( 'alert', 'status' ), true) ) {
+                    if ( $this->lowerDialog($button, $panel) ) {
+                        continue;
+                    }
                     $this->inferred[$panel] = true;
                     $inferred = $panel;
                 }
@@ -85,6 +90,49 @@ final class HiddenDisclosures
             $moves[$path] = $element->getNodePath();
         }
         $this->projections->moveSourcePaths($moves);
+
+        return true;
+    }
+
+    /** Keep a dialog's directly adjacent content out of the resting layout. */
+    private function lowerDialog(DOMElement $button, DOMElement $panel): bool
+    {
+        if ( 'dialog' !== strtolower(SourceDom::attr($button, 'aria-haspopup'))
+            || 'article' !== strtolower($button->parentNode->nodeName)
+            || $button->nextElementSibling !== $panel || 'p' !== strtolower($panel->tagName)
+            || $panel->hasAttribute('id') || 'until-found' === strtolower(SourceDom::attr($panel, 'hidden'))
+            || '' === trim($panel->textContent ?? '') || '' === trim($button->textContent ?? '')
+            || $button->hasAttribute('commandfor') || $button->hasAttribute('popovertarget')
+            || $this->runtimeIslands->isRuntimeDomTarget($button) || $this->runtimeIslands->isRuntimeDomTarget($panel) ) {
+            return false;
+        }
+
+        $document = $button->ownerDocument;
+        $triggerId = SourceDom::attr($button, 'id');
+        $suffix = 0;
+        if ( '' === $triggerId ) {
+            do {
+                $triggerId = 'blocks-engine-disclosure-trigger-' . ++$suffix;
+            } while ( null !== $document->getElementById($triggerId) );
+        }
+        do {
+            $dialogId = 'blocks-engine-disclosure-dialog-' . ++$suffix;
+        } while ( null !== $document->getElementById($dialogId) );
+
+        $dialog = $document->createElement('dialog');
+        $dialog->setAttribute('id', $dialogId);
+        $dialog->setAttribute('data-blocks-engine-captured-dialog', 'true');
+        $dialog->setAttribute('data-blocks-engine-native-dialog', 'true');
+        $dialog->setAttribute('data-blocks-engine-triggers', $triggerId);
+        $dialog->setAttribute('data-blocks-engine-add-close', 'true');
+        $dialog->setAttribute('aria-label', trim(SourceDom::attr($button, 'aria-label')) ?: trim($button->textContent));
+        $button->setAttribute('id', $triggerId);
+        $button->setAttribute('aria-controls', $dialogId);
+        $button->setAttribute('type', 'button');
+        $panel->removeAttribute('hidden');
+        $panel->replaceWith($dialog);
+        $dialog->append($panel);
+        $this->styles->invalidateSelectorMatches();
 
         return true;
     }
