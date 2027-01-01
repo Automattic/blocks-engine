@@ -1085,7 +1085,7 @@ final class ShellExtraction
     /** @param array<string,mixed> $candidate A shell candidate of this markup. */
     private static function insideSection(string $markup, array $candidate): bool
     {
-        if ('header' !== $candidate['area'] || empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
+        if (empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
         $before = substr($markup, 0, $candidate['offset']);
 
         return preg_match_all('/<section\b/', $before) > substr_count($before, '</section>');
@@ -1335,8 +1335,9 @@ final class ShellExtraction
             // A lone page's banner that also holds its opening section paints
             // both. No other route shares its menu bar, so the page keeps the
             // whole banner and only the other templates take the bar alone. The
-            // same holds for a bar inside the opening section: taken out, it
-            // stands above that section's background and adds its own height.
+            // same holds for a bar inside the opening section, and a footer
+            // inside the last one: taken out, it stands beside that section's
+            // background and padding and adds its own height.
             $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
             foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
