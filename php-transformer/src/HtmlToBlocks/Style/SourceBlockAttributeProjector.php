@@ -557,7 +557,10 @@ final class SourceBlockAttributeProjector
             // A second paragraph box would add border/spacing and resize the
             // grid item even though the authored rules now reach the leaf.
             $carrierOwnsBox = ! ('a' === $sourceTagName && $sourceElement->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE))
-                && $this->styleResolver->sourceChildHasParentBoxStyling($sourceElement);
+                && $this->styleResolver->sourceChildHasParentBoxStyling(
+                    $sourceElement,
+                    'a' === $sourceTagName && $this->isDirectChildOfAuthorOwnedLayout($sourceElement)
+                );
             if ( $carrierOwnsBox ) {
                 // The projected parent > child rule now addresses this carrier.
                 // display:contents would discard its margin/paint/geometry.
