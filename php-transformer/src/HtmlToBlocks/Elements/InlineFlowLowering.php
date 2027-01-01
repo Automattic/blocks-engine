@@ -8,8 +8,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceEle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -32,7 +34,8 @@ final class InlineFlowLowering
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly RichTextMaterializer $richTextMaterializer,
         private readonly Runtime $runtime,
-        private readonly StandaloneBreakLowering $standaloneBreaks
+        private readonly StandaloneBreakLowering $standaloneBreaks,
+        private readonly HtmlTransformerSession $session
     ) {
     }
 
@@ -256,8 +259,34 @@ final class InlineFlowLowering
             && ( null === $next || $this->standaloneBreaks->isBlock($next) || str_ends_with($content, '<br>') ) ) {
             $classes[] = SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS;
         }
+        $itemRules = $this->conditionalItemRules($parent, in_array(SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS, $classes, true) ? 'block' : 'inline');
+        if ( '' !== $itemRules ) {
+            $carrier = $this->session->layoutGeometryState()->allocateCarrier("phrasing-run-items\n" . $itemRules);
+            $this->session->layoutGeometryState()->registerRule($carrier, str_replace('{carrier}', $carrier, $itemRules));
+            $classes[] = $carrier;
+        }
 
         return $this->blocks->createBlock('core/paragraph', array( 'className' => implode(' ', $classes), 'content' => $content ));
+    }
+
+    /**
+     * The widths at which the parent lays the parts of the run out as items.
+     *
+     * At rest the run is one line of text. In a flex or grid container each of
+     * its elements, and the text between them, is an item of its own, so the
+     * paragraph around them has no box there.
+     */
+    private function conditionalItemRules(DOMElement $parent, string $restingDisplay): string
+    {
+        $rules = '';
+        foreach ( $this->styleResolver->conditionalStyle()->conditionalDisplayRules($parent) as $conditions => $display ) {
+            $isItem = in_array(strtolower(trim(CssValueInspector::withoutImportant($display))), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+            if ( $isItem || '' !== $rules ) {
+                $rules .= $conditions . '{p.{carrier}{display:' . ( $isItem ? 'contents' : $restingDisplay ) . '}}' . str_repeat('}', substr_count($conditions, '{'));
+            }
+        }
+
+        return $rules;
     }
 
     /** Whether the element is part of its parent's text line, without a box a line cannot break. */

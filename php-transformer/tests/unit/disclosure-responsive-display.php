@@ -89,6 +89,12 @@ $assert(
     $alwaysCss
 );
 
+// The narrower width comes last in the source and wins on a phone, also when
+// only that one states the padding.
+$widths = $supportCss($transform('<style>summary{display:flex;padding:22px 0;font-size:22px}@media(max-width:900px){summary{font-size:19px}}@media(max-width:740px){summary{padding:20px 0;font-size:18px}}</style><details><summary><span>Town hall</span></summary><p>Body.</p></details>'));
+$at = array_map(static fn (string $width): int|false => strpos($widths, '@media(max-width:' . $width . '){.wp-block-details.blocks-engine-disclosure-summary'), array( '900px', '740px' ));
+$assert(false !== $at[0] && false !== $at[1] && $at[0] < $at[1], 'the phone sizes of a summary keep the order of the source', $widths);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Disclosure responsive display: {$failures} failed, {$passes} passed\n");
     exit(1);

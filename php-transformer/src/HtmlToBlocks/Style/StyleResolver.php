@@ -2929,11 +2929,22 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /** A parent selector's box declarations need a box on the lowered child. */
-    public function sourceChildHasParentBoxStyling(DOMElement $element): bool
+    public function sourceChildHasParentBoxStyling(DOMElement $element, bool $retainedLayoutLink = false): bool
     {
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
-            if ( ! str_contains((string) ($rule['selector'] ?? ''), '>') ) continue;
-            foreach ( array_keys($rule['declarations'] ?? array()) as $property ) {
+        $state = $this->session->sourceStyleResolutionState();
+        foreach ( $state->matchingRules($element, 'static-conditional') as $rule ) {
+            $selector = (string) ($rule['selector'] ?? '');
+            if ( ! str_contains($selector, '>') ) continue;
+            $combinators = $retainedLayoutLink ? $state->parsedSelector($selector)['combinators'] : array();
+            foreach ( $rule['declarations'] ?? array() as $property => $value ) {
+                // A projected direct-child margin still targets the retained
+                // link. Keep that link in the layout so its auto margin can
+                // absorb free space instead of resolving to zero inside a p.
+                if ( '>' === end($combinators)
+                    && ( 'margin' === $property || str_starts_with($property, 'margin-') )
+                    && in_array('auto', CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::comparable($value)), true) ) {
+                    continue;
+                }
                 if ( preg_match('/^(?:margin|padding|border|background|width|height|min-width|max-width|min-height|max-height|inline-size|block-size|min-inline-size|max-inline-size|min-block-size|max-block-size|box-shadow|overflow|position|inset|top|right|bottom|left|transform|opacity|float|clear|flex|align-self|justify-self|grid)(?:-|$)/', $property) ) return true;
             }
         }
