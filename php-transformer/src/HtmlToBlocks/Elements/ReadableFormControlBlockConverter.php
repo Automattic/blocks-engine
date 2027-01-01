@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -229,10 +231,62 @@ final class ReadableFormControlBlockConverter
         // the paragraph's 1em on any side the author left unset. Inside a form
         // the legend is a group label, marked where that label is built.
         if ( 'legend' === strtolower($element->tagName) && ! FormControlClassifier::hasFormAncestor($element) ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS, $this->legendRowClass($element));
         }
 
         return $this->createBlock->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $label )), array(), $element);
+    }
+
+    /**
+     * A carrier for a legend above a fieldset's wrapping flex row or grid. The
+     * browser keeps a legend out of that layout: it takes the whole width and
+     * no gap follows it. The paragraph in its place is an item like the others.
+     */
+    private function legendRowClass(DOMElement $legend): string
+    {
+        $fieldset = $legend->parentNode;
+        if ( ! $fieldset instanceof DOMElement || 'fieldset' !== strtolower($fieldset->tagName) ) {
+            return '';
+        }
+        $box = $this->presentation->structuralPresentationDeclarations($fieldset);
+        $own = $this->presentation->structuralPresentationDeclarations($legend);
+        $display = CssValueInspector::comparable((string) ($box['display'] ?? ''));
+        $flow = CssValueInspector::comparable(($box['flex-flow'] ?? '') . ' ' . ($box['flex-wrap'] ?? '') . ' ' . ($box['flex-direction'] ?? ''));
+        $grid = in_array($display, array( 'grid', 'inline-grid' ), true);
+        $row = in_array($display, array( 'flex', 'inline-flex' ), true) && 1 === preg_match('/(?:^|\s)wrap(?:\s|$)/', $flow) && ! str_contains($flow, 'column');
+        // A floated or positioned legend is an ordinary child already.
+        if ( ( ! $grid && ! $row ) || array() !== array_diff($this->presentation->conditionalStyle()->authorDeclaredValuesAtAnyViewport($legend, array( 'float' ))['float'] ?? array(), array( 'none' ))
+            || in_array(CssValueInspector::comparable((string) ($own['position'] ?? '')), array( 'absolute', 'fixed' ), true)
+            || $this->variesAcrossRules($fieldset, array( 'display', 'flex-flow', 'flex-wrap', 'flex-direction', 'gap', 'row-gap' ))
+            || $this->variesAcrossRules($legend, array( 'display', 'float', 'position', 'margin', 'margin-bottom' )) ) {
+            return '';
+        }
+        $gap = trim((string) ($box['row-gap'] ?? CssValueSplitter::splitTopLevelWhitespace((string) ($box['gap'] ?? ''))[0] ?? ''));
+        $margin = CssValueInspector::expandBoxShorthand((string) ($own['margin'] ?? '0'))[2] ?? '0';
+        $margin = trim((string) ($own['margin-bottom'] ?? $margin));
+        $length = '/^(?:0|\d*\.?\d+(?:px|r?em|vw|vh|ch)|(?:calc|clamp|min|max|var)\(.*\))$/i';
+        if ( 1 !== preg_match($length, $gap) || 1 !== preg_match($length, $margin) ) {
+            return '';
+        }
+        $zero = static fn (string $value): string => '0' === $value ? '0px' : $value;
+        $state = $this->session->layoutGeometryState();
+        $rule = ( $grid ? 'grid-column:1/-1' : 'flex:0 0 100%' ) . ' !important;margin-bottom:calc(' . $zero($margin) . ' - ' . $zero($gap) . ') !important';
+        $class = $state->allocateCarrier("legend-row\n" . $rule);
+        $state->registerRule($class, '.' . $class . '{' . $rule . '}');
+
+        return $class;
+    }
+
+    /** @param list<string> $properties */
+    private function variesAcrossRules(DOMElement $element, array $properties): bool
+    {
+        foreach ( $this->presentation->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties) as $values ) {
+            if ( 1 < count(array_unique(array_map(CssValueInspector::comparable(...), $values))) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function controlText(DOMElement $control): string
