@@ -42,7 +42,7 @@ foreach (array(
     'a bullet size the text does not have on phones' => array('', array(), 'color:rgb(1, 2, 3);font-size:14px', '{"mobile":"color:rgb(1, 2, 3);font-size:18px"}'),
     'a paragraph with margins of its own' => array('.points p{margin:revert}', array('margin-top' => '14px')),
     'a bullet inside its item' => array('.points{list-style-position:inside}', array('list-style-position' => 'inside')),
-    'an item rule the paragraph outranks' => array('.points li{line-height:inherit}'),
+    'an item rule stronger than the paragraph'\''s' => array('.points.points li{line-height:inherit}'),
     'a bullet the author styles' => array('.points li::marker{color:green}'),
     'numbers spaced otherwise than the text' => array('.points{letter-spacing:2px}.points .text{letter-spacing:0}', array(), 'color:rgb(1, 2, 3);font-size:14px', '{"mobile":"color:rgb(1, 2, 3);font-size:15px"}', 'ol'),
 ) as $case => $arguments) {
