@@ -24,6 +24,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommentForm;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -174,6 +175,9 @@ final class AuthorStylesheetProjector
                 $arms = str_contains($prelude, '.wp-block-image') ? CssStylesheetTransformer::splitSelectorList($prelude) : null;
                 return (null === $arms ? $prelude : implode(',', NativeImageLeafPresentation::withReplayedPictureLeaves($arms))) . '{' . $body . '}';
             });
+        }
+        if ( DeviceImageSources::replaysInline($context->emittedMarkup) ) {
+            $projected = DeviceImageSources::reachingInlineImages($projected);
         }
         if ( $context->emits(ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.

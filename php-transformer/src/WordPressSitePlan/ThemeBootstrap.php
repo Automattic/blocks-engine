@@ -534,6 +534,9 @@ PHP;
         if (self::markupContains($documents, 'blocksEngineImageMap')) {
             $lines[] = ImageMapRuntime::source();
         }
+        if (self::markupContains($documentsWithMenus, RenderMetadataVocabulary::INLINE_IMAGE_SOURCES)) {
+            $lines[] = InlineImageSourcesRuntime::source();
+        }
         self::serve($lines, $served, $units, 'image_selection');
         $iframeEmbeds = IframeEmbedRuntime::source($documents, $tokens);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;

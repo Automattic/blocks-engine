@@ -1442,7 +1442,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // projection, rich-text materialization — from ever observing it.
         NonRenderedMetadata::prune($body);
         // Before anything reads an image's surroundings.
-        Support\DeviceImageSources::fold($body);
+        $deviceImageNotes = Support\DeviceImageSources::fold($body);
         // Before author selectors are prepared: a marker recorded for a
         // redundant hide would outlive the class.
         SourceDom::dropNestedDeviceIslandClasses($body);
@@ -1588,9 +1588,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // which containers hold the form that prints these ids itself.
         $projections = $this->session->authorSelectorProjectionState();
         $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        $resolveImage = fn (string $url): string => $this->imageUrls->resolvedAssetUrl($url);
+        $blocks = Support\DeviceImageSources::releaseInline($blocks, $deviceImageNotes, $resolveImage);
         Elements\AccordionPanelIds::release($blocks, $projections);
         foreach ( $shellArtifacts as &$shellArtifact ) {
-            $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            $shellBlocks = Support\DeviceImageSources::releaseInline(Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections), $deviceImageNotes, $resolveImage);
             Elements\AccordionPanelIds::release($shellBlocks, $projections);
             if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
                 $shellArtifact['_binding_blocks'] = $shellBlocks;
@@ -1599,8 +1601,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         unset($shellArtifact);
         $readableMarkup = '';
-        foreach ($fallbacks as $fallback) {
+        foreach ($fallbacks as &$fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
+                $fallback['readable_blocks'] = Support\DeviceImageSources::releaseInline($fallback['readable_blocks'], $deviceImageNotes, $resolveImage);
                 $readableMarkup .= $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($fallback['readable_blocks']));
                 // A fieldset's legend travels as its group's label, outside the markup.
                 if ( str_contains((string) json_encode($fallback['readable_blocks']), self::LOWERED_PARAGRAPH_CLASS) ) {
@@ -1608,6 +1611,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 }
             }
         }
+        unset($fallback);
         $this->fallbackBindings->anchorPurchaseControlRuns($blocks, $fallbacks);
         $serializedBlocks = $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($blocks));
         $this->fallbackBindings->finalize($fallbacks, $blocks, $serializedBlocks);
