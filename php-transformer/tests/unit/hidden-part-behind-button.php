@@ -60,4 +60,18 @@ foreach ( array(
 if ( 0 < $failures ) {
     exit(1);
 }
+// In a static upload the script is absent. The only card copy stays
+// editable in a closed dialog, not visible below its thumbnail at rest.
+$markup = (new HtmlTransformer())->transform(
+    '<style>.cards{display:grid;grid-template-columns:1fr 1fr}.tile img{width:100%}</style>'
+    . '<main><div class="cards"><article>'
+    . '<button id="tile-opener" class="tile" aria-haspopup="dialog"><img src="/pear.jpg" alt="">Orchard tour</button>'
+    . '<p hidden>Meet at the east gate.</p></article></div></main>'
+)->toArray()['serialized_blocks'];
+if (!preg_match('/"blocksEngineDialog":\{"tagName":"dialog","attributes":\{"id":"([^"]+)"[^}]*"data-blocks-engine-triggers":"tile-opener"[^}]*\},"addCloseButton":true\}\}[^>]*--><div[^>]*>(?:(?!<!-- \/wp:group -->).)*Meet at the east gate\./s', $markup, $dialogMatch)
+    || !str_contains($markup, '"aria-controls":"' . $dialogMatch[1] . '"')
+    || 1 !== substr_count($markup, 'Meet at the east gate.')) {
+    throw new RuntimeException('The thumbnail must open a closed dialog containing the single editable copy.');
+}
+
 echo "hidden part behind a button: passed\n";
