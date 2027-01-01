@@ -743,7 +743,7 @@ final class WrapperCoalescer
     {
         $decisions = array();
         $marker = null;
-        foreach ($items as [$item, $paragraph]) {
+        foreach ($items as $index => [$item, $paragraph]) {
             $text = $this->soleElementChildOf($item);
             if (null === $text || 'p' !== strtolower($text->tagName)) return null;
             // A box a rule generates in the paragraph would stand in the item itself.
@@ -761,10 +761,16 @@ final class WrapperCoalescer
             if (null !== $preflight && ! $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $item, $paragraph, $this->restatedIdentity)) return null;
             $decision = $this->restatedDecision($item, $paragraph, true);
             if (null === $decision || ! $decision['source_child']?->isSameNode($text)) return null;
-            // A rule of the item the paragraph outranked would need an exception
-            // for it in every copy of the stylesheet. Pages and shared parts are
-            // projected apart, and a copy without the exception wins (#11030).
-            if (array() !== $decision['exclusions']) return null;
+            // What a rule of the item would set over the paragraph's own, the
+            // item states itself: an exception would have to stand in every
+            // copy of the stylesheet, and pages and shared parts are projected
+            // apart (#11030).
+            if (array() !== $decision['exclusions']) {
+                $settings = ($this->listTexts ??= new ListItemTextStyles($this->session, $this->styleResolver))->settings($item, $text, array_values(array_unique(array_merge(...array_values($decision['exclusions'])))));
+                if (null === $settings) return null;
+                $items[$index][1]['attrs'] = ListItemTextStyles::stated($paragraph['attrs'], $settings);
+                $decision['exclusions'] = array();
+            }
             $decisions[] = $decision;
         }
         $blocks = array();
@@ -775,6 +781,8 @@ final class WrapperCoalescer
     }
 
     private ?ListMarkerEvidence $listMarkers = null;
+
+    private ?ListItemTextStyles $listTexts = null;
 
     /**
      * The proven fold of the wrapper into its child's block, or null.
