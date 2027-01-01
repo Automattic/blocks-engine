@@ -75,19 +75,25 @@ final class NativeImageLeafPresentation
     /**
      * Hand what the figure, or its link, leaves to the image through the
      * replayed `<picture>` between them. An image reads `inherit` from its
-     * parent, and none of these properties is inherited by default.
-     *
-     * The crop belongs to the image alone, so any picture can carry it. The
-     * rest is box and paint, which only a picture without a box can hold
-     * without drawing it. Zero weight: what a source rule states on its own
-     * `<picture>` wins.
+     * parent, and none of these properties is inherited by default. That
+     * picture has no box, so it draws nothing of what it hands on.
      */
     public static function replayedPictureRelayCss(): string
     {
-        $inherit = static fn (string ...$properties): string => implode(';', array_map(static fn (string $property): string => $property . ':inherit', $properties));
+        $properties = array( 'object-fit', 'object-position', 'border-radius', 'width', 'height', 'vertical-align', 'position', 'inset', 'z-index', ...EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT );
 
-        return ':where(.blocks-engine-image picture){' . $inherit('object-fit', 'object-position', 'border-radius') . '}'
-            . ':where(.blocks-engine-image picture[style*="display:contents"]){' . $inherit('width', 'height', 'vertical-align', 'position', 'inset', 'z-index', ...EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT) . '}';
+        return ':where(.blocks-engine-image picture[style*="display:contents"]){' . implode(';', array_map(static fn (string $property): string => $property . ':inherit', $properties)) . '}';
+    }
+
+    /**
+     * Whether the theme puts a boxless `<picture>` around an image that had
+     * none in the source ({@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources}).
+     * The image was lowered as a plain one: its figure holds its look. Around an
+     * authored picture the image keeps its own, so its page needs none of these rules.
+     */
+    public static function addsPicture(string $serializedBlocks): bool
+    {
+        return str_contains($serializedBlocks, '"picture":{"style":"display:contents"}');
     }
 
     /** Whether the theme replays a `<picture>` around an image of this serialized markup. */

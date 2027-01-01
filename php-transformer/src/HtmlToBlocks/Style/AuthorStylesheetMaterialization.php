@@ -158,9 +158,9 @@ final class AuthorStylesheetMaterialization
             }
         }
         $afterAuthorCss->add(CascadeLayer::SOURCE_BOX_MODEL_RESTATEMENT, $contentBoxSupportCss);
-        $replaysPicture = NativeImageLeafPresentation::replaysPicture($serializedBlocks);
+        $addsPicture = NativeImageLeafPresentation::addsPicture($serializedBlocks);
         $geometryCss = $this->styleResolver->generatedGeometryCss($serializedBlocks);
-        if ( $replaysPicture ) {
+        if ( $addsPicture ) {
             $geometryCss = NativeImageLeafPresentation::reachingReplayedPictures($geometryCss);
         }
         if ( '' !== $geometryCss ) {
@@ -175,7 +175,7 @@ final class AuthorStylesheetMaterialization
         }
         $engineSupportCss = new EngineSupportCss();
         $engineResetParts = $engineSupportCss->beforeAuthorCss($serializedBlocks);
-        if ( $replaysPicture ) {
+        if ( $addsPicture ) {
             $engineResetParts = array_map(NativeImageLeafPresentation::reachingReplayedPictures(...), $engineResetParts);
             $engineResetParts[] = NativeImageLeafPresentation::replayedPictureRelayCss();
         }

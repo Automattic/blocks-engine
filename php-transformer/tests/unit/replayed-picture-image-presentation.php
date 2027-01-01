@@ -53,7 +53,10 @@ if ( '--fixture' === ($argv[1] ?? '') ) {
 }
 foreach ( $rendered as $name => $variants ) {
     if ( ! str_contains($variants['offered'], '<picture style="display:contents">') ) throw new RuntimeException($name . ': the theme did not put the picture back.');
-    if ( 1 !== preg_match('~:where\(\.blocks-engine-image picture\)\{[^}]*object-position:inherit~', $variants['offered']) ) throw new RuntimeException($name . ': the picture does not hand the figure\'s crop to its image.');
+    if ( 1 !== preg_match('~:where\(\.blocks-engine-image picture\[[^]]*\]\)\{[^}]*object-position:inherit~', $variants['offered']) ) throw new RuntimeException($name . ': the picture does not hand the figure\'s crop to its image.');
     if ( str_contains($variants['plain'], 'picture') ) throw new RuntimeException($name . ': a plain image gets rules for a picture.');
 }
+// An authored picture keeps the image's look on the image, so its page pays for no such rule.
+$authored = (new HtmlTransformer())->transform('<!doctype html><html><head><title>Bakery</title><style>.photo{object-fit:cover}</style></head><body><main><picture><source media="(max-width:320px)" srcset="/cake-phone.png"><img class="photo" alt="Cake" src="/cake.png"></picture></main></body></html>')->toArray();
+if ( ! str_contains($authored['serialized_blocks'], '"sources":[{') || str_contains((string) json_encode($authored['assets']), 'picture[style') ) throw new RuntimeException('An authored picture gets the rules of an added one.');
 echo "Replayed picture: the figure's presentation reaches the image in it.\n";
