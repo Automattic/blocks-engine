@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -120,6 +121,7 @@ final class RestatedWrapperIdentity
         if (in_array($name, array(CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE), true)) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
+        if ('style' === $name && $this->inlineDisplayIsInitial($wrapper)) return array(self::DROP, $name);
         // An empty style, left when nothing it stated applies, states nothing.
         if ('style' === $name && '' === trim($wrapper->getAttribute('style')) && array() === $this->attributeSelectorReaders('style', '')) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
@@ -265,6 +267,96 @@ final class RestatedWrapperIdentity
         }
         return true;
     }
+
+    /**
+     * Whether the wrapper is a `div` whose inline style only says that it is
+     * displayed as the block around it is, through a custom property nothing
+     * on the page sets (`display: var(--show-part, inherit)`), and that block
+     * is one on every device and in every state. The box is then the one a
+     * `div` has of itself, and the declaration leaves with the wrapper: on
+     * the child it would say how the child lays its content out.
+     */
+    public function inlineDisplayIsInitial(DOMElement $wrapper): bool
+    {
+        if ('div' !== strtolower($wrapper->tagName) || $wrapper->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return false;
+        $declarations = self::declarations($wrapper);
+        if (array('display') !== array_keys($declarations ?? array()) || array() !== $this->attributeSelectorReaders('style', $wrapper->getAttribute('style'))) return false;
+        return 1 === preg_match('/^var\(\s*(--[\w-]+)\s*,\s*inherit\s*\)$/i', $declarations['display'], $variable)
+            && ! $this->customPropertyMayBeSet($variable[1], $wrapper) && array() === array_diff($this->declaredDisplays($wrapper, true), array('block'))
+            && $wrapper->parentNode instanceof DOMElement && $this->isBlockOnEveryDevice($wrapper->parentNode);
+    }
+
+    /**
+     * Whether the element is displayed as a block whatever the device, the
+     * state or the classes around it: it was at every capture, and no rule
+     * that may reach it gives it another display. Its tag says nothing: an
+     * element holding a block is published as a group.
+     */
+    private function isBlockOnEveryDevice(DOMElement $element): bool
+    {
+        if (array('block') !== array_values(array_unique($this->session->boxTreeWrapperEvidence()->usedValues($element, 'display') ?? array()))) return false;
+        foreach (array('style', CaptureEvidence::DEVICE_INLINE) as $attribute) {
+            if (1 === preg_match('/(?<![\w-])(?:display|all)\s*:/i', $element->getAttribute($attribute))) return false;
+        }
+        return array() === array_diff($this->declaredDisplays($element), array('block'));
+    }
+
+    /**
+     * The displays author rules may give the element. Only the last compound
+     * of a selector is asked: a class the page's root has on one device, or a
+     * script sets around the element, may complete the rest, and any state may
+     * be on. With `$important`, only those an inline style does not beat.
+     *
+     * @return list<string>
+     */
+    private function declaredDisplays(DOMElement $element, bool $important = false): array
+    {
+        if (null === $this->displayRules) {
+            $this->displayRules = array();
+            foreach ($this->session->authorStyleAnalysis()->unprunedStyleRules() as $rule) {
+                $value = $rule['declarations']['display'] ?? $rule['declarations']['all'] ?? null;
+                if (null === $value) continue;
+                $declared = array(strtolower(trim(CssValueInspector::withoutImportant((string) $value))), CssValueInspector::isImportant((string) $value));
+                foreach (array_column($rule['selectors'], 'selector') as $selector) {
+                    $selector = trim((string) $selector);
+                    // A generated box is displayed beside what the element holds.
+                    if (1 === preg_match('/::|:(?:before|after|first-line|first-letter)$/i', $selector)) continue;
+                    $compound = preg_match('/(?:[^\s>+~()\[\]]|(\((?:[^()]++|(?1))*\))|\[[^\]]*\])+$/', $selector, $last) ? $last[0] : $selector;
+                    $compound = (string) preg_replace('/:(?:hover|focus-visible|focus-within|focus|visited|active|target|checked|disabled|enabled)(?![\w-])/i', '', $compound);
+                    $parsed = '' === $compound ? null : CssSelectorMatcher::parse($compound);
+                    $this->displayRules[] = array(($parsed['supported'] ?? false) ? $parsed : null, ...$declared);
+                }
+            }
+        }
+        $displays = array();
+        foreach ($this->displayRules as [$subject, $value, $beatsInline]) {
+            if ($important && ! $beatsInline) continue;
+            if (null === $subject || CssSelectorMatcher::matches($element, $subject)['matches']) $displays[] = $value;
+        }
+        return array_values(array_unique($displays));
+    }
+
+    /**
+     * Whether a rule, an inline style or a script of the page may give the
+     * custom property a value. A CSS-wide keyword gives it none: it leaves
+     * the property what it is around the element, or nothing.
+     */
+    private function customPropertyMayBeSet(string $property, DOMElement $element): bool
+    {
+        if (isset($this->settableProperties[$property])) return $this->settableProperties[$property];
+        $set = '/' . preg_quote($property, '/') . '(?![\w-])\s*(?:\{|:(?!\s*(?:inherit|initial|unset|revert|revert-layer)\s*(?:!\s*important\s*)?(?:[;}]|$)))/i';
+        $may = 1 === preg_match($set, $this->session->authorStyleAnalysis()->combinedCss()) || DataAttributeReferences::isPropertyScriptReferenced($this->session, $element, $property);
+        foreach ($may ? array() : $this->session->authorStyleAnalysis()->sourceBody()->getElementsByTagName('*') as $styled) {
+            foreach (array('style', CaptureEvidence::DEVICE_INLINE) as $attribute) $may = $may || 1 === preg_match($set, $styled->getAttribute($attribute));
+        }
+        return $this->settableProperties[$property] = $may;
+    }
+
+    /** @var list<array{array<string, mixed>|null, string, bool}>|null The subject of every author selector whose rule declares a display, that display, and whether it is important. */
+    private ?array $displayRules = null;
+
+    /** @var array<string, bool> */
+    private array $settableProperties = array();
 
     /**
      * Whether the wrapper's inline style only sets custom properties its
