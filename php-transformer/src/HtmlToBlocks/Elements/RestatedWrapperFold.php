@@ -341,9 +341,16 @@ final class RestatedWrapperFold
         // below it the block was converted from.
         $rigidFailure = $this->rigidFlexItemFailure($wrapper, $chain['elements'][0] ?? $child, $evidence);
         if (null !== $rigidFailure) return $rigidFailure;
+        $tokens = array();
         foreach (array($wrapper, ...$chain['elements'], $child) as $element) {
             $viewport = $this->unlikeStandIn($element, $element === $wrapper, $evidence);
             if (null !== $viewport) return self::failure(self::UNOBSERVED_VIEWPORT, $viewport);
+            if (array() === $evidence->standInViewports($element)) continue;
+            // Nor does a class only the other device's page root has bring a rule to one of them.
+            array_push($tokens, ...array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element)));
+            if ($element->hasAttribute('id')) $tokens[] = '#' . $element->getAttribute('id');
+            $awaited = array() === $tokens ? null : $this->awaitedRule($element, $tokens);
+            if (null !== $awaited) return self::failure(self::UNOBSERVED_VIEWPORT, 'state:' . $awaited);
         }
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
         // Both truth assignments read the same two documents, the source as
@@ -402,13 +409,30 @@ final class RestatedWrapperFold
                 foreach ($rules as $entry) {
                     $rule = $this->rulesByOrder()[(int) $entry['rule_order']] ?? null;
                     if (null === $rule || array() !== ($rule['conditions'] ?? array()) || self::loadedByOne($rule, $viewport, $other)) return $viewport;
-                    if ($this->readsViewport($entry['declarations'], $viewport, $other)) return $viewport;
+                    // A custom property counts where a value reads it.
+                    if ($this->readsViewport(array_filter($entry['declarations'], static fn (string $name): bool => ! str_starts_with($name, '--'), ARRAY_FILTER_USE_KEY), $viewport, $other)) return $viewport;
                 }
                 if ($this->readsViewport(SourceDeclarations::parse(SourceDom::attr($box, 'style')), $viewport, $other)) return $viewport;
-                if (! $isWrapper && ! $this->fillsItsParent($rules, $box, true)) return $viewport;
+                if ($isWrapper) continue;
+                // A full height is its content's in a parent of no height of its own.
+                if ($box->parentNode instanceof DOMElement && ! $this->statesHeight($box->parentNode)) {
+                    foreach ($rules as $key => $entry) {
+                        if ('100%' === self::plainValue((string) ($entry['declarations']['height'] ?? ''))) unset($rules[$key]['declarations']['height']);
+                    }
+                }
+                if (! $this->fillsItsParent($rules, $box, true)) return $viewport;
             }
         }
         return null;
+    }
+
+    /** Whether a rule or the inline style gives the element a height, or a limit for it. */
+    private function statesHeight(DOMElement $element): bool
+    {
+        foreach (self::boxDeclarations($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $element) as [$property, $value]) {
+            if (1 === preg_match('/^(?:min-|max-)?(?:height|block-size)$|^aspect-ratio$/', $property) && ! self::isInitialSize($value, $property)) return true;
+        }
+        return false;
     }
 
     /** @param array<string, mixed> $rule */
@@ -422,21 +446,43 @@ final class RestatedWrapperFold
     private function readsViewport(array $declarations, string $device, string $other): bool
     {
         foreach ($declarations as $value) {
-            if (1 === preg_match('/\d(?:[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i', (string) $value)) return true;
-            if (! str_contains((string) $value, 'var(') || ! preg_match_all('/var\(\s*(--[\w-]+)/', (string) $value, $names)) continue;
-            if (null === $this->unlikeProperties) {
-                $this->unlikeProperties = array();
-                foreach ($this->rulesByOrder() as $rule) {
-                    if (array() === ($rule['conditions'] ?? array()) && ! self::loadedByOne($rule, $device, $other)) continue;
-                    foreach ($rule['declarations'] ?? array() as $name => $_) if (str_starts_with((string) $name, '--')) $this->unlikeProperties[(string) $name] = true;
-                }
-            }
-            if (array() !== array_intersect_key(array_flip($names[1]), $this->unlikeProperties)) return true;
+            if (1 === preg_match(self::VIEWPORT_LENGTH, (string) $value)) return true;
+            if (str_contains((string) $value, 'var(') && $this->readsUnlikeProperty((string) $value, $device, $other)) return true;
         }
         return false;
     }
 
-    /** @var array<string, true>|null Custom properties a rule sets under a condition, or for one device only. */
+    /** A length the size of the viewport, or of a query container, decides. */
+    private const VIEWPORT_LENGTH = '/\d(?:[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i';
+
+    /** Whether the value reads a custom property that may differ between the two viewports. */
+    private function readsUnlikeProperty(string $value, string $device, string $other): bool
+    {
+        if (null === $this->unlikeProperties) {
+            $this->unlikeProperties = array();
+            $readers = array();
+            foreach ($this->rulesByOrder() as $rule) {
+                $unlike = array() !== ($rule['conditions'] ?? array()) || self::loadedByOne($rule, $device, $other);
+                foreach ($rule['declarations'] ?? array() as $name => $declared) {
+                    if (! str_starts_with((string) $name, '--')) continue;
+                    if ($unlike || 1 === preg_match(self::VIEWPORT_LENGTH, (string) $declared)) $this->unlikeProperties[(string) $name] = true;
+                    elseif (preg_match_all('/var\(\s*(--[\w-]+)/', (string) $declared, $names)) foreach ($names[1] as $read) $readers[$read][(string) $name] = true;
+                }
+            }
+            // What reads an unlike property is unlike itself.
+            $open = array_keys($this->unlikeProperties);
+            while (null !== ($name = array_pop($open))) {
+                foreach (array_diff_key($readers[$name] ?? array(), $this->unlikeProperties) as $reader => $_) {
+                    $this->unlikeProperties[$reader] = true;
+                    $open[] = $reader;
+                }
+            }
+        }
+        preg_match_all('/var\(\s*(--[\w-]+)/', $value, $names);
+        return array() !== array_intersect_key(array_flip($names[1]), $this->unlikeProperties);
+    }
+
+    /** @var array<string, true>|null Custom properties a rule sets under a condition, for one device only or by the viewport, and those reading one. */
     private ?array $unlikeProperties = null;
 
     /**
@@ -1584,11 +1630,13 @@ final class RestatedWrapperFold
      */
     private function fillsItsParent(array $rules, DOMElement $element, bool $fullWidth = false): bool
     {
+        $stated = false;
+        $inset = false;
         foreach (self::boxDeclarations($rules, $element) as [$property, $value]) {
             $fills = match (true) {
                 $fullWidth && 'display' === $property => in_array($value, array('block', 'flow-root', 'flex', 'grid'), true),
-                $fullWidth && 'width' === $property => in_array($value, array('auto', '100%'), true),
-                $fullWidth && 1 === preg_match('/^(?:padding|border(?!-(?:radius|image|collapse|spacing|color|style)))/', $property) => 1 === preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value),
+                $fullWidth && 'width' === $property => 'auto' === $value || ('100%' === $value && ($stated = true)),
+                $fullWidth && 1 === preg_match('/^(?:padding|border(?!-(?:radius|image|collapse|spacing|color|style)))/', $property) => 1 === preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value) || ($inset = true),
                 'display' === $property => 'block' === $value,
                 'position' === $property => in_array($value, array('static', 'relative'), true),
                 'float' === $property => 'none' === $value,
@@ -1599,7 +1647,7 @@ final class RestatedWrapperFold
             };
             if (! $fills) return false;
         }
-        return true;
+        return ! $stated || ! $inset;
     }
 
     private function isFlexDisplay(string $value): bool

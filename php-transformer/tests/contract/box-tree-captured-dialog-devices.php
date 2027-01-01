@@ -38,7 +38,7 @@ $panel = static function (string $device) use ($inline): string {
     $state = 'page' === $device ? ' role="button" tabindex="0"' : '';
     $rows = 'page' === $device ? '<div class="row"' . $inline('margin:0;display:contents') . ' style="margin:0"><p>One</p><p>Two</p></div>'
         : ('desktop' === $device ? '<div class="row" style="margin:0"' . $id() . '><p' . $id() . '>One</p><p' . $id() . '>Two</p></div>' : '<p' . $id() . '>One</p><p' . $id() . '>Two</p>');
-    return '<dialog id="panel" aria-label="Panel"' . $id() . '><div class="outer"' . $id() . '><div class="inner"' . $id() . $style . '><p' . $id() . '>First line</p><p' . $id() . '>Second line</p></div></div>'
+    return '<dialog id="panel" aria-label="Panel"' . $id() . '><div class="slot"' . $id() . '><div class="outer"' . $id() . '><div class="inner"' . $id() . $style . '><p' . $id() . '>First line</p><p' . $id() . '>Second line</p></div></div></div>'
         . $rows . '<span class="close"' . $state . $id() . '>Close</span></dialog>';
 };
 $tree = static function (string $device) use ($panel): array {
@@ -48,12 +48,12 @@ $tree = static function (string $device) use ($panel): array {
     $nodes = array_fill_keys($ids[0], array('box' => array(10, 100, $size['width'] - 20, 80)));
     return json_decode(box_tree_fixture_sidecar('interaction-states.json', $markup, $nodes, '', array($device => $size))['content'], true, 512, JSON_THROW_ON_ERROR);
 };
-$compile = static function (string $css, array $devices) use ($panel, $tree, $json): string {
+$compile = static function (string $css, array $devices, string $script = '') use ($panel, $tree, $json): string {
     $closed = $panel('page');
     $html = '<!doctype html><html lang="en"><head><style>.outer{font-family:serif}' . $css . '</style></head><body><main><h1>Title</h1>'
         . '<button id="opener" type="button" aria-haspopup="dialog" data-blocks-engine-capture-dialog-panel-state="' . $json(array('html' => $closed, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog')) . '"'
         . ' data-blocks-engine-capture-disclosure-label="Open" data-blocks-engine-capture-dialog-trigger="key" aria-controls="key" aria-expanded="false">Open</button>'
-        . '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden="" id="key" data-blocks-engine-capture-dialog-panel="key">' . $closed . '</div></main></body></html>';
+        . '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden="" id="key" data-blocks-engine-capture-dialog-panel="key">' . $closed . '</div></main>' . $script . '</body></html>';
     $states = array();
     $trees = array();
     $shared = array();
@@ -86,6 +86,18 @@ $assert(! str_contains($both, 'state-desktop') && ! str_contains($both, 'state-m
 $assert(! $folded($compile('', array('desktop'))), 'a width with no observation on either side of it is not proven');
 $assert(! $folded($compile('@media (min-width:600px) and (max-width:900px){.outer{letter-spacing:1px}}', array('desktop', 'mobile'))), 'a rule only some widths take keeps the box at the unobserved one');
 $assert(! $folded($compile('.inner{max-width:50vw}', array('desktop', 'mobile'))), 'so does a size read from the window');
+
+// A box that fills its parent's width does so whatever its padding, its full
+// height is its content's in a parent of no height, and a property set from
+// the window only counts where something reads it.
+$devices = array('desktop', 'mobile');
+$assert($folded($compile('.inner{height:100%}', $devices)), 'a full height in a parent of no height of its own is its content\'s at any width');
+$assert(! $folded($compile('.outer{min-height:50px}.inner{height:100%}', $devices)), 'in a parent of a least height it may not be');
+$assert($folded($compile('.inner{padding-bottom:var(--room,0)}', $devices)), 'padding takes nothing from the width of a box that states none');
+$assert(! $folded($compile('.inner{width:100%;padding-left:var(--room,0)}', $devices)), 'but may from one that states its full width');
+$assert($folded($compile('.outer{--half:50vw}', $devices)), 'a property set from the window that nothing reads changes no box');
+$assert(! $folded($compile('.outer{--half:50vw}.inner{--most:var(--half);max-width:var(--most)}', $devices)), 'one a size reads through another property may');
+$assert(! $folded($compile('.phone .outer{letter-spacing:1px}', $devices, '<script>if (innerWidth < 900) document.body.classList.add("phone")</script>')), 'nor is a rule proven that waits for a class the page root has on one device');
 
 if (0 !== $failures) exit(1);
 echo "box-tree-captured-dialog-devices: ok\n";
