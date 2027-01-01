@@ -1720,12 +1720,18 @@ final class SvgMaterializer implements SvgElementMaterializer
     /**
      * Where the author puts an icon whose rule names the `svg` tag, such as
      * `.icon svg{position:absolute;top:50%;transform:translate(-50%,-50%)}` or
-     * `.button svg{margin-right:8px}`. No such rule reaches the RichText image.
+     * `.button svg{margin-right:8px}`, and the frame such a rule draws around
+     * it (`.time svg{padding:6px;border:1px solid;border-radius:50%}`).
+     * No such rule reaches the RichText image.
      * Without specificity, any author rule that does reach it wins.
      */
     private function richTextImagePlacement(DOMElement $element): string
     {
-        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' );
+        $properties = array(
+            'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+            'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+            'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'box-shadow',
+        );
         $conditional = $this->styleResolver->conditionalStyle();
         $inline = SourceDeclarations::inline($element);
         $rules = array( '' => array() );
