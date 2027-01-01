@@ -205,6 +205,15 @@ final class RepeatedBlockStyles
         $candidates = array();
         $margins = false === ($theme['styles']['spacing']['blockGap'] ?? null);
         $headingCompetitors = self::headingCompetitors($theme);
+        // A page has hundreds of blocks and a theme thousands of rules, and only
+        // a rule about one of a block's properties can contest it.
+        $rulesOf = array();
+        $openRules = array();
+        foreach ($rules as $index => $rule) {
+            if ($rule['loses']) continue;
+            if (null === $rule['longhands']) $openRules[$index] = true;
+            else foreach ($rule['longhands'] as $property => $_) $rulesOf[$property][$index] = true;
+        }
         foreach ($documents as $key => $document) {
             $protected = self::protectedRanges($document['markup'], $anchors);
             foreach (self::blocks($document['markup']) as $block) {
@@ -240,13 +249,14 @@ final class RepeatedBlockStyles
                     $longhands += self::longhands($property) ?? array($property => true);
                 }
                 $overridden = array();
-                foreach ($rules as $index => $rule) {
+                $contenders = $blocked ? array() : $openRules;
+                foreach ($blocked ? array() : $longhands as $property => $_) $contenders += $rulesOf[$property] ?? array();
+                ksort($contenders);
+                foreach ($contenders as $index => $_) {
                     if ($blocked) break;
-                    if ($rule['loses']) continue;
-                    $contested = null === $rule['longhands']
-                        ? array_filter(array_keys($declarations), static fn(string $property): bool => self::competes($property, $rule['property']))
-                        : array_intersect_key($rule['longhands'], $longhands);
-                    if (array() === $contested || !self::ruleReaches($block, $rule)) continue;
+                    $rule = $rules[$index];
+                    if (null === $rule['longhands'] && array() === array_filter(array_keys($declarations), static fn(string $property): bool => self::competes($property, $rule['property']))) continue;
+                    if (!self::ruleReaches($block, $rule)) continue;
                     if ($dead($index)) $overridden[] = $index;
                     else $blocked = true;
                 }
@@ -580,12 +590,15 @@ final class RepeatedBlockStyles
         }
         // Match delivered selectors against the actual tree, not against every
         // class mentioned anywhere in a selector (including :not() and ancestors).
-        $html = $markup;
-        foreach (array_reverse($blocks, true) as $index => $block) {
+        $html = '';
+        $from = 0;
+        foreach ($blocks as $index => $block) {
             if (null === $block['tag']) continue;
             $at = $block['tag']['offset'] + strlen($block['tag']['name']) + 1;
-            $html = substr_replace($html, ' data-be-hoist="' . $index . '"', $at, 0);
+            $html .= substr($markup, $from, $at - $from) . ' data-be-hoist="' . $index . '"';
+            $from = $at;
         }
+        $html .= substr($markup, $from);
         $dom = HtmlSerialization::parseDocument('<!doctype html><html><body>' . $html . '</body></html>');
         foreach ((new \DOMXPath($dom))->query('//*[@data-be-hoist]') as $element) {
             $blocks[(int) $element->getAttribute('data-be-hoist')]['element'] = $element;

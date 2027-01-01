@@ -1264,13 +1264,6 @@ final class RouteShellVariants
         }
         if (null === $entry) return $pages;
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
-        $offered = 0;
-        $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
-            array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16, $retain, 50000
-        );
-        if ($visibility['truncated'] || $offered > 50000) return $pages;
-        $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);
         $fragments = array();
         $evidence = array(); $applicable = 0;
         foreach ($pages as $index => $page) {
@@ -1295,15 +1288,12 @@ final class RouteShellVariants
                         if (null === $body) continue;
                         $text = trim(preg_replace('/\s+/u', ' ', $body->textContent) ?? '');
                         if ('' === $text) continue;
+                        // The shape decides first: resolving the author's rules for
+                        // every nested block of every route's header is costly.
+                        if (!self::hasWordmarkShape($body, $entry)) continue;
                         $classes = array(); $styles = array(); $links = array(); $valid = true;
                         $presentation = array('text-decoration-line' => 'none');
                         foreach ($body->getElementsByTagName('*') as $element) {
-                            if (!in_array($element->tagName, array('div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'a'), true)) { $valid = false; break; }
-                            // A wordmark is a single text leaf, possibly wrapped in a
-                            // logo container. Never swallow sibling copy or navigation.
-                            $children = 0;
-                            foreach ($element->childNodes as $child) if ($child instanceof \DOMElement || ($child instanceof \DOMText && '' !== trim($child->textContent))) ++$children;
-                            if ($children > 1) { $valid = false; break; }
                             foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) {
                                 if ('' !== $class && !str_starts_with($class, 'wp-block-') && !str_starts_with($class, 'blocks-engine-synthetic-') && !str_starts_with($class, 'blocks-engine-propagated-') && !preg_match('/^has-(?:.+-font-(?:size|family)|text-color|.+-color)$/', $class)) $classes[$class] = true;
                             }
@@ -1322,7 +1312,7 @@ final class RouteShellVariants
                                 // Core's live title replaces this anchor. Conditional
                                 // visibility belongs to that source box, not its new
                                 // paragraph carrier; leave responsive wordmarks intact.
-                                foreach (\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::entries($element, $visibilityIndex) as $visibilityEntry) {
+                                foreach (\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::entries($element, $subjectIndex) as $visibilityEntry) {
                                     $rule = $visibilityEntry['rule'];
                                     if (null === $rule['condition'] || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $rule['parsed_selector'])['matches']) continue;
                                     foreach ($rule['declarations'] as $declaration) {
@@ -1680,6 +1670,24 @@ final class RouteShellVariants
             if (('ids' !== $bucket && 'classes' !== $bucket) || isset($keys[$bucket][$key])) return true;
         }
         return false;
+    }
+
+    /**
+     * A wordmark is a single text leaf, possibly wrapped in a logo container,
+     * that links to the entry page if anywhere. Never swallow sibling copy or
+     * navigation.
+     */
+    private static function hasWordmarkShape(\DOMElement $body, string $entry): bool
+    {
+        $links = 0;
+        foreach ($body->getElementsByTagName('*') as $element) {
+            if (!in_array($element->tagName, array('div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'a'), true)) return false;
+            $children = 0;
+            foreach ($element->childNodes as $child) if ($child instanceof \DOMElement || ($child instanceof \DOMText && '' !== trim($child->textContent))) ++$children;
+            if ($children > 1) return false;
+            if ('a' === $element->tagName && (++$links > 1 || html_entity_decode($element->getAttribute('href')) !== $entry)) return false;
+        }
+        return true;
     }
 
     /** Resolve the single text leaf through its wrappers, not block-support placement. */

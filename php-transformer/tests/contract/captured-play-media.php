@@ -224,4 +224,11 @@ $iconBootstrap = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\Theme
 $assert(str_contains($iconBootstrap, 'wp_enqueue_script( \'blocks-engine-copy-to-clipboard\' )')
     && str_contains($iconBootstrap, 'function playMedia( button )'), 'The theme ships playback without a companion or a clipboard button.');
 
+// A flex box around the one button must not become core/buttons without the action.
+foreach ( array('block', 'flex', 'grid') as $display ) {
+    $rowMarkup = (string) $transform('<style>.layer{display:' . $display . '}.play{width:50px;height:50px}</style><div class="player"><video data-blocks-engine-capture-media-key="film" src="film.mp4"></video>'
+        . '<div data-blocks-engine-capture-media-cover="film"><div class="layer"><button type="button" class="play" aria-label="Play video" data-blocks-engine-capture-action="play-media" data-blocks-engine-capture-action-media="film"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="17" stroke="#fff"/></svg></button></div></div></div>')['serialized_blocks'];
+    $assert(str_contains($rowMarkup, 'play-media') && str_contains($rowMarkup, bin2hex('film')), 'The button plays its video in a display:' . $display . ' box.');
+}
+
 fwrite(STDOUT, "Captured play media contract passed\n");
