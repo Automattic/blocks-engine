@@ -2209,7 +2209,9 @@ final class NavigationPatternContext
      * Marker for a link directly in its menu whose filled box is stated with
      * shorthands. Core's item clears the colour at a weight that beats the
      * link's own class, so the link has to be a subject of its own to keep its
-     * whole rule, its states and its viewport variants.
+     * whole rule, its states and its viewport variants. So does an outlined
+     * box whose padding replaces that of another rule (`nav a`): that rule
+     * stays on the link, and the item would hold both.
      * Automatic margins place the item in the menu, and stay on it. A gradient
      * already paints on the item: Core clears the colour alone.
      */
@@ -2218,7 +2220,13 @@ final class NavigationPatternContext
         // A fill the link has only as the current item is not its own.
         $style = SourceDeclarations::parse($this->restingStyle($anchor));
         $color = (string) ($style['background-color'] ?? '');
-        if ( '' === $this->solidFill($style) && ( ! isset($style['padding']) || ! $this->safeNavigationBoxValue('background-color', $color) ) ) return '';
+        $outlined = isset($style['padding'], $style['border']) && 1 === preg_match('/(?:^|\s)(?:solid|dashed|dotted|double)(?:\s|$)/i', $style['border'])
+            && 1 !== preg_match('/(?:^|\s)0(?:px)?(?:\s|$)/', $style['border'])
+            && 1 < count(array_filter(
+                $this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor),
+                static fn (array $rule): bool => empty($rule['conditions']) && isset($rule['declarations']['padding'])
+            ));
+        if ( '' === $this->solidFill($style) && ! $outlined && ( ! isset($style['padding']) || ! $this->safeNavigationBoxValue('background-color', $color) ) ) return '';
         $placement = array();
         foreach ( $style as $property => $value ) {
             if ( 'margin' === $property ) {

@@ -19,14 +19,16 @@ final class CssBackgroundShorthand
     /**
      * The `background-position` and `background-size` lists the shorthand
      * sets, one entry per layer. Empty when a layer cannot be read without
-     * substitution or does not follow the grammar.
+     * substitution or does not follow the grammar. A `var()` that cannot be
+     * part of a stated position (`var(--paper) url(a.jpg) center bottom / cover`)
+     * hides neither list.
      *
      * @return array{background-position?:string, background-size?:string}
      */
     public static function geometry(string $value): array
     {
         $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
-        if ( '' === $value || preg_match('/\bvar\s*\(/i', $value) ) {
+        if ( '' === $value ) {
             return array();
         }
 
@@ -37,7 +39,8 @@ final class CssBackgroundShorthand
             if ( 2 < count($segments) ) {
                 return array();
             }
-            $position = self::positionTokens(CssValueSplitter::splitTopLevelWhitespace($segments[0]), isset($segments[1]));
+            $tokens = CssValueSplitter::splitTopLevelWhitespace($segments[0]);
+            $position = self::positionTokens($tokens, isset($segments[1]));
             $size = array();
             if ( isset($segments[1]) ) {
                 foreach ( CssValueSplitter::splitTopLevelWhitespace($segments[1]) as $token ) {
@@ -53,6 +56,9 @@ final class CssBackgroundShorthand
                 }
             }
             if ( null === $position || 4 < count($position) ) {
+                return array();
+            }
+            if ( 1 === preg_match('/\bvar\s*\(/i', $layer) && ! self::variablesStayOutsideGeometry($tokens, $position, $size, $segments[1] ?? '') ) {
                 return array();
             }
             $positions[] = array() !== $position ? implode(' ', $position) : '0% 0%';
@@ -120,6 +126,35 @@ final class CssBackgroundShorthand
             }
         }
         return false;
+    }
+
+    /**
+     * Whether no `var()` of a layer can hold a part of its position or size: the
+     * layer states a position, in full or apart from every variable, and no
+     * variable where a size could still go on.
+     *
+     * @param list<string> $tokens   The layer up to its slash.
+     * @param list<string> $position The position stated in them.
+     * @param list<string> $size     The size stated after the slash.
+     */
+    private static function variablesStayOutsideGeometry(array $tokens, array $position, array $size, string $afterSlash): bool
+    {
+        $sizeIsWhole = array() === $size || 2 === count($size) || in_array(strtolower($size[0]), array( 'cover', 'contain' ), true);
+        if ( array() === $position || 1 === preg_match('/\bvar\s*\(/i', implode(' ', array_merge($position, $size)))
+            || ( ! $sizeIsWhole && 1 === preg_match('/\bvar\s*\(/i', $afterSlash) ) ) {
+            return false;
+        }
+        if ( 2 <= count($position) ) {
+            return true;
+        }
+        $at = (int) array_search($position[0], $tokens, true);
+        foreach ( array( $at - 1, $at + 1 ) as $beside ) {
+            if ( 1 === preg_match('/^var\s*\(/i', $tokens[ $beside ] ?? '') ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
