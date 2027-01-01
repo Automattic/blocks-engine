@@ -66,4 +66,21 @@ if (!preg_match('/class="[^"]*\binfo\b[^"]*\bblocks-engine-listing-flow-height\b
     || !str_contains($themeFunctions, '.is-layout-grid>.wp-block-post:has(.wp-block-post-featured-image.blocks-engine-listing-flow img) .blocks-engine-listing-flow-height:not(#be-i-0):not(#be-i-0){height:auto!important}')) {
     throw new RuntimeException('Only a row with its own rendered featured image can relinquish the text float height: ' . $template);
 }
+
+// A phone draws the same card with the picture above the text, so the capture
+// keeps the phone's copy of the picture in the text column. The column stays
+// as wide as the desktop drew it.
+$gate = '<style data-blocks-engine-capture-device-visibility>html[data-blocks-engine-capture-selected-document="desktop"] [data-blocks-engine-capture-device-only]:not([data-blocks-engine-capture-device-only="desktop"]){display:none!important}</style>';
+$columns = str_replace(
+    array('<div class="info" style="float:left;width:480px">', '<div class="media"'),
+    array('<div class="info" style="float:left;width:480px"><div class="phone" data-blocks-engine-capture-device-only="mobile"><a href="/notes/river/"><img src="/river.png" alt="River" style="width:320px;height:213px"></a></div>', '<div class="media" data-blocks-engine-capture-device-hide="mobile"'),
+    $wide,
+);
+foreach (array('selected by document' => $gate, 'selected by viewport' => '') as $mode => $head) {
+    $files['tag/field-notes/index.html'] = '<head>' . $head . '<style>.gallery .item{position:absolute}</style></head><main><h1>Field Notes</h1><section><div class="gallery" id="gallery" style="position:relative;width:940px;height:340px">' . $columns . '</div></section></main>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+    $template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
+    if (!str_contains($template, '<!-- wp:post-template ') || 1 !== preg_match('/class="([^"]*\binfo\b[^"]*)"/', $template, $info)) throw new RuntimeException("The card with a phone copy must become a query loop ({$mode}): " . $template);
+    if (1 === preg_match('/\bblocks-engine-listing-flow(?![\w-])/', $info[1])) throw new RuntimeException("The text column beside the picture keeps its width ({$mode}): " . $template);
+}
 echo "listing-cards-placed-by-coordinates: passed\n";
