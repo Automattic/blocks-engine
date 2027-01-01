@@ -179,6 +179,20 @@ foreach (array(
     $site = $compile($ask . $html, $script);
     $check(str_contains($site['pages'][0]['content'], 'data-send="wordpress"' . ('the mail app' === $name ? ' data-send-else="mail">' : '>')) && !str_contains($site['pages'][0]['content'], 'data-send-step') && $isEnding === array_key_exists('original_html_form_own_ending_left_out', $codes($site)), 'Sent at once: ' . $name . ' ' . json_encode($site['diagnostics']));
 }
+// Only a script that itself goes to a mail address can be left to open the mail app. Otherwise it may thank for a message nobody got.
+$mailto = '<form id="ask" action="mailto:a@example.com">' . $mail . '<button>Send</button></form><p id="thanks"></p>';
+foreach (array(
+    'its own address' => array('ask.onsubmit = e => { e.preventDefault(); location.href = "mailto:a@example.com?body=" + text }', true),
+    'the address of the form' => array('ask.onsubmit = e => { e.preventDefault(); window.location.assign(e.target.getAttribute("action") + "?body=" + text) }', true),
+    'its property' => array('ask.onsubmit = e => { e.preventDefault(); location = ask.action + "?body=" + text }', true),
+    'no script' => array('', false),
+    'a thank-you' => array('ask.onsubmit = e => { e.preventDefault(); thanks.textContent = "Your message was sent"; location.href = "#thanks" }', false),
+    'a mail address only in words' => array('ask.onsubmit = e => { e.preventDefault(); thanks.textContent = "Or use mailto:a@example.com"; location.href = "#thanks" }', false),
+    'an address that cannot be told' => array('ask.onsubmit = e => { e.preventDefault(); const to = "mailto:a@example.com"; location.href = to }', false),
+) as $name => list($script, $opens)) {
+    $content = $compile($mailto, $script)['pages'][0]['content'];
+    $check(str_contains($content, 'action="mailto:a@example.com" data-send="wordpress"') && $opens === str_contains($content, 'data-send-else="mail"'), 'Left to the mail app: ' . $name . ' ' . $content);
+}
 $check(array('Not sent yet.') === $near($compile($ask . $part, $steps['a part shown'])), 'The words of the review count as near.');
 
 echo "Original HTML forms contract passed.\n";

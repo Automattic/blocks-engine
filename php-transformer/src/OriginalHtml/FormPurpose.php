@@ -172,8 +172,9 @@ final class FormPurpose
     public function step(SourceNode $form): array
     {
         $none = array('kind' => 'none', 'part' => null);
-        if ($this->opensMail($form)) return $none;
         $code = $this->handlers($form);
+        $mail = str_contains($code, 'mailto:') || self::isToMail($form);
+        if ($mail && preg_match('~\blocation(?:\.href)?\s*=(?!=)|\blocation\.(?:assign|replace)\(|\bwindow\.open\(|\.click\(\)~', $code)) return $none;
         preg_match_all('~((?:[\w$.]+)?\([^()]*\)|[\w$]+)\.(?:hidden\s*=\s*(?:false|!1)|show(?:Modal|Popover)?\(|open\s*=\s*(?:true|!0)|removeAttribute\(\s*[\'"`]hidden|style\.(?:display|visibility)\s*=\s*[\'"`](?!none|hidden)|classList\.(?:add|remove|toggle)\()~', $code, $shown);
         $found = $none;
         for ($root = $form; null !== $root->parent; $root = $root->parent);
@@ -191,13 +192,17 @@ final class FormPurpose
         return $found;
     }
 
-    /** Whether the design's script opens the visitor's mail app with the message. */
+    /** Whether the design's script itself goes to a mail address, written there or taken from the form. What cannot be told from that line is no. */
     public function opensMail(SourceNode $form): bool
     {
-        $code = $this->handlers($form);
-        $isMail = str_contains($code, 'mailto:') || 0 === stripos(Whitespace::trim($form->attribute('action') ?? ''), 'mailto:');
+        $address = '[\'"`]\s*mailto:' . (self::isToMail($form) ? '|[\w$.]+\.(?:action\b|getAttribute\(\s*[\'"`]action[\'"`])' : '');
 
-        return $isMail && 1 === preg_match('~\blocation(?:\.href)?\s*=(?!=)|\blocation\.(?:assign|replace)\(|\bwindow\.open\(|\.click\(\)~', $code);
+        return 1 === preg_match('~\b(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\(|window\.open\()\s*(?:' . $address . ')~i', $this->handlers($form));
+    }
+
+    private static function isToMail(SourceNode $form): bool
+    {
+        return 0 === stripos(Whitespace::trim($form->attribute('action') ?? ''), 'mailto:');
     }
 
     /** Something to use, where a link in the middle of a sentence is only words. */
