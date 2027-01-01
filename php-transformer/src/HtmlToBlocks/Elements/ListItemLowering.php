@@ -131,7 +131,7 @@ final class ListItemLowering
         $attrs = array_intersect_key($block['attrs'], array( 'summary' => true, 'showContent' => true ));
         $markers = array_filter(
             SourceDom::tokens((string) ($block['attrs']['className'] ?? '')),
-            static fn (string $class): bool => str_starts_with($class, DisclosureControlPresentation::SUMMARY_MARKER_PREFIX)
+            static fn (string $class): bool => str_starts_with($class, DisclosureControlPresentation::SUMMARY_MARKER_PREFIX) || DisclosureControlPresentation::MADE_DETAILS_CLASS === $class
         );
         if ( array() !== $markers ) {
             $attrs['className'] = implode(' ', $markers);

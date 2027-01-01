@@ -1698,6 +1698,12 @@ final class StyleResolver implements ElementPresentationResolver
             : 'none';
     }
 
+    /** Whether any author selector names this element type, at any place in it. */
+    public function authorNamesType(string $tag): bool
+    {
+        return $this->session->authorStyleAnalysis()->namesType($tag);
+    }
+
     public function geometryStructuralPath(DOMElement $element): string
     {
         $segments = array();
