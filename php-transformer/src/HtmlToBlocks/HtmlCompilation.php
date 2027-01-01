@@ -2021,7 +2021,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this,
             $this->renderNeutral,
-            $this->standaloneBreaks
+            $this->standaloneBreaks,
+            fn (DOMElement $form, array $block): ?array => $this->wrapperCoalescer->foldedForm($form, $block)
         );
         $formCompositionPlanner = new FormCompositionPlanner(
             $this->session,
