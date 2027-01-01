@@ -2673,6 +2673,14 @@ final class StyleResolver implements ElementPresentationResolver
         return $this->classRecipeValue($element, 'font-family', 'font', $this->typography()->restingFontShorthand($element));
     }
 
+    /** The resting value a class recipe on the element itself gives a text property, on the terms of {@see classRecipeTextColor()}. */
+    public function classRecipeTypography(DOMElement $element, string $property): string
+    {
+        return in_array($property, self::FONT_SHORTHAND_LONGHANDS, true)
+            ? $this->classRecipeValue($element, $property, 'font', $this->typography()->restingFontShorthand($element, $property))
+            : $this->classRecipeValue($element, $property);
+    }
+
     /**
      * @param string|null $shorthand A shorthand whose conditional rules also change the property.
      * @param string|null $pending The deciding shorthand when only its resolved value names the property (`font:var(--type)`).
