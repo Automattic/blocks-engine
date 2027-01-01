@@ -182,8 +182,18 @@ final class CustomPropertyResolver
         }
         $names = array_fill_keys($matches[1], true);
         $queries = $this->session->sourceStyleResolutionState()->containerStyleQueries();
+        $styleRules = $this->session->authorStyleAnalysis()->styleRules();
+        if ( $styleRules !== $this->conditionStackRules || $queries !== $this->conditionStackQueries ) {
+            $this->conditionStackRules = $styleRules;
+            $this->conditionStackQueries = $queries;
+            $this->conditionStacks = array();
+        }
+        $key = implode(' ', array_keys($names));
+        if ( isset($this->conditionStacks[$key]) ) {
+            return $this->conditionStacks[$key];
+        }
         $stacks = array();
-        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
+        foreach ( $styleRules as $rule ) {
             $conditions = is_array($rule['conditions'] ?? null) ? array_values(array_map('strval', $rule['conditions'])) : array();
             if ( array() === $conditions || array() === array_intersect_key(ArrayField::array($rule, 'declarations'), $names) ) {
                 continue;
@@ -194,8 +204,16 @@ final class CustomPropertyResolver
             }
         }
 
-        return $stacks;
+        return $this->conditionStacks[$key] = $stacks;
     }
+
+    /** @var list<array<string, mixed>>|null The rules {@see $conditionStacks} was read from. */
+    private ?array $conditionStackRules = null;
+
+    private ?ContainerStyleQueries $conditionStackQueries = null;
+
+    /** @var array<string, list<list<string>>> By the custom properties a value reads. */
+    private array $conditionStacks = array();
 
     /**
      * Custom properties the stylesheets declare on `:root` or `html`.

@@ -90,13 +90,17 @@ final class EngineSupportCss
     /** Whether a box-less figure relays this property, a longhand of it, or its `-webkit-` spelling. */
     public static function isBoxlessFigureRelayedPaint(string $property): bool
     {
-        foreach ( self::BOXLESS_FIGURE_RELAYED_PAINT as $relayed ) {
-            if ( $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed ) {
-                return true;
-            }
+        static $known = array();
+        if ( isset($known[$property]) ) {
+            return $known[$property];
         }
+        $paint = false;
+        foreach ( self::BOXLESS_FIGURE_RELAYED_PAINT as $relayed ) {
+            $paint = $paint || $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed;
+        }
+        if ( count($known) >= 4096 ) $known = array();
 
-        return false;
+        return $known[$property] = $paint;
     }
 
 

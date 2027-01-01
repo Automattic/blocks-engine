@@ -2851,8 +2851,20 @@ final class CssStylesheetTransformer
         return is_array($result) ? $result : null;
     }
 
+    /** A string, a parenthesized group or an attribute block. */
+    private const SELECTOR_GROUP = '(?:"[^"]*+"|\'[^\']*+\'|(?<group>\((?:[^()\[\]"\']++|"[^"]*+"|\'[^\']*+\'|\[(?:[^()\[\]"\']++|"[^"]*+"|\'[^\']*+\')*+\]|(?&group))*+\))|\[(?:[^()\[\]"\']++|"[^"]*+"|\'[^\']*+\')*+\])';
+
     private static function splitSelectorListUncached(string $prelude): ?array
     {
+        // Balanced groups and plain strings, without escapes, comments or an
+        // unquoted url(): the regular expression engine skips them as a whole.
+        if ( strlen($prelude) === strcspn($prelude, "\\/{};\r\n\f\0") && false === stripos($prelude, 'url(')
+            && 1 === preg_match('~^(?:[^()\[\]"\']++|' . self::SELECTOR_GROUP . ')*+$~D', $prelude) ) {
+            $parts = preg_split('~' . self::SELECTOR_GROUP . '(*SKIP)(*FAIL)|,~', $prelude);
+            if ( is_array($parts) ) {
+                return $parts;
+            }
+        }
         $parts  = array();
         $start  = 0;
         $state  = CssSyntaxScanner::state();
