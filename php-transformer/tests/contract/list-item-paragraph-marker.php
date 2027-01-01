@@ -24,7 +24,7 @@ $compile = static function (string $css = '', array $list = array(), string $sty
     $item = array('styles' => array('display' => 'list-item', 'margin-left' => '7px') + $list);
     $result = (new ArtifactCompiler())->compile(array('files' => array(
         array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
-        array('path' => 's.css', 'kind' => 'css', 'content' => 'main{font-family:serif}p{margin:0}.points li{margin-left:.5em;line-height:inherit}.points .text{font:400 20px/1.4em georgia;color:rgb(9,9,9)}' . $css),
+        array('path' => 's.css', 'kind' => 'css', 'content' => 'main{font-family:serif}p{margin:0}.points li{margin-left:.5em}.points .text{font:400 20px/1.4em georgia;color:rgb(9,9,9)}' . $css),
         box_tree_fixture_sidecar('index.html', $html, array('m' => array(), 'l' => array('styles' => $list), 'i1' => $item, 'i2' => $item, 'p1' => array('styles' => $paragraph), 'p2' => array('styles' => $paragraph))),
     )))->toArray();
     return array((string) $result['serialized_blocks'], (string) json_encode($result['assets'], JSON_UNESCAPED_SLASHES));
@@ -42,6 +42,7 @@ foreach (array(
     'a bullet size the text does not have on phones' => array('', array(), 'color:rgb(1, 2, 3);font-size:14px', '{"mobile":"color:rgb(1, 2, 3);font-size:18px"}'),
     'a paragraph with margins of its own' => array('.points p{margin:revert}', array('margin-top' => '14px')),
     'a bullet inside its item' => array('.points{list-style-position:inside}', array('list-style-position' => 'inside')),
+    'an item rule that beats the one of its text' => array('.points.points li{line-height:inherit}'),
     'a bullet the author styles' => array('.points li::marker{color:green}'),
     'numbers spaced otherwise than the text' => array('.points{letter-spacing:2px}.points .text{letter-spacing:0}', array(), 'color:rgb(1, 2, 3);font-size:14px', '{"mobile":"color:rgb(1, 2, 3);font-size:15px"}', 'ol'),
 ) as $case => $arguments) {

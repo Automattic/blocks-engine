@@ -9,5 +9,6 @@
   },
   "default_verify_gates": [
     "sh scripts/cook-changed-packages.sh __HOMEBOY_COOK_BASE_SHA__"
-  ]
+  ],
+  "default_verify_gates_cover": ["php-transformer"]
 }
