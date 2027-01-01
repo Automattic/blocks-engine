@@ -1082,6 +1082,15 @@ final class ShellExtraction
         return $this->withReanchoredPageBindings($declarations, array_column($subset, 'canonical_block_markup', 'source_path'), array_column(array_intersect_key($pages, $subset), 'canonical_block_markup', 'source_path'));
     }
 
+    /** @param array<string,mixed> $candidate A shell candidate of this markup. */
+    private static function insideSection(string $markup, array $candidate): bool
+    {
+        if ('header' !== $candidate['area'] || empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
+        $before = substr($markup, 0, $candidate['offset']);
+
+        return preg_match_all('/<section\b/', $before) > substr_count($before, '</section>');
+    }
+
     /** @param array<int,array<string,mixed>> $pages @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
     public function sharedShells(array $pages, array $reservedSlugs = array(), array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), bool $partitionTypes = true, bool $partitionHeaders = true, array $assets = array(), array $areas = array('footer', 'header')): array
     {
@@ -1325,8 +1334,10 @@ final class ShellExtraction
             $sourcePath = $singlePage ? $pages[array_key_first($applicable)]['source_path'] : 'wordpress-site-plan/shared/' . $partSlug;
             // A lone page's banner that also holds its opening section paints
             // both. No other route shares its menu bar, so the page keeps the
-            // whole banner and only the other templates take the bar alone.
-            $keepsBanner = $singlePage && !$inlineShell && isset($first['shared_leading']) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
+            // whole banner and only the other templates take the bar alone. The
+            // same holds for a bar inside the opening section: taken out, it
+            // stands above that section's background and adds its own height.
+            $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
             foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
