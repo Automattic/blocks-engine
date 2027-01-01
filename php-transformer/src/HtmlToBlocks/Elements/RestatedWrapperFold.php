@@ -492,8 +492,10 @@ final class RestatedWrapperFold
      * class the record names and adds the current device's. The proof reads
      * the classes of the source document only, so what the swap changes must
      * not depend on the wrapper: no swapped class is one the child takes from
-     * it, and every author rule naming one matches the child alone, wherever
-     * it sits, and sets only text properties the wrapper does not declare.
+     * it, and every author rule naming one matches the child, wherever it sits,
+     * and nothing in it stands for the wrapper. A rule for the child itself
+     * sets only text properties the wrapper does not declare; one for what is
+     * inside the child (`.child.phone .text`) reaches it either way.
      */
     private function deviceClassesReadWrapper(DOMElement $wrapper, DOMElement $child): bool
     {
@@ -507,21 +509,26 @@ final class RestatedWrapperFold
 
         $this->stateSatisfied = true;
         $declared = self::boxDeclarations($this->matched($wrapper, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $wrapper);
-        $fontRelative = array() !== array_filter($declared, static fn (array $declaration): bool => 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $declaration[1]));
+        $fontRelative = array() !== array_filter($declared, fn (array $declaration): bool => ! $this->isUnresolvedToken($declaration[0]) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $declaration[1]));
         $wrapperTokens = array_map(static fn (string $class): string => '.' . $class, $wrapperClasses);
         if ($wrapper->hasAttribute('id')) $wrapperTokens[] = '#' . $wrapper->getAttribute('id');
         foreach ($swapped as $class) {
             foreach ($this->session->authorStyleAnalysis()->swappedClassRules($class) as [$selector, $declarations]) {
                 $parsed = $this->parsed($selector);
                 $start = $parsed['rightmost_compound_span']['start'] ?? null;
-                if (null === $start || ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed) || array() !== array_diff($parsed['combinators'], array(' '))) return true;
-                // The class is the subject's, which reads no attribute the
-                // child could take, and no compound stands for the wrapper.
-                if (in_array('.' . $class, self::namedTokens(substr($selector, 0, $start)), true) || str_contains(substr($selector, $start), '[')) return true;
+                if (null === $start || ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed)) return true;
+                // No compound stands for the wrapper, and the steps down to
+                // the child are none the fold could shorten.
                 if (array() !== array_intersect(self::namedTokens($selector), $wrapperTokens)) return true;
+                $holders = array_keys(array_filter($parsed['compounds'], static fn (array $compound): bool => in_array($class, array_map('strval', $compound['classes'] ?? array()), true)));
+                if (1 !== count($holders) || array() !== array_diff(array_slice($parsed['combinators'], 0, $holders[0]), array(' '))) return true;
+                $inside = $holders[0] < count($parsed['compounds']) - 1;
+                // The child may take an attribute the rule reads on it.
+                if (array() !== ($parsed['compounds'][$holders[0]]['attributes'] ?? array()) || (! $inside && str_contains(substr($selector, $start), '['))) return true;
                 foreach (array_slice($parsed['compounds'], 0, -1) as $compound) {
                     if (CssSelectorMatcher::matches($wrapper, array_merge($parsed, array('compounds' => array($compound), 'combinators' => array())))['matches']) return true;
                 }
+                if ($inside) continue;
                 foreach (array_map('strtolower', array_map('strval', array_keys($declarations))) as $property) {
                     if (str_starts_with($property, '--') || (! $this->isInherited($property) && ! str_starts_with($property, 'text-decoration'))) return true;
                     if ($fontRelative && in_array($property, array('font', 'font-size', 'line-height', 'font-family'), true)) return true;
