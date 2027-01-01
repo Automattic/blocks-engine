@@ -25,6 +25,9 @@ final class IframeEmbedRuntime
     {
         $frames = self::frames($documents);
         if (array() === $frames) return '';
+        // One address can be framed at several sizes, one for each device. Each
+        // block then renders the recorded frame it carries.
+        $others = self::otherFrames($documents, $frames);
         $embedded = array();
         foreach ($tokens as $token) {
             $url = WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}';
@@ -97,7 +100,7 @@ $blocks_engine_frame_html = static function ( string $url, $frame, string $class
     }
     return $html . '></iframe>';
 };
-$frames = __FRAMES__;__EMBEDDED_SETUP__
+$frames = __FRAMES__;__OTHER_FRAMES____EMBEDDED_SETUP__
 add_action( 'init', static function () use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ): void {
     // The editor preview of an imported frame URL is the recorded source frame.
     wp_embed_register_handler( 'blocks-engine-iframe', __PATTERN__, static function ( array $matches, array $attr, string $url ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ) {
@@ -105,18 +108,21 @@ __PREVIEW_URL__        if ( ! $blocks_engine_safe_frame_url( $url ) || ! isset( 
         return $blocks_engine_frame_html( $url, $frames[ $url ], '' );
     } );
 } );
-add_filter( 'render_block_core/embed', static function ( string $content, array $block ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__EMBEDDED_CAPTURE__ ): string {
+add_filter( 'render_block_core/embed', static function ( string $content, array $block ) use ( $blocks_engine_safe_frame_url, $blocks_engine_frame_html, $frames__OTHER_CAPTURE____EMBEDDED_CAPTURE__ ): string {
     $marker = $block['attrs']['metadata'][ __KEY__ ] ?? null;
     $url = $block['attrs']['url'] ?? '';
 __RENDER_EMBEDDED__    if ( ! is_array( $marker ) || ! $blocks_engine_safe_frame_url( $url ) || ! isset( $frames[ $url ] ) ) return $content;
     // The source frame itself, not Core's figure: a wrapper would change the
     // containing block and the selectors that size the frame.
-    return $blocks_engine_frame_html( $url, $frames[ $url ], is_string( $block['attrs']['className'] ?? null ) ? $block['attrs']['className'] : '' );
+__PICK_FRAME__    return $blocks_engine_frame_html( $url, $frames[ $url ], is_string( $block['attrs']['className'] ?? null ) ? $block['attrs']['className'] : '' );
 }, 10, 2 );
 PHP, array(
             '__PATTERN__' => array() === $embedded ? var_export($pattern, true) : "('#^(?:' . implode( '|', array_map( static fn( string \$url ): string => preg_quote( \$url, '#' ), array_keys( \$frames ) ) ) . ')$#')",
             '__KEY__' => var_export($key, true),
             '__FRAMES__' => var_export($frames, true),
+            '__OTHER_FRAMES__' => array() === $others ? '' : "\n" . '$other_frames = ' . var_export($others, true) . ';',
+            '__OTHER_CAPTURE__' => array() === $others ? '' : ', $other_frames',
+            '__PICK_FRAME__' => array() === $others ? '' : "    foreach ( \$other_frames[ \$url ] ?? array() as \$recorded ) if ( \$recorded == \$marker ) \$frames[ \$url ] = \$recorded;\n",
             '__EMBEDDED_SETUP__' => $embeddedSetup,
             '__EMBEDDED_CAPTURE__' => array() === $embedded ? '' : ', $blocks_engine_embedded_urls',
             '__PREVIEW_URL__' => array() === $embedded ? '' : '        if ( isset( $blocks_engine_embedded_urls[$url] ) ) return $blocks_engine_frame_html( $blocks_engine_embedded_urls[$url], $frames[$url], \'\' );' . "\n",
@@ -134,6 +140,34 @@ PHP, array(
     private static function frames(array $documents): array
     {
         $frames = array();
+        foreach (self::recordings($documents) as [$url, $frame]) $frames[$url] ??= $frame;
+        ksort($frames, SORT_STRING);
+        return $frames;
+    }
+
+    /**
+     * The other frames recorded for a URL, such as another device's size.
+     *
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<string,array<string,string|bool>> $frames
+     * @return array<string,list<array<string,string|bool>>>
+     */
+    private static function otherFrames(array $documents, array $frames): array
+    {
+        $others = array();
+        foreach (self::recordings($documents) as [$url, $frame]) {
+            if ($frame != $frames[$url] && !in_array($frame, $others[$url] ?? array(), false)) $others[$url][] = $frame;
+        }
+        ksort($others, SORT_STRING);
+        return $others;
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $documents
+     * @return iterable<array{string,array<string,string|bool>}>
+     */
+    private static function recordings(array $documents): iterable
+    {
         foreach ($documents as $document) {
             $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
             if (!str_contains($markup, EmbedFrameMetadata::KEY)) continue;
@@ -142,11 +176,9 @@ PHP, array(
                 $attrs = json_decode($json, true);
                 $frame = is_array($attrs) ? ($attrs['metadata'][EmbedFrameMetadata::KEY] ?? null) : null;
                 $url = is_array($attrs) ? ($attrs['url'] ?? null) : null;
-                if (!is_array($frame) || !is_string($url) || '' === $url || isset($frames[$url])) continue;
-                $frames[$url] = array_filter($frame, static fn(mixed $value): bool => is_string($value) || is_bool($value));
+                if (!is_array($frame) || !is_string($url) || '' === $url) continue;
+                yield array($url, array_filter($frame, static fn(mixed $value): bool => is_string($value) || is_bool($value)));
             }
         }
-        ksort($frames, SORT_STRING);
-        return $frames;
     }
 }

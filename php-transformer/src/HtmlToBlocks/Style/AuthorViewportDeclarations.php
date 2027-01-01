@@ -61,6 +61,27 @@ final class AuthorViewportDeclarations
         return $this->session->authorStyleAnalysis()->hasDeviceOverlay && true === $this->overlay?->soleDeviceStylesNoBorder($element);
     }
 
+    /**
+     * A record of the inline style each device has, where a width without any
+     * border style says that it draws nothing. WordPress gives every element
+     * whose inline style names a border width a solid border.
+     */
+    public function withUnstyledBordersStated(DOMElement $element, string $record): string
+    {
+        $devices = json_decode($record, true);
+        if (!is_array($devices) || !str_contains($record, '-width')) return $record;
+        $this->overlayDifferences($element);
+        $stated = $devices;
+        foreach ($devices as $device => $style) {
+            if (!is_string($style) || !str_contains($style, '-width')
+                || array() === array_intersect(array_keys(SourceDeclarations::verbatim($style)), array('border-width', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'))
+                || true !== $this->overlay?->stylesNoBorder($element, (string) $device)) continue;
+            $stated[$device] = rtrim($style, "; \n\r\t") . ';border-style:none';
+        }
+
+        return $stated === $devices ? $record : (string) json_encode($stated, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
     /** @return list<string> */
     public function overlayChangingVariables(): array
     {

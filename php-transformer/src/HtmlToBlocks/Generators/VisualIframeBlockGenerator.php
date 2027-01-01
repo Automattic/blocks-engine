@@ -52,6 +52,7 @@ final class VisualIframeBlockGenerator
     /**
      * @param Closure(DOMElement): bool $isInertRuntimeMediaPlaceholder
      * @param Closure(DOMElement): bool $sourceElementStartsHidden
+     * @param Closure(DOMElement, array<int, array<string, mixed>>&): array<int, array<string, mixed>> $convertChildren
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier = new SourceElementClassifier(),
@@ -61,7 +62,8 @@ final class VisualIframeBlockGenerator
         private readonly ?HtmlTransformerSession $session = null,
         private readonly ?Closure $isInertRuntimeMediaPlaceholder = null,
         private readonly ?Closure $sourceElementStartsHidden = null,
-        private readonly ?SourceElementDescription $sourceElementDescription = null
+        private readonly ?SourceElementDescription $sourceElementDescription = null,
+        private readonly ?Closure $convertChildren = null
     ) {
     }
 
@@ -98,6 +100,10 @@ final class VisualIframeBlockGenerator
             $classification = $this->classifyCustomIframeSurface($customHost, $runtimeIslands, $isInertRuntimeMediaPlaceholder);
             if ( 'inert' === $classification['disposition'] ) {
                 return null;
+            }
+            if ( 'container' === $classification['disposition'] ) {
+                $convertChildren = $this->convertChildren ?? throw new LogicException('VisualIframeBlockGenerator was not wired for conversion.');
+                return $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($customHost), $convertChildren($customHost, $fallbacks), $customHost);
             }
             if ( 'accepted' !== $classification['disposition'] || ! $classification['surface'] instanceof DOMElement || '' === $classification['url'] ) {
                 $this->recordIframeSurfaceCapabilityGap($customHost, $classification, $fallbacks, $session, $sourceElementDescription);
@@ -260,7 +266,8 @@ final class VisualIframeBlockGenerator
         if ( $credentials ) {
             return $rejected('credential_bound_iframe');
         }
-        if ( 1 < count($urls) ) {
+        $holdsFrames = $this->isCapturedFrameContainer($host, $urls, $runtimeIslands);
+        if ( ! $holdsFrames && 1 < count($urls) ) {
             return $rejected('ambiguous_iframe_destination');
         }
         if ( $runtimeIslands->isRuntimeDomTarget($host)
@@ -268,6 +275,14 @@ final class VisualIframeBlockGenerator
             || $this->sourceElementClassifier->hasMotionStructureToken($host)
         ) {
             return $rejected('source_runtime_only_iframe');
+        }
+        if ( $holdsFrames ) {
+            return array(
+                'disposition' => 'container',
+                'reason' => 'captured_iframe_container',
+                'url' => '',
+                'surface' => null,
+            );
         }
 
         $url = 1 === count($urls) ? (string) array_key_first($urls) : '';
@@ -290,6 +305,42 @@ final class VisualIframeBlockGenerator
         }
 
         return $rejected('source_runtime_only_iframe');
+    }
+
+    /**
+     * Whether a custom element is only a wrapper around captured frames and
+     * other content, rather than one frame's surface. A capture that differs
+     * by device puts each device's frame in the same element, beside a note on
+     * a device whose frame could not be copied. Each frame states its own
+     * destination, so none is ambiguous, and one must not hide another.
+     *
+     * @param array<string, bool> $urls Every destination the element names.
+     */
+    private function isCapturedFrameContainer(DOMElement $host, array $urls, RuntimeIslandAnalyzer $runtimeIslands): bool
+    {
+        $frameUrls = array();
+        $frames = 0;
+        $content = false;
+        foreach ( SourceDom::subtreeElements($host) as $element ) {
+            if ( $runtimeIslands->isRuntimeDomTarget($element) || array() !== SourceDom::eventMetadata($element) ) {
+                return false;
+            }
+            if ( 'iframe' !== strtolower($element->tagName) ) {
+                $content = $content || ( $element !== $host && ! $this->sourceElementClassifier->isStructuralTransparentCustomWrapperChild($element) );
+                foreach ( $element->childNodes as $child ) {
+                    $content = $content || ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') );
+                }
+                continue;
+            }
+            $url = $this->safeEmbedUrl(trim(SourceDom::attr($element, 'src')));
+            if ( '' === $url ) {
+                return false;
+            }
+            ++$frames;
+            $frameUrls[$url] = true;
+        }
+
+        return ( 1 < $frames || ( 1 === $frames && $content ) ) && array() === array_diff_key($urls, $frameUrls);
     }
 
     /**
