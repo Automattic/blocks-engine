@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredInput
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
@@ -470,6 +471,11 @@ final class ReadableFormBlockBuilder
             if ( array() === $inner ) {
                 continue;
             }
+            if ($isFieldset && $parent->isSameNode($this->form) && 1 === count($inner) && 'core/group' === ($inner[0]['blockName'] ?? null)
+                && 2 <= count($this->controlElements) && $this->isBoxlessFormFieldset($element)) {
+                $blocks[] = $inner[0];
+                continue;
+            }
             if ($isFieldset) {
                 // A fieldset's caption is outside its anonymous flex/grid
                 // content box. Keep source identity on the content group so
@@ -754,6 +760,45 @@ final class ReadableFormBlockBuilder
             $this->unobservedAttributes[$element] = $known;
         }
         return $known[$name];
+    }
+
+    /**
+     * Whether a fieldset around all the form's fields renders nothing a Group
+     * would keep. A Group is a div, so the browser's own fieldset box is gone
+     * already; the fieldset names no group (no legend, name or label) and
+     * disables nothing; and every rule naming one of its classes names it as
+     * its subject and takes that box away too, in any state or on any device.
+     */
+    private function isBoxlessFormFieldset(DOMElement $element): bool
+    {
+        if ($this->runtimeDomTargets->isRuntimeDomTarget($element)) return false;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && 'legend' === strtolower($child->tagName)) return false;
+        }
+        foreach ($element->attributes as $attribute) {
+            if (! in_array(strtolower($attribute->name), array(BoxTree::NODE_ATTRIBUTE, 'class'), true)) return false;
+        }
+        $statesNothing = static function (array $declarations): bool {
+            foreach ($declarations as $property => $value) {
+                // A block lines itself up with no text beside it.
+                if ('vertical-align' === strtolower((string) $property)) continue;
+                if (1 !== preg_match('/^(?:background(?:-color|-image)?$|border(?!-(?:spacing|collapse))|margin|padding|outline|min-(?:width|inline-size)$)/i', (string) $property)
+                    || 1 !== preg_match('/^(?:(?:0(?:px)?|none|medium|currentcolor|transparent)\s*)+$/i', trim(CssValueInspector::withoutImportant((string) $value)))) return false;
+            }
+            return true;
+        };
+        $classes = implode('|', array_map(static fn (string $class): string => preg_quote($class, '/'), SourceDom::classNames($element)));
+        foreach ('' === $classes ? array() : $this->session->authorStyleAnalysis()->unprunedStyleRules() as $rule) {
+            foreach (array_column($rule['selectors'], 'selector') as $selector) {
+                if (! preg_match_all('/\.(?:' . $classes . ')(?![\w-])/', (string) $selector, $named)) continue;
+                if (1 !== count($named[0]) || 1 !== preg_match('/(?:^|[\s>+~])(?:fieldset)?\.(?:' . $classes . ')(?::[\w-]+)?$/i', trim((string) $selector)) || ! $statesNothing($rule['declarations'])) return false;
+            }
+        }
+        $matches = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ($this->session->authorStyleRuleCandidates($element) as $candidate) {
+            if (($candidate['parsed']['supported'] ?? false) && $matches->matches($element, $candidate['selector'], $candidate['parsed'])['matches'] && ! $statesNothing($candidate['declarations'])) return false;
+        }
+        return true;
     }
 
     /**
