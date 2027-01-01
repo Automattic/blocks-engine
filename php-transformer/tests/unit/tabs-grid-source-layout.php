@@ -16,13 +16,13 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
-$transform = static function (string $selectedRule): array {
+$transform = static function (string $selectedRule, string $list = 'display:grid', string $phoneList = ''): array {
     $tab = static fn (string $id, string $label, bool $selected): string => '<button type="button" role="tab" aria-selected="' . ( $selected ? 'true' : 'false' ) . '" aria-controls="' . $id . '" class="card' . ( $selected ? ' on' : '' ) . '">' . $label . '</button>';
     $panel = static fn (string $id, string $text, bool $hidden): string => '<div id="' . $id . '" role="tabpanel" class="panel-grid"' . ( $hidden ? ' hidden' : '' ) . '><div><p>' . $text . ' main</p></div><div><p>' . $text . ' aside</p></div></div>';
     $result = ( new HtmlTransformer() )->transform('<!doctype html><html><head><style>'
         . '*{border-width:0;border-style:solid;border-color:#ddd}'
         . 'button,[type=button]{font-family:inherit;color:inherit;margin:0;padding:0;text-transform:none;background-image:none}'
-        . '.years{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:24px}'
+        . '.years{' . $list . ';grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:24px}' . $phoneList
         . '@media (min-width:640px){.years{grid-template-columns:repeat(4,minmax(0,1fr))}}'
         . '.card{padding-top:12px;padding-bottom:12px;padding-left:16px;padding-right:16px;border-radius:16px;background-color:#f4f4f4;text-align:left}'
         . '.card.on{' . $selectedRule . '}'
@@ -45,6 +45,12 @@ $transform = static function (string $selectedRule): array {
 };
 
 $failures = array();
+
+// A row on a desktop that is a grid only on phones: the buttons fill their cells there.
+[ , $phoneBase ] = $transform('color:#123', 'display:flex', '@media (max-width:600px){.years{display:grid}}');
+if ( ! in_array('width:auto', $phoneBase ?? array(), true) ) {
+    $failures[] = 'the tab buttons must fill the cells of a phone grid: ' . json_encode($phoneBase);
+}
 
 // The selected card only repaints: no button draws a border.
 [ $serialized, $base, $active ] = $transform('background-color:#fff;color:#123');
