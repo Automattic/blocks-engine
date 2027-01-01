@@ -2095,7 +2095,7 @@ final class SourceDom
      * An inline display:none carrier is not enough: conditional author styles
      * can still give it visibility in document context.
      */
-    public static function isUnreferencedDefinitionsSvg(DOMElement $element): bool
+    public static function isUnreferencedDefinitionsSvg(DOMElement $element, bool $knownOutOfFlow = false): bool
     {
         if ('svg' !== strtolower($element->tagName) || 0 === self::childElementCount($element)) {
             return false;
@@ -2108,7 +2108,7 @@ final class SourceDom
             $styled = null !== $declaration ? (string) preg_replace('/\s*!\s*important\s*$/i', '', $declaration['value']) : null;
             $hasZeroBox = $hasZeroBox || (null !== $styled ? $zero($styled) : $zero(self::attr($element, $axis)));
         }
-        $hasNoLayoutFootprint = $hasZeroBox
+        $hasNoLayoutFootprint = $knownOutOfFlow || $hasZeroBox
             || array() !== array_filter(CssRuleAnalyzer::declarations($inline, array('position')), static fn (array $declaration): bool => in_array(strtolower((string) preg_replace('/\s*!\s*important\s*$/i', '', $declaration['value'])), array('absolute', 'fixed'), true));
         if (! $hasNoLayoutFootprint) {
             return false;
