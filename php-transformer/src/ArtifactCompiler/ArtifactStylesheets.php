@@ -490,6 +490,10 @@ final class ArtifactStylesheets
         };
         $projections = array_map($reconcileAttributeStateMarkers, $projections);
         $primaryProjections = array_map($reconcileAttributeStateMarkers, $primaryProjections);
+        // Before any copy joins another: it spares the boxes the others folded.
+        $foldedBoxes = new FoldedBoxRuleReach($projections, array($sharedMarkup, ...array_values($pageMarkup)));
+        $projections = array_map($foldedBoxes->reconciled(...), $projections);
+        $primaryProjections = array_map(static fn (array $projection): array => $foldedBoxes->reconciled($projection + array('owner' => $primaryOwner)), $primaryProjections);
         $nativeByContent = array();
         foreach ($projections as $projection) {
             foreach ($projection['native_selectors'] ?? array() as $selector) {

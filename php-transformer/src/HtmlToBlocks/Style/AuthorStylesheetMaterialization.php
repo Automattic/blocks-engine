@@ -75,6 +75,9 @@ final class AuthorStylesheetMaterialization
         return $this->projectedSelectorBindings;
     }
 
+    /** The context the last stylesheet was projected in, with what it learned of the document. */
+    private ?AuthorStylesheetProjectionContext $lastContext = null;
+
     /** @var list<array{path: string, content: string, bytes: int, hash: string, source_hash: string}>|null */
     private ?array $projections = null;
 
@@ -108,6 +111,13 @@ final class AuthorStylesheetMaterialization
                 'attribute_state_markers' => $this->session->authorSelectorProjectionState()->attributeNegationMarkers(),
                 'native_selectors' => $nativeSelectors,
             );
+        }
+        $foldedBoxRules = null === $this->lastContext ? array()
+            : $this->session->authorSelectorProjectionState()->foldedBoxRules(fn (string $selector): array => $this->projector->unmovedArms($selector, $this->lastContext));
+        $this->lastContext = null;
+        foreach ( array() === $foldedBoxRules ? array() : $projections as $index => $projection ) {
+            $kept = array_filter($foldedBoxRules, static fn (string $marker): bool => str_contains($projection['content'], $marker), ARRAY_FILTER_USE_KEY);
+            if ( array() !== $kept ) $projections[$index]['folded_box_rules'] = $kept;
         }
         $this->contentBoxCss = $contentBoxRestatements->css();
         return $this->projections = $projections;
@@ -404,7 +414,7 @@ final class AuthorStylesheetMaterialization
         }
         $projected = $this->projector->project(
             $stylesheet,
-            new AuthorStylesheetProjectionContext(
+            $this->lastContext = new AuthorStylesheetProjectionContext(
                 $this->session->authorStyleAnalysis(),
                 $this->session->sourceStyleResolutionState(),
                 $this->session->authorSelectorProjectionState(),

@@ -811,6 +811,35 @@ final class AuthorSelectorProjectionState
     }
 
     /**
+     * What the rules keep off folded children, for the other projections of
+     * the same stylesheets ({@see \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\FoldedBoxRuleReach}).
+     *
+     * @param callable(string): list<string> $projected How a projection without the folded child writes an author's selector.
+     * @return array<string, array{properties: list<string>|null, tokens: list<string>, selectors: array<string, list<string>>}> By marker; null properties for a rule kept off what is inside.
+     */
+    public function foldedBoxRules(callable $projected): array
+    {
+        $rules = array();
+        $selectors = array();
+        foreach ( $this->restatedSelectorExclusions as $selector => $properties ) {
+            foreach ( $properties as $property => $markers ) {
+                foreach ( $markers as $marker => $_ ) {
+                    $rules[$marker] ??= array( 'properties' => array(), 'tokens' => array(), 'selectors' => array() );
+                    if ( ! in_array($property, $rules[$marker]['properties'], true) ) $rules[$marker]['properties'][] = $property;
+                    foreach ( $selectors[$selector] ??= $projected($this->sourceSelector((string) $selector)) as $arm ) $rules[$marker]['selectors'][$arm][] = $property;
+                }
+            }
+        }
+        foreach ( $this->restatedSparedInside as $selector => $markers ) {
+            foreach ( $markers as $marker => $tokens ) {
+                $rules[$marker] ??= array( 'properties' => null, 'tokens' => $tokens, 'selectors' => array() );
+                foreach ( $selectors[$selector] ??= $projected($this->sourceSelector((string) $selector)) as $arm ) $rules[$marker]['selectors'][$arm] = array();
+            }
+        }
+        return $rules;
+    }
+
+    /**
      * The markers of folded children that do not stand for their wrapper in
      * an authored selector, with the classes and id they took from it. The
      * selector reaches inside them through its restated arms only.

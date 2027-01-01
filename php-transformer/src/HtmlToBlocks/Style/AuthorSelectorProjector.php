@@ -390,6 +390,12 @@ final class AuthorSelectorProjector
         return $projected;
     }
 
+    /** @return array<int, string> The selector's own arms, without those of folded wrappers and whatever it spares. */
+    public function unmovedArms(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        return array_merge(...array_map(static fn (string $arm): array => CssStylesheetTransformer::splitSelectorList($arm) ?? array($arm), $this->rememberedSelectorArms($selector, $context, false, true, true)));
+    }
+
     /**
      * {@see projectSelectorArms()}, once per context, selector and flags,
      * with a colour-only rule apart where its arms differ. The
