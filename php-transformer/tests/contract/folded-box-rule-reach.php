@@ -17,6 +17,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -99,7 +100,7 @@ $boxes = static function (string $markup, string $root, string $class): DOMNodeL
     @$document->loadHTML('<html class="' . $root . '"><body>' . preg_replace('/<!--.*?-->/s', '', $markup) . '</body></html>');
     return (new DOMXPath($document))->query('//*[contains(concat(" ",normalize-space(@class)," ")," ' . $class . ' ")]');
 };
-$given = static function (DOMElement $box, string $property, string $value) use ($sheets): array {
+$given = static function (DOMElement $box, string $property, string $value, array $sheets): array {
     $given = array();
     foreach ($sheets as $path => $sheet) {
         (new CssStylesheetTransformer())->visitStyleRules($sheet, static function (string $prelude, string $body) use ($box, $property, $value, $path, &$given): void {
@@ -117,22 +118,72 @@ foreach ($markups as $where => [$markup, $root]) {
             $failures[] = "$where: the $case wrapper did not fold, so nothing is tested: $markup";
             continue;
         }
-        foreach ($given($folded->item(0), $property, $value) as $rule) $failures[] = "$where: the folded $case box takes $property:$value from $rule";
+        foreach ($given($folded->item(0), $property, $value, $sheets) as $rule) $failures[] = "$where: the folded $case box takes $property:$value from $rule";
     }
     $folded = $boxes($markup, $root, 'pair-o');
     if (1 !== $folded->length || ! str_contains($folded->item(0)->getAttribute('class'), 'pair-i')) $failures[] = "$where: the pair did not fold, so nothing is tested: $markup";
-    elseif (array() === $given($folded->item(0), 'text-indent', '7px')) $failures[] = "$where: the folded pair lost the rule that moved with it";
+    elseif (array() === $given($folded->item(0), 'text-indent', '7px', $sheets)) $failures[] = "$where: the folded pair lost the rule that moved with it";
 }
 foreach ($pairs as $where => [$markup, $root]) {
     $natural = $boxes($markup, $root, 'pair-o');
     if (1 !== $natural->length || ! str_contains($natural->item(0)->getAttribute('class'), 'pair-i')) $failures[] = "$where: no box has both classes, so nothing is tested: $markup";
-    else foreach ($given($natural->item(0), 'text-indent', '7px') as $rule) $failures[] = "$where: a box that only has the classes of two others takes their rule: $rule";
+    else foreach ($given($natural->item(0), 'text-indent', '7px', $sheets) as $rule) $failures[] = "$where: a box that only has the classes of two others takes their rule: $rule";
 }
 if (2 !== count($pairs)) $failures[] = 'the header or the other page is missing';
-if (2 !== count($markups)) $failures[] = 'the footer or the page is missing';
 // The rules still stand for the wrappers the header keeps.
 foreach ($cases as [, , $property, $value]) {
     if (1 !== preg_match('/(?<![\w-])' . $property . ':\s*' . preg_quote($value, '/') . '/', implode('', $sheets))) $failures[] = "no stylesheet says $property:$value any more";
+}
+
+// One line keeps its own height where its wrappers fold into it. The box beside
+// it has the wrapper's only through the rule that moved with its fold.
+$html = '<html><head><link rel="stylesheet" href="s.css"></head><body><header><p>Head</p></header><main data-blocks-engine-node-id="m"><p data-blocks-engine-node-id="z">About</p>'
+    . '<div class="text-w" data-blocks-engine-node-id="w"><div class="text-o" data-blocks-engine-node-id="o"><p class="text-i" data-blocks-engine-node-id="i">Four</p></div></div>'
+    . '<div class="text-w more" data-blocks-engine-node-id="w2"><div class="text-o" data-blocks-engine-node-id="o2"><p data-blocks-engine-node-id="p">Ten</p><p data-blocks-engine-node-id="q">Eleven</p></div></div></main></body></html>';
+$line = static fn (int $y, string $height): array => array('box' => array(0, $y, 1440, 60), 'viewports' => array('mobile' => array('box' => array(0, $y, 390, 60))), 'styles' => array('font-size' => '16px', 'line-height' => $height));
+$view = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 's.css', 'kind' => 'css', 'content' => 'div,p{margin:0}.text-w .text-o{line-height:3}.text-i{line-height:1.5}'),
+    array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
+    box_tree_fixture_sidecar('index.html', $html, array('m' => $line(0, '24px'), 'z' => $line(0, '24px'), 'w' => $line(100, '24px'), 'o' => $line(100, '48px'), 'i' => $line(100, '24px'), 'w2' => $line(200, '24px'), 'o2' => $line(200, '48px'), 'p' => $line(200, '48px'), 'q' => $line(200, '48px'))),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$sheets = array();
+foreach ($view['writes'] as $write) if (str_ends_with($write['target_path'], '.css')) $sheets[$write['target_path']] = (string) ($write['payload']['data'] ?? '');
+[$own, $taken] = array($boxes($view['pages'][0]['canonical_block_markup'], '', 'text-i'), $boxes($view['pages'][0]['canonical_block_markup'], '', 'more'));
+if (1 !== $own->length || 1 !== $taken->length || ! str_contains($own->item(0)->getAttribute('class'), 'text-o') || ! str_contains($taken->item(0)->getAttribute('class'), 'text-o')) $failures[] = 'one page: the two boxes did not fold, so nothing is tested';
+else {
+    if (array() !== $given($own->item(0), 'line-height', '3', $sheets)) $failures[] = 'one page: the line takes the height of its wrapper';
+    if (array() === $given($taken->item(0), 'line-height', '3', $sheets)) $failures[] = 'one page: a folded box lost its line height because another keeps its own';
+}
+if (2 !== count($markups)) $failures[] = 'the footer or the page is missing';
+// The capture's table of what each rule matched compiles the rules to classes,
+// in a shared part as on the page: both name the rule by the same one.
+$css = '.flow-w .flow-o{display:flex;flex-direction:column;position:relative}.flow-o>.flow-i{flex:1 1 auto;padding:18px}';
+$files = array();
+foreach (array('index', 'two', 'three') as $page) {
+    $html = '<html data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd"><style data-blocks-engine-node-id="s">' . $css . '</style></head><body data-blocks-engine-node-id="b"><header data-blocks-engine-node-id="t"><p data-blocks-engine-node-id="t1">Head</p></header><main data-blocks-engine-node-id="m"><p data-blocks-engine-node-id="m1">About ' . $page . '</p>'
+        . ('two' === $page ? '<div class="flow-w" data-blocks-engine-node-id="w"><div class="flow-o" data-blocks-engine-node-id="o"><div class="flow-i" data-blocks-engine-node-id="i"><p data-blocks-engine-node-id="p">One</p><p data-blocks-engine-node-id="q">Two</p></div></div></div>' : '')
+        . '</main><footer data-blocks-engine-node-id="f"><div class="flow-w" data-blocks-engine-node-id="g"><div class="flow-o flow-i" data-blocks-engine-node-id="g1"><p data-blocks-engine-node-id="g2">Foot</p><p data-blocks-engine-node-id="g3">Note</p></div></div></footer></body></html>';
+    $flow = array('box' => array(0, 100, 1440, 60), 'viewports' => array('mobile' => array('box' => array(0, 100, 390, 60))));
+    $column = $flow + array('styles' => array('display' => 'flex', 'flex-direction' => 'column', 'position' => 'relative'));
+    $sidecar = box_tree_fixture_sidecar($page . '.html', $html, array_fill_keys(array('h', 'hd', 's', 'b', 't', 't1', 'm', 'm1', 'f', 'g', 'g2', 'g3'), $flow) + array('g1' => $column)
+        + ('two' === $page ? array('w' => $flow, 'o' => $column, 'i' => $flow + array('styles' => array('flex-grow' => '1', 'padding-top' => '18px', 'padding-right' => '18px', 'padding-bottom' => '18px', 'padding-left' => '18px')), 'p' => $flow, 'q' => $flow) : array()));
+    $tree = json_decode($sidecar['content'], true, 512, JSON_THROW_ON_ERROR);
+    $matched = array(array(array_merge('two' === $page ? array('o') : array(), array('g1'))), array('two' === $page ? array('i') : array()));
+    $tree['rule_matches'] = array('schema' => BoxTree::RULE_MATCHES_SCHEMA, 'sheets' => array(array('owner' => 's', 'inline' => 0)), 'viewports' => array('desktop' => $matched, 'mobile' => $matched), 'rules' => array(
+        array('sheet' => 0, 'path' => array(0), 'selector' => '.flow-w .flow-o', 'selectors' => array(array('text' => '.flow-w .flow-o'))),
+        array('sheet' => 0, 'path' => array(1), 'selector' => '.flow-o>.flow-i', 'selectors' => array(array('text' => '.flow-o>.flow-i'))),
+    ));
+    $files[] = array('path' => $page . '.html', 'kind' => 'html', 'content' => $html);
+    $files[] = array('content' => (string) json_encode($tree, JSON_THROW_ON_ERROR)) + $sidecar;
+}
+$view = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+$sheets = array();
+foreach ($view['writes'] as $write) if (str_ends_with($write['target_path'], '.css')) $sheets[$write['target_path']] = (string) ($write['payload']['data'] ?? '');
+foreach ($view['pages'] as $page) {
+    if ('two.html' !== $page['source_path']) continue;
+    $flow = $boxes($page['canonical_block_markup'], (string) ($page['document_metadata']['root_attributes']['class'] ?? ''), 'flow-i');
+    if (1 !== $flow->length || ! str_contains($flow->item(0)->getAttribute('class'), 'flow-o') || ! str_contains($flow->item(0)->getAttribute('class'), 'be-m-')) $failures[] = 'a compiled rule: the box did not fold, so nothing is tested';
+    else foreach ($given($flow->item(0), 'display', 'flex', $sheets) as $rule) $failures[] = 'a compiled rule: the folded box takes display:flex from ' . $rule;
 }
 
 if (array() !== $failures) {
