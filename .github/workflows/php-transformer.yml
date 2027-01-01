@@ -728,24 +728,21 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-inline-item-carrier-browser.mjs
 
-      - name: Verify the parts of a text run are the cells of a phone grid
-        working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/text-run-in-phone-grid-browser.mjs
-
       - name: Verify native disclosure paint and label wrapping
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/accordion-presentation-browser.mjs
 
-      - name: Verify an icon in text keeps the frame its rule draws
+      # A new browser test goes into the list, not into this file: a change of a
+      # workflow that lands during a release makes GitHub refuse that release.
+      - name: Verify the browser tests in tests/unit/browser-tests.txt
         working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/icon-frame-in-text-browser.mjs
-
-      - name: Verify loose links keep their position among their siblings
-        working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/loose-link-position-browser.mjs
-      - name: Verify a drawing placed over a photo keeps its width
-        working-directory: php-transformer
-        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/placed-drawing-width-browser.mjs
+        run: |
+          failed=0
+          while read -r test; do
+            [ -n "$test" ] || continue
+            PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node "tests/unit/$test-browser.mjs" || { echo "::error::$test"; failed=1; }
+          done < tests/unit/browser-tests.txt
+          exit "$failed"
 
       - name: Verify accordion rows follow the source open state after clicks
         working-directory: php-transformer
