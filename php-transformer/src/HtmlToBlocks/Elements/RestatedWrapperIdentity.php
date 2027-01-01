@@ -54,6 +54,9 @@ final class RestatedWrapperIdentity
         'core/tabs',
     );
 
+    /** What a `form` states about itself and about sending it. */
+    private const FORM_ATTRIBUTES = array('accept-charset', 'action', 'aria-label', 'aria-labelledby', 'autocomplete', 'enctype', 'method', 'name', 'novalidate', 'rel', 'role', 'target', 'data-blocks-engine-runtime-form-owner');
+
     /** What an `<a>` states about its destination; its content's own link carries what applies there. */
     private const LINK_ATTRIBUTES = array('href', 'target', 'rel', 'download');
 
@@ -129,6 +132,7 @@ final class RestatedWrapperIdentity
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
         if ('lang' === $name && $this->languageIsInherited($wrapper)) return array(self::DROP, $name);
         if (in_array($name, array('role', 'aria-labelledby'), true) && $this->isUnsavedListOrPanelSemantics($wrapper, $name)) return array(self::DROP, $name);
+        if (in_array($name, self::FORM_ATTRIBUTES, true) && $this->isUnsavedFormAttribute($wrapper, $name)) return array(self::DROP, $name);
         if ('name' === $name && $this->isUnsavedName($wrapper)) return array(self::DROP, $name);
         // Names a RichText run this wrapper would have been. Folded or kept as
         // a group, a wrapper around a block is none.
@@ -164,6 +168,18 @@ final class RestatedWrapperIdentity
         $role = strtolower(trim($wrapper->getAttribute('role')));
         if (! in_array($role, 'role' === $name ? array('listitem', 'tabpanel') : array('tabpanel'), true)) return false;
         return array() === $this->attributeSelectorReaders($name, $wrapper->getAttribute($name))
+            && ! array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'));
+    }
+
+    /**
+     * Whether the wrapper is a form and nothing reads the attribute from its
+     * group, which never saves it: what a form is called, where and how it is
+     * sent, the provider of the form reads from the source form.
+     */
+    private function isUnsavedFormAttribute(DOMElement $wrapper, string $name): bool
+    {
+        return 'form' === strtolower($wrapper->tagName)
+            && array() === $this->attributeSelectorReaders($name, $wrapper->getAttribute($name))
             && ! array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'));
     }
 

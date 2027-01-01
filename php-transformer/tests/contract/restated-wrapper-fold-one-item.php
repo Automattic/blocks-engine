@@ -83,7 +83,8 @@ foreach (array(
 $colour = array('background-color' => 'rgb(1, 2, 3)');
 if (! $folds($compile('.inner{min-height:300px;width:100%}', $colour, array('min-height' => '300px'), ' style="background-color:rgb(1, 2, 3)"'))) $failures[] = 'a colour stays on a box of its own behind a box with a minimum height';
 $phone = '<style data-blocks-engine-capture-device-style="mobile">.inner{min-height:150px}</style>';
-if ($folds($compile('.inner{min-height:300px;width:100%}', $colour, array('min-height' => '300px'), ' style="background-color:rgb(1, 2, 3)"', $phone, array('display' => 'grid'), ' data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;grid-template-rows:min-content 1fr&quot;}"'))) $failures[] = 'a colour moved to a box whose inline style a phone replaces';
+$swapped = $compile('.inner{min-height:300px;width:100%}', $colour, array('min-height' => '300px'), ' style="background-color:rgb(1, 2, 3)"', $phone, array('display' => 'grid'), ' data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;grid-template-rows:min-content 1fr&quot;}"');
+if (! $folds($swapped) || ! str_contains($swapped, 'grid-template-rows:min-content 1fr;background-color:rgb(1, 2, 3)')) $failures[] = 'a box whose inline style a phone replaces loses the colour that moved to it there';
 if ($folds($compile('.inner{max-height:300px;width:100%}', $colour, array(), ' style="background-color:rgb(1, 2, 3)"'))) $failures[] = 'a colour moved to a box that can be smaller';
 
 // Each device loads its own rules: a size of one never meets a size of the other.
