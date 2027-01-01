@@ -693,6 +693,10 @@ final class SourceBlockAttributeProjector
             && $context->authorStyles->namesType($sourceTagName) ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::subjectTagClass($sourceTagName));
         }
+        // So does a span that holds blocks: it lowers to a group.
+        if ( 'core/group' === $name && 'span' === $sourceTagName && $context->authorStyles->namesType('span') ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::subjectTagClass('span'));
+        }
         return $attrs;
     }
 

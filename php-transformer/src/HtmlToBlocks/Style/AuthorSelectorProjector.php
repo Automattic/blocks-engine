@@ -2070,6 +2070,13 @@ final class AuthorSelectorProjector
         if ( array() !== $richTextLeaves && $this->hasClassBoundSubject($parsed) ) {
             $hasNonProjected = true;
         }
+        // A span that holds blocks lowers to a group, which names its source
+        // tag but states no RichText marker: only the authored arm reaches it.
+        if ( ! $hasNonProjected && array() !== $richTextLeaves
+            && 'span' === strtolower((string) (CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? ''))
+            && $context->emits(EngineMarker::subjectTagClass('span')) ) {
+            $hasNonProjected = array() !== array_filter($richTextLeaves, static fn (string $marker): bool => ! str_contains($context->emittedMarkup, $marker));
+        }
         // Source analysis marks potential inline carriers before pattern
         // lowering. A native block can keep that source hook and topology
         // instead; retain the authored arm wherever emitted markup still
