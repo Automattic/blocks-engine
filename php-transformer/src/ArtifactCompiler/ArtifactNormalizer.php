@@ -148,6 +148,9 @@ final class ArtifactNormalizer
         // Quarantine the reserved namespace before any HTML intake pass.
         $rawFiles = $embeddedFiles = array();
         foreach ($this->rawFiles($artifact) as $file) {
+            if (is_array($file['metadata'] ?? null) && array_key_exists('compilation', $file['metadata'])) {
+                FileOwnership::declared($file['metadata']['compilation']);
+            }
             if (EmbeddedDocument::isSourcePath((string) $file['path'])) {
                 $embeddedFiles[] = $file;
             } else {
@@ -178,12 +181,13 @@ final class ArtifactNormalizer
         foreach ( array_unique($entrypoints) as $entrypoint ) {
             $path = ArtifactPath::safeRelativePath($entrypoint);
             if ( '' === $path ) {
-                $diagnostics[] = ArtifactDiagnostics::make('unsafe_entrypoint_path', 'warning', 'An artifact entrypoint was ignored because its path is empty, absolute, or escapes the artifact root.', array('path' => $entrypoint));
+                $diagnostics[] = ArtifactDiagnostics::make('unsafe_entrypoint_path', 'warning', 'An artifact entrypoint was ignored because its path is not a usable relative artifact path.', array('path' => mb_strcut(mb_scrub($entrypoint, 'UTF-8'), 0, ArtifactPath::MAX_PATH_BYTES, 'UTF-8')));
                 continue;
             }
             $safeEntrypoints[] = $path;
         }
 
+        $omittedPages = array();
         foreach ( $rawFiles as $index => $file ) {
             $isMedia = self::isReferenceBackedBinary($file);
             if ( $isMedia && $mediaFiles >= $limits['max_media_files'] ) {
@@ -207,11 +211,26 @@ final class ArtifactNormalizer
                 continue;
             }
 
-            $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
-            if ( '' === $path ) {
+            $sourcePath = (string) ($file['path'] ?? '');
+            $path = ArtifactPath::safeRelativePath($sourcePath);
+            $uniquePath = '' === $path ? '' : self::dedupePath($path, $seenPaths);
+            if ( '' === $path || ($uniquePath !== $path && !ArtifactPath::isCanonicalRelativePath($uniquePath)) ) {
+                $kind = $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), trim($sourcePath), '', (string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? ''));
+                if (in_array($kind, array('html', 'markdown', 'mdx'), true) || ('' === trim($sourcePath) && $this->isHtmlLikeFile($file))) {
+                    $message = 'The page does not have a usable artifact path.';
+                    if (in_array($sourcePath, $entrypoints, true) || !empty($file['entrypoint']) || 'entry' === ArtifactPath::sanitizeKey((string) ($file['role'] ?? ''))) {
+                        throw new \InvalidArgumentException('The entry page does not have a usable artifact path.');
+                    }
+                    // Findings can name rejected paths, but must stay bounded and serializable.
+                    $omittedPages[$sourcePath] = array(
+                        'source_path' => mb_strcut(mb_scrub($sourcePath, 'UTF-8'), 0, ArtifactPath::MAX_PATH_BYTES, 'UTF-8'),
+                        'reason_code' => 'page_compile_invalid_path',
+                        'message' => $message,
+                    );
+                }
                 ++$rejected;
                 $this->recordRejection($rejectionCounts, $rejectionSamples, 'unsafe_artifact_path', $file, '', null);
-                $diagnostics[] = ArtifactDiagnostics::make('unsafe_artifact_path', 'warning', 'An artifact file was ignored because its path is empty, absolute, or escapes the artifact root.', array('index' => $index));
+                $diagnostics[] = ArtifactDiagnostics::make('unsafe_artifact_path', 'warning', 'An artifact file was ignored because its path is not a usable relative artifact path.', array('index' => $index));
                 continue;
             }
 
@@ -305,7 +324,7 @@ final class ArtifactNormalizer
             }
 
             $intakePath = $path;
-            $path = self::dedupePath($path, $seenPaths);
+            $path = $uniquePath;
             $seenPaths[$path] = true;
             $mimeType = $embedded ? EmbeddedDocument::TARGET_MIME : $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
             $kind = $embedded || 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $payload['content'], $mimeType);
@@ -435,7 +454,10 @@ final class ArtifactNormalizer
                     $normalized[$field] = (string) $file[$field];
                 }
             }
-            if (is_array($file['inline_references'] ?? null)) $normalized['inline_references'] = $file['inline_references'];
+            if (is_array($file['inline_references'] ?? null)) {
+                self::inlineExpansionOwnership($file);
+                $normalized['inline_references'] = $file['inline_references'];
+            }
             if ( is_int($file['stylesheet_link_position'] ?? null) ) {
                 $normalized['stylesheet_link_position'] = $file['stylesheet_link_position'];
             }
@@ -481,6 +503,7 @@ final class ArtifactNormalizer
                 'samples_omitted' => max(0, $rejected - count($rejectionSamples)),
             ));
         }
+        array_push($diagnostics, ...ArtifactReports::omittedPageDiagnostics($omittedPages));
         return array(
             'files'          => $files,
             'diagnostics'    => ArtifactDiagnostics::dedupe($diagnostics),
@@ -814,10 +837,10 @@ final class ArtifactNormalizer
         foreach ( $files as $file ) {
             $expanded[] = $file;
 
-            if (!empty($file['metadata']['compilation']['included_component'])) continue;
+            if (!empty($file['metadata']['compilation']['included_component']) || !$this->isHtmlLikeFile($file) || '' === ArtifactPath::safeRelativePath((string) $file['path'])) continue;
 
             $content = $this->payload($file, (string) ($file['path'] ?? ''))['content'];
-            if ( ! $this->isHtmlLikeFile($file) || '' === trim($content) ) {
+            if ( '' === trim($content) ) {
                 continue;
             }
 
@@ -929,7 +952,13 @@ final class ArtifactNormalizer
         if (!isset($file['inline_references'])) return null;
         $owners = array();
         foreach ($file['inline_references'] as $reference) {
-            $owner = $reference['metadata']['compilation'] ?? array('scope' => 'page', 'id' => $reference['source_path']);
+            if (is_array($reference['metadata'] ?? null) && array_key_exists('compilation', $reference['metadata'])) {
+                FileOwnership::declared($reference['metadata']['compilation']);
+                $owner = $reference['metadata']['compilation'];
+            } else {
+                $sourcePath = $reference['source_path'] ?? null;
+                $owner = ArtifactPath::isCanonicalRelativePath($sourcePath) ? array('scope' => 'page', 'id' => $sourcePath) : array('scope' => 'shared');
+            }
             if (!in_array($owner, $owners, true)) $owners[] = $owner;
         }
         return 1 === count($owners) ? $owners[0] : array('scope' => 'shared');
@@ -955,7 +984,7 @@ final class ArtifactNormalizer
             // inline bodies extracted from base64 HTML or resolved includes.
             $file['content'] = $this->normalizeContent($file['content']);
             $digest = hash('sha256', ($file['intent'] ?? '') . "\0" . ($file['type'] ?? '') . "\0" . $file['content']);
-            $path = isset($file['inline_references']) ? $file['path'] : 'inline/' . $digest . '.' . $file['kind'];
+            $path = isset($file['inline_references']) ? $file['path'] : 'inline/' . $digest . '.' . ($file['kind'] ?? '');
             if (!isset($indexes[$path])) {
                 $indexes[$path] = count($result);
                 foreach (array('source_path', 'stylesheet_index', 'stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, 'placement', 'selector', 'defer', 'async', 'superseded_by', 'metadata') as $field) unset($file[$field]);
@@ -1021,10 +1050,10 @@ final class ArtifactNormalizer
         foreach ( $files as $file ) {
             $expanded[] = $file;
 
-            if (!empty($file['metadata']['compilation']['included_component'])) continue;
+            if (!empty($file['metadata']['compilation']['included_component']) || !$this->isHtmlLikeFile($file) || '' === ArtifactPath::safeRelativePath((string) $file['path'])) continue;
 
             $content = $this->payload($file, (string) ($file['path'] ?? ''))['content'];
-            if ( ! $this->isHtmlLikeFile($file) || '' === trim($content) ) {
+            if ( '' === trim($content) ) {
                 continue;
             }
 

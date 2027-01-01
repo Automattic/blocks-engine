@@ -1274,8 +1274,8 @@ trait StagedTransport
         if (($pagePlan['schema'] ?? null) !== self::PAGE_PLAN_SCHEMA) {
             throw new \InvalidArgumentException('A staged page plan must declare the staged page plan schema.');
         }
-        if (!is_string($pagePlan['page_id'] ?? null) || '' === $pagePlan['page_id']) {
-            throw new \InvalidArgumentException('A staged page plan requires a nonblank page id.');
+        if (!ArtifactPath::isCanonicalRelativePath($pagePlan['page_id'] ?? null)) {
+            throw new \InvalidArgumentException('A staged page plan requires a canonical relative page path as its id.');
         }
         if (($pagePlan['shared_digest'] ?? null) !== $sharedPlan['digest']) {
             throw new \InvalidArgumentException('A staged page plan must be bound to the supplied shared plan digest.');

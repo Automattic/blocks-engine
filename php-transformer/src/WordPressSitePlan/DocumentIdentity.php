@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -46,7 +47,8 @@ final class DocumentIdentity
         }
         $failures = array();
         foreach ( $documents as $document ) {
-            if ( ! is_array($document) || ! WordPressSitePlan::safePath($document['source_path'] ?? null) ) {
+            $path = $document['source_path'] ?? null;
+            if ( ! is_array($document) || ! ('page' === $documentKind ? ArtifactPath::isCanonicalRelativePath($path) : WordPressSitePlan::safePath($path)) ) {
                 $failures[] = array(
                     'source_path' => is_array($document) && is_string($document['source_path'] ?? null) ? $document['source_path'] : '',
                     'reason' => 'unsafe_identity',

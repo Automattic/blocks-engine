@@ -11,6 +11,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\FileOwnership;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
@@ -188,6 +190,74 @@ foreach (array(
         $assert(array($expectedReceiptOmission) === ($receipt['terminal_reduction']['omitted_pages'] ?? null) && array() === $receipt['owned_document_paths'], 'The staged receipt records the omission and owns no compiled document.');
     } else {
         $assert(3 === count($pages) && array() === $omitted && true === ($pages[$path]['empty_source_body'] ?? null) && '' === ($pages[$path]['canonical_block_markup'] ?? null), 'A page with a proven empty source body is still kept with empty content.');
+    }
+}
+
+// The directory names fit individually, but both complete paths exceed 255
+// bytes and have the same first 255 bytes. Page ids must retain the suffix.
+$prefix = implode('/', array_map('rawurlencode', array(str_repeat('日本語', 5), str_repeat('こんにちは', 3), str_repeat('世界', 5))));
+$first = $prefix . '/first.html';
+$second = $prefix . '/second.html';
+$overLimit = str_repeat($prefix . '/', intdiv(ArtifactPath::MAX_PATH_BYTES, strlen($prefix) + 1) + 1) . 'too-long.html';
+$page = static fn (string $name): string => '<!doctype html><html><head><title>' . $name . '</title><style>.' . $name . ':hover{color:teal}</style></head><body><p class="' . $name . '">Page ' . $name . '</p><script>document.querySelector(".' . $name . '").dataset.ready="yes";</script></body></html>';
+$home = array('index.html' => '<main><p>Home</p></main>');
+foreach (array(
+    'long entry with inline files' => array($first, array($first => $page('first')), array($first), null, null),
+    'distinct long pages' => array('index.html', $home + array($first => $page('first'), $second => $page('second')), array('index.html', $first, $second), null, null),
+    'unsafe path produces a blank derived id before rejection' => array('index.html', $home + array('../bad.html' => $page('bad')), array('index.html'), '../bad.html', null),
+    'path over the shared bound' => array('index.html', $home + array($overLimit => $page('bad')), array('index.html'), $overLimit, null),
+    'entry over the shared bound' => array($overLimit, $home + array($overLimit => $page('bad')), array(), null, 'usable artifact path'),
+    'source-less inline file stays shared' => array('index.html', $home + array('extra.js' => array('kind' => 'js', 'source' => 'inline-script', 'content' => 'window.extra = true;')), array('index.html'), null, null),
+    'external blank owner id' => array('index.html', $home, array(), null, 'compilation ownership', array('scope' => 'page', 'id' => '')),
+    'external unsafe owner id' => array('index.html', $home, array(), null, 'compilation ownership', array('scope' => 'page', 'id' => '../index.html')),
+    'external owner id over the shared bound' => array('index.html', $home, array(), null, 'compilation ownership', array('scope' => 'page', 'id' => $overLimit)),
+    'external non-object ownership' => array('index.html', $home, array(), null, 'compilation ownership', 'page'),
+) as $label => $case) {
+    [$entry, $files, $sources, $omittedPath, $failure] = $case;
+    if (isset($case[5])) {
+        $files['extra.js'] = array('content' => 'window.extra = true;', 'metadata' => array('compilation' => $case[5]));
+    }
+    $input = array('entrypoint' => $entry, 'files' => $files);
+    if (null !== $failure) {
+        foreach (array(
+            static fn () => (new ArtifactCompiler())->compile($input),
+            static fn () => $stagedCompile(new ArtifactCompiler(), $input),
+        ) as $compile) {
+            try {
+                $compile();
+                $assert(false, "$label must be refused.");
+            } catch (InvalidArgumentException $error) {
+                $assert(str_contains($error->getMessage(), $failure), "$label is refused for the expected reason.");
+            }
+        }
+        continue;
+    }
+    $compiler = new ArtifactCompiler();
+    $whole = $compiler->compile($input)->toArray();
+    [$staged, $receipts, $shared] = $stagedCompile($compiler, $input);
+    $plan = $whole['source_reports']['wordpress_site_plan'] ?? array();
+    $assert(array() !== $plan && $plan === ($staged['source_reports']['wordpress_site_plan'] ?? null), "$label produces the same plan whole and staged.");
+    $actual = array_column(array_filter($plan['pages'], static fn (array $row): bool => empty($row['synthetic'])), 'source_path');
+    sort($actual, SORT_STRING);
+    sort($sources, SORT_STRING);
+    $assert($sources === $actual, "$label keeps the full source identities of exactly the expected pages.");
+    $omissions = $omittedOf($plan);
+    $expectedOmissions = null === $omittedPath ? array() : array(mb_strcut($omittedPath, 0, ArtifactPath::MAX_PATH_BYTES, 'UTF-8'));
+    $assert($expectedOmissions === array_column($omissions, 'source_path'), "$label reports exactly the rejected page paths.");
+    if (null !== $omittedPath) {
+        $assert('page_compile_invalid_path' === $omissions[0]['reason_code'], "$label explains why the page was omitted.");
+        $assert(array() === array_intersect(array('inline-style', 'inline-script'), array_column($staged['assets'], 'source')), "$label does not publish the rejected page's inline files.");
+    }
+    foreach (array_intersect($sources, array($first, $second)) as $path) {
+        $owned = array_filter($receipts[$path]['artifact']['files'], static fn (array $file): bool => in_array($file['source'], array('inline-style', 'inline-script'), true));
+        $assert(2 === count($owned), "$label carries both inline files in its receipt.");
+        foreach ($owned as $file) {
+            $assert(array('scope' => 'page', 'id' => $path) === FileOwnership::of($file), "$label keeps the original owner of each inline file.");
+            $assert(in_array($file['path'], array_column($staged['assets'], 'path'), true), "$label publishes each inline file.");
+        }
+    }
+    if (isset($files['extra.js'])) {
+        $assert(in_array('inline-script', array_column($shared['artifact']['files'], 'source'), true), 'An inline script with no source path does not invent a page id.');
     }
 }
 

@@ -36,6 +36,13 @@ Shared shells are classified across every page before one is dropped. A dropped 
 removed from each shell's `source_paths` afterwards, and its page-owned files (the
 document and the inline styles and scripts expanded out of it) leave the artifact.
 
+A page whose artifact path cannot be normalized is rejected at intake with
+`page_compile_invalid_path`. Its inline files are not expanded and no staged
+worker is scheduled for it; the shared plan carries the finding instead. An
+explicit entry document with an unusable path still fails. Malformed explicit
+file ownership is an integrity error, not an omission. Valid page paths are
+kept verbatim as owner IDs, up to the same byte limit as artifact paths.
+
 ## The omitted set
 
 The omitted set lives in **one place in the plan**: `wordpress_site_plan.diagnostics`
@@ -57,7 +64,7 @@ envelope's `diagnostics`. One entry per omitted page, ordered by `source_path`:
 | Field | Meaning |
 | ----- | ------- |
 | `source_path` | Artifact path of the omitted page. It is absent from `pages`, `routes` and `source.source_documents`. |
-| `reason_code` | `page_compile_representability_limit` today. Stable, machine-readable. |
+| `reason_code` | Stable, machine-readable reason, such as `page_compile_representability_limit` or `page_compile_invalid_path`. |
 | `message` | The underlying failure message, clipped to 256 bytes. |
 | `unit` | Always `page`. |
 
