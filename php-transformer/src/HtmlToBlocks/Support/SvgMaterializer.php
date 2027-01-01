@@ -704,7 +704,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $figureOwnsWidth = ! $richTextImage && ! $fillsContainingBlockWidth && array() === $dimensions
                 && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true)
                 && null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
-                && 1 !== preg_match('/(?:^|;)\s*(?:width|position)\s*:/i', SourceDom::attr($element, 'style'));
+                && array() === array_intersect_key(SourceDeclarations::inline($element), array( 'width' => true, 'position' => true ));
             $figureFillsContainer = ! $richTextImage && ! $figureOwnsWidth && (
                 $fillsContainingBlockWidth
                 || null !== $this->svgPercentageWidth((string) ($dimensions['width'] ?? ''))
