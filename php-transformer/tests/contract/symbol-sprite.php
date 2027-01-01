@@ -17,7 +17,12 @@ HTML;
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
-foreach (array($source, str_replace('xlink:href=', 'href=', $source), str_replace('<symbol ', '<defs><symbol ', str_replace('</symbol>', '</symbol></defs>', $source))) as $html) {
+$clippedSprite = str_replace(
+    array('</style>', 'viewBox="0 0 40 40" display="none" width="0" height="0"'),
+    array('.icon-library{position:absolute;clip-path:inset(50%)}</style>', 'class="icon-library" aria-hidden="true"'),
+    $source
+);
+foreach (array($source, $clippedSprite, str_replace('xlink:href=', 'href=', $source), str_replace('<symbol ', '<defs><symbol ', str_replace('</symbol>', '</symbol></defs>', $source))) as $html) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
     $markup = $result['serialized_blocks'];
     $assert(!str_contains($markup, '<!-- wp:html'), 'A materialized symbol sprite must emit zero core/html blocks.');
@@ -37,6 +42,14 @@ foreach (array('<style>.btn{clip-path:url(#icon-arrow)}</style>', '<a href="#ico
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
     $assert(str_contains($result['serialized_blocks'], '<symbol id="icon-arrow"') || str_contains($result['serialized_blocks'], '<symbol id=\\"icon-arrow\\"'), 'Definitions still needed in-page retain their carrier.');
 }
+$linkedSprite = str_replace('</style>', '.btn{clip-path:url(#icon-arrow)}</style>', $clippedSprite);
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $linkedSprite)))->toArray();
+$assert(str_contains($result['serialized_blocks'], '/svg-artwork'), 'A clipped sprite with a document-level paint consumer keeps its carrier.');
+
+$responsiveSprite = str_replace('</style>', '@media(min-width:50em){.icon-library{clip-path:none;position:static}}</style>', $clippedSprite);
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $responsiveSprite)))->toArray();
+$assert(str_contains($result['serialized_blocks'], '/svg-artwork'), 'A sprite that can take up space at another viewport keeps its carrier.');
+
 // A hidden sprite may hold id-addressed nested SVG icons beside its symbols,
 // with CSS-variable fills an image document cannot inherit. The sprite is
 // still definitions-only storage. A used icon is copied like a symbol, its
