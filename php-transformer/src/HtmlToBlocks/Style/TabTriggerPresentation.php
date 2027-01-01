@@ -757,35 +757,15 @@ final class TabTriggerPresentation
     }
 
     /**
-     * The width a trigger takes as an item of its source tab list. core sizes
-     * its tab buttons `max-content`; a source grid item stretches to its cell
-     * unless the author sized or aligned it. `auto` also suits the widths at
-     * which the list is no grid: a flex item takes its content's width then.
+     * The width a trigger has in the source. core sizes its tab buttons
+     * `max-content`; a button the author did not size is `auto`, which fills
+     * the cell of a grid, also of one that only a phone shows.
      */
     private function cellWidth(DOMElement $trigger): string
     {
         $authored = trim((string) ($this->presentation->authorStructuralDeclarations($trigger)['width'] ?? ''));
-        if ('' !== $authored) {
-            return CssValueInspector::carriableDeclarationValue($authored);
-        }
-        $list = $trigger->parentNode;
-        if (! $list instanceof DOMElement) {
-            return '';
-        }
-        $listDeclarations = $this->presentation->structuralPresentationDeclarations($list);
-        $itemDeclarations = $this->presentation->structuralPresentationDeclarations($trigger);
-        $stretches = static fn (string $value, array $stretching): bool => in_array(CssValueInspector::comparable($value), $stretching, true);
-        $displays = array(CssValueInspector::declared($listDeclarations, 'display'));
-        foreach ($this->presentation->conditionalStyle()->conditionalDisplayRules($list) as $display) {
-            $displays[] = CssValueInspector::comparable($display);
-        }
-        if (array() === array_intersect($displays, array('grid', 'inline-grid'))
-            || ! $stretches((string) ($listDeclarations['justify-items'] ?? ''), array('', 'normal', 'stretch', 'legacy'))
-            || ! $stretches((string) ($itemDeclarations['justify-self'] ?? ''), array('', 'auto', 'normal', 'stretch'))) {
-            return '';
-        }
 
-        return 'auto';
+        return '' === $authored ? 'auto' : CssValueInspector::carriableDeclarationValue($authored);
     }
 
     /**
