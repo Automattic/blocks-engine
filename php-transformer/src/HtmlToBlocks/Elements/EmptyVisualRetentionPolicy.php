@@ -794,6 +794,12 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return $this->scriptStateDisposition($element)->isPreserve();
     }
 
+    /** Whether the only state the wrapper holds is on which devices it is shown, which a Core block carries. */
+    public function onlyShowsPerDevice(DOMElement $element): bool
+    {
+        return SourceDom::isDeviceVisibilityCarrier($element) && ! $this->scriptStateDisposition($element, true)->isPreserve();
+    }
+
     /** Whether a wrapper's script-observed state needs a layout shell rather than a Core block, which carries `hidden` itself. */
     public function scriptStateNeedsLayoutShell(DOMElement $element): bool
     {

@@ -176,11 +176,12 @@ final class WrapperDecision
      * text, neutral-child absorption or single-child coalescing) is tried.
      *
      * @param array<string, mixed> $childBlock
+     * @param bool $deviceMoves The devices the wrapper is shown on are its only state, and move with it onto the child.
      */
-    public function preflight(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
+    public function preflight(DOMElement $wrapper, array $childBlock, bool $deviceMoves = false): ?WrapperDisposition
     {
         return $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, array(
-            array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ($this->preservesScriptStateWrapper)($wrapper)),
+            array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ! $deviceMoves && ($this->preservesScriptStateWrapper)($wrapper)),
             array(self::STAGE_IDENTITY, 'child_has_runtime_attributes', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])),
             // A published native control replaces its box's tag, class and
             // style with the source control's: a wrapper folded onto it, such
@@ -208,7 +209,7 @@ final class WrapperDecision
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity, bool $deviceMoves = false): bool
     {
         if ('child_has_runtime_attributes' !== $refusal->reason) return false;
         foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
@@ -216,7 +217,7 @@ final class WrapperDecision
                 && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
         }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
-        return null === $this->preflight($wrapper, $childBlock);
+        return null === $this->preflight($wrapper, $childBlock, $deviceMoves);
     }
 
     /**
@@ -986,11 +987,12 @@ final class WrapperDecision
      * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool, string): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
+     * @param bool $listItem The wrapper is a list item and stays one: its paragraph becomes the item's text.
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
      */
-    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
+    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false, bool $listItem = false): array
     {
-        return $evidence->withStandIns(fn (): array => $this->restatedWrapperFoldOn($wrapper, $childBlock, $evidence, $identity, $prove, $isDocumentEdge, $linkRestated));
+        return $evidence->withStandIns(fn (): array => $this->restatedWrapperFoldOn($wrapper, $childBlock, $evidence, $identity, $prove, $isDocumentEdge, $linkRestated, $listItem));
     }
 
     /**
@@ -1001,7 +1003,7 @@ final class WrapperDecision
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_tag: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, spared: list<string>, restates_nothing: bool}
      */
-    private function restatedWrapperFoldOn(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated): array
+    private function restatedWrapperFoldOn(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated, bool $listItem): array
     {
         $sourceChild = null;
         $attrs = array();
@@ -1025,6 +1027,8 @@ final class WrapperDecision
         $compiled = function () use (&$rulesCompiled, $wrapper): bool {
             return $rulesCompiled ??= $this->signals->rulesAreCompiled($wrapper);
         };
+        // The child's own id, when it also takes the wrapper's place in the rules that name the wrapper's.
+        $sharedId = '';
         $movedTag = '';
         $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, &$movedTag, $wrapper, $prove, $compiled): array {
             return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain, $compiled(), $movedTag);
@@ -1055,7 +1059,7 @@ final class WrapperDecision
             }
             return $carriesNothing = true;
         };
-        $movedTag = $linkRestated ? '' : $this->movedSectionTag($wrapper, $childBlock);
+        $movedTag = $listItem ? strtolower($wrapper->tagName) : ($linkRestated ? '' : $this->movedSectionTag($wrapper, $childBlock));
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
             // A span takes part when it is an inline box around one block: the group
@@ -1149,7 +1153,10 @@ final class WrapperDecision
             // that takes an anchor: an author rule whose ancestry the
             // stylesheet projection cannot keep is bound to its subject's id,
             // and the folded block is that subject now. Otherwise it is dropped.
-            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName): bool {
+            // With both ids referenced the child keeps its own, and rules that
+            // are all that reads the wrapper's name the child's instead: one id
+            // weighs what another does.
+            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$sharedId, &$projectedAttributes, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName, $compiled): bool {
                 if ('' === $wrapperId) return false;
                 $childIds = array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? '')))));
                 if (null === $identity->idReference($wrapper, $wrapperId)) {
@@ -1159,6 +1166,13 @@ final class WrapperDecision
                 foreach ($childIds as $childId) {
                     $reference = $identity->idReference($sourceChild, $childId);
                     if (null === $reference) continue;
+                    if (1 === count($childIds) && 1 === preg_match('/^[a-z_][\w-]*$/iD', $childId) && $identity->childBlockTakesIdentity($blockName, true)
+                        && $identity->isIdReadByRulesOnly($wrapper, $wrapperId) && ! $compiled()) {
+                        $movedId = '';
+                        $sharedId = $childId;
+                        $projectedAttributes['id'] = $wrapperId;
+                        return false;
+                    }
                     $detail = $childId . ':' . $reference;
                     return true;
                 }
@@ -1182,13 +1196,13 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, $listItem, &$detail): bool {
                 if ($inlineShell()) return false;
                 // The declaration proof decides whether a box of one item dissolves.
                 $item = $this->signals->soleElementChildOf($wrapper);
                 if ($item instanceof DOMElement && ($evidence->isColumnOfOneBlock($wrapper, $item) || $evidence->isFilledByOneItem($wrapper, $item))) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
-                    if ('block' === $display) continue;
+                    if ('block' === $display || ($listItem && 'list-item' === $display)) continue;
                     // Hidden, it is laid out as the peer that is shown.
                     if ('none' === $display) {
                         $child = $this->signals->soleElementChildOf($wrapper);
@@ -1261,10 +1275,10 @@ final class WrapperDecision
             'moved_id' => $movedId,
             'moved_tag' => $movedTag,
             'moved_attributes' => $movedAttributes,
-            'projected_attributes' => $projectedAttributes,
+            'projected_attributes' => array_diff_key($projectedAttributes, array('id' => true)),
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
-            'arms' => $proven()['arms'],
+            'arms' => '' === $sharedId ? $proven()['arms'] : array_map(static fn (array $arms): array => array_map(static fn (string $arm): string => RestatedWrapperFold::armNaming($arm, $sharedId), $arms), $proven()['arms']),
             'exclusions' => $proven()['exclusions'],
             'spared' => $proven()['spared'],
             'restates_nothing' => $restatesNothing,

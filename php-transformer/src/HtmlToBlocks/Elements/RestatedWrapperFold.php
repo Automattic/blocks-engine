@@ -114,7 +114,7 @@ final class RestatedWrapperFold
     );
 
     /** Properties whose percentages read the element's own box, not its containing block: a grid's tracks divide its content box. */
-    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows))$/';
+    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows)|(?:mask|background)-(?:size|position(?:-[xy])?)|object-position)$/';
 
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
@@ -359,6 +359,7 @@ final class RestatedWrapperFold
             if (null !== $contested) return self::failure(self::DEVICE_STYLE_READS_WRAPPER, $contested);
             $this->stateSatisfied = true;
             $this->stateRead = false;
+            $this->sharesId = isset($projectedAttributes['id']);
             $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated, null, $movedTag);
             if (null !== $satisfied['failure']) return $satisfied;
             // A proof that read no selector naming a dynamic state reads the
@@ -524,12 +525,50 @@ final class RestatedWrapperFold
         foreach (self::boxDeclarations($reached, $wrapper) as [$name, $value]) {
             // Every device's own inline style beats a plain rule.
             if (count($styles) === ($swapped[$name] ?? 0) && ! isset($important[$name])) continue;
-            if ($fontSwapped && ! $this->isUnresolvedToken($name) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $value)) return $name;
+            if ($fontSwapped && ! $this->isUnresolvedToken($name) && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $value) && ! $this->statesInheritedFontSize($wrapper, $child, (string) $value)) return $name;
             foreach (array_keys($swapped) as $property) {
                 if (self::covers($name, $property) || self::covers($property, $name)) return $name;
             }
         }
         return null;
+    }
+
+    /**
+     * Whether the child's own font size is, on every device, the one the
+     * wrapper inherits: both are the same inline pixels, and nothing between
+     * states another. An `em` of the wrapper is then the child's.
+     */
+    private function statesInheritedFontSize(DOMElement $wrapper, DOMElement $child, string $value): bool
+    {
+        if (1 === preg_match('/\d(?:ex|ch|cap|ic|lh)\b/i', $value)) return false;
+        $sizes = static function (DOMElement $element): ?array {
+            $styles = $element->hasAttribute(CaptureEvidence::DEVICE_INLINE) ? json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true) : array();
+            if (! is_array($styles)) return null;
+            $own = SourceDom::attr($element, 'style');
+            return array_map(static function (string $device) use ($styles, $own): string {
+                $style = SourceDeclarations::parse(is_string($styles[$device] ?? null) ? $styles[$device] : $own);
+                return isset($style['font']) ? 'font' : self::plainValue((string) ($style['font-size'] ?? ''));
+            }, array('desktop' => 'desktop', 'tablet' => 'tablet', 'mobile' => 'mobile'));
+        };
+        $own = $sizes($child);
+        if (null === $own || array() !== preg_grep('/^[\d.]+px$/', $own, PREG_GREP_INVERT)) return false;
+        foreach (array('font', 'font-size') as $property) {
+            foreach ($this->matched($child, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) if (CssValueInspector::isImportant((string) ($entry['declarations'][$property] ?? ''))) return false;
+        }
+        for ($element = $wrapper; $element instanceof DOMElement; $element = $element->parentNode) {
+            $stated = array_diff(array_column(array_merge($this->declared($element, 'font'), $this->declared($element, 'font-size')), 0), array('inherit', 'unset'));
+            $inherited = $sizes($element);
+            if (null === $inherited) return false;
+            if (array('') === array_values(array_unique($inherited))) {
+                if (array() !== $stated) return false;
+                continue;
+            }
+            foreach ($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+                foreach (array('font', 'font-size') as $property) if (CssValueInspector::isImportant((string) ($entry['declarations'][$property] ?? ''))) return false;
+            }
+            return $own === $inherited;
+        }
+        return false;
     }
 
     /**
@@ -579,6 +618,15 @@ final class RestatedWrapperFold
             '.' . $class,
             $arm
         );
+    }
+
+    /**
+     * The arm as emitted for a wrapper whose id gives way to the child's own:
+     * each predicate standing for the wrapper's id becomes the child's id.
+     */
+    public static function armNaming(string $arm, string $id): string
+    {
+        return str_replace('[' . self::projectedAttributeName('id') . ']', '#' . $id, $arm);
     }
 
     /**
@@ -651,7 +699,7 @@ final class RestatedWrapperFold
         $variants = array();
         $armTokens = $tokens;
         if (array() !== $projectedAttributes) {
-            $projection = $this->attributeVariants(array_keys($projectedAttributes));
+            $projection = $this->attributeVariants(array_map(static fn (string $name, string $value): string => 'id' === $name ? '#' . $value : $name, array_keys($projectedAttributes), $projectedAttributes));
             if (isset($projection['failure'])) return $projection;
             $variants = $projection['variants'];
             $armTokens += $projection['tokens'];
@@ -679,9 +727,11 @@ final class RestatedWrapperFold
         // Rules that refused one fold of a page refuse most of the others. Each
         // is proven on its own, so these few are read first: what refuses
         // the fold among them refuses it among all.
-        // While they keep accepting, reading them first only repeats work.
+        // While they keep accepting, reading them first only repeats work. Two
+        // boxes with an id each are mostly the page's outermost, told apart by
+        // what they declare: that is asked before all they hold is read.
         $stateful = null === $only && ! $this->stateSatisfied && array() === $variants;
-        if (null === $only && ! $stateful && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
+        if (null === $only && ! $stateful && ! isset($projectedAttributes['id']) && array() !== $this->refusingRules && $this->refusingRuleAcceptances < self::MAX_REFUSING_RULE_ACCEPTANCES) {
             $stateRead = $this->stateRead;
             $refused = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $collapsed, $rulesCompiled, $linkRestated, $this->refusingRules, $movedTag);
             $this->stateRead = $stateRead;
@@ -738,6 +788,13 @@ final class RestatedWrapperFold
                 $this->variants = array();
                 return $failure;
             }
+        }
+        // A rule waiting for a class no element has yet would reach the child
+        // once a device or a script sets it: two boxes the author tells apart
+        // by id may differ then.
+        if (null === $only && isset($projectedAttributes['id'])) {
+            $awaited = $this->awaitedRule($wrapper, array_keys($tokens + array('#' . $projectedAttributes['id'] => true)));
+            if (null !== $awaited) return self::failure(self::SELECTOR_MATCH_CHANGED, 'state:' . $awaited);
         }
         // Each rule is proven on its own, and one naming no dynamic state was
         // proven under the other assignment: the others are left.
@@ -945,6 +1002,40 @@ final class RestatedWrapperFold
         return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList(), 'spared' => array_keys($spared));
     }
 
+    /**
+     * A rule naming one of the tokens that would reach the element if
+     * something around it had a class no element of the document has
+     * ({@see AuthorStyleAnalysis::unprunedStyleRules()}), or null.
+     *
+     * @param list<string> $tokens
+     */
+    private function awaitedRule(DOMElement $element, array $tokens): ?string
+    {
+        if (null === $this->awaitedSelectors) {
+            $this->awaitedSelectors = array();
+            $analysis = $this->session->authorStyleAnalysis();
+            $applying = array();
+            foreach ($analysis->styleRules() as $rule) $applying += array_fill_keys(array_column($rule['selectors'], 'selector'), true);
+            foreach ($analysis->unprunedStyleRules() as $rule) {
+                foreach (array_column($rule['selectors'], 'selector') as $selector) if (! isset($applying[$selector])) $this->awaitedSelectors[(string) $selector] = true;
+            }
+        }
+        $named = '/(?:' . implode('|', array_map(static fn (string $token): string => preg_quote($token, '/'), $tokens)) . ')(?![\w\-\x80-\xff\\\\])/';
+        foreach (array_keys($this->awaitedSelectors) as $selector) {
+            if (1 !== preg_match($named, (string) $selector) || (str_contains((string) $selector, ':host') && self::reachesShadowHostOnly((string) $selector))) continue;
+            $parsed = $this->parsed($this->elementSelector((string) $selector));
+            $compounds = $parsed['compounds'] ?? array();
+            if (array() === $compounds || CssSelectorMatcher::matches($element, array_merge($parsed, array('compounds' => array($compounds[count($compounds) - 1]), 'combinators' => array())))['matches']) return (string) $selector;
+        }
+        return null;
+    }
+
+    /** Whether the wrapper of the fold under proof leaves its rules to the child's id. */
+    private bool $sharesId = false;
+
+    /** @var array<string, true>|null The selectors that wait for a class. */
+    private ?array $awaitedSelectors = null;
+
     /** Puts an element of another tag, with the child's attributes and content, in the child's place. */
     private function retagged(DOMElement $child, string $tag): DOMElement
     {
@@ -1123,13 +1214,19 @@ final class RestatedWrapperFold
             }
         }
         // A grid item that is its child's margin box hands the child its grid
-        // area. A height it set would exclude the child's bottom margin, and a
-        // width it set the child's side margins.
+        // area. A height it set would exclude the bottom margin of a child
+        // that has one at some width, and a width it set the child's side margins.
         $marginBox = $evidence->isGridItemOfMarginBox($wrapper, $child);
-        if ($marginBox) {
+        if ($marginBox || ($wrapper->parentNode instanceof DOMElement && self::observedEverywhere($evidence, $wrapper->parentNode, 'display', array('grid')))) {
             foreach (self::boxDeclarations($wrapperRules, $wrapper) as [$property, $value]) {
-                if (1 === preg_match('/^(?:min-|max-)?height$/', $property) && ! self::isInitialSize($value, $property)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':margin_box');
+                if (1 !== preg_match('/^(?:min-|max-)?height$/', $property) || self::isInitialSize($value, $property)) continue;
+                foreach (self::boxDeclarations($childRules, $child) as [$name, $margin]) {
+                    if (! self::isZeroVerticalMargin($name, $margin)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':margin_box');
+                }
+                break;
             }
+        }
+        if ($marginBox) {
             foreach ($competitors as $other) {
                 if (1 === preg_match('/^margin(?!-(?:top|bottom)$)/i', $other['property']) && 1 !== preg_match('/^(?:0(?:px)?\s*){1,4}$/', self::plainValue($other['value']))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $other['property'] . ':margin_box');
             }
@@ -1194,6 +1291,11 @@ final class RestatedWrapperFold
                 $overlapping = array_values(array_filter($competitors, fn (array $other): bool => $this->overlaps[$property][$other['property']] ??= self::covers($other['property'], $property) || self::covers($property, $other['property'])));
                 // Rules no device loads together never compete.
                 if (array() !== $overlapping) $overlapping = array_values(array_filter($overlapping, fn (array $other): bool => array() !== array_intersect($this->devicesOf((int) $entry['rule_order']), $this->devicesOf($other['order']))));
+                // The one box left has the size the child states itself where
+                // this rule applies, and over it. Asked where two ids meet: the
+                // outermost wrapper of a page repeats its child's height too,
+                // and proving it reads every element of the page.
+                if ($this->sharesId && ! $inset && in_array($property, self::SIZE_PROPERTIES, true) && array() !== $overlapping && self::INLINE_RULE !== $entry['key'] && $this->isRepeatedOver($property, $entry, $childRules)) continue;
                 if ($this->isInherited($property)) {
                     if (isset($this->exclusions[(string) $entry['selector']][$property])) continue;
                     $inheritedFailure = (function () use ($property, $value, $overlapping, $precedence, $fontSized, $competitors, $wrapper, $child, $evidence): ?array {
@@ -1254,7 +1356,7 @@ final class RestatedWrapperFold
                 }
                 // A relative length was resolved against the wrapper's font;
                 // on a child with its own font size it would resolve against that.
-                if (1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value) && ($fontSized || ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence))) {
+                if (1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value) && ($fontSized || ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence)) && ! $this->statesInheritedFontSize($wrapper, $child, $value)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':relative');
                 }
                 // Box sizing the child computes alike whichever declaration
@@ -1278,6 +1380,14 @@ final class RestatedWrapperFold
                 // The child's `100%` was this size: the child takes it in its place.
                 if (in_array($property, array('width', 'height'), true) && ! $inset && array() !== $overlapping && ! self::declaresSameValue($property, $value, $overlapping)
                     && ($fills[$property] ??= $this->fullSizeYields($property, $wrapperRules, $childRules, $sharedRules, $competitors, $wrapper, $child, $evidence))) $overlapping = array();
+                // A wrapper of no size of its own left the child the one it states.
+                if (in_array($property, array('width', 'height'), true) && self::INLINE_RULE !== $entry['key'] && ! $inset && array() !== $overlapping && self::isInitialSize($value)
+                    && ! self::declaresSameValue($property, $value, $overlapping) && $this->leavesSizeToChild($property, $entry, $wrapperRules, $childRules, $overlapping)) {
+                    $this->exclusions[(string) $entry['selector']][$property] = true;
+                    continue;
+                }
+                // A zero offset is proven against every offset of the child below.
+                if (in_array($property, self::INSET_PROPERTIES, true) && 1 === preg_match(self::ZERO_INSET, self::plainValue($value))) $overlapping = array();
                 // A size that beats the child's: the child only filled the wrapper, or its own content.
                 if (array() !== $overlapping && ! $inset && in_array($property, self::SIZE_PROPERTIES, true)
                     && $this->sizeReplaces($property, $value, $precedence, $overlapping, $wrapperRules, $childRules, $wrapper, $child, $evidence)) $overlapping = array();
@@ -1623,7 +1733,7 @@ final class RestatedWrapperFold
             // `place-self` names the block axis first.
             $starts = $starts || (in_array($property, array('justify-self', 'place-self'), true) && 1 === preg_match('/start$/', $value));
         }
-        if (($starts || $row) && ! $this->hasWidthOnEveryDevice($childRules, $child)) return false;
+        if (($starts || $row) && ! $this->hasSizeOnEveryDevice('width', $childRules, $child)) return false;
         if ($sizesHeight && ! $this->maySpareRoomBelow($childRules, $child, $evidence)) return false;
         $parent = $wrapper->parentNode;
         if (! $parent instanceof DOMElement) return false;
@@ -1659,16 +1769,50 @@ final class RestatedWrapperFold
     }
 
     /**
-     * Whether some rule gives the element a width on every device, whatever
+     * Whether something directly inside the element may take its `box-sizing`,
+     * which only a declaration that says so does.
+     */
+    private function boxSizingMayBeInherited(DOMElement $element): bool
+    {
+        if (null === $this->inheritsBoxSizing) {
+            $this->inheritsBoxSizing = false;
+            foreach ($this->rulesByOrder() as $rule) {
+                $value = (string) ($rule['declarations']['box-sizing'] ?? $rule['declarations']['all'] ?? '');
+                if (1 === preg_match('/inherit|revert|var\(/i', $value)) $this->inheritsBoxSizing = true;
+            }
+        }
+        if ($this->inheritsBoxSizing) return true;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && 1 === preg_match('/(?:box-sizing|\ball)\s*:\s*(?:inherit|revert|var\()/i', SourceDom::attr($child, 'style') . SourceDom::attr($child, CaptureEvidence::DEVICE_INLINE))) return true;
+        }
+        return false;
+    }
+
+    /** Whether an author rule lets a box take its parent's `box-sizing`. */
+    private ?bool $inheritsBoxSizing = null;
+
+    /** Whether no rule, under any condition, gives the element a padding or a border that a `box-sizing` would count. */
+    private function staysWithoutInset(DOMElement $element): bool
+    {
+        $rules = $this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array());
+        foreach (self::boxDeclarations($rules, $element) as [$property, $value]) {
+            if (1 === preg_match('/^(?:padding|border(?!-(?:radius|collapse|spacing|color|image)))/', $property) && ! str_ends_with($property, '-color') && 1 !== preg_match('/^(?:(?:0(?:[a-z]+|%)?|none)\s*){1,4}$/', $value)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether some rule gives the element the size on every device, whatever
      * the window's size, and none takes it back.
      *
+     * @param 'width'|'height' $size
      * @param array<string, array<string, mixed>> $rules
      */
-    private function hasWidthOnEveryDevice(array $rules, DOMElement $element): bool
+    private function hasSizeOnEveryDevice(string $size, array $rules, DOMElement $element): bool
     {
         $devices = array();
         foreach (self::boxDeclarations($rules, $element) as [$property, $value, $order]) {
-            if ('width' !== $property) continue;
+            if ($size !== $property) continue;
             if (1 !== preg_match('/^(?:[\d.]+(?:px|%|em|rem)|calc\(.+\))$/', $value)) return false;
             if (! $this->isUnconditional($order)) continue;
             $devices += array_fill_keys($this->devicesOf($order), true);
@@ -1709,6 +1853,49 @@ final class RestatedWrapperFold
             }
         }
         return ! $this->mayPlaceAbsoluteBoxes($element, $evidence);
+    }
+
+    /**
+     * Whether the child has the size it states once a rule that leaves the
+     * wrapper its automatic one is kept off it: every size another rule gives
+     * the wrapper, which that rule may have undone, is one the child states
+     * itself, for the same devices.
+     *
+     * @param 'width'|'height' $size
+     * @param array<string, mixed> $entry
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool, always: bool}> $overlapping
+     */
+    private function leavesSizeToChild(string $size, array $entry, array $wrapperRules, array $childRules, array $overlapping): bool
+    {
+        foreach ($overlapping as $other) if ($size !== strtolower($other['property'])) return false;
+        if (! self::isPlainSelector((string) $entry['selector'])) return false;
+        foreach ($wrapperRules as $rule) {
+            if (! isset($rule['declarations'][$size]) || self::isInitialSize((string) $rule['declarations'][$size])) continue;
+            if (self::INLINE_RULE === $rule['key'] || ! $this->declaresOnSameDevices($size, $rule, $childRules)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether a rule of the child states the entry's value of the size
+     * wherever the entry applies, and beats it there: the entry then decides
+     * nothing on the child, whatever else the child declares.
+     *
+     * @param array<string, mixed> $entry
+     * @param array<string, array<string, mixed>> $childRules
+     */
+    private function isRepeatedOver(string $property, array $entry, array $childRules): bool
+    {
+        $value = (string) $entry['declarations'][$property];
+        if (! self::isPlainSelector((string) $entry['selector']) || isset($this->rulesByOrder()[(int) $entry['rule_order']]['layer'])) return false;
+        foreach ($childRules as $rule) {
+            if (! isset($rule['declarations'][$property]) || ! self::isPlainSelector((string) $rule['selector']) || isset($this->rulesByOrder()[(int) $rule['rule_order']]['layer'])) continue;
+            if (CssValueInspector::isImportant((string) $rule['declarations'][$property]) === CssValueInspector::isImportant($value)
+                && $this->precedence($rule) > $this->precedence($entry) && $this->declaresOnSameDevices($property, $entry, array($rule))) return true;
+        }
+        return false;
     }
 
     /**
@@ -1996,6 +2183,8 @@ final class RestatedWrapperFold
      *   that resolves to the child's captured used value. A rule inside an
      *   `@container` block declaring it refuses: its query cannot be read
      *   per viewport;
+     *   Nor is any width read where the child always states the property
+     *   itself ({@see self::alwaysStatesItself()});
      * - every wrapper rule declaring the property declares nothing else that
      *   sets it (a shorthand beside a longhand), so it can be split out;
      * - nothing else inherited the wrapper's value: its descendants inherit
@@ -2017,7 +2206,7 @@ final class RestatedWrapperFold
         $used = $evidence->usedValues($child, $property);
         $fontSizes = $evidence->usedValues($child, 'font-size');
         if (null === $widths || null === $used || array() === $used || null === $fontSizes) return false;
-        foreach ($widths as $viewport => $width) {
+        foreach ($this->alwaysStatesItself($property, $child, $childRules, $widths, $used, $fontSizes) ? array() : $widths as $viewport => $width) {
             $own = $this->cascadedValue($property, $child, $childRules, $width, true);
             if (null === $own || '' === $own) return false;
             $own = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->customProperties->resolveAtViewport($own, $child, $width)));
@@ -2048,6 +2237,40 @@ final class RestatedWrapperFold
         if ($generatedBoxes && ! $evidence->generatedBoxesAreEmpty($wrapper)) return false;
         foreach ($selectors as $selector) $this->exclusions[$selector][$property] = true;
         return array() !== $selectors;
+    }
+
+    /**
+     * Whether, on every device and at every width, a rule of the child states
+     * the font property in a value of its own: it never took the parent's.
+     * A line height also has to be the one that was captured.
+     *
+     * @param array<string, array<string, mixed>> $childRules
+     * @param array<string, float> $widths
+     * @param array<string, string> $used
+     * @param array<string, string> $fontSizes
+     */
+    private function alwaysStatesItself(string $property, DOMElement $child, array $childRules, array $widths, array $used, array $fontSizes): bool
+    {
+        if (! in_array($property, array('font-family', 'font-weight', 'font-style', 'line-height'), true)) return false;
+        $devices = array('desktop', 'tablet', 'mobile');
+        foreach (self::boxDeclarations($childRules, $child) as [$name, $value]) {
+            if (('all' === $name || $name === $property || 'font' === $name) && 1 === preg_match('/^(?:inherit|unset|revert|revert-layer|bolder|lighter)$/', $value)) return false;
+        }
+        foreach ($childRules as $entry) {
+            $order = (int) $entry['rule_order'];
+            $value = (string) ($entry['declarations']['font'] ?? $entry['declarations'][$property] ?? '');
+            if ('' === $value || ! self::isPlainSelector((string) $entry['selector']) || ! $this->isUnconditional($order) || isset($this->rulesByOrder()[$order]['layer'])) continue;
+            // A `var()` nothing sets would leave the parent's value.
+            foreach ($widths as $viewport => $width) {
+                $resolved = trim($this->styleResolver?->customProperties->resolveAtViewport($value, $child, $width) ?? '');
+                if ('' === $resolved || str_contains($resolved, 'var(')) continue 2;
+                if ('line-height' !== $property) continue;
+                if (isset($entry['declarations']['font'])) $resolved = 1 === preg_match('/\/\s*([\w.%]+)/', $resolved, $height) ? $height[1] : 'normal';
+                if (! self::resolvesToUsedValue($property, self::plainValue($resolved), (string) ($used[$viewport] ?? ''), (string) ($fontSizes[$viewport] ?? ''))) return false;
+            }
+            $devices = array_diff($devices, $this->devicesOf($order));
+        }
+        return array() === $devices;
     }
 
     /**
@@ -2360,7 +2583,8 @@ final class RestatedWrapperFold
      */
     private function fullSizeYields(string $size, array $wrapperRules, array $childRules, array $sharedRules, array $competitors, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
     {
-        if (in_array(strtolower($child->tagName), self::SELF_SIZED_TAGS, true) || ! $evidence->sharesBorderBox($wrapper, $child)
+        // A picture sizes itself where nothing else does: the wrapper has to, on every device.
+        if ((in_array(strtolower($child->tagName), self::SELF_SIZED_TAGS, true) && ('img' !== strtolower($child->tagName) || ! $this->hasSizeOnEveryDevice($size, $wrapperRules, $wrapper))) || ! $evidence->sharesBorderBox($wrapper, $child)
             || ! $evidence->bordersAndPaddingAreZero($wrapper) || ! $evidence->sizeTransfersTo($child)) return false;
         $sizes = array_filter($this->declared($wrapper, $size), static fn (array $declared): bool => ! self::isInitialSize($declared[0]));
         if (array() === $sizes) return false;
@@ -2486,7 +2710,7 @@ final class RestatedWrapperFold
         // either sizing resolves to the same box. A box below the child that
         // inherits the new value must be unaffected too.
         if ('box-sizing' === $property) return self::observedEverywhere($evidence, $child, 'box-sizing', array($value))
-            || ($evidence->bordersAndPaddingAreZero($child) && $evidence->boxSizingChangeIsInert($child, $value));
+            || ($evidence->bordersAndPaddingAreZero($child) && ($evidence->boxSizingChangeIsInert($child, $value) || (! $this->boxSizingMayBeInherited($child) && $this->staysWithoutInset($child))));
         if (1 === preg_match('/^margin(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?$/', $property)) return true;
         if (in_array($property, self::ITEM_PROPERTIES, true)) return true;
         // Hiding the wrapper hides the child, which no rule of its own shows.
@@ -3480,6 +3704,20 @@ final class RestatedWrapperFold
         return $forms[$truth];
     }
 
+    /**
+     * Whether the selector needs a shadow host (`:host`, `:host(.x) .y`): in
+     * a page's own stylesheet that is no element, so the rule reaches nothing
+     * with or without the wrapper. One inside a function (`:not(:host)`) says
+     * something else.
+     */
+    private static function reachesShadowHostOnly(string $selector): bool
+    {
+        do {
+            $selector = (string) preg_replace('/\([^()]*\)|\[[^\[\]]*\]/', '', $selector, -1, $replaced);
+        } while ($replaced > 0);
+        return 1 === preg_match('/:host(?:-context)?(?![\w-])/i', $selector);
+    }
+
     /** @return array<string, list<array<string, mixed>>> */
     private function tokenSelectors(): array
     {
@@ -3488,6 +3726,7 @@ final class RestatedWrapperFold
         foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
             foreach ($rule['selectors'] as $selectorIndex => $selector) {
                 $text = (string) $selector['selector'];
+                if (str_contains($text, ':host') && self::reachesShadowHostOnly($text)) continue;
                 $tokens = array();
                 if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $text, $matches, PREG_SET_ORDER)) {
                     foreach ($matches as $match) $tokens[] = $match[1] . stripslashes($match[2]);
@@ -3506,7 +3745,7 @@ final class RestatedWrapperFold
         return $this->tokenSelectors = array_map('array_values', $index);
     }
 
-    /** Build the projected selector forms once for peers moving the same attribute names. */
+    /** Build the projected selector forms once for peers moving the same attribute names; `#id` stands for one id. */
     private function attributeVariants(array $names): array
     {
         $truth = (int) $this->stateSatisfied;
@@ -3521,9 +3760,10 @@ final class RestatedWrapperFold
         $sibling = false;
         try {
             foreach ($names as $name) {
-                $projected = self::projectedAttributeName($name);
+                $isId = str_starts_with($name, '#');
+                $projected = self::projectedAttributeName($isId ? 'id' : $name);
                 $tokens['[' . $projected] = true;
-                foreach ($this->tokenSelectors()['[' . strtolower($name)] ?? array() as $entry) {
+                foreach ($this->tokenSelectors()[$isId ? $name : '[' . strtolower($name)] ?? array() as $entry) {
                     $selector = (string) $entry['selector'];
                     if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, $selector);
                     $key = $entry['key'];
@@ -3560,11 +3800,14 @@ final class RestatedWrapperFold
      * tests it against the attributes the child has of its own, and so does
      * the proof, which sees any match that gains or loses. Null when one sits
      * in any other functional pseudo-class, or in a `:not()` that relates
-     * elements, whose meaning the substitution does not keep.
+     * elements, whose meaning the substitution does not keep. A name of the
+     * form `#id` stands for the id selector, which reads the presence of
+     * `$projected` instead.
      */
     private static function withProjectedAttribute(string $selector, string $name, string $projected): ?string
     {
-        $pattern = '/(\[\s*)' . preg_quote($name, '/') . '(?=\s*[\]~|^$*=])/i';
+        $isId = str_starts_with($name, '#');
+        $pattern = $isId ? '/' . preg_quote($name, '/') . '(?![\w\-\x80-\xff\\\\])/' : '/(\[\s*)' . preg_quote($name, '/') . '(?=\s*[\]~|^$*=])/i';
         // Odd parts are `:not()` of plain compounds: no combinator, no nested function.
         $parts = preg_split('/(:not\((?:[^()\[\]\s>+~]|\[[^\[\]()]*\])*\))/i', $selector, -1, PREG_SPLIT_DELIM_CAPTURE);
         if (false === $parts) return null;
@@ -3575,7 +3818,7 @@ final class RestatedWrapperFold
                 $prefix = substr($part, 0, (int) $offset);
                 if ($depth + substr_count($prefix, '(') - substr_count($prefix, ')') > (int) (1 === $index % 2)) return null;
             }
-            if (0 === $index % 2) $parts[$index] = (string) preg_replace($pattern, '${1}' . $projected, $part);
+            if (0 === $index % 2) $parts[$index] = (string) preg_replace($pattern, $isId ? '[' . $projected . ']' : '${1}' . $projected, $part);
             $depth += substr_count($part, '(') - substr_count($part, ')');
         }
         return implode('', $parts);

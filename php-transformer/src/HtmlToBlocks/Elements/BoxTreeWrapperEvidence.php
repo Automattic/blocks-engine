@@ -1527,7 +1527,8 @@ final class BoxTreeWrapperEvidence
             if (! self::zeroLength(self::style($child, 'margin-' . $side))) return false;
         }
         foreach (array('grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end') as $property) {
-            if (self::style($item, $property) !== self::style($child, $property)) return false;
+            // A child that names no line lands in the only area the grid has.
+            if (! in_array(self::style($child, $property), array('auto', self::style($item, $property)), true)) return false;
         }
         foreach (array('justify-self' => 'justify-items', 'align-self' => 'align-items') as $property => $items) {
             $default = trim(str_replace('legacy', '', self::style($grid, $items)));
