@@ -196,7 +196,8 @@ $traversalPackagedPlan = $traversalPackagedAsset['source_reports']['wordpress_si
 $traversalSiblingToken = array_values(array_filter($traversalPackagedPlan['reference_tokens'] ?? array(), static fn (array $row): bool => 'secret.svg' === ($row['source_path'] ?? '')))[0]['token'] ?? null;
 $assert(array() !== $traversalPackagedPlan && str_contains((string) ($traversalPackagedPlan['pages'][0]['canonical_block_markup'] ?? ''), MissingMediaRecovery::placeholderReference()) && (null === $traversalSiblingToken || !str_contains((string) ($traversalPackagedPlan['pages'][0]['canonical_block_markup'] ?? ''), $traversalSiblingToken)), 'Site-root traversal recovers through the placeholder token and still cannot tokenize a sibling artifact asset.');
 $encodedTraversalAsset = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => array('website/index.html' => '<main><img src="..%2fsecret.svg" alt="Encoded"></main>', 'secret.svg' => '<svg xmlns="http://www.w3.org/2000/svg"/>')))->toArray();
-$assert(!isset($encodedTraversalAsset['source_reports']['wordpress_site_plan']) && 'unresolved_local_browser_reference' === ($encodedTraversalAsset['source_reports']['wordpress_site_plan_diagnostics'][0]['reason'] ?? null), 'Percent-encoded separators stay an intake protection rather than recoverable missing media.');
+$encodedTraversalPlan = $encodedTraversalAsset['source_reports']['wordpress_site_plan'] ?? array();
+$assert(array() !== $encodedTraversalPlan && !str_contains($encodedTraversalPlan['pages'][0]['canonical_block_markup'], 'secret.svg') && !str_contains($encodedTraversalPlan['pages'][0]['canonical_block_markup'], MissingMediaRecovery::placeholderReference()), 'Percent-encoded separators cannot name a packaged asset or receive a media placeholder; the last recovery clears the address.');
 $recipe17Artifact = (new ArtifactCompiler())->compile(array('schema' => 'blocks-engine/php-transformer/site-artifact/v1', 'entrypoint' => 'website/index.html', 'entry_path' => 'website/index.html', 'files' => array(array('path' => 'website/index.html', 'source_path' => '/fixtures/websites/17-markdown-blog-launch-site/index.html', 'type' => 'text/html', 'bytes' => 53, 'content_base64' => base64_encode('<main>Northstar Pantry</main><script src="js/main.js"></script>')), array('path' => 'website/js/main.js', 'source_path' => '/fixtures/websites/17-markdown-blog-launch-site/js/main.js', 'type' => 'application/javascript', 'bytes' => 17, 'content_base64' => base64_encode('window.main=true;')))))->toArray();
 $recipe17Script = $recipe17Artifact['source_reports']['wordpress_site_plan']['pages'][0]['document_metadata']['scripts'][0]['asset_reference'] ?? '';
 $assert(!isset($recipe17Artifact['source_reports']['wordpress_site_plan_diagnostics']) && str_starts_with($recipe17Script, WordPressSitePlan::TOKEN_PREFIX), 'Fixture 17 recipe-shaped base64 website artifact tokenizes script metadata through its declared website asset.');
@@ -1383,6 +1384,64 @@ $missingCreate = $plan; array_shift($missingCreate['operations']); foreach ($mis
 $throws(static fn() => WordPressSitePlan::assertValid($missingCreate), 'Validation rejects plans that omit a declared page creation operation.');
 $unresolvedLocal = $plan; $unresolvedLocal['pages'][0]['canonical_block_markup'] .= '<img src="images/missing.svg">'; $unresolvedLocal['pages'][0]['content_hash'] = WordPressSitePlan::contentHash($unresolvedLocal['pages'][0]['canonical_block_markup']);
 $throws(static fn() => WordPressSitePlan::assertValid($unresolvedLocal), 'Validation rejects unresolved local browser references.');
+// Exercise the composer boundary directly: these are already compiled blocks,
+// not HTML that earlier lowering or sanitization may reshape.
+$recoveryCases = array(
+    'page attribute' => array('pages', '<object href="lost.bin">Keep the object</object>', '<object>Keep the object</object>', 'href', 'object', 'lost.bin'),
+    'part attribute' => array('template_parts', '<embed src="lost.bin">', '<embed>', 'src', 'embed', 'lost.bin'),
+    'pattern attribute' => array('synced_patterns', '<iframe src="lost.bin">Keep the frame</iframe>', '<iframe>Keep the frame</iframe>', 'src', 'iframe', 'lost.bin'),
+    'JSON attribute' => array('pages', '<!-- wp:test {"nested":{"src":"lost%2fitem"}, "label": "Keep the label \u0026 spacing"} /-->', '<!-- wp:test {"nested":{"src":""}, "label": "Keep the label \u0026 spacing"} /-->', 'json:src', 'test', 'lost%2fitem'),
+    'srcset candidate' => array('pages', '<img srcset="https://cdn.test/picture.png 1x, lost%2fitem 2x, https://cdn.test/large.png 3x">', '<img srcset="https://cdn.test/picture.png 1x, https://cdn.test/large.png 3x">', 'srcset', 'img', 'lost%2fitem'),
+    'inline CSS' => array('pages', '<aside style="color:red;background:url(lost.bin);padding:1px">Keep the aside</aside>', '<aside style="color:red;background:none;padding:1px">Keep the aside</aside>', 'style_attribute:url', 'aside', 'lost.bin'),
+);
+foreach (array(false, true) as $withSource) {
+    $recoveryArtifact = array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><p>Home</p></main>', 'parts/sidebar.html' => '<aside><p>Sidebar</p></aside>'));
+    if ($withSource) $recoveryArtifact['provenance'] = array('source_url' => 'https://source.test/base/');
+    $recoveryInput = (new ArtifactCompiler())->compile($recoveryArtifact)->toArray();
+    foreach ($recoveryCases as $label => [$group, $before, $removed, $attribute, $element, $address]) {
+        $left = '<!-- wp:paragraph --><p>Left sibling</p><!-- /wp:paragraph -->';
+        $right = '<!-- wp:paragraph --><p>Right sibling</p><!-- /wp:paragraph -->';
+        $wrap = static fn(string $markup): string => str_starts_with($markup, '<!--') ? $markup : '<!-- wp:html -->' . $markup . '<!-- /wp:html -->';
+        $subject = $left . $wrap($before) . $right;
+        $input = $recoveryInput;
+        if ('synced_patterns' === $group) {
+            $panel = static fn(string $text): string => '<!-- wp:tab-panel -->' . '<!-- wp:group --><div class="wp-block-group">' . $subject . '</div><!-- /wp:group -->' . '<!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph --><!-- /wp:tab-panel -->';
+            $subject = '<!-- wp:tabs --><!-- wp:tab-panels -->' . $panel('First panel') . $panel('Second panel') . '<!-- /wp:tab-panels --><!-- /wp:tabs -->';
+        }
+        $compiledGroup = 'template_parts' === $group ? $group : 'pages';
+        $input['source_reports']['compiled_site'][$compiledGroup][0]['block_markup'] .= $subject;
+        $recovered = (new WordPressSitePlan())->fromCompilerResult($input);
+        $document = $recovered[$group][0];
+        $base = 'https://source.test/base/' . ('template_parts' === $group ? 'parts/' : '');
+        $expected = $withSource ? str_replace($address, $base . $address, $before) : $removed;
+        if ($withSource && 'inline CSS' === $label) $expected = str_replace('url(' . $base . $address . ')', 'url(&quot;' . $base . $address . '&quot;)', $expected);
+        $assert(true === $recovered['quality']['pass'] && str_contains($document['canonical_block_markup'], $left . $wrap($expected) . $right), "{$label}: plan completes and keeps sibling bytes: " . $document['canonical_block_markup']);
+        $findings = array_values(array_filter($recovered['diagnostics'], static fn(array $row): bool => 'wordpress_site_plan_recovered_local_browser_reference' === $row['code']));
+        $assert(1 === count($findings) && array($document['source_path'], $attribute, $element, $address, 'degraded_unit') === array_values(array_intersect_key($findings[0], array_flip(array('source_path', 'attribute', 'element', 'value', 'loss_class')))), "{$label}: recovery finding names the place and address");
+    }
+}
+foreach (array(false, true) as $withSource) {
+    $headInput = array('entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<!doctype html><head><style>p{background:url(lost%2fhead)}</style><link rel="stylesheet" href="assets/site.css"></head><body><main><p>Home</p></main></body>',
+        'assets/site.css' => 'p{list-style-image:url(lost%2fasset)}',
+    ));
+    if ($withSource) $headInput['provenance'] = array('source_url' => 'https://source.test/base/');
+    $headResult = (new ArtifactCompiler())->compile($headInput)->toArray();
+    $headPlan = $headResult['source_reports']['wordpress_site_plan'] ?? array();
+    $assert(true === ($headPlan['quality']['pass'] ?? null), 'Recovery completes a plan with unresolved head and stylesheet references.');
+    $headWrites = implode("\n", array_column(array_column($headPlan['writes'], 'payload'), 'data'));
+    $assert(str_contains($headWrites, $withSource ? 'background:url("https://source.test/base/lost%2fhead")' : 'background:none') && str_contains($headWrites, $withSource ? 'list-style-image:url("https://source.test/base/assets/lost%2fasset")' : 'list-style-image:none'), 'The head style resolves from the document, and the linked style from the asset directory.');
+}
+$staticNavInput = $recoveryInput;
+$staticNavInput['source_reports']['compiled_site']['pages'][0]['block_markup'] .= '<!-- wp:html --><nav><a href="https://example.test/about">About</a></nav><!-- /wp:html -->';
+$staticNavPlan = (new WordPressSitePlan())->fromCompilerResult($staticNavInput);
+$assert(true === $staticNavPlan['quality']['pass'] && 1 === count($staticNavPlan['menus']) && !array_key_exists('block_markup', $staticNavPlan['menus'][0]), 'Static navigation produces a metadata-only menu that recovery leaves untouched.');
+$foreign = $recovered;
+$foreign['pages'][0]['canonical_block_markup'] .= $recoveryCases['page attribute'][1];
+$foreign['pages'][0]['content_hash'] = WordPressSitePlan::contentHash($foreign['pages'][0]['canonical_block_markup']);
+$foreign['plan_identity'] = WordPressSitePlan::planIdentity($foreign);
+$assert('unresolved_local_browser_reference' === $validationFailure(static fn() => WordPressSitePlan::assertValid($foreign))->diagnostic()['reason'], 'A foreign plan with the same address still fails validation.');
+$assert('unresolved_local_browser_reference' === $validationFailure(static fn() => (new WordPressSitePlanResolver())->resolve($foreign, array('theme_uri' => 'https://example.test/theme')))->diagnostic()['reason'], 'The resolver also refuses the foreign plan.');
 $jsonDataWritePlan = static function (string $href): array { $states = json_encode(array('snapshots' => array(array('html' => '<nav><a data-part="menu-item-link" href="' . $href . '">About</a></nav>'))), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES); return (new WordPressSitePlanResolver())->resolve((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><h1>Home</h1></main>', 'data/menu-states.json' => $states)))->toArray()['source_reports']['wordpress_site_plan'], array('theme_uri' => 'https://example.test/wp-content/themes/site')); };
 $assert(true === (static function () use ($jsonDataWritePlan): bool { WordPressSitePlan::assertValid($jsonDataWritePlan('https://source.example.test/my-site#about')); return true; })(), 'A JSON data write is validated as JSON, so an absolute URL inside JSON-escaped captured markup is not misread as a local reference.');
 $jsonDataWriteDiagnostics = array_values(array_filter($jsonDataWritePlan('images/missing.svg')['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_unresolved_script_reference' === ($diagnostic['code'] ?? null)));

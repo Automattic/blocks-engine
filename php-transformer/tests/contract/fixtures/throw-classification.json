@@ -2311,7 +2311,7 @@
       },
       "InvalidArgumentException('WordPress site plan functions.php bootstrap is invalid.')": {
         "class": "integrity",
-        "count": 1
+        "count": 2
       },
       "InvalidArgumentException('WordPress site plan document canvas is invalid.')": {
         "class": "integrity",
