@@ -81,7 +81,19 @@ $replaced = $compile(array(), '', '', true, ' style="direction:ltr"' . $record(a
 cll_assert($folded($replaced), 'a section with a style per device should still take the colour: ' . $replaced);
 cll_assert(array('mobile' => 'background-color:rgb(232, 220, 200)', 'tablet' => 'direction:rtl;background-color:rgb(232, 220, 200)') === $devices($replaced), 'every device\'s style should state the colour: ' . $replaced);
 
+// A solid border hides what is behind it, so the colour may go on under it.
+$line = array('border-top' => '2px solid rgb(122, 122, 122)', 'border-right' => '2px solid rgb(122, 122, 122)', 'border-bottom' => '2px solid rgb(122, 122, 122)', 'border-left' => '2px solid rgb(122, 122, 122)');
+$inside = array('l' => array('box' => array(2, 2, 996, 296)), 'f' => array('box' => array(2, 2, 996, 296)));
+$bordered = $compile(array('s' => array('styles' => $line)) + $inside, '.band{border-width:2px;border-style:solid;border-color:rgba(122,122,122,1)}');
+cll_assert($folded($bordered), 'a solid border around the layer should not keep it: ' . $bordered);
+$glass = array_map(static fn (): string => '2px solid rgba(122, 122, 122, 0.5)', $line);
+
 $cases = array(
+    'the border is translucent' => $compile(array('s' => array('styles' => $glass)) + $inside, '.band{border:2px solid rgba(122,122,122,.5)}'),
+    'the border is translucent between the captured widths' => $compile(array('s' => array('styles' => $line)) + $inside, '.band{border:2px solid #7a7a7a}@media (min-width:800px) and (max-width:900px){.band{border-color:rgba(122,122,122,.5)}}'),
+    'the border is dashed' => $compile(array('s' => array('styles' => str_replace('solid', 'dashed', $line))) + $inside, '.band{border:2px dashed #7a7a7a}'),
+    'a hover changes the border' => $compile(array('s' => array('styles' => $line)) + $inside, '.band{border:2px solid #7a7a7a}.band:hover{border-color:transparent}'),
+    'the layer is under the border too' => $compile(array('s' => array('styles' => $line)), '.band{border:2px solid #7a7a7a}'),
     'the layer is smaller than the section' => $compile(array('l' => array('box' => array(0, 0, 1000, 200)), 'f' => array('box' => array(0, 0, 1000, 200)))),
     'the layer is smaller between the captured widths' => $compile(array(), '@media (min-width:800px) and (max-width:900px){.layer{width:50%}}'),
     'the section paints' => $compile(array('s' => array('styles' => array('background-color' => 'rgb(0, 0, 0)'))), '.band{background-color:#000}'),
