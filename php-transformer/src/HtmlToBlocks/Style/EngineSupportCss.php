@@ -331,8 +331,8 @@ final class EngineSupportCss
                 // Such an image, or the layer it fills, can sit underneath later
                 // content. That content's boxes let clicks through to it where
                 // they hold nothing themselves.
-                . self::clickThroughLayer(':root .editor-styles-wrapper :has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . ')>.block-editor-block-list__block.block-editor-block-list__layout')
-                . self::clickThroughLayer(':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . ')~.block-editor-block-list__block.block-editor-block-list__layout')
+                . self::clickThroughToImage('figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)
+                . self::clickThroughToImage('.wp-block-group>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS)
                 // A linked image adds core's inline-block anchor between the
                 // figure and the image. Shrink-to-fit, it sizes from the image
                 // whose percentages size from it, so the fill collapses. Let
@@ -394,13 +394,13 @@ final class EngineSupportCss
             // content's boxes in the canvas. They let clicks through to it
             // where they hold nothing themselves.
             $behind = 'figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS;
-            $parts[] = self::clickThroughLayer(':root .editor-styles-wrapper :has(>' . $behind . ')>.block-editor-block-list__block.block-editor-block-list__layout');
+            $parts[] = self::clickThroughToImage($behind);
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
             // The blocks over an image-only backdrop let clicks through to its
             // image where they hold nothing themselves.
             $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
-            $parts[] = self::clickThroughLayer(':root .editor-styles-wrapper ' . $backdrop . '~.block-editor-block-list__block.block-editor-block-list__layout');
+            $parts[] = self::clickThroughToImage($backdrop);
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
@@ -1702,6 +1702,18 @@ final class EngineSupportCss
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SECONDARY_BLOCK_RENDER_REPAIR, $css),
             $parts
         );
+    }
+
+    /**
+     * Lets clicks reach an image that lies under the rest of its box: through
+     * the box itself, whose own tint (`::after`) can cover the image, and
+     * through the layers beside it. Text, buttons and images keep their clicks.
+     */
+    private static function clickThroughToImage(string $figure): string
+    {
+        $box = ':root .editor-styles-wrapper .block-editor-block-list__block:has(>' . $figure . ')';
+        return $box . '{pointer-events:none}'
+            . self::clickThroughLayer($box . '>.block-editor-block-list__block.block-editor-block-list__layout');
     }
 
     /** Lets clicks through a layer's own box and its layout containers, not through what they hold. */
