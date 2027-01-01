@@ -135,7 +135,8 @@ final class TabTriggerPresentation
         $declarations = $this->withoutElementRuleRestatements($base, $declarations);
         $declarations = self::withoutUndrawnBorderPaint($declarations, $look, $selected, ...array_values($own));
         $width = $this->cellWidth($base);
-        if ('' !== $width) {
+        // Tabs without a look of their own need no class for a default width.
+        if ('' !== $width && ('auto' !== $width || array() !== $declarations)) {
             $declarations['width'] = $width;
         }
         // core/tab-list sets `flex-grow` and `flex-basis` on its buttons to
