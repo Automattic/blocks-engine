@@ -92,8 +92,8 @@ final class AuthorStylesheetProjectionContext
     }
 
     /**
-     * Links and buttons whose classes another captured device changes, and the
-     * classes only such a device gives them.
+     * Links and buttons that another captured device gives classes, or that
+     * stand in an element it gives some, and those classes.
      *
      * @return array{controls: list<\DOMElement>, classes: array<array-key, true>, matches: CssSelectorMatchCache}
      */
@@ -104,13 +104,17 @@ final class AuthorStylesheetProjectionContext
             // Matches a control as if it had the classes of all its devices.
             $matches = new CssSelectorMatchCache();
             if ( $this->emits(CaptureEvidence::DEVICE_CLASS) ) {
+                $around = new \SplObjectStorage();
                 foreach ( $this->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
-                    if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) continue;
-                    $added = array_values(array_diff(AuthorStyleAnalysis::swappedClasses($element) ?? array(), SourceDom::classNames($element)));
-                    if ( array() === $added || '' === $this->selectorProjections->controlMarker($this->authorStyles->sourcePath($element)) ) continue;
-                    $matches->assumeClasses($element, $added);
+                    $added = ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ? array()
+                        : array_values(array_diff(AuthorStyleAnalysis::swappedClasses($element) ?? array(), SourceDom::classNames($element)));
+                    if ( array() !== $added ) $matches->assumeClasses($element, $added);
+                    // What a device adds to the element and everything around it.
+                    $parent = $element->parentNode;
+                    $around[$element] = array_fill_keys($added, true) + ($parent instanceof \DOMElement && isset($around[$parent]) ? $around[$parent] : array());
+                    if ( array() === $around[$element] || '' === $this->selectorProjections->controlMarker($this->authorStyles->sourcePath($element)) ) continue;
                     $controls[] = $element;
-                    $classes += array_fill_keys($added, true);
+                    $classes += $around[$element];
                 }
             }
             $this->deviceControls = array( 'controls' => $controls, 'classes' => $classes, 'matches' => $matches );

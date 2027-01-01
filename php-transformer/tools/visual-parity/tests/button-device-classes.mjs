@@ -32,6 +32,21 @@ for (const device of ['mobile', 'desktop']) for (const tag of ['button', 'a']) {
         add('padding', parent, tag, device, display, '', 'padding:24px 32px');
     }
 }
+// The class can also sit on an element around the button.
+const around = {
+    size: ['width:120px;height:50px', 'width:90px;height:30px'], padding: ['padding:14px 16px', 'padding:4px 6px'], font: ['font-size:14px', 'font-size:22px'],
+    paint: ['background:#234930;border-radius:0', 'background:#a03;border-radius:9px'],
+};
+for (const device of ['mobile', 'desktop']) for (const tag of ['button', 'a']) for (const [name, [shared, own]] of Object.entries(around)) {
+    for (const layout of ['', 'display:flex;align-items:center;justify-content:center']) for (const inner of [false, true]) {
+        const classes = { desktop: 'cover', mobile: 'cover', [device]: 'cover cover--own' };
+        const css = `*{box-sizing:border-box}body{margin:0;font:16px/24px sans-serif}.cover,.inner{width:300px;height:200px}.${inner ? 'inner' : 'cover'}{${layout}}`
+            + `.cta{padding:2px 3px;border:0 solid red;font:14px/20px sans-serif;background:#234930;color:white;text-decoration:none;${shared}}.cover--own .cta{${own}}`;
+        const control = `<${tag} class="cta"${'a' === tag ? ' href="/order"' : ' type="button"'}>Choose</${tag}>`;
+        cases.push({ name: `${name} by a class around it, ${device} only, <${tag}>, ${layout ? 'flex' : 'block'}${inner ? ', inner box' : ''}`, html: `<!doctype html><html lang="en"><head><title>Order</title><style>${css}</style></head><body><main>`
+            + `<div class="${classes.desktop}" ${attribute}='${JSON.stringify(classes)}'>${inner ? `<div class="inner">${control}</div>` : control}</div><p>after</p></main></body></html>` });
+    }
+}
 // Restores the recorded classes on each block's root, as the theme does.
 const php = `
 require $argv[1] . '/vendor/autoload.php';
