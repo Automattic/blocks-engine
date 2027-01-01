@@ -94,15 +94,24 @@ final class SourceDeclarations
      */
     public static function addInline(DOMElement $element, string $declaration): void
     {
-        $add = static function (string $style) use ($declaration): string {
-            $style = rtrim(trim($style), ';');
-            return ('' === $style ? '' : $style . ';') . $declaration;
-        };
-        $element->setAttribute('style', $add($element->getAttribute('style')));
-        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
-        if (! is_array($devices)) return;
-        foreach ($devices as $device => $style) if (is_string($style)) $devices[$device] = $add($style);
-        $element->setAttribute(CaptureEvidence::DEVICE_INLINE, json_encode($devices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $element->setAttribute('style', self::added($element->getAttribute('style'), $declaration));
+        $record = $element->getAttribute(CaptureEvidence::DEVICE_INLINE);
+        if ('' !== $record) $element->setAttribute(CaptureEvidence::DEVICE_INLINE, self::addedOnDevices($record, $declaration));
+    }
+
+    /** A record of the inline style each device has ({@see CaptureEvidence::DEVICE_INLINE}), with the declaration on all of them. */
+    public static function addedOnDevices(string $record, string $declaration): string
+    {
+        $devices = json_decode($record, true);
+        if (! is_array($devices)) return $record;
+        foreach ($devices as $device => $style) if (is_string($style)) $devices[$device] = self::added($style, $declaration);
+        return json_encode($devices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    private static function added(string $style, string $declaration): string
+    {
+        $style = rtrim(trim($style), ';');
+        return ('' === $style ? '' : $style . ';') . $declaration;
     }
 
     /**

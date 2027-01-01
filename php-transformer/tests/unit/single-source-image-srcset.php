@@ -106,4 +106,29 @@ $render('<figure class="wp-block-image blocks-engine-image"><img src="' . $obser
 if (true !== $srcset(true, '<img src="' . $observed . '"/>', 'the_content', 12)) {
     $fail('an observed family keeps core srcset');
 }
+// A picture names a file per device and its image names one of its own: each
+// device has exactly the file the source states, also where no source matches.
+foreach (array(
+    'captured device files' => '<picture data-blocks-engine-capture-device-sources="" style="display:contents"><source media="(max-width:320px)" srcset="small.jpg"><img src="wide.jpg" alt="Wide" fetchpriority="high"></picture>',
+    'captured device files without a hint' => '<picture data-blocks-engine-capture-device-sources="" style="display:contents"><source media="(max-width:320px)" srcset="small.jpg"><img src="wide.jpg" alt="Wide"></picture>',
+    'an authored picture' => '<picture><source media="(max-width:320px)" srcset="small.jpg"><img src="wide.jpg" alt="Wide"></picture>',
+) as $name => $html) {
+    $wide = (new HtmlTransformer())->transform($html)->toArray()['blocks'][0];
+    $selection = $wide['attrs']['metadata']['blocksEngineImageSelection'] ?? array();
+    if ('core/image' !== $wide['blockName'] || 'small.jpg' !== ($selection['sources'][0]['srcset'] ?? null) || isset($selection['srcset'])) {
+        $fail($name . ' must lower to an Image block that records its sources: ' . json_encode($wide));
+    }
+    $key = md5($name);
+    $wideUrl = 'https://example.test/wp-content/uploads/wide-' . $key . '.jpg';
+    $wide['attrs']['metadata']['blocksEngineImageSelection']['src'] = $wideUrl;
+    $render(str_replace('src="wide.jpg"', 'src="' . $wideUrl . '"', (string) $wide['innerHTML']), $wide);
+    if (false !== $srcset(true, '<img src="' . $wideUrl . '"/>', 'the_content', 13)) {
+        $fail($name . ': the image must not gain attachment renditions');
+    }
+    $replaced = 'https://example.test/wp-content/uploads/new-' . $key . '.jpg';
+    $render(str_replace('src="wide.jpg"', 'src="' . $replaced . '"', (string) $wide['innerHTML']), $wide);
+    if (true !== $srcset(true, '<img src="' . $replaced . '"/>', 'the_content', 14)) {
+        $fail($name . ': a replaced image keeps core srcset');
+    }
+}
 echo "Single-source image srcset passed\n";
