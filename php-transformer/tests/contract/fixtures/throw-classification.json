@@ -2311,7 +2311,7 @@
       },
       "InvalidArgumentException('WordPress site plan functions.php bootstrap is invalid.')": {
         "class": "integrity",
-        "count": 1
+        "count": 2
       },
       "InvalidArgumentException('WordPress site plan document canvas is invalid.')": {
         "class": "integrity",
@@ -2636,6 +2636,22 @@
       "InvalidArgumentException('WordPress site plan view payload transport is invalid.')": {
         "class": "integrity",
         "count": 1
+      }
+    },
+    "src/OriginalHtml/OriginalHtmlSite.php": {
+      "InvalidArgumentException(sprintf('Page %s has no content.',$path))": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('The site has no index.html at its root.')": {
+        "class": "integrity",
+        "count": 1
+      }
+    },
+    "src/OriginalHtml/SectionBuilder.php": {
+      "RuntimeException('A form of '.$this->file.' could not be read.')": {
+        "class": "integrity",
+        "count": 3
       }
     }
   }
