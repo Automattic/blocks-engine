@@ -2127,6 +2127,7 @@ final class AuthorStylesheetProjector
                 $mixedButtonProjection = $this->withoutCollapsedButtonProjectedWidths($projectedPrelude, $body);
                 return $nonButtonLinkRule . ( null !== $mixedButtonProjection ? $mixedButtonProjection : $projectedPrelude . '{' . $body . '}' ) . $nativeButtonCompatRule;
             }
+            $nativeButtonCompatRule .= $this->buttonWrapperFontSizeRule($prelude, $directWrapperPrelude, $authoredBody, $context);
             [ $placement, $geometry, $inner ] = $this->buttonDeclarationRouting->splitDirectButtonGeometryDeclarations($body, $prelude, $context, $controls);
             $placementPrelude = $selectControls($this->directButtonPlacementWrapperPrelude($prelude, $context));
             $placementRule = '' === $placement || '' === $placementPrelude
@@ -2143,6 +2144,7 @@ final class AuthorStylesheetProjector
             return $nonButtonLinkRule . $placementRule . $this->withButtonWrapperInnerFill($prelude, $directWrapperPrelude, $geometry, ( '' === $inner ? '' : $projectedPrelude . '{' . $inner . '}' ) . $nonButtonGeometry, $inConditional, $context) . $nativeButtonCompatRule;
         }
 
+        $nativeButtonCompatRule .= $this->buttonWrapperFontSizeRule($prelude, $wrapperPrelude, $authoredBody, $context);
         [ $layout, $control ] = $this->buttonDeclarationRouting->splitButtonPresentationDeclarations($body, $prelude, $context, $controls);
         $nonButtonLayoutPrelude = $this->withoutButtonPresentationProjectionSelectors($projectedPrelude, $wrapperPrelude);
         $nonButtonLayout = '' === $nonButtonLayoutPrelude ? '' : $nonButtonLayoutPrelude . '{' . $layout . '}';
@@ -2153,6 +2155,40 @@ final class AuthorStylesheetProjector
             return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($prelude, $wrapperPrelude, $layout, $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
         }
         return $nonButtonLinkRule . $this->withButtonWrapperInnerFill($prelude, $wrapperPrelude, $layout, $projectedPrelude . '{' . $control . '}' . $nonButtonLayout, $inConditional, $context) . $nativeButtonCompatRule;
+    }
+
+    /**
+     * A button's height, width and margins can move to its wrapper, its font
+     * size stays on the link. A length in `em` counts from the font size of the
+     * box it stands on, so a wrapper with such a length takes the size too. A
+     * size that is itself relative would apply twice on the link and stays there.
+     */
+    private function buttonWrapperFontSizeRule(string $prelude, string $wrapperPrelude, string $body, AuthorStylesheetProjectionContext $context): string
+    {
+        $size = SourceDeclarations::parse($body)['font-size'] ?? '';
+        if ( '' === $size || 1 === preg_match('/[\d.](?:em\b|%)|\b(?:larger|smaller|inherit|unset|revert)/i', $size) ) {
+            return '';
+        }
+        $wrappers = array_filter(
+            CssStylesheetTransformer::splitSelectorList($wrapperPrelude) ?? array(),
+            static fn (string $selector): bool => ! str_contains($selector, '.wp-block-button__link)')
+        );
+        if ( array() === $wrappers ) {
+            return '';
+        }
+        $lengths = array( 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'top', 'right', 'bottom', 'left', 'inset' );
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            foreach ( $parsed['supported'] ? $this->selectors->matchingSourceElements($selector, $parsed, $context) : array() as $element ) {
+                foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $lengths) as $values ) {
+                    if ( 1 === preg_match('/[\d.]em\b/i', implode(' ', $values)) ) {
+                        return implode(',', $wrappers) . '{font-size:' . $size . '}';
+                    }
+                }
+            }
+        }
+
+        return '';
     }
 
     /**
