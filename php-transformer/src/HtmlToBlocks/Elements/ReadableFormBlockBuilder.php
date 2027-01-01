@@ -110,6 +110,7 @@ final class ReadableFormBlockBuilder
      * @param Closure(DOMElement): array<string, mixed>                                                     $cssOwnedGroupAttributes
      * @param Closure(list<DOMElement>, list<array<string, mixed>>, DOMElement): array<string, mixed>       $layoutShellBlockForElements
      * @param Closure(list<DOMElement>): (array<string, mixed>|null)                                        $fieldBoxShell
+     * @param (Closure(DOMElement, array<string, mixed>): (array<string, mixed>|null))|null                 $foldedForm
      */
     public function __construct(
         private readonly FormControlMetadataBuilder $metadataBuilder,
@@ -125,7 +126,8 @@ final class ReadableFormBlockBuilder
         private readonly HtmlTransformerSession $session,
         private readonly ?PatternTreeConverter $flowTree = null,
         private readonly ?RenderNeutralElements $renderNeutral = null,
-        private readonly ?StandaloneBreakLowering $standaloneBreaks = null
+        private readonly ?StandaloneBreakLowering $standaloneBreaks = null,
+        private readonly ?Closure $foldedForm = null
     ) {
     }
 
@@ -155,14 +157,15 @@ final class ReadableFormBlockBuilder
 
     /**
      * @param array<int, array<string, mixed>> $fallbacks Findings from the form's flow content.
+     * @param bool $isWholeForm Whether the block stands for all of the form, not for the slot of one the page composes.
      * @return array<string, mixed>|null
      */
-    public function build(DOMElement $form, bool $allowFormEvents = false, array &$fallbacks = array()): ?array
+    public function build(DOMElement $form, bool $allowFormEvents = false, array &$fallbacks = array(), bool $isWholeForm = false): ?array
     {
         $outerFormFacts = $this->formFacts;
         $this->formFacts = new WeakMap();
         try {
-            return $this->buildForm($form, $allowFormEvents, $fallbacks);
+            return $this->buildForm($form, $allowFormEvents, $fallbacks, $isWholeForm);
         } finally {
             $this->formFacts = $outerFormFacts;
         }
@@ -180,7 +183,7 @@ final class ReadableFormBlockBuilder
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
      */
-    private function buildForm(DOMElement $form, bool $allowFormEvents, array &$fallbacks): ?array
+    private function buildForm(DOMElement $form, bool $allowFormEvents, array &$fallbacks, bool $isWholeForm): ?array
     {
         $this->layoutGraph = null;
         if ( 0 < $form->getElementsByTagName('script')->length
@@ -254,6 +257,14 @@ final class ReadableFormBlockBuilder
         if ( 'choice_submission' === $this->formFacts($form)->intent() ) {
             $contentBlocks = array_map($this->inactiveControlBlock(...), $contentBlocks);
             $contentBlocks[] = $this->createBlock->createBlock('core/paragraph', array('content' => 'This form is not accepting responses yet.'));
+        }
+
+        // A group that stands for a field or its box is not the form's own.
+        if ( $isWholeForm && 1 === count($contentBlocks) && null !== $this->foldedForm && array() === preg_grep('/^_?form_/', array_keys($contentBlocks[0])) ) {
+            $folded = ($this->foldedForm)($form, $contentBlocks[0]);
+            if ( null !== $folded ) {
+                return $folded;
+            }
         }
 
         // A degraded form is still a form: keep the source element so its

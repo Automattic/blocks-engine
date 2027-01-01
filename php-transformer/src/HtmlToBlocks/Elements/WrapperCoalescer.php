@@ -659,6 +659,17 @@ final class WrapperCoalescer
     }
 
     /**
+     * A form around one group, as that group with the form's tag and id, when
+     * its evidence and rules prove that its box adds nothing.
+     *
+     * @param array<string, mixed> $childBlock @return array<string, mixed>|null
+     */
+    public function foldedForm(DOMElement $form, array $childBlock): ?array
+    {
+        return 'form' === strtolower($form->tagName) ? $this->foldedInlineWrapper($form, $childBlock) : null;
+    }
+
+    /**
      * The folded survivor's record of script-added classes, less the ones the
      * wrapper authored: they are the survivor's own now, and chrome
      * comparison strips every class the record names.
@@ -877,6 +888,17 @@ final class WrapperCoalescer
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
         $childAttrs = ArrayField::array($childBlock, 'attrs');
+        // A device's own inline style replaces the one the wrapper's is now part of.
+        $record = $sourceChild->getAttribute(CaptureEvidence::DEVICE_INLINE);
+        if ('' !== $record && ! $evidence->isPassThroughFrame($element, $sourceChild)) {
+            $stated = $record;
+            foreach (array_diff_key(RestatedWrapperIdentity::provableInlineDeclarations($element) ?? array(), SourceDeclarations::inline($sourceChild)) as $property => $value) {
+                if (('display' === $property && true === $this->restatedIdentity?->inlineDisplayIsInitial($element)) || (str_starts_with($property, 'padding') && CssValueInspector::isZeroLength($value))) continue;
+                $stated = SourceDeclarations::addedOnDevices($stated, $property . ':' . $value);
+            }
+            $sourceChild->setAttribute(CaptureEvidence::DEVICE_INLINE, $stated);
+            if ($record === ($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::DEVICE_INLINE] ?? null)) $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::DEVICE_INLINE] = $stated;
+        }
         // The wrapper's zero padding would erase padding the child has from
         // CSS alone; the child's block already states its own.
         foreach (ArrayField::array(ArrayField::array(ArrayField::array($decision['attrs'], 'style'), 'spacing'), 'padding') as $side => $value) {
@@ -893,7 +915,12 @@ final class WrapperCoalescer
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if (null !== $this->withDeviceVisibility && array() !== array_intersect_key($decision['moved_attributes'], array(CaptureEvidence::DEVICE_ONLY => true, CaptureEvidence::DEVICE_HIDE => true))) $childAttrs = ($this->withDeviceVisibility)($childAttrs, $sourceChild);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
-        if ('' !== $decision['moved_tag'] && 'core/group' === ($childBlock['blockName'] ?? null)) $childAttrs['tagName'] = $decision['moved_tag'];
+        if ('' !== $decision['moved_tag'] && 'core/group' === ($childBlock['blockName'] ?? null)) {
+            $childAttrs['tagName'] = $decision['moved_tag'];
+            // A provider that renders the form itself gives the group another
+            // tag: rules naming the form reach the group by this class.
+            if ('form' === $decision['moved_tag']) $childAttrs['className'] = SourceDom::mergeClassNames((string) ($childAttrs['className'] ?? ''), $projections->tagMarker('form'));
+        }
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
         $wrapperId = trim(SourceDom::attr($element, 'id'));

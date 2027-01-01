@@ -407,7 +407,10 @@ final class RestatedWrapperFold
         foreach ($evidence->standInViewports($element) as $viewport => $other) {
             foreach ($elements as $box) {
                 $rules = $this->matched($box, $this->session->sourceStyleResolutionState()->selectorMatchCache, array());
+                $gapless = $this->hasNoGaps($rules, $box, $evidence);
                 foreach ($rules as $entry) {
+                    // A gap does the same on both where there is nothing to keep apart: none.
+                    if ($gapless && array() === array_diff_key($entry['declarations'], self::GAP_PROPERTIES)) continue;
                     $rule = $this->rulesByOrder()[(int) $entry['rule_order']] ?? null;
                     if (null === $rule || array() !== ($rule['conditions'] ?? array()) || self::loadedByOne($rule, $viewport, $other)) return $viewport;
                     // A custom property counts where a value reads it.
@@ -425,6 +428,23 @@ final class RestatedWrapperFold
             }
         }
         return null;
+    }
+
+    private const GAP_PROPERTIES = array('gap' => true, 'row-gap' => true, 'column-gap' => true, 'grid-gap' => true, 'grid-row-gap' => true, 'grid-column-gap' => true);
+
+    /**
+     * Whether the element is a plain block wherever it was observed and no rule
+     * lays it out in columns, so that a gap says nothing about it.
+     *
+     * @param array<string, array<string, mixed>> $rules
+     */
+    private function hasNoGaps(array $rules, DOMElement $element, BoxTreeWrapperEvidence $evidence): bool
+    {
+        if (! self::observedEverywhere($evidence, $element, 'display', array('block'))) return false;
+        foreach (self::boxDeclarations($rules, $element) as [$property, $value]) {
+            if (1 === preg_match('/^(?:-[a-z]+-)?(?:columns|column-(?:count|width)|all)$/i', $property)) return false;
+        }
+        return true;
     }
 
     /** Whether a rule or the inline style gives the element a height, or a limit for it. */
@@ -562,16 +582,19 @@ final class RestatedWrapperFold
             foreach (array_unique(array_map('strtolower', array_map('strval', array_keys(SourceDeclarations::parse($style))))) as $property) $swapped[$property] = ($swapped[$property] ?? 0) + 1;
         }
         // The wrapper's inline style would be the child's, which another device
-        // replaces whole: every device's own has to state what it states.
-        foreach (array_keys(RestatedWrapperIdentity::provableInlineDeclarations($wrapper) ?? array()) as $property) {
-            if (count($styles) !== ($swapped[strtolower((string) $property)] ?? 0)) return self::INLINE_RULE;
+        // replaces whole: every device's own has to state what it states, or
+        // none says anything about it and the fold states it on all of them.
+        $fontSwapped = isset($swapped['font']) || isset($swapped['font-size']);
+        foreach (RestatedWrapperIdentity::provableInlineDeclarations($wrapper) ?? array() as $property => $value) {
+            if (count($styles) === ($swapped[strtolower((string) $property)] ?? 0)) continue;
+            if ($fontSwapped && 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value)) return self::INLINE_RULE;
+            foreach (array_keys($swapped) as $own) if (self::covers((string) $property, (string) $own) || self::covers((string) $own, (string) $property)) return self::INLINE_RULE;
         }
         if (array() === $swapped) return null;
 
         $this->stateSatisfied = true;
         $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
         $reached = array_diff_key($this->matched($wrapper, $cache, array()), $this->matched($child, $cache, array()));
-        $fontSwapped = isset($swapped['font']) || isset($swapped['font-size']);
         $important = array();
         foreach ($reached as $entry) {
             foreach ($entry['declarations'] as $property => $value) if (1 === preg_match('/!\s*important\s*$/i', (string) $value)) $important[strtolower((string) $property)] = true;
