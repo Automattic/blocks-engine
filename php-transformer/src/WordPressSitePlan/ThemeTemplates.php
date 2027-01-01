@@ -544,16 +544,23 @@ final class ThemeTemplates
              if (TemplateSlugs::partBindsTemplate($part, $slug)) $listingAreas[$part['area']] = true;
          }
          $fallbackShells = array();
+         $unambiguousShells = array();
          foreach (array('header', 'footer') as $area) {
-             if (isset($listingAreas[$area])) continue;
              $candidates = array_values(array_filter($parts, static fn(array $part): bool => $area === $part['area'] && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
-             if (array() === $candidates) continue;
+             if (1 === count($candidates) && 'route_variant' !== ($candidates[0]['provenance']['reason'] ?? null)) $unambiguousShells[] = $candidates[0];
+             if (isset($listingAreas[$area]) || array() === $candidates) continue;
              $fallback = 1 === count($candidates) ? $candidates[0] : self::listingShell($candidates, $pages, $taxonomyEntities);
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
+         // A shell can be reusable even when its authored placement cannot
+         // leave a captured page. Uncaptured lifecycles can place the same
+         // part directly, without changing the captured layout or its chrome.
+         $uncaptured = array('404' => true);
+         if (!array_filter($pages, static fn(array $page): bool => 'page' !== ($page['post_type'] ?? null))) $uncaptured['single'] = true;
+         if (!array_filter($pages, static fn(array $page): bool => empty($page['entrypoint']) && empty($page['synthetic']) && 'page' === ($page['post_type'] ?? null))) $uncaptured['page'] = true;
          $fallbackBindings = array();
          $authorQuery = $authorProfiles ? AuthorProfileLinks::archiveQuery($pages) : null;
-         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, $unambiguousShells, $uncaptured, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
             // A captured main holds sections that bring their own space. An
             // entry written later has none, so it keeps the page's own column.
             $pageMain = $frames[$templateSlug]['main'] ?? null;
@@ -565,8 +572,12 @@ final class ThemeTemplates
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
-             $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
-             foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
+             $fallbackParts = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
+             if (isset($uncaptured[$templateSlug]) && !isset($postTemplates[$templateSlug])) {
+                 $boundAreas = array_column(array_filter($bound, static fn(array $part): bool => TemplateSlugs::partBindsTemplate($part, $templateSlug)), 'area');
+                 $fallbackParts = array_values(array_filter($unambiguousShells, static fn(array $part): bool => !in_array($part['area'], $boundAreas, true)));
+             }
+             foreach (array_merge($bound, $fallbackParts) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $fallbackParts, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
                  // A lifecycle may bind chrome only after its captured content
                  // relinquishes that area, including responsive document copies.
@@ -578,7 +589,7 @@ final class ThemeTemplates
                      $frame = $frames[$templateSlug];
                      if (self::contentCarriesChrome($frame['opening'] . $frame['closing'], (string) $part['area']) || in_array($part['slug'], $frame['shells'], true)) continue;
                  }
-                 if (in_array($part, $listingFallback, true)) $fallbackBindings[$templateSlug][] = $part['slug'];
+                 if (in_array($part, $fallbackParts, true)) $fallbackBindings[$templateSlug][] = $part['slug'];
                  if (is_array($part['placement']['container'] ?? null)) $container = $part['placement']['container'];
                  $reference = '<!-- wp:template-part {"slug":"' . $part['slug'] . '","area":"' . $part['area'] . '","tagName":"' . $part['tag_name'] . '","className":"blocks-engine-shell-transport"} /-->' . "\n";
                  $wrapper = $part['placement']['template_wrappers'][$templateSlug] ?? null;
