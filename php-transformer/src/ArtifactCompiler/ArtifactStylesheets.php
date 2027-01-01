@@ -490,6 +490,7 @@ final class ArtifactStylesheets
         };
         $projections = array_map($reconcileAttributeStateMarkers, $projections);
         $primaryProjections = array_map($reconcileAttributeStateMarkers, $primaryProjections);
+        [$projections, $primaryProjections] = \Automattic\BlocksEngine\PhpTransformer\Css\RestatedExclusions::share($projections, $primaryProjections);
         $nativeByContent = array();
         foreach ($projections as $projection) {
             foreach ($projection['native_selectors'] ?? array() as $selector) {
