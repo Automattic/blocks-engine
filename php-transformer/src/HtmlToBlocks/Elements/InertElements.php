@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceElementVisibility;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -83,6 +84,12 @@ final class InertElements implements ElementConverter
 
     public function isInertHiddenSvgStorage(DOMElement $element): bool
     {
+        if (SourceDom::isDefinitionsOnlySvg($element) && $this->isClippedOutOfFlowStore($element)
+            && !$this->runtimeIslands->isRuntimeDomTarget($element)
+            && SourceDom::isUnreferencedDefinitionsSvg($element, true)) {
+            return true;
+        }
+
         $isDomStore = $element->hasAttribute('data-dom-store');
         if ( ! $this->sourceVisibility->startsHidden($element)
             || (! $isDomStore && (
@@ -96,6 +103,29 @@ final class InertElements implements ElementConverter
             || ! $this->sourceElementClassifier->hasOnlySvgDefinitions($element)
             || $this->hiddenSvgStoreHasNonSvgConsumer($element) ) {
             return false;
+        }
+
+        return true;
+    }
+
+    /** A definition library hidden by author CSS, not by inline dimensions. */
+    private function isClippedOutOfFlowStore(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->authorViewport->reference($element, array('position', 'clip-path', 'animation', 'animation-name'));
+        if (!in_array(CssValueInspector::comparable($declarations['position'] ?? ''), array('absolute', 'fixed'), true)
+            || !in_array(CssValueInspector::comparable($declarations['clip-path'] ?? ''), array('inset(50%)', 'inset(100%)'), true)) {
+            return false;
+        }
+
+        $properties = array('position', 'clip-path', 'all', 'animation', 'animation-name');
+        if ($this->styleResolver->conditionalStyle()->hasConditionalDeclarationForProperties($element, $properties)
+            || 'none' !== CssValueInspector::comparable($declarations['animation-name'] ?? $declarations['animation'] ?? 'none')) {
+            return false;
+        }
+        foreach ($properties as $property) {
+            if ($this->styleResolver->hasStateStyleFamily($element, $property)) {
+                return false;
+            }
         }
 
         return true;

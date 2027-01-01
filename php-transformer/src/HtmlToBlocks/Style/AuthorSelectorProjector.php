@@ -420,6 +420,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         $arms = $this->throughCoverContainers($arms, $context);
         $arms = $this->withoutOwnImageLeaves($selector, $arms, $context);
+        $arms = $this->withLinkParagraphPositions($selector, $arms, $context);
         $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         $arms = $this->withLiveRestingClasses($selector, $arms, $context);
         $arms = $this->withoutRenderedLoginForm($arms, $context);
@@ -836,6 +837,76 @@ final class AuthorSelectorProjector
             }
         }
         return $guarded;
+    }
+
+    /**
+     * Read a link's position (`.list a:nth-child(2) time`) where the link had it.
+     *
+     * A loose link lowered into its own paragraph is that paragraph's only
+     * child, so every such link would be first and last. The paragraph stands
+     * where the link stood: it takes the position over, and the authored arm
+     * stays off links in such a paragraph. Neither adds specificity.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withLinkParagraphPositions(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $class = SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS;
+        if ( 1 !== preg_match('/:(?:first|last|only|nth(?:-last)?)-(?:child|of-type)/i', $selector) || ! $context->emits($class) ) {
+            return $arms;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $combinators = array_map(static fn (mixed $combinator): string => trim((string) $combinator), $tokens['combinators'] ?? array());
+        $last = count($tokens['compounds']) - 1;
+        foreach ( $tokens['compounds'] as $index => $compound ) {
+            $before = $combinators[$index - 1] ?? '';
+            // A direct child's own arm, and sibling combinators, move the position themselves.
+            if ( ( '>' === $before && $index === $last ) || in_array($before, array( '+', '~' ), true) || in_array($combinators[$index] ?? '', array( '+', '~' ), true) ) {
+                continue;
+            }
+            $split = self::splitChildIndexedPseudoClasses($compound, true);
+            if ( null === $split || '' === $split[1] || 1 !== preg_match('/^(?:a(?![\w-])|[.#\[])/i', $split[0]) ) {
+                continue;
+            }
+            [ $subject, $position ] = $split;
+            $carrier = ':where(.' . $class . ')';
+            $span = $tokens['compound_spans'][$index];
+            $inCarrier = static fn (string $at): string => substr($selector, 0, $span['start']) . $at . '>' . $subject . substr($selector, $span['end']);
+            // A state (`:hover`) is not part of the emitted markup.
+            $resting = $inCarrier($carrier);
+            if ( ! $this->matchesEmittedMarkup(preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $resting) ?? $resting, $context) ) {
+                continue;
+            }
+            foreach ( $arms as $at => $arm ) {
+                $targets = CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm );
+                foreach ( $targets as &$target ) {
+                    $live = CssSelectorTokenizer::tokenize($target);
+                    foreach ( array_reverse($live['compounds'], true) as $number => $part ) {
+                        $found = str_contains($target, $carrier) ? false : strpos($part, $position);
+                        if ( false !== $found ) {
+                            $target = substr_replace($target, ':not(:where(.' . $class . '>*))', $live['compound_spans'][$number]['start'] + $found + strlen($position), 0);
+                        }
+                    }
+                }
+                unset($target);
+                $arms[$at] = implode(',', $targets);
+            }
+            $moved = $inCarrier($carrier . self::positionAmongLinkParagraphs($position, $class));
+            $arms[] = $this->rewriteSourceTagTypes($moved, CssSelectorMatcher::parse($moved), $context);
+        }
+        return $arms;
+    }
+
+    /** A link's `*-of-type` position, counted over links and the paragraphs that hold one. */
+    private static function positionAmongLinkParagraphs(string $position, string $class): string
+    {
+        $links = ' of :where(a,.' . $class . ':has(>a)))';
+        return strtr(preg_replace('/:nth-(last-)?of-type\(([^()]*)\)/i', ':nth-$1child($2' . $links, $position) ?? $position, array(
+            ':first-of-type' => ':nth-child(1' . $links,
+            ':last-of-type' => ':nth-last-child(1' . $links,
+            ':only-of-type' => ':nth-child(1' . $links . ':nth-last-child(1' . $links,
+        ));
     }
 
     /** Whether the source rule reaches an image that also carries the class (`.x`) or id (`#x`). */
@@ -3383,11 +3454,12 @@ final class AuthorSelectorProjector
      * pseudo-classes (`:first-child`, `:last-child`, `:only-child`,
      * `:nth-child()`, `:nth-last-child()`). Null when the compound depends on
      * its own type or on a sibling filter (`*-of-type`, `:nth-child(… of S)`),
-     * which a carrier of another tag and class cannot stand in for.
+     * which a carrier of another tag and class cannot stand in for; `$ofType`
+     * splits off the `*-of-type` ones too.
      *
      * @return array{0: string, 1: string}|null
      */
-    private static function splitChildIndexedPseudoClasses(string $compound): ?array
+    private static function splitChildIndexedPseudoClasses(string $compound, bool $ofType = false): ?array
     {
         $rest = '';
         $position = '';
@@ -3396,10 +3468,11 @@ final class AuthorSelectorProjector
             if ( ':' === $compound[$offset] && 0 === $state['parens'] && 0 === $state['brackets'] && '' === $state['quote']
                 && 1 === preg_match('/\G:(?!:)([a-z-]+)(\()?/i', $compound, $match, 0, $offset) ) {
                 $name = strtolower($match[1]);
-                if ( str_ends_with($name, '-of-type') ) {
+                $isOfType = str_ends_with($name, '-of-type');
+                if ( $isOfType && ! $ofType ) {
                     return null;
                 }
-                if ( in_array($name, array( 'first-child', 'last-child', 'only-child', 'nth-child', 'nth-last-child' ), true) ) {
+                if ( $isOfType || in_array($name, array( 'first-child', 'last-child', 'only-child', 'nth-child', 'nth-last-child' ), true) ) {
                     $end = $offset + strlen($match[0]);
                     if ( isset($match[2]) ) {
                         $close = CssSyntaxScanner::matchingClose($compound, $end - 1);
@@ -3430,7 +3503,8 @@ final class AuthorSelectorProjector
         foreach ($parsed['type_spans'] ?? array() as $span) {
             $index = (int) $span['compound'];
             if ($index === count($parsed['compounds']) - 1
-                || 'a' !== strtolower($span['name']) || '>' !== ($parsed['combinators'][$index - 1] ?? null)) continue;
+                || 'a' !== strtolower($span['name']) || '>' !== ($parsed['combinators'][$index - 1] ?? null)
+                || CssSelectorCompoundInspector::readsPosition($parsed['compounds'][$index])) continue;
             $start = (int) $span['start'];
             foreach ( array(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS) as $class ) {
                 $target = substr($selector, 0, $start) . ':where(.' . $class . ')>' . substr($selector, $start);

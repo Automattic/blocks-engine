@@ -1495,7 +1495,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
-        $this->hiddenDisclosures = new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState());
+        $this->hiddenDisclosures = new Elements\HiddenDisclosures($this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState(), $this->runtimeIslands);
         $this->hiddenDisclosures->wrapPairs($body);
         // A menu row's "More" panel becomes the submenu of the item that opens it.
         if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
