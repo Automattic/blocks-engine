@@ -221,8 +221,11 @@ $assert(
 // --- Abandoned menu: the pattern builds a link, then gives the container up. ---
 // The first anchor was recorded while its link block was built, but a separator
 // child makes the pattern bail, so the anchors render as plain links. The
-// structural rule must stay on the anchor: the item it would move to never renders.
+// structural rule stays off the item, which never renders. Each anchor is a paragraph
+// of its own, which takes the anchor's place.
 
+$looseLink = ':not(:where(.blocks-engine-synthetic-paragraph>*))';
+$paragraph = ':where(.blocks-engine-synthetic-paragraph)';
 $abandoned = $transform(
     '<style>.menu nav a:first-child{border:1px solid #999}</style>'
     . '<div class="menu"><nav><a href="#alpha">Alpha</a><span>|</span><a href="#beta">Beta</a></nav></div>'
@@ -231,8 +234,8 @@ $abandonedRules = $rules($css($abandoned));
 $abandonedBorder = $selectorsDeclaring($abandonedRules, 'border:1px solid #999');
 $assert(! str_contains((string) ($abandoned['serialized_blocks'] ?? ''), 'wp:navigation'), 'the separator menu is not emitted as core/navigation');
 $assert(
-    1 === count($abandonedBorder) && str_ends_with($abandonedBorder[0], ' a:first-child') && ! str_contains($abandonedBorder[0], '.wp-block-navigation-item'),
-    'an anchor whose navigation-link block never reached the block tree keeps the authored selector: ' . json_encode($abandonedBorder)
+    2 === count($abandonedBorder) && str_ends_with($abandonedBorder[0], ' a:first-child' . $looseLink) && str_ends_with($abandonedBorder[1], $paragraph . ':first-child>a'),
+    'an anchor whose navigation-link block never reached the block tree reads its position from its paragraph: ' . json_encode($abandonedBorder)
 );
 
 // --- Mixed match set: the rule also reaches anchors outside the menu. ---------
@@ -252,16 +255,16 @@ $mixed = $transform(
 $mixedRules = $rules($css($mixed));
 $mixedBorder = $selectorsDeclaring($mixedRules, 'border:1px solid #999');
 $assert(
-    array( '.site a:last-child' ) === $mixedBorder,
-    'a rule reaching both menu and non-menu anchors keeps the authored selector exactly: ' . json_encode($mixedBorder)
+    array( '.site a:last-child' . $looseLink, '.site ' . $paragraph . ':last-child>a' ) === $mixedBorder,
+    'a rule reaching both menu and non-menu anchors stays off the items and follows the loose links: ' . json_encode($mixedBorder)
 );
 $assert(
-    array( '.site a:last-child:hover' ) === $selectorsDeclaring($mixedRules, 'color:#000'),
-    'the dynamic-state copy of a mixed rule is kept exactly'
+    array( '.site a:last-child' . $looseLink . ':hover', '.site ' . $paragraph . ':last-child>a:hover' ) === $selectorsDeclaring($mixedRules, 'color:#000'),
+    'the dynamic-state copy of a mixed rule follows them too: ' . json_encode($selectorsDeclaring($mixedRules, 'color:#000'))
 );
 $assert(
-    array( '.site a:last-child' ) === $selectorsDeclaring($mixedRules, 'padding:4px 8px', array( '@media (max-width:720px)' )),
-    'the conditional copy of a mixed rule is kept exactly'
+    array( '.site a:last-child' . $looseLink, '.site ' . $paragraph . ':last-child>a' ) === $selectorsDeclaring($mixedRules, 'padding:4px 8px', array( '@media (max-width:720px)' )),
+    'the conditional copy of a mixed rule follows them too'
 );
 $assert(
     ! str_contains($css($mixed), '.wp-block-navigation-item'),

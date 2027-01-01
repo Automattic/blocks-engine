@@ -728,9 +728,20 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-inline-item-carrier-browser.mjs
 
+      - name: Verify the parts of a text run are the cells of a phone grid
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/text-run-in-phone-grid-browser.mjs
+
       - name: Verify native disclosure paint and label wrapping
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/accordion-presentation-browser.mjs
+
+      - name: Verify loose links keep their position among their siblings
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/loose-link-position-browser.mjs
+      - name: Verify a drawing placed over a photo keeps its width
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/placed-drawing-width-browser.mjs
 
       - name: Verify accordion rows follow the source open state after clicks
         working-directory: php-transformer
