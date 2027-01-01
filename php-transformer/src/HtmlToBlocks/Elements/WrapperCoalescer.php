@@ -757,6 +757,10 @@ final class WrapperCoalescer
             if (null !== $preflight && ! $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $item, $paragraph, $this->restatedIdentity)) return null;
             $decision = $this->restatedDecision($item, $paragraph, true);
             if (null === $decision || ! $decision['source_child']?->isSameNode($text)) return null;
+            // A rule of the item the paragraph outranked would need an exception
+            // for it in every copy of the stylesheet. Pages and shared parts are
+            // projected apart, and a copy without the exception wins (#11030).
+            if (array() !== $decision['exclusions']) return null;
             $decisions[] = $decision;
         }
         $blocks = array();
