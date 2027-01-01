@@ -1720,12 +1720,19 @@ final class SvgMaterializer implements SvgElementMaterializer
     /**
      * Where the author puts an icon whose rule names the `svg` tag, such as
      * `.icon svg{position:absolute;top:50%;transform:translate(-50%,-50%)}` or
-     * `.button svg{margin-right:8px}`. No such rule reaches the RichText image.
-     * Without specificity, any author rule that does reach it wins.
+     * `.button svg{margin-right:8px}`, and the frame such a rule draws around
+     * it (`.time svg{padding:6px;border:1px solid;border-radius:50%}`).
+     * No such rule reaches the RichText image.
+     * At the weight of a tag it outranks a `*` reset, as the source rule does,
+     * and any author rule for the image wins.
      */
     private function richTextImagePlacement(DOMElement $element): string
     {
-        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' );
+        $properties = array(
+            'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+            'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+            'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'box-shadow',
+        );
         $conditional = $this->styleResolver->conditionalStyle();
         $inline = SourceDeclarations::inline($element);
         $rules = array( '' => array() );
@@ -1752,16 +1759,25 @@ final class SvgMaterializer implements SvgElementMaterializer
         $rules[''] += array_map(CssValueInspector::withoutImportant(...), $agreed);
         $css = '';
         foreach ( $rules as $condition => $declarations ) {
-            if ( array() === $declarations ) {
-                continue;
-            }
-            $stated = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-            $carried = $this->carriedCustomPropertyDeclarations($element, $stated);
-            $rule = ':where(.{carrier}){' . ('' === $carried ? '' : $carried . ';') . $stated . '}';
-            $css .= '' === $condition ? $rule : $this->wrapInConditions($rule, explode('{', $condition));
+            $css .= $this->richTextImageRule($element, 'img:where(.{carrier})', array_filter($declarations, static fn (string $property): bool => ! str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), (string) $condition);
+            // A `*{margin:0}` reset carries the weight of a class in the output.
+            $css .= $this->richTextImageRule($element, 'img.{carrier}', array_filter($declarations, static fn (string $property): bool => str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), (string) $condition);
         }
 
         return $css;
+    }
+
+    /** @param array<string, string> $declarations */
+    private function richTextImageRule(DOMElement $element, string $selector, array $declarations, string $condition): string
+    {
+        if ( array() === $declarations ) {
+            return '';
+        }
+        $stated = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
+        $carried = $this->carriedCustomPropertyDeclarations($element, $stated);
+        $rule = $selector . '{' . ('' === $carried ? '' : $carried . ';') . $stated . '}';
+
+        return '' === $condition ? $rule : $this->wrapInConditions($rule, explode('{', $condition));
     }
 
     /**

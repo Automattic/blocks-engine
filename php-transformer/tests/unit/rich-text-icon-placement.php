@@ -11,7 +11,7 @@ $cases = array(
     'spacing' => array('svg{margin-right:12px}', array('{margin-right:12px}')),
     'offset' => array('svg{position:relative;top:4px}', array('{position:relative;top:4px}')),
     'transform' => array('svg{transform:rotate(90deg)}', array('{transform:rotate(90deg)}')),
-    'per width' => array('svg{margin-right:12px}@media(max-width:600px){svg{margin-right:4px}}', array('{margin-right:12px}', '@media(max-width:600px){:where(%s){margin-right:4px}}')),
+    'per width' => array('svg{margin-right:12px}@media(max-width:600px){svg{margin-right:4px}}', array('{margin-right:12px}', '@media(max-width:600px){img%s{margin-right:4px}}')),
     'centred in its own box' => array(
         '.text{display:none}.bar{display:flex;height:57px}.bar a{position:relative;display:flex;flex-direction:column;flex-grow:1;padding:5px 0;background:#fff}.icon{position:relative;flex-grow:1;flex-basis:21px}.icon svg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}',
         array('{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}'),
@@ -26,7 +26,8 @@ foreach ( $cases as $name => $case ) {
     $sheet = implode("\n", array_column($plan['assets'], 'content'));
     preg_match('/<img[^>]*class="[^"]*(be-inline-geometry-[0-9a-f]+)/', $plan['pages'][0]['canonical_block_markup'], $carrier);
     foreach ( $expected as $rule ) {
-        $rule = str_contains($rule, '%s') ? sprintf($rule, '.' . ($carrier[1] ?? 'none')) : ':where(.' . ($carrier[1] ?? 'none') . ')' . $rule;
+        $class = '.' . ($carrier[1] ?? 'none');
+        $rule = str_contains($rule, '%s') ? sprintf($rule, $class) : 'img' . (str_starts_with($rule, '{margin') ? $class : ":where({$class})") . $rule;
         if ( ! str_contains($sheet, $rule) ) {
             preg_match_all('/[^}]*' . ($carrier[1] ?? 'none') . '[^}]*\}/', $sheet, $found);
             throw new RuntimeException($name . ': missing ' . $rule . ' in ' . implode("\n", $found[0]));
