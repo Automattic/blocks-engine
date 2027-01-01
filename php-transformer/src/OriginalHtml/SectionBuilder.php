@@ -33,7 +33,7 @@ final class SectionBuilder
     /** On a form whose messages WordPress stores. */
     public const SENT_FORM = 'data-send="wordpress"';
     /** What the names of this class' marks on a form have after `data-`. */
-    private const MARKS = '(?:send(?:-(?:step|label|else))?|sent)';
+    private const MARKS = '(?:send(?:-(?:step|label))?|sent)';
 
     /** What visitors read once a form is sent, and the button that sends it from the design's own review, by the language of the page. The theme has its own words for the rest. */
     private const WORDS = array(
@@ -312,7 +312,6 @@ final class SectionBuilder
             $open = substr($open, 0, -1) . $this->mark . 'send="wordpress"';
             list($thanks, $label) = self::words($node);
             if ('review' === $this->forms?->step($node)['kind']) $open .= $this->mark . 'send-step="review"' . (null === $label ? '' : $this->mark . 'send-label="' . self::escape($label) . '"');
-            if (true === $this->forms?->opensMail($node)) $open .= $this->mark . 'send-else="mail"';
             $open .= (null === $thanks ? '' : $this->mark . 'sent="' . self::escape($thanks) . '"') . '>';
             $this->count('form');
         }
