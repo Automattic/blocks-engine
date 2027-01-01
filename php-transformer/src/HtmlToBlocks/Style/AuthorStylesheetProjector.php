@@ -3322,7 +3322,7 @@ final class AuthorStylesheetProjector
         if ( '' !== $imagePrelude && array() !== $cut && $this->reachesTransformedImage($prelude, $context) ) {
             $placement += $cut;
         }
-        if ( '' !== $imagePrelude && array() !== $placement && $this->figureCarriesImageWidth($prelude, $context) ) {
+        if ( '' !== $imagePrelude && array() !== $placement && $this->figureCarriesImageWidth($prelude, $declarations, $context) ) {
             $placement = array_filter($placement, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
         }
         if ( '' === $imagePrelude || array() === $placement ) {
@@ -3614,14 +3614,17 @@ final class AuthorStylesheetProjector
     /**
      * Whether every source image this rule reaches sits in a synthetic figure
      * that carries its width: the rule's image arms all moved onto the figure,
-     * and an unconditional author rule that moved there too gives it a
-     * definite width. The leaf then fills that figure, so auto margins on it
+     * and an unconditional author rule that moved there too, or this rule
+     * itself under its own condition, gives it a definite width. The leaf then fills that figure, so auto margins on it
      * center nothing and fixed ones land inside the figure's box. Flex and
      * grid items (a `display:contents` figure) and inline-level images (a
      * line-transparent figure) keep their margins on the leaf.
+     *
+     * @param array<string, string> $declarations The rule's own.
      */
-    private function figureCarriesImageWidth(string $prelude, AuthorStylesheetProjectionContext $context): bool
+    private function figureCarriesImageWidth(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): bool
     {
+        $sizedHere = ! in_array(CssValueInspector::declared($declarations, 'width'), array( '', 'auto' ), true);
         $images = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
@@ -3644,8 +3647,8 @@ final class AuthorStylesheetProjector
                 || $this->styleResolver->imageBox()->imageIsFlexOrGridItem($image) ) {
                 return false;
             }
-            $sized = false;
-            foreach ( $context->sourceStyles->matchingRules($image, 'static') as $rule ) {
+            $sized = $sizedHere;
+            foreach ( $sized ? array() : $context->sourceStyles->matchingRules($image, 'static') as $rule ) {
                 $width = CssValueInspector::declared($rule['declarations'] ?? array(), 'width');
                 if ( ! in_array($width, array( '', 'auto' ), true) && ! $this->subjectStaysOnImage((string) ($rule['selector'] ?? ''), $context) ) {
                     $sized = true;
