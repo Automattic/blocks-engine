@@ -43,10 +43,10 @@ if (! $folds($compile($rules . '#page{position:relative;left:0}#offer{position:r
 if ($folds($compile($rules . '#page{position:relative;left:0}#offer{position:relative}@media(max-width:700px){#offer{left:9px}}'))) $failures[] = 'an offset of nothing moved over an offset the child has at some width';
 // A wrapper left at its automatic width by a later rule leaves the child the width it has.
 $auto = $compile('#page{width:1440px}#offer{width:1440px}.inner{width:100%}#page{width:auto;min-height:40px}');
-if (! $folds($auto) || ! str_contains($auto[1], '#page,#offer{min-height:40px}') || preg_match('/#offer[^{},]*\{width:auto/', $auto[1])) $failures[] = 'the automatic width of the wrapper reaches a child that has its own: ' . $auto[1];
+if (! $folds($auto) || ! preg_match('/#page,#offer:where\(\.blocks-engine-attribute-[\w-]+\)\{min-height:40px\}/', $auto[1]) || preg_match('/#offer[^{},]*\{width:auto/', $auto[1])) $failures[] = 'the automatic width of the wrapper reaches a child that has its own: ' . $auto[1];
 if ($folds($compile('#page{width:100%}@media(max-width:700px){#offer{width:100%}}#page{width:auto;min-height:40px}#offer{width:50%}'))) $failures[] = 'a width a later rule undid came back on the child';
 $sized = $compile('#page{width:500px}#offer{width:100%}');
-if (! $folds($sized) || ! str_contains($sized[1], '#page,#offer{width:500px}') || ! preg_match('/#offer:where\(:not\([^)]*\)\)\{width:100%\}/', $sized[1])) $failures[] = 'a size the child only filled beats the wrapper\'s: ' . $sized[1];
+if (! $folds($sized) || ! preg_match('/#page,#offer:where\(\.blocks-engine-attribute-[\w-]+\)\{width:500px\}/', $sized[1]) || ! preg_match('/#offer:where\(:not\([^)]*\)\)\{width:100%\}/', $sized[1])) $failures[] = 'a size the child only filled beats the wrapper\'s: ' . $sized[1];
 if (! $folds($compile($rules . '.phone .text{display:none}', '<script data-blocks-engine-capture-device-body>document.body.classList.add("phone")</script>'))) $failures[] = 'a class the phone sets for something else keeps a wrapper';
 foreach (array(
     'a link that leads to the wrapper' => array($rules, '<p><a href="#page">Prices</a></p>'),

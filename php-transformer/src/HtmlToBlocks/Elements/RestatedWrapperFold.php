@@ -271,9 +271,6 @@ final class RestatedWrapperFold
     /** @var array<string, list<list<list<string>>>|false> Per matched selector text, {@see CssSelectorMatcher::relativeRequirements()}. */
     private array $relatives = array();
 
-    /** Where the arms of every fold match in the source document. */
-    private ?RestatedArmSourceMatches $armSourceMatches = null;
-
     /** @var array<string, list<array<string, mixed>>>|null Author selectors by the class (`.x`), id (`#x`) or `data-*` attribute (`[name`) they name. */
     private ?array $tokenSelectors = null;
     /** @var array<int, true>|null */
@@ -672,7 +669,7 @@ final class RestatedWrapperFold
      */
     public static function armNaming(string $arm, string $id): string
     {
-        return str_replace('[' . self::projectedAttributeName('id') . ']', '#' . $id, $arm);
+        return str_replace('[' . self::projectedAttributeName('id') . ']', '#' . $id . (str_contains($arm, self::FOLDED) ? '' : self::FOLDED), $arm);
     }
 
     /**
@@ -692,7 +689,7 @@ final class RestatedWrapperFold
         $childId = $child->hasAttribute('id') ? $child->getAttribute('id') : null;
         $wrapper->replaceChild($child, $outermost);
         $classes = SourceDom::mergeClassNames(implode(' ', $chain['classes']), (string) $childClass);
-        if ('' !== $classes) $child->setAttribute('class', $classes);
+        $child->setAttribute('class', trim($classes . ' ' . self::foldedClass()));
         if ('' !== $chain['anchor'] && $chain['anchor'] !== trim((string) $childId)) $child->setAttribute('id', $chain['anchor']);
         return static function () use ($wrapper, $child, $outermost, $childParent, $childNext, $childClass, $childId): void {
             $wrapper->replaceChild($outermost, $child);
@@ -762,7 +759,7 @@ final class RestatedWrapperFold
             $current = $this->unfoldedMatches ??= new CssSelectorMatchCache();
             foreach ($tokenEntries as $key => $entry) {
                 if (isset($variants[$key])) continue;
-                foreach ($projections->restatedSelectorArms((string) $entry['selector']) as $arm) {
+                foreach ($projections->provenSelectorArms((string) $entry['selector']) as $arm) {
                     $parsed = $this->parsed($this->elementSelector($arm));
                     if (! ($parsed['supported'] ?? false) || ! $current->matches($child, $this->elementSelector($arm), $parsed, true)['matches']) continue;
                     $variants[$key] = array($arm, $parsed);
@@ -885,7 +882,7 @@ final class RestatedWrapperFold
         $childNext = $child->nextSibling;
         $parent->insertBefore($child, $wrapper);
         $parent->removeChild($wrapper);
-        $child->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($wrapper, 'class'), (string) $childClass));
+        $child->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($wrapper, 'class'), (string) $childClass, self::foldedClass()));
         if ('' !== $movedId) $child->setAttribute('id', $movedId);
         foreach ($movedAttributes as $name => $value) $child->setAttribute($name, $value);
         foreach ($projectedAttributes as $name => $value) $child->setAttribute(self::projectedAttributeName($name), $value);
@@ -1034,12 +1031,6 @@ final class RestatedWrapperFold
             }
         }
         if (null !== $only) return array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => array(), 'spared' => array());
-        foreach ($arms as $key => $selectorArms) {
-            foreach (array_keys($selectorArms) as $arm) {
-                if ($this->matchesInSourceDocument($arm, $tokens, $wrapper)) return self::failure(self::SELECTOR_MATCH_CHANGED, 'arm:' . $arm);
-            }
-        }
-
         $armsBySelector = array();
         foreach ($arms as $key => $selectorArms) {
             $selector = trim((string) $entriesByKey[$key]['selector']);
@@ -1191,6 +1182,29 @@ final class RestatedWrapperFold
 
     /** Stands for the marker of the folded child while the fold is proven. */
     private const SPARED_PROBE = 'blocks-engine-spared-probe';
+
+    /**
+     * Names the folded child in an arm, at no weight. Whatever else has the
+     * classes of both boxes, here or on a page that shares the stylesheet, is
+     * none. The marker of the fold takes its place ({@see self::markedArm()}).
+     */
+    private const FOLDED = ':where(.blocks-engine-folded-box)';
+
+    /** The arm as it is written, naming the folded child by its marker. */
+    public static function markedArm(string $arm, string $marker): string
+    {
+        return str_replace(self::FOLDED, ':where(.' . $marker . ')', $arm);
+    }
+
+    private static function foldedClass(): string
+    {
+        return substr(self::FOLDED, strlen(':where(.'), -1);
+    }
+
+    public static function namesFoldedBox(string $arm): bool
+    {
+        return str_contains($arm, self::FOLDED);
+    }
 
     /** @return array<string, list<string>> */
     private function exclusionList(): array
@@ -3329,6 +3343,7 @@ final class RestatedWrapperFold
             if (in_array(trim($right), array('*', ''), true)) $right = ':where(' . strtolower($child->localName) . ')';
             $merged = self::mergedCompound($compounds[$index], $right);
             if (null === $merged) continue;
+            if (! str_contains($merged, self::FOLDED)) $merged .= self::FOLDED;
             $parts = array_merge(array_slice($compounds, 0, $index), array($merged), array_slice($compounds, $index + 2));
             $joins = array_merge(array_slice($combinators, 0, $index), array_slice($combinators, $index + 1));
             $arm = $parts[0];
@@ -3362,23 +3377,6 @@ final class RestatedWrapperFold
         if ('' !== $leftType && '' !== $rightType && $leftType !== $rightType) return null;
         $merged = ('' !== $leftType ? $leftType : $rightType) . $leftRest . $rightRest;
         return '' === $merged ? null : $merged;
-    }
-
-    /**
-     * Whether `$arm` matches any element of the source document as it is,
-     * outside the folded wrapper: nothing else should carry the merged
-     * compound.
-     *
-     * @param array<string, true> $tokens
-     */
-    private function matchesInSourceDocument(string $arm, array $tokens, DOMElement $wrapper): bool
-    {
-        $arm = $this->elementSelector($arm);
-        $parsed = $this->parsed($this->elementSelector($arm));
-        if (! $parsed['supported']) return true;
-        $this->armSourceMatches ??= new RestatedArmSourceMatches($this->session->sourceStyleResolutionState()->selectorMatchCache);
-        // The folded wrapper leaves the output, and its subtree was proven under the fold.
-        return $this->armSourceMatches->matchesOutside($wrapper, $arm, $parsed, array_keys($tokens), self::MAX_CHECKED_ELEMENTS * 4);
     }
 
     /**

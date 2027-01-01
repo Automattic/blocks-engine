@@ -133,10 +133,10 @@ $painted = $nodes;
 foreach ($painted as $id => $node) $painted[$id]['styles'] += array('color' => 'rgb(18, 52, 86)', 'font-family' => 'serif');
 $paintRun = $compile($paintCss, $painted)['markup'];
 rwftw_assert($headingFolded($paintRun), 'the painted heading wrapper should fold: ' . $paintRun);
-rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","style":\{"color":\{"text":"#123456"\},"typography":\{"fontFamily":"serif"\}\}/', $paintRun), 'the folded heading should carry the wrapper paint: ' . $paintRun);
+rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1(?: blocks-engine-attribute-[\w-]+)?","style":\{"color":\{"text":"#123456"\},"typography":\{"fontFamily":"serif"\}\}/', $paintRun), 'the folded heading should carry the wrapper paint: ' . $paintRun);
 $hoverPaint = $compile($paintCss . '.rt h2:hover{color:#654321}', $painted)['markup'];
 rwftw_assert($headingFolded($hoverPaint), 'a heading with a hover colour should still fold: ' . $hoverPaint);
-rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","style":\{"typography":\{"fontFamily":"serif"\}\}/', $hoverPaint), 'a colour the heading varies by state should stay in the stylesheet: ' . $hoverPaint);
+rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1(?: blocks-engine-attribute-[\w-]+)?","style":\{"typography":\{"fontFamily":"serif"\}\}/', $hoverPaint), 'a colour the heading varies by state should stay in the stylesheet: ' . $hoverPaint);
 
 // 9. A wrapper id no author selector names still moves onto a child with no
 // id of its own: the stylesheet binds a rule whose attribute ancestry it
@@ -180,7 +180,7 @@ rwftw_assert(1 === preg_match('#<p class="[^"]*\banswer\b[^"]*"><a href="/form">
 $deep = $compile($css . '.rt>*>:first-child{vertical-align:top}', $nodes);
 rwftw_assert($headingFolded($deep['markup']), 'the heading wrapper should fold under a universal-compound rule: ' . $deep['markup']);
 rwftw_assert($paragraphFolded($deep['markup']), 'the paragraph wrapper should still fold: ' . $deep['markup']);
-rwftw_assert(1 === preg_match('/\.rt>\*>:first-child,[^{]*\.rt:where\(h2\)\s*>\s*:first-child[^{]*\{vertical-align:top\}/', $deep['styles']), 'the descendant rule should gain a type-qualified arm: ' . $deep['styles']);
+rwftw_assert(1 === preg_match('/\.rt>\*>:first-child,[^{]*\.rt:where\(h2\):where\(\.blocks-engine-attribute-[\w-]+\)\s*>\s*:first-child[^{]*\{vertical-align:top\}/', $deep['styles']), 'the descendant rule should gain a type-qualified arm: ' . $deep['styles']);
 rwftw_assert(1 !== preg_match('/(?:^|[,}])\s*\.rt\s*>\s*:first-child\s*[,{]/', $deep['styles']), 'no arm may reach the unfolded peer wrappers\' children: ' . $deep['styles']);
 
 // 12. Wrapper and child both declare the `font` shorthand through custom

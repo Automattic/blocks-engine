@@ -49,7 +49,7 @@ preg_match_all('/([^{}]*)\{[^{}]*vertical-align:\s*top[^{}]*\}/', $css, $rules);
 $selectors = implode(',', $rules[1]);
 rwi_assert(1 === preg_match('/\.rich:where\(:not\(\.' . preg_quote($marker[1], '/') . '\)\)\s*>\s*\*\s*>\s*:first-child/', $selectors), 'the rule should stay out of the heading: ' . $selectors);
 rwi_assert(0 === preg_match('/\.rich\s*>\s*\*/', $selectors), 'no form of the rule should reach deeper into the heading: ' . $selectors);
-rwi_assert(1 === preg_match('/\.rich:where\(h2\)\s*>\s*:first-child/', $selectors), 'the rule should still reach what it reached in the heading: ' . $selectors);
+rwi_assert(1 === preg_match('/\.rich:where\(h2\):where\(\.blocks-engine-attribute-[\w-]+\)\s*>\s*:first-child/', $selectors), 'the rule should still reach what it reached in the heading: ' . $selectors);
 
 // Only a line of text is spared: other rules and later folds read a container's content.
 [$kept] = $compile('<div class="card" data-blocks-engine-node-id="c"><h2><span><i>Title</i></span></h2><div class="rich"><p><b>Lead</b> text</p><p>More</p></div></div>');

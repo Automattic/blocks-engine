@@ -132,7 +132,7 @@ rwf_assert($folded($inert['markup']) && ! str_contains($inert['markup'], 'hero')
 // class on the child; the rule reading it gains the arm naming that class.
 $read = $compile($page(' data-tone="dark"', ''), $css . '[data-tone] .inner{color:red}', $neutral);
 rwf_assert($folded($read['markup']) && ! str_contains($read['markup'], 'data-tone'), 'a data attribute only CSS reads should be projected, not keep the wrapper: ' . $read['markup']);
-rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $read['markup'], $projected) && 1 === preg_match('/\.' . preg_quote($projected[1], '/') . '\.inner\b/', $read['styles']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
+rwf_assert(1 === preg_match('/\.(blocks-engine-attribute-[a-f0-9]+-\d+)\.inner\b/', $read['styles'], $projected) && 1 === preg_match('/class="[^"]*\binner\b[^"]*\b' . $projected[1] . '\b/', $read['markup']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
 
 // 9. An unreferenced wrapper id is dropped when the child has its own id.
 $unreferenced = $compile($page(' id="a"', ' id="b"'), $css, $neutral);

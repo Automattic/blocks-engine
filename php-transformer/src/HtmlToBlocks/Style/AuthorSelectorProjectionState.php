@@ -743,17 +743,20 @@ final class AuthorSelectorProjectionState
      * to keep matching the same elements. Keyed by the authored selector,
      * whitespace-normalized; every rule with that selector gains the arms.
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, array<string, true>>> By selector and the arm as it was proven, the arms as they are written.
      */
     private array $restatedSelectorArms = array();
 
     /** @var array<string, array<string, true>> By arm, the source paths of the folded wrappers it stands for. */
     private array $restatedArmWrappers = array();
 
-    /** @param string $wrapperPath The source path of the wrapper whose fold needs the arm. */
-    public function addRestatedSelectorArm(string $selector, string $arm, string $wrapperPath): void
+    /**
+     * @param string $proven The arm as the proof of the fold read it.
+     * @param string $wrapperPath The source path of the wrapper whose fold needs the arm.
+     */
+    public function addRestatedSelectorArm(string $selector, string $arm, string $proven, string $wrapperPath): void
     {
-        $this->restatedSelectorArms[self::restatedSelectorKey($selector)][trim($arm)] = true;
+        $this->restatedSelectorArms[self::restatedSelectorKey($selector)][trim($proven)][trim($arm)] = true;
         $this->restatedArmWrappers[self::restatedSelectorKey($arm)][$wrapperPath] = true;
     }
 
@@ -773,7 +776,13 @@ final class AuthorSelectorProjectionState
         if ( array() === $this->restatedSelectorArms ) {
             return array();
         }
-        return array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
+        return array_keys(array_merge(array(), ...array_values($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array())));
+    }
+
+    /** @return list<string> The arms of the selector as the proofs of their folds read them, for the fold of a box around one. */
+    public function provenSelectorArms(string $selector): array
+    {
+        return array() === $this->restatedSelectorArms ? array() : array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
     }
 
     /**
