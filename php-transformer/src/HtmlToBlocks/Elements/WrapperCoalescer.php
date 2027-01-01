@@ -727,9 +727,11 @@ final class WrapperCoalescer
     {
         $decision = $this->restatedDecision($element, $childBlock);
         if (null !== $decision && 'core/image' === ($childBlock['blockName'] ?? null)) {
+            // A picture block that states its full size itself fills the figure that
+            // has the frame's. One that fills it one way only keeps the frame.
+            $fills = '100%' === ($childBlock['attrs']['width'] ?? null) && '100%' === ($childBlock['attrs']['height'] ?? null);
             foreach (array_intersect(array('width', 'height'), array_merge(array(), ...array_values($decision['exclusions']))) as $size) {
-                // A picture block that states its full size itself keeps it whatever the rules do.
-                if ('100%' === ($childBlock['attrs'][$size] ?? null)) return null;
+                if (! $fills && '100%' === ($childBlock['attrs'][$size] ?? null)) return null;
                 // With the frame's own size, it no longer fills what it is in.
                 $childBlock['attrs']['className'] = implode(' ', array_diff(SourceDom::tokens((string) ($childBlock['attrs']['className'] ?? '')), array(SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)));
                 // Nor does its figure, which was given the frame's full height.

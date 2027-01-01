@@ -4,8 +4,10 @@ declare(strict_types=1);
 /**
  * A picture that fills a frame shown on some devices only takes the frame's
  * place: its size, where it is moved to, and the devices it is shown on. The
- * frame's rules name it by the start of its id. A frame that leaves the
- * picture's size to the picture on one device keeps its box.
+ * frame's rules name it by the start of its id. So does a picture whose block
+ * states its full size: the figure has the frame's size, and the picture fills
+ * it. A frame that leaves the picture's size to the picture on one device
+ * keeps its box.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -54,7 +56,8 @@ if (! $folds($markup) || $stretched($markup)) $failures[] = 'a linked picture wi
 $markup = $compile('[id^="photo-"]{position:relative;left:6px}@media(min-width:600px){[id^="photo-"]{width:134px;height:134px}}');
 if (! $stretched($markup)) $failures[] = 'a picture that stays in its frame no longer fills it';
 $own = $compile($frame . '@media(max-width:600px){[id^="photo-"]{width:280px;height:256px}}', true);
-if (! str_contains($own, '"height":"100%"') || $folds($own)) $failures[] = 'a picture block that states its full size itself lost the frame that has the size';
+if (! $folds($own) || 1 !== preg_match('/<figure [^>]*id="photo-1"[^>]*>\s*<img [^>]*style="[^"]*width:100%;height:100%/', $own)) $failures[] = 'a picture that fills a frame of one size per device stays in it';
+if (1 === preg_match('/\bbe-inline-geometry-\w+/', $own, $carrier) && 1 === preg_match('/\.' . $carrier[0] . '\{height:100%/', $own)) $failures[] = 'the figure still fills a frame it replaced';
 
 if (array() !== $failures) {
     fwrite(STDERR, "restated-picture-frame-device:\n- " . implode("\n- ", $failures) . "\n" . $markup . "\n");
