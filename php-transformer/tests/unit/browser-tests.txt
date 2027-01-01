@@ -5,3 +5,4 @@ icon-frame-in-text
 span-item-tag-rules
 button-placement-variable
 symbol-icon-proportions
+kept-tag-item
