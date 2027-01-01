@@ -439,6 +439,28 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * Give a drawing that only shows a sprite symbol the symbol's proportions.
+     *
+     * A `<use>` of a symbol with a viewBox fits the symbol into the drawing, so
+     * the same viewBox on the drawing paints the same. An image needs it: with
+     * a percentage for its height and no proportions it starts at 150px, which
+     * stretches a button that takes its height from its content.
+     *
+     * @param array<string, mixed> $presentation
+     */
+    private static function withSymbolProportions(string $html, array $presentation): string
+    {
+        $size = array( trim((string) ($presentation['width'] ?? '')), trim((string) ($presentation['height'] ?? '')) );
+        if ( '' === $size[0] || ! str_ends_with($size[1], '%')
+            || 1 !== preg_match('~\A\s*<svg\b(?![^>]*\sviewBox\s*=)[^>]*>\s*<use\s+(?:xlink:)?href="#([^"]+)"\s*(?:/>|>\s*</use>)\s*<defs>(.*)</defs>\s*</svg>\s*\z~is', $html, $drawing)
+            || 1 !== preg_match('~<symbol\b(?=[^>]*\sid="' . preg_quote($drawing[1], '~') . '")(?![^>]*\s(?:preserveAspectRatio|width|height|x|y)=)[^>]*\sviewBox="([^"]+)"~i', $drawing[2], $symbol) ) {
+            return $html;
+        }
+
+        return preg_replace('/<svg\b/i', '<svg viewBox="' . $symbol[1] . '"', $html, 1) ?? $html;
+    }
+
+    /**
      * Materialize a passive SVG as the native image object accepted by RichText.
      *
      * @return array<string, mixed>|null
@@ -466,6 +488,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $html = preg_replace('/<svg\b/i', '<svg viewBox="' . $overflow['viewBox'] . '" width="' . $overflow['width'] . '" height="' . $overflow['height'] . '"', $html, 1) ?? $html;
         }
         $presentation = $this->styleResolver->presentationDeclarations($element);
+        $html = self::withSymbolProportions($html, $presentation);
         $fillsSizedParent = ! $richTextImage && $this->fillsSizedParent($element, $presentation);
         $paintsPastEdge = $fillsSizedParent && null === $overflow && ! $animatedInPage && $this->paintsUnscaledPastEdge($element);
         if ( $paintsPastEdge ) {
