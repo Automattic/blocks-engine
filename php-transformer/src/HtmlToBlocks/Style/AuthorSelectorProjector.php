@@ -4063,7 +4063,7 @@ final class AuthorSelectorProjector
             return null;
         }
         $anchorOnly = $typeLength > 0 ? substr($split['rest'], $typeLength) : ltrim($split['rest'], '*');
-        if ( '' === $anchorOnly && '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! str_contains($split['item'], ':not(') ) ) ) {
+        if ( '' === $anchorOnly && '' === $split['structural'] && ( '' === $split['item'] || ( 0 === $typeLength && ! $itemSubject && ! str_contains($split['item'], ':not(') ) ) ) {
             return null;
         }
         // Core renders a link's classes on its item, but a link that is a
