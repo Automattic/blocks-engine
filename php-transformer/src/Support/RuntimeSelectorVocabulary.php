@@ -45,6 +45,19 @@ final class RuntimeSelectorVocabulary
      */
     public static function isPresentationalAnimation(string $selector): bool
     {
+        if ( ! isset(self::$animations[$selector]) ) {
+            if ( count(self::$animations) >= self::MAX_SHAPES ) self::$animations = array();
+            self::$animations[$selector] = self::namesAnimation($selector);
+        }
+
+        return self::$animations[$selector];
+    }
+
+    /** @var array<string, bool> Answers of {@see isPresentationalAnimation()}: every element asks about the page's few script selectors. */
+    private static array $animations = array();
+
+    private static function namesAnimation(string $selector): bool
+    {
         $name = '';
         if ( preg_match('/\[(data-[A-Za-z][A-Za-z0-9_-]*)/', $selector, $match) ) {
             $name = substr(strtolower((string) $match[1]), 5);
