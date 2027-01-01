@@ -192,7 +192,7 @@ final class AuthorSelectorSemanticPreparer
                     $leafSelector = substr($selector, (int) $rightmost['start']);
                     $leafParsed = CssSelectorMatcher::parse($leafSelector);
                     if ( $leafParsed['supported'] ) {
-                        $matches = $this->matchingSourceElements($authorStyles, $leafSelector, $leafParsed);
+                        $matches = $this->matchingControls($authorStyles, $leafSelector, $leafParsed);
                     }
                 }
             }
@@ -207,6 +207,32 @@ final class AuthorSelectorSemanticPreparer
                 }
             }
         }
+    }
+
+    /**
+     * The links and buttons a selector matches. Most stylesheets name far more
+     * boxes than controls, so the other elements are not matched at all.
+     *
+     * @param array<string, mixed> $parsed
+     * @return list<DOMElement>
+     */
+    private function matchingControls(AuthorStyleAnalysis $authorStyles, string $selector, array $parsed): array
+    {
+        $compounds = $parsed['compounds'] ?? array();
+        $subject = array() === $compounds ? array() : $compounds[array_key_last($compounds)];
+        // A `:has()` can exhaust the step limit, which drops every match.
+        if ( $authorStyles->hasSelectorMatches($selector) || ! empty($subject['has']) ) {
+            return $this->matchingSourceElements($authorStyles, $selector, $parsed);
+        }
+        if ( ! $authorStyles->selectorCanMatch($parsed) ) {
+            return array();
+        }
+        $controls = array();
+        foreach ( $authorStyles->selectorCandidates($parsed) as $element ) {
+            if ( in_array(strtolower($element->tagName), array( 'a', 'button' ), true) ) $controls[] = $element;
+        }
+
+        return CssSelectorMatcher::filterMatching($controls, $parsed, true, $authorStyles->selectorMatchCache());
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */

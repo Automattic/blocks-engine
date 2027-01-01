@@ -169,17 +169,34 @@ final class CapturedSelectableSetProjector
                     }
                     if (count($observed) < 2) continue;
                     ksort($observed);
+                    // Pruning an unobserved tab must not detach another tab
+                    // that is still in the projection plan.
+                    foreach ($tabs as $tab) {
+                        for ($parent = $tab->parentNode; $parent instanceof DOMElement && !$parent->isSameNode($root); $parent = $parent->parentNode) {
+                            if ('tab' === $parent->getAttribute('role')) continue 3;
+                        }
+                    }
                     $panels = array();
+                    $reservedIds = $panelContentIds = array();
                     $valid = true;
                     foreach ($observed as $index => $state) {
                         $safe = $this->safeRegionHtml($state['html']);
                         $nodes = null !== $safe ? $this->fragmentNodes($safe) : array();
                         $panel = null;
                         foreach ($nodes as $node) if ($node instanceof DOMElement && 'tabpanel' === $node->getAttribute('role')) $panel = $node;
-                        if (!$panel instanceof DOMElement || $panel->getAttribute('id') !== $tabs[$index]->getAttribute('aria-controls')) { $valid = false; break; }
-                        $existing = $this->descendantsWithId($scope, $panel->getAttribute('id'));
-                        if (count($existing) > 1 || (1 === count($existing) && !$existing[0]->parentNode?->isSameNode($owner))) { $valid = false; break; }
-                        $panels[$index] = array('panel' => $panel, 'existing' => $existing[0] ?? null);
+                        $id = $panel?->getAttribute('id') ?? '';
+                        if ('' === $id || $id !== $tabs[$index]->getAttribute('aria-controls')) { $valid = false; break; }
+                        $existing = $this->descendantsWithId($scope, $id);
+                        $old = $existing[0] ?? null;
+                        if (count($existing) > 1 || ($old instanceof DOMElement && ($old->isSameNode($root) || !$old->parentNode?->isSameNode($owner)))) {
+                            $valid = false;
+                            break;
+                        }
+                        $panels[$index] = array('panel' => $panel, 'existing' => $old);
+                        $reservedIds[$id] = true;
+                        foreach ($panel->getElementsByTagName('*') as $child) {
+                            if ($child->hasAttribute('id')) $panelContentIds[$child->getAttribute('id')] = true;
+                        }
                     }
                     // This owner becomes the tabs block. Do not discard unrelated
                     // authored siblings while adopting its observed panels.
@@ -189,15 +206,33 @@ final class CapturedSelectableSetProjector
                     }
                     if (!$valid) continue;
                     $active = 0;
+                    $documentRoot = $document->documentElement ?? $scope;
+                    $reservedIds += $panelContentIds;
                     foreach (array_keys($observed) as $position => $index) {
                         if ($observed[$index]['id'] === ($component['initial'] ?? null)) $active = $position;
                         $old = $panels[$index]['existing'];
-                        if ($old instanceof DOMElement) $owner->removeChild($old);
+                        // Shared panels can appear in multiple states, but the source is removed only once.
+                        if ($old instanceof DOMElement && $old->parentNode?->isSameNode($owner)) $owner->removeChild($old);
                         $panel = $document->importNode($panels[$index]['panel'], true);
+                        $id = $panel->getAttribute('id');
+                        // Keep the authored ID if free; otherwise avoid both
+                        // live document IDs and IDs in not-yet-imported states.
+                        if (isset($panelContentIds[$id]) || array() !== $this->descendantsWithId($documentRoot, $id)) {
+                            $base = $id;
+                            for ($suffix = 2; ; ++$suffix) {
+                                $id = $base . '-' . $suffix;
+                                if (!isset($reservedIds[$id]) && array() === $this->descendantsWithId($documentRoot, $id)) break;
+                            }
+                            $panel->setAttribute('id', $id);
+                            $tabs[$index]->setAttribute('aria-controls', $id);
+                            $reservedIds[$id] = true;
+                        }
                         $panel->removeAttribute('hidden');
                         $owner->appendChild($panel);
                     }
-                    foreach ($tabs as $index => $tab) if (!isset($observed[$index])) $tab->parentNode?->removeChild($tab);
+                    foreach ($tabs as $index => $tab) {
+                        if (!isset($observed[$index]) && $tab->isConnected) $tab->parentNode?->removeChild($tab);
+                    }
                     $owner->setAttribute('data-blocks-engine-captured-selectable-set', 'true');
                     $owner->setAttribute(self::ACTIVE_TAB_ATTRIBUTE, (string) $active);
                     $changed = true;
@@ -392,7 +427,7 @@ final class CapturedSelectableSetProjector
             $hideTabList = ! $this->hasDistinctVisibleTriggerRow($members);
             $applied = false;
             foreach ($targets as $scopeIndex => $region) {
-                if ($region->hasAttribute('data-blocks-engine-collection-target') || $this->insideNativeCollection($region)) {
+                if (!$region->isConnected || $region->hasAttribute('data-blocks-engine-collection-target') || $this->insideNativeCollection($region)) {
                     continue;
                 }
                 $rowIdentity = $identity . '-' . ($scopeIndex + 1);
@@ -479,17 +514,19 @@ final class CapturedSelectableSetProjector
      */
     private function fillRegion(DOMDocument $document, DOMElement $region, array $members, string $identity, bool $hideTabList, ?DOMElement $triggerRow, int $active = 0): void
     {
-        $rowClass = $triggerRow instanceof DOMElement ? trim($triggerRow->getAttribute('class')) : '';
-        $rowStyle = $triggerRow instanceof DOMElement ? trim($triggerRow->getAttribute('style')) : '';
         while ($region->firstChild) {
             $region->removeChild($region->firstChild);
         }
+        // A detached row can still lend its styling, but not its position or identity.
+        $rowConnected = $triggerRow instanceof DOMElement && $triggerRow->isConnected;
+        $rowClass = $triggerRow instanceof DOMElement ? trim($triggerRow->getAttribute('class')) : '';
+        $rowStyle = $triggerRow instanceof DOMElement ? trim($triggerRow->getAttribute('style')) : '';
         $region->setAttribute('data-blocks-engine-captured-selectable-set', 'true');
         $region->setAttribute('data-tabs', '');
         if ($active > 0) {
             $region->setAttribute(self::ACTIVE_TAB_ATTRIBUTE, (string) $active);
         }
-        $flow = $triggerRow instanceof DOMElement ? $this->flowWithTriggerRow($region, $triggerRow) : '';
+        $flow = $rowConnected ? $this->flowWithTriggerRow($region, $triggerRow) : '';
         if ('' !== $flow) {
             $region->setAttribute(self::FLOW_ATTRIBUTE, $flow);
         }
@@ -505,8 +542,8 @@ final class CapturedSelectableSetProjector
             if ('' !== $rowStyle) {
                 $tabList->setAttribute('style', $rowStyle);
             }
-            $tabList->setAttribute('data-blocks-engine-tablist-row', $identity);
-            if ($triggerRow->parentNode) {
+            if ($rowConnected) {
+                $tabList->setAttribute('data-blocks-engine-tablist-row', $identity);
                 $triggerRow->setAttribute('data-blocks-engine-tablist-row', $identity);
             }
         }
@@ -529,7 +566,7 @@ final class CapturedSelectableSetProjector
             }
             // Mark every source trigger, plain-text ones included, so the tab
             // list can carry the source trigger's box styling.
-            if ($triggerRow instanceof DOMElement && ($member['element'] ?? null) instanceof DOMElement) {
+            if ($rowConnected && ($member['element'] ?? null) instanceof DOMElement && $member['element']->isConnected) {
                 $member['element']->setAttribute(self::TRIGGER_ATTRIBUTE, $identity);
             }
             $tabList->appendChild($button);

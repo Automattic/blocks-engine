@@ -7,6 +7,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDialogProjector;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedSelectableSetProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 $failures = 0;
 $passes = 0;
@@ -244,10 +246,6 @@ $assert(str_contains($graphicMarkup, 'role="tablist"') && 2 === substr_count($gr
 $assert(str_contains($graphicMarkup, '>FR1 1,530 ft') && str_contains($graphicMarkup, '>FR2 1,530 ft'), 'graphic-host labels keep element-separated text');
 $assert(! str_contains($graphicMarkup, '>FR11,530'), 'run-together graphic-host labels are not kept');
 
-if (0 !== $failures) {
-    fwrite(STDERR, "captured-selectable-set-projector failed: {$failures} failure(s), {$passes} pass(es)\n");
-    exit(1);
-}
 // Inactive panels a tab library leaves behind (empty, hidden, labelled by this set's own triggers) are removed.
 $leftoverSource = '<html><body><main><div class="root"><div role="tablist"><button type="button" role="tab" id="t-alpha">Alpha</button><button type="button" role="tab" id="t-beta">Beta</button><button type="button" role="tab" id="t-gamma">Gamma</button></div><div role="tabpanel" aria-labelledby="t-alpha"><p>Select an item</p></div><div role="tabpanel" aria-labelledby="t-beta" hidden=""></div><div role="tabpanel" aria-labelledby="t-gamma" hidden=""><p>Kept: has text</p></div><div role="tabpanel" aria-labelledby="other-set" hidden=""></div></div></main></body></html>';
 $leftoverStates = array(
@@ -265,4 +263,70 @@ $assert(! str_contains($leftoverMarkup, 'aria-labelledby="t-beta"'), 'an empty h
 $assert(str_contains($leftoverMarkup, 'aria-labelledby="t-gamma"'), 'a labelled source panel that holds text is kept');
 $assert(str_contains($leftoverMarkup, 'aria-labelledby="other-set"'), 'an empty panel labelled by an unrelated trigger is kept');
 
+// Both semantic tab states capture a different view of the same source panel.
+$sharedSource = '<html><body><main><div id="shared-tabs" role="tablist"><button id="alpha-tab" role="tab" aria-controls="shared-panel">Alpha</button><button id="beta-tab" role="tab" aria-controls="shared-panel">Beta</button><button id="unobserved-tab" role="tab" aria-controls="shared-panel">Unobserved</button></div><div id="shared-panel" role="tabpanel" aria-labelledby="alpha-tab">Initial panel</div></main><aside id="shared-panel-2">Unrelated content</aside></body></html>';
+$semanticFiles = static function (string $html, array $states) use ($files): array {
+    $input = $files($html, array());
+    $report = json_decode($input[2]['content'], true);
+    $report['pages'][0]['components'] = array(array(
+        'kind' => 'tabs',
+        'selector' => '#shared-tabs',
+        'status' => 'captured',
+        'initial' => 'tab-1',
+        'states' => $states,
+    ));
+    $input[2]['content'] = json_encode($report);
+    return $input;
+};
+$sharedStates = array(
+    array('id' => 'tab-0', 'html' => '<div id="shared-panel" role="tabpanel" aria-labelledby="alpha-tab">Alpha specification</div>'),
+    array('id' => 'tab-1', 'html' => '<div id="shared-panel" role="tabpanel" aria-labelledby="beta-tab">Beta specification</div>'),
+);
+$shared = $project($semanticFiles($sharedSource, $sharedStates));
+$assert(1 === $shared['projected_count'], 'semantic tabs that share a source panel still project');
+$sharedMarkup = (string) $shared['files'][0]['content'];
+$sharedDocument = HtmlSerialization::parseDocument($sharedMarkup);
+$sharedXPath = new DOMXPath($sharedDocument);
+$alphaTarget = $sharedDocument->getElementById('alpha-tab')?->getAttribute('aria-controls');
+$betaTarget = $sharedDocument->getElementById('beta-tab')?->getAttribute('aria-controls');
+$assert('shared-panel' === $alphaTarget && $alphaTarget !== $betaTarget, 'each tab controls a different panel, retaining the original ID once');
+$assert('Alpha specification' === $sharedDocument->getElementById((string) $alphaTarget)?->textContent, 'the first tab controls its captured content');
+$assert('Beta specification' === $sharedDocument->getElementById((string) $betaTarget)?->textContent, 'the second tab controls its captured content');
+$assert(2 === $sharedXPath->query('//*[@role="tabpanel"]')->length && !str_contains($sharedMarkup, 'Initial panel'), 'the shared source panel is replaced by exactly the two captured panels');
+$ids = array_map(static fn(DOMElement $element): string => $element->getAttribute('id'), iterator_to_array($sharedXPath->query('//*[@id]')));
+$assert(count($ids) === count(array_unique($ids)), 'panel IDs do not collide with one another or unrelated document IDs');
+$assert(null === $sharedDocument->getElementById('unobserved-tab'), 'the unobserved sibling tab is still pruned');
+$assert('1' === $sharedDocument->getElementsByTagName('main')->item(0)->getAttribute(CapturedSelectableSetProjector::ACTIVE_TAB_ATTRIBUTE), 'the observed initial tab retains its position');
+$sharedBlocks = (new HtmlTransformer())->transform($sharedMarkup)->toArray()['serialized_blocks'];
+$assert(str_contains($sharedBlocks, '<!-- wp:tabs') && 2 === substr_count($sharedBlocks, '<!-- wp:tab-panel '), 'the shared-panel import lowers to native tabs with both states');
+
+$nestedSource = str_replace('<button id="alpha-tab" role="tab" aria-controls="shared-panel">Alpha</button>', '<div role="tab"><button id="alpha-tab" role="tab" aria-controls="shared-panel">Alpha</button></div>', $sharedSource);
+$nestedStates = $sharedStates;
+$nestedStates[0]['id'] = 'tab-1';
+$nestedStates[1]['id'] = 'tab-2';
+$nested = $project($semanticFiles($nestedSource, $nestedStates));
+$assert(0 === $nested['projected_count'] && $nestedSource === $nested['files'][0]['content'], 'pruning an unobserved ancestor cannot detach an observed tab');
+
+$rootTargetSource = str_replace('id="shared-panel" role="tabpanel"', 'role="tabpanel"', $sharedSource);
+$rootTargetSource = str_replace('aria-controls="shared-panel"', 'aria-controls="shared-tabs"', $rootTargetSource);
+$rootTargetStates = array_map(static function (array $state): array {
+    $state['html'] = str_replace('id="shared-panel"', 'id="shared-tabs"', $state['html']);
+    return $state;
+}, $sharedStates);
+$rootTarget = $project($semanticFiles($rootTargetSource, $rootTargetStates));
+$assert(0 === $rootTarget['projected_count'] && $rootTargetSource === $rootTarget['files'][0]['content'], 'a panel replacement cannot remove the tablist itself');
+
+$insideSource = '<html><body><main><div></div><div id="details"><div class="inside-row"><button id="inside-alpha">Alpha</button><button id="inside-beta">Beta</button></div></div></main></body></html>';
+$inside = $project($files($insideSource, array(
+    $member(0, 'Alpha', $alphaHtml, 'captured', false, array('selector' => '#inside-alpha')),
+    $member(1, 'Beta', $betaHtml, 'captured', false, array('selector' => '#inside-beta')),
+)));
+$insideMarkup = (string) $inside['files'][0]['content'];
+$assert(1 === $inside['projected_count'] && 2 === substr_count($insideMarkup, 'role="tabpanel"'), 'triggers inside the replaced region still project two panels');
+$assert(!str_contains($insideMarkup, 'data-blocks-engine-tablist-row='), 'a detached trigger row is not linked as a surviving source row');
+
+if (0 !== $failures) {
+    fwrite(STDERR, "captured-selectable-set-projector failed: {$failures} failure(s), {$passes} pass(es)\n");
+    exit(1);
+}
 echo "OK: captured-selectable-set-projector passed ({$passes} assertions)\n";
