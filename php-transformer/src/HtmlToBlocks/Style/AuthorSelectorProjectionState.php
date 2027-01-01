@@ -1737,6 +1737,32 @@ final class AuthorSelectorProjectionState
         return $this->attributeMarkers[$path] ?? (array_values($this->stableAttributeMarkers[$path] ?? array())[0] ?? '');
     }
 
+    /** What the identity of a folded wrapper's own marker starts with. */
+    public const RESTATED_WRAPPER_IDENTITY = 'restated-wrapper-fold:';
+
+    /**
+     * The source paths of the folded wrappers whose marker the selector names.
+     *
+     * @return list<string>
+     */
+    public function restatedWrapperPathsNamedBy(string $selector): array
+    {
+        if ( ! str_contains($selector, '.blocks-engine-attribute-') ) {
+            return array();
+        }
+        $paths = array();
+        foreach ( $this->stableAttributeMarkers as $path => $markers ) {
+            foreach ( $markers as $identity => $marker ) {
+                if ( str_starts_with((string) $identity, self::RESTATED_WRAPPER_IDENTITY)
+                    && 1 === preg_match('/\.' . preg_quote($marker, '/') . '(?![\w-])/', $selector) ) {
+                    $paths[] = (string) $path;
+                    break;
+                }
+            }
+        }
+        return $paths;
+    }
+
     /** @param list<string> $markers */
     public function installRuntimeAttributeSelectorMarkers(string $selector, array $markers): void
     {
