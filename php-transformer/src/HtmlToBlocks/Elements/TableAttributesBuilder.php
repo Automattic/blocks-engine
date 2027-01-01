@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
 use Closure;
 use DOMElement;
+use DOMText;
 
 /**
  * Builds the `core/table` attributes for a source table.
@@ -670,6 +671,7 @@ final class TableAttributesBuilder
                     $sourceMarkupMutated = true;
                 }
             }
+            $this->tuckSpacesAfterBlockLines($cell);
             $entry = array(
                 'content' => $this->cellContent($cell),
                 'tag'     => strtolower($cell->tagName),
@@ -692,6 +694,23 @@ final class TableAttributesBuilder
             $this->onSourceMarkupMutated();
         }
         return $cells;
+    }
+
+    /**
+     * A space after an inline that is its own line paints nothing on the page,
+     * but the editor keeps every space and gives it a line. Move it to the end
+     * of that inline, where it still separates the words.
+     */
+    private function tuckSpacesAfterBlockLines(DOMElement $cell): void
+    {
+        foreach ( iterator_to_array($cell->getElementsByTagName('span'), false) as $line ) {
+            $space = $line->nextSibling;
+            if ( $space instanceof DOMText && '' === trim($space->data, " \t\r\n") && $space->nextSibling instanceof DOMElement
+                && 'block' === CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($line), 'display')
+                && 1 !== preg_match('/^(?:pre|break)/', CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($cell), 'white-space')) ) {
+                $line->appendChild($space);
+            }
+        }
     }
 
     /**
