@@ -508,7 +508,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $taxonomyEntities Archive entities, including date archives before they split into the plan's date_archives field.
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
-     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool,joined?:list<string>} $authoredPage
+     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,prose_measure?:list<array{viewport:int,left:float,right:float,cap:string,font_size:string}>,separate?:bool,joined?:list<string>} $authoredPage
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
@@ -523,6 +523,7 @@ final class ThemeTemplates
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
+         $fallbackProseMeasure = $authoredPage['prose_measure'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
          $authoredTitle = self::authoredShowsTitle($pages, $authoredPage['joined'] ?? array());
          // Titles the source never had look like the titles its pages share.
@@ -560,7 +561,7 @@ final class ThemeTemplates
          if (!array_filter($pages, static fn(array $page): bool => empty($page['entrypoint']) && empty($page['synthetic']) && 'page' === ($page['post_type'] ?? null))) $uncaptured['page'] = true;
          $fallbackBindings = array();
          $authorQuery = $authorProfiles ? AuthorProfileLinks::archiveQuery($pages) : null;
-         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, $unambiguousShells, $uncaptured, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+         $markup = static function (string $templateSlug, bool $authored = false, bool $author = false) use ($authorQuery, $bound, $fallbackShells, $unambiguousShells, $uncaptured, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $fallbackProseMeasure, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
             // A captured main holds sections that bring their own space. An
             // entry written later has none, so it keeps the page's own column.
             $pageMain = $frames[$templateSlug]['main'] ?? null;
@@ -617,7 +618,7 @@ final class ThemeTemplates
                  // Nothing measured says how the site lays out an entry: a new
                  // one shows its title over its content in the theme's column.
                  // A captured frame or chrome around the content is a layout.
-                 $plain = $authored && !$framed && null === $container && !isset($documentChrome[$templateSlug]) && '<!-- wp:post-content /-->' === $content && null === $fallbackProseWidth && array() === $fallbackProseColumns;
+                 $plain = $authored && !$framed && null === $container && !isset($documentChrome[$templateSlug]) && '<!-- wp:post-content /-->' === $content && null === $fallbackProseWidth && array() === $fallbackProseColumns && array() === $fallbackProseMeasure;
                  if (('single' === $templateSlug && !$hasCapturedPosts) || $plain) {
                      $inset = self::px($gutter > 0 ? $gutter : self::PLAIN_GUTTER);
                      $entry = array('tagName' => 'main', 'style' => array('spacing' => array('padding' => array('left' => $inset, 'right' => $inset))), 'layout' => array('type' => 'constrained') + ($themeSizesContent ? array() : array('contentSize' => self::PLAIN_CONTENT_SIZE)));
@@ -674,6 +675,22 @@ final class ThemeTemplates
                     : $margin($end($first), $end($last));
                 $attrs = json_encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)))), JSON_UNESCAPED_SLASHES);
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';
+            }
+            if ($authored && array() !== $fallbackProseMeasure && !$framed && null === $container && !isset($postTemplates['page'])) {
+                $first = reset($fallbackProseMeasure);
+                $last = end($fallbackProseMeasure);
+                $measureInset = static function (string $side) use ($first, $last): string {
+                    $start = $first[$side];
+                    $end = $last[$side];
+                    if ($first['viewport'] === $last['viewport'] || abs($end - $start) < 0.01) return self::px($end);
+                    $slope = ($end - $start) / ($last['viewport'] - $first['viewport']);
+                    return 'clamp(' . self::px(min($start, $end)) . ',calc(' . round(100 * $slope, 6) . 'vw + ' . self::px($start - $slope * $first['viewport']) . '),' . self::px(max($start, $end)) . ')';
+                };
+                $left = $measureInset('left');
+                $right = 'max(' . $measureInset('right') . ',calc(100% - ' . $left . ' - ' . $last['cap'] . '))';
+                $fontSize = $last['font_size'];
+                $attrs = BlockAttributes::encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)), 'typography' => array('fontSize' => $fontSize))));
+                $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . ';font-size:' . $fontSize . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';
             }
             if ($hasCommentForm && !str_contains($content, '<!-- wp:post-comments-form') && ('single' === $templateSlug || str_starts_with($templateSlug, 'single-'))) {
                 $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments">' . $commentForm . '</div><!-- /wp:comments -->';

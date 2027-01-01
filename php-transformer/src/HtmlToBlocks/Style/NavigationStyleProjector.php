@@ -1207,6 +1207,16 @@ final class NavigationStyleProjector
                     $mappedRule = $condition . '{' . $mappedRule . '}';
                 }
                 $rules[] = $mappedRule;
+                // A link that was the menu's own item leaves no gap while it is
+                // hidden, so the item around it follows. Core's is `flex`.
+                $display = '' === $pseudo ? $this->directItemDisplay($declarations, $sourceAnchors) : '';
+                if ( '' !== $display ) {
+                    $displayRule = $itemSelector . '{display:' . $display . '}';
+                    foreach ( array_reverse($conditions) as $condition ) {
+                        $displayRule = $condition . '{' . $displayRule . '}';
+                    }
+                    $rules[] = $displayRule;
+                }
                 if ( '' === $pseudo && $this->laysOutChildren($declarations) ) {
                     // The source anchor's children (a text span and a badge)
                     // were its flex or grid items. Core wraps them in one label
@@ -1261,6 +1271,31 @@ final class NavigationStyleProjector
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::LIST_NAVIGATION_REPAIR, $css),
             $rules
         );
+    }
+
+    /**
+     * The display of the rendered item around links with the class, which the
+     * source has directly in its menu: '' when the rule states none, or when
+     * one of them stands in a list item, which stays when its link is hidden.
+     *
+     * @param list<string> $declarations
+     * @param list<DOMElement> $sourceAnchors
+     */
+    private function directItemDisplay(array $declarations, array $sourceAnchors): string
+    {
+        $display = '';
+        foreach ( $declarations as $declaration ) {
+            if ( 1 === preg_match('/^display\s*:\s*([a-z-]+)\s*(!important)?\s*$/i', trim($declaration), $match) ) {
+                $display = ( 'none' === strtolower($match[1]) ? 'none' : 'flex' ) . ( $match[2] ?? '' );
+            }
+        }
+        foreach ( '' === $display ? array() : $sourceAnchors as $anchor ) {
+            if ( SourceDom::ancestorElement($anchor, 'li') instanceof DOMElement ) {
+                return '';
+            }
+        }
+
+        return $display;
     }
 
     /** @param list<string> $declarations */

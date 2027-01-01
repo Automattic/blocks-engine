@@ -206,7 +206,7 @@ final class SitePlanRun
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
-        return (self::proseColumn($entry) ?? array()) + array('separate' => !$lone);
+        return array_diff_key(self::proseColumn($entry) ?? array(), array('prose_measure' => true)) + array('separate' => !$lone);
     }
 
     /**
@@ -256,8 +256,8 @@ final class SitePlanRun
     private static function proseColumn(array $document): ?array
     {
         $usage = ArrayField::array($document, 'design_usage');
-        $column = array('prose_width' => $usage['prose_width_px'] ?? null, 'prose_padding' => $usage['prose_padding_px'] ?? null, 'prose_columns' => $usage['prose_columns'] ?? array());
-        return null === $column['prose_width'] && array() === $column['prose_columns'] ? null : $column;
+        $column = array('prose_width' => $usage['prose_width_px'] ?? null, 'prose_padding' => $usage['prose_padding_px'] ?? null, 'prose_columns' => $usage['prose_columns'] ?? array(), 'prose_measure' => $usage['prose_measure'] ?? array());
+        return null === $column['prose_width'] && array() === $column['prose_columns'] && array() === $column['prose_measure'] ? null : $column;
     }
 
     /**
@@ -314,7 +314,13 @@ final class SitePlanRun
             return true;
         });
         $best = null;
-        foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+        foreach ($shared as $candidate) {
+            // A character cap is weaker evidence than a resolved column and
+            // should only set the template when siblings actually share it.
+            $relative = !empty($candidate['column']['prose_measure']);
+            if ($relative && ($candidate['pages'] < 2 || (null !== $best && empty($best['column']['prose_measure'])))) continue;
+            if (null === $best || (!$relative && !empty($best['column']['prose_measure'])) || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+        }
         return $best;
     }
 
@@ -663,7 +669,7 @@ final class SitePlanRun
         $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
         // The article layout captured pages share is a new page's too, where no
         // column was measured for one or most pages in that column are articles.
-        if (isset($articleTemplates['page']) && ((!isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns'])) || ThemeTemplates::mostlyArticles($pages, $templates, $authoredPage['joined'] ?? array()))) {
+        if (isset($articleTemplates['page']) && ((!isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns']) && empty($authoredPage['prose_measure'])) || ThemeTemplates::mostlyArticles($pages, $templates, $authoredPage['joined'] ?? array()))) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => ThemeTemplates::AUTHORED_PAGE !== $template['slug']));
         }
         // So do the per-route templates of entries laid out by microformats.

@@ -118,6 +118,8 @@ final class DesignUsageCollector
     private array $prosePadding = array(0.0, 0.0);
     /** @var array<string,array{viewport:int,left:float,width:float}> */
     private array $proseColumns = array();
+    /** @var list<array{viewport:int,left:float,right:float,cap:string,font_size:string}> */
+    private array $proseMeasure = array();
     /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
     private array $proseColumnCandidates = array();
     /** Core's own mobile breakpoint, in pixels. */
@@ -189,7 +191,7 @@ final class DesignUsageCollector
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
-        ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates, 'centered' => $centeredProse] = DeclarativeProseColumns::collect($body, $this->resolver);
+        ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates, 'centered' => $centeredProse, 'measure' => $this->proseMeasure] = DeclarativeProseColumns::collect($body, $this->resolver);
         $this->headingTypography = $this->buttonLooks = $this->submitLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -308,6 +310,7 @@ final class DesignUsageCollector
             'element_count' => $this->elements,
         ) + (array() === $deviceVariables ? array() : array('device_variables' => $deviceVariables))
             + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
+            + (null !== $this->proseWidth || array() !== $this->proseColumns || array() === $this->proseMeasure ? array() : array('prose_measure' => $this->proseMeasure))
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
             + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))
