@@ -129,7 +129,7 @@ final class ImageUrlResolver
         return count($queries) > 1;
     }
 
-    private function intrinsicAspectRatio(string $url): ?float
+    public function intrinsicAspectRatio(string $url): ?float
     {
         $size = $this->assetMetadata($url)['image_dimensions'] ?? null;
         if ( ! is_array($size) || ! is_int($size['width'] ?? null) || ! is_int($size['height'] ?? null)

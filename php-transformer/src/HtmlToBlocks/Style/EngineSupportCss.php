@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\AnchorLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
@@ -89,13 +90,17 @@ final class EngineSupportCss
     /** Whether a box-less figure relays this property, a longhand of it, or its `-webkit-` spelling. */
     public static function isBoxlessFigureRelayedPaint(string $property): bool
     {
-        foreach ( self::BOXLESS_FIGURE_RELAYED_PAINT as $relayed ) {
-            if ( $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed ) {
-                return true;
-            }
+        static $known = array();
+        if ( isset($known[$property]) ) {
+            return $known[$property];
         }
+        $paint = false;
+        foreach ( self::BOXLESS_FIGURE_RELAYED_PAINT as $relayed ) {
+            $paint = $paint || $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed;
+        }
+        if ( count($known) >= 4096 ) $known = array();
 
-        return false;
+        return $known[$property] = $paint;
     }
 
 
@@ -196,6 +201,12 @@ final class EngineSupportCss
             // stack in the source row. Authored displays still win.
             $parts[] = ':root .blocks-engine-social-source-row:where(.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . ')>:where(.wp-social-link)>a{display:inline}';
         }
+        if ( str_contains($serializedBlocks, AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS) ) {
+            // Keep the anchor's source box (including flex/grid participation),
+            // but give RichText a selectable root in the editor.
+            $parts[] = self::inlineLayoutCarrierBoxCss(AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS, $serializedBlocks)
+                . "\n" . ':where(.editor-styles-wrapper p.' . AnchorLowering::IMAGE_LABEL_LINK_CARRIER_CLASS . '[contenteditable]){display:block}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             // The paragraph stands for inline source content: an inline
             // element it was retagged from, or loose text. An inline box
@@ -258,7 +269,8 @@ final class EngineSupportCss
             // carrier is an item instead: the container aligns that empty,
             // zero-width item, and the element starts at its edge (a centred
             // 20px icon 10px too far along). Boxless, the element is the
-            // container's own child again, in or out of flow.
+            // container's own child again, in or out of flow. An icon the
+            // author places in that container needs the same.
             $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
                 // In the editor canvas the carrier is the RichText root, which
                 // needs a box to take focus. That box repeats the container's
@@ -745,10 +757,11 @@ final class EngineSupportCss
             );
             // A display stated only under a condition must outrank the inline
             // default there. Like the conditional sizes below, the default then
-            // beats core and loses to the author projection.
+            // beats core and loses to the author projection. One that a class
+            // another device lacks changes needs no default at all.
             $conditionalDisplay = $neutralButton . '-conditional-display';
             $buttonCss = ':where(.' . $neutralButton . '){display:contents!important}'
-                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '))>.wp-block-button__link{display:inline!important}'
+                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '):not(.' . $neutralButton . '-swapped-display))>.wp-block-button__link{display:inline!important}'
                 . ':where(.' . $neutralButton . '.' . $conditionalDisplay . ')>.wp-block-button__link.wp-block-button__link{display:inline}'
                 . LayoutParticipation::transferredFlexContainerPaddingRule($flexContainers);
             foreach ( $rules as $selector => $declarations ) {
@@ -1412,19 +1425,27 @@ final class EngineSupportCss
         $editorRules = '' !== $editorCss
             ? array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, $editorCss))
             : array();
-        $prefixes = preg_quote(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, '/') . '|' . preg_quote(EngineMarker::DEVICE_HIDE_CLASS_PREFIX, '/');
+        $prefixes = implode('|', array_map(static fn (string $prefix): string => preg_quote($prefix, '/'), array(EngineMarker::DEVICE_ONLY_CLASS_PREFIX, EngineMarker::DEVICE_HIDE_CLASS_PREFIX, EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX)));
         if (! preg_match_all('/(?<![\\w-])(' . $prefixes . ')([a-z][a-z0-9_-]{0,63})(?![\\w-])/', $serializedBlocks, $matches, PREG_SET_ORDER)) {
             return $editorRules;
         }
         $selected = CaptureEvidence::SELECTED_DOCUMENT;
         $selectors = array();
+        $unfolded = array();
         foreach ($matches as [, $prefix, $profile]) {
             $class = '.' . $prefix . $profile;
             $isDefault = 'desktop' === $profile;
-            if (EngineMarker::DEVICE_ONLY_CLASS_PREFIX === $prefix) {
-                $selectors[] = 'html[' . $selected . ']:not([' . $selected . '="' . $profile . '"]) ' . $class;
+            if (EngineMarker::DEVICE_HIDE_CLASS_PREFIX !== $prefix) {
+                $elsewhere = array('html[' . $selected . ']:not([' . $selected . '="' . $profile . '"]) ' . $class);
                 if (! $isDefault) {
-                    $selectors[] = 'html:not([' . $selected . ']) ' . $class;
+                    $elsewhere[] = 'html:not([' . $selected . ']) ' . $class;
+                }
+                foreach ($elsewhere as $selector) {
+                    // Without its toggle the section is plain content, whose
+                    // own box is the only one around it.
+                    if (EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX === $prefix) $unfolded[] = $selector . '::details-content';
+                    // The summary's own presentation shows it with importance too.
+                    $selectors[] = $selector . (EngineMarker::DEVICE_DISCLOSURE_CLASS_PREFIX === $prefix ? '.wp-block-details' . $class . '>summary' : '');
                 }
             } else {
                 $selectors[] = 'html[' . $selected . '="' . $profile . '"] ' . $class;
@@ -1435,7 +1456,13 @@ final class EngineSupportCss
         }
         $selectors = array_values(array_unique($selectors));
         sort($selectors);
-        return array_merge($editorRules, array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $selectors) . '{display:none!important}')));
+        $rules = array(new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $selectors) . '{display:none!important}'));
+        if (array() !== $unfolded) {
+            $unfolded = array_values(array_unique($unfolded));
+            sort($unfolded);
+            $rules[] = new CascadeRule(CascadeLayer::BLOCK_RENDER_REPAIR, implode(',', $unfolded) . '{display:contents!important}');
+        }
+        return array_merge($editorRules, $rules);
     }
 
     public function socialLinkCss(string $serializedBlocks): array
@@ -1534,7 +1561,9 @@ final class EngineSupportCss
             // Core's mobile overlay is active at this breakpoint. The source
             // rail counterpart is intentionally collapsed there, so release
             // only the generated carrier and let native navigation own it.
-            $parts[] = '@media(max-width:600px){nav.wp-block-group.blocks-engine-sidebar-navigation-carrier{position:relative!important;inset:auto!important;width:auto!important;height:auto!important;min-height:0!important;z-index:auto!important}nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation{width:100%!important;height:auto!important;min-height:48px!important}nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation>.wp-block-navigation__responsive-container-open{display:flex!important;width:48px!important;height:48px!important;padding:12px!important;visibility:visible!important}}';
+            $parts[] = '@media(max-width:600px){nav.wp-block-group.blocks-engine-sidebar-navigation-carrier{position:relative!important;inset:auto!important;width:auto!important;height:auto!important;min-height:0!important;z-index:auto!important}nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation{width:100%!important;height:auto!important}nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation>.wp-block-navigation__responsive-container-open{display:flex!important;visibility:visible!important}'
+                // The square is for core's icon; an opener that is a word (`Menu`) has the size of its text.
+                . 'nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation:has(>.wp-block-navigation__responsive-container-open>svg){min-height:48px!important}nav.wp-block-group.blocks-engine-sidebar-navigation-carrier>.wp-block-navigation>.wp-block-navigation__responsive-container-open:has(>svg){width:48px!important;height:48px!important;padding:12px!important}}';
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-projected-dialog-navigation') ) {
             $fallbackTextColor = '';

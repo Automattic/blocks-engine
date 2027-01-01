@@ -89,6 +89,9 @@ final class BlockMaterializer
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
                 }
             }
+            if (isset($runtimeAttributes[CaptureEvidence::DEVICE_INLINE])) {
+                $runtimeAttributes[CaptureEvidence::DEVICE_INLINE] = $this->authorViewport->withUnstyledBordersStated($sourceFacts->sourceElement, $runtimeAttributes[CaptureEvidence::DEVICE_INLINE]);
+            }
             // Keep the observation with native className for chrome comparison only.
             if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES)) {
                 $runtimeAttributes[CaptureEvidence::RUNTIME_STATE_CLASSES] = $sourceFacts->sourceElement->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES);
@@ -140,6 +143,8 @@ final class BlockMaterializer
             }
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
                 $attrs = $this->withDeviceVisibility($attrs, $sourceFacts->sourceElement);
+                foreach ($this->deviceMarkedWrappers($sourceFacts->sourceElement) as $wrapper) $attrs = $this->withDeviceVisibility($attrs, $wrapper);
+                $innerBlocks = $this->withoutRepeatedDeviceVisibility($innerBlocks, $attrs);
             }
             $provenanceId = $provenance->registerSource($sourceFacts->sourceEntry, $sourceFacts->startsHidden, $sourceFacts->wrapperHiddenAtCollapsedViewport);
             $provenance->recordSourceElement($provenanceId, $sourceFacts->sourceElement);
@@ -174,13 +179,75 @@ final class BlockMaterializer
     {
         $viewports = EngineMarker::deviceViewportVisibility($element, $this->selectedDocumentVisibility);
         if (array() !== $viewports) {
-            $attrs['metadata']['blockVisibility']['viewport'] = $viewports;
+            $attrs['metadata']['blockVisibility']['viewport'] = $viewports + ($attrs['metadata']['blockVisibility']['viewport'] ?? array());
         }
         $deviceClasses = EngineMarker::deviceVisibilityClasses($element, $this->selectedDocumentVisibility);
         if (array() !== $deviceClasses) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $deviceClasses));
         }
         return $attrs;
+    }
+
+    /**
+     * Ancestors with a device mark whose whole content is this element. Such a
+     * link or wrapper often gets no block, and its mark would go with it.
+     *
+     * @return list<\DOMElement>
+     */
+    private function deviceMarkedWrappers(\DOMElement $element): array
+    {
+        $wrappers = array();
+        for ($node = $element; $node->parentNode instanceof \DOMElement && ! in_array(strtolower($node->parentNode->tagName), array('body', 'html'), true); $node = $node->parentNode) {
+            foreach ($node->parentNode->childNodes as $sibling) {
+                if (! $sibling->isSameNode($node) && ($sibling instanceof \DOMElement || ($sibling instanceof \DOMText && '' !== trim($sibling->data)))) return $wrappers;
+            }
+            if (SourceDom::isDeviceVisibilityCarrier($node->parentNode)) $wrappers[] = $node->parentNode;
+        }
+        return $wrappers;
+    }
+
+    /**
+     * A wrapper that did become a block hides its content itself: its one
+     * child need not say so again.
+     *
+     * @param array<int, array<string, mixed>> $innerBlocks
+     * @param array<string, mixed> $attrs
+     * @return array<int, array<string, mixed>>
+     */
+    private function withoutRepeatedDeviceVisibility(array $innerBlocks, array $attrs): array
+    {
+        $child = 1 === count($innerBlocks) ? reset($innerBlocks) : null;
+        if (! is_array($child) || ! is_array($child['attrs'] ?? null)) return $innerBlocks;
+        $childAttrs = $child['attrs'];
+        $repeated = array_filter(
+            array_intersect(SourceDom::tokens((string) ($childAttrs['className'] ?? '')), SourceDom::tokens((string) ($attrs['className'] ?? ''))),
+            static fn (string $class): bool => str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX) || str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX)
+        );
+        if (array() !== $repeated) {
+            $childAttrs['className'] = implode(' ', array_diff(SourceDom::tokens((string) $childAttrs['className']), $repeated));
+            if ('' === $childAttrs['className']) unset($childAttrs['className']);
+        }
+        $viewports = $childAttrs['metadata']['blockVisibility']['viewport'] ?? null;
+        if (is_array($viewports) && $viewports == ($attrs['metadata']['blockVisibility']['viewport'] ?? null)) {
+            unset($childAttrs['metadata']['blockVisibility']);
+            if (array() === $childAttrs['metadata']) unset($childAttrs['metadata']);
+        }
+        if ($childAttrs === $child['attrs']) return $innerBlocks;
+        // The saved markup names the class on the block's own root. Building the
+        // block again would lose what only that markup holds, such as a link.
+        $withoutClasses = static fn (mixed $html): mixed => array() === $repeated || ! is_string($html) ? $html : (string) preg_replace_callback(
+            '/^(\s*<[a-z][^>]*?)(\sclass=")([^"]*)"/i',
+            static function (array $root) use ($repeated): string {
+                $classes = implode(' ', array_diff(SourceDom::tokens($root[3]), $repeated));
+                return $root[1] . ('' === $classes ? '' : $root[2] . $classes . '"');
+            },
+            $html,
+            1
+        );
+        $child['attrs'] = $childAttrs;
+        if (isset($child['innerHTML'])) $child['innerHTML'] = $withoutClasses($child['innerHTML']);
+        if (isset($child['innerContent'][0])) $child['innerContent'][0] = $withoutClasses($child['innerContent'][0]);
+        return array(array_key_first($innerBlocks) => $child);
     }
 
     /**

@@ -54,6 +54,16 @@ foreach (array(
         $assert('var:preset|color|' . $white === ($attrs['style']['color']['text'] ?? null) && str_contains($tag, 'style="color:var(--wp--preset--color--' . $white . ')"') && !str_contains($tag, 'has-' . $white . '-color'), 'The literal binds to an inline preset variable, not a preset class.');
         $assert(0 === $plan['theme']['design_system']['metrics']['refusal_reasons']['state_variant'], 'No state-guarded palette literal is refused.');
     }),
+    'inline color presence selector' => array('.body[style*="color:"]{font-weight:700}', static function (string $markup, array $palette, array $plan, Closure $assert) use ($lightParagraph, $white): void {
+        [$attrs, $tag] = $lightParagraph($markup, $assert);
+        $assert('var:preset|color|' . $white === ($attrs['style']['color']['text'] ?? null) && str_contains($tag, 'style="color:var(--wp--preset--color--' . $white . ')"') && !isset($attrs['textColor']), 'The palette reference keeps the inline color declaration visible to the selector.');
+        $css = implode("\n", array_column($plan['assets'], 'content'));
+        $assert(str_contains($css, '[style*="color:"]') && str_contains($css, 'font-weight:700'), 'The stylesheet still reads the color declaration.');
+    }),
+    'value-sensitive inline color selector' => array('.body[style*="color:rgb(255"]{font-weight:700}', static function (string $markup, array $palette, array $plan, Closure $assert) use ($lightParagraph): void {
+        [$attrs, $tag] = $lightParagraph($markup, $assert);
+        $assert('rgb(255, 255, 255)' === ($attrs['style']['color']['text'] ?? null) && str_contains($tag, 'style="color:rgb(255, 255, 255)"'), 'A reader of the literal value still prevents binding.');
+    }),
     'overriding author rule' => array('.body{color:#fff!important}', static function (string $markup, array $palette, array $plan, Closure $assert): void {
         preg_match_all('/<!-- wp:paragraph .*?<\/p>/', $markup, $paragraphs);
         $assert(2 === count($paragraphs[0]) && !preg_match('/color:rgb\(|textColor/', implode('', $paragraphs[0])), 'Neither overridden inline colour is projected.');

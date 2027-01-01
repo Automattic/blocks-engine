@@ -13,6 +13,10 @@ declare(strict_types=1);
  *   finds the child by its place in the wrapper keeps the wrapper.
  * - So does a class the wrapper shares with the record: the overlay would
  *   remove it from the child that took it.
+ * - A rule for what is inside the child (`.note.note--sm .part`) reaches it
+ *   with and without the wrapper, unless it counts a step or names the wrapper.
+ * - A length in a custom property is resolved where it is read, not where the
+ *   wrapper states it.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -30,9 +34,9 @@ function rwfd_assert(bool $condition, string $message): void
 }
 
 $record = '{"desktop":"note","mobile":"note note--sm"}';
-$compile = static function (string $css, string $record = '{"desktop":"note","mobile":"note note--sm"}'): string {
+$compile = static function (string $css, string $record = '{"desktop":"note","mobile":"note note--sm"}', string $text = 'Order by noon'): string {
     $html = '<html><head><link rel="stylesheet" href="s.css"></head><body><header><p>Head</p></header><main data-blocks-engine-node-id="m"><p>Fresh bread daily</p>'
-        . '<div class="col" data-blocks-engine-node-id="w"><p class="note" ' . CaptureEvidence::DEVICE_CLASS . '="' . htmlspecialchars($record, ENT_QUOTES) . '" data-blocks-engine-node-id="c">Order by noon</p></div>'
+        . '<div class="col" data-blocks-engine-node-id="w"><p class="note" ' . CaptureEvidence::DEVICE_CLASS . '="' . htmlspecialchars($record, ENT_QUOTES) . '" data-blocks-engine-node-id="c">' . $text . '</p></div>'
         . '<p>Closed on Mondays</p></main></body></html>';
     $box = array('box' => array(8, 120, 1424, 40));
     return (string) (new ArtifactCompiler())->compile(array('files' => array(
@@ -53,5 +57,17 @@ rwfd_assert(1 === preg_match('~<!-- wp:paragraph (\{(?:(?!-->).)*\}) -->\s*<p[^>
 rwfd_assert($kept($compile($css . '.note--sm:first-child{letter-spacing:2px}')), 'a rule only the mobile class satisfies must keep the wrapper it reads');
 rwfd_assert($kept($compile($css . '.note--sm{margin-left:9px}')), 'a rule of a swapped class that sets more than text must keep the wrapper');
 rwfd_assert($kept($compile($css, '{"desktop":"note col","mobile":"note"}')), 'a class the overlay removes must not move onto the child');
+
+
+$part = static fn (string $rule, string $wrapper = ''): string => $compile($css . '.part{letter-spacing:0}' . $rule . ('' === $wrapper ? '' : '.col{' . $wrapper . '}'), $record, 'Order <b class="part" data-blocks-engine-node-id="b">by</b> noon');
+// Text with a format in it is the paragraph's own too, whatever the block writes it as.
+$alone = static fn (string $markup): bool => 1 === preg_match('~<p class="(?=[^"]*\bnote\b)(?=[^"]*\bcol\b)~', $markup);
+rwfd_assert($alone($part('.note.note--sm .part{letter-spacing:2px}')), 'a rule for what is inside the child should keep no wrapper');
+rwfd_assert($alone($part('.note.note--sm > .part{letter-spacing:2px}')), 'a step below the child should keep no wrapper');
+rwfd_assert(! $alone($part('main > .note--sm .part{letter-spacing:2px}')), 'a rule that would find the child a step higher must keep the wrapper');
+rwfd_assert(! $alone($part('.col .note--sm .part{letter-spacing:2px}')), 'a rule that names the wrapper must keep it');
+rwfd_assert(! $alone($part('div .note--sm .part{letter-spacing:2px}')), 'a rule the wrapper completes must keep it');
+rwfd_assert($alone($part('', '--lead:20px/1.4em serif')), 'a length in a custom property should keep no wrapper');
+rwfd_assert(! $alone($part('', 'text-indent:2em')), 'a length of the wrapper must not resolve against the font size of one device');
 
 echo "restated-wrapper-fold-device-class: ok\n";

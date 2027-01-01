@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 /** Native image leaves and the placement facts whose reference box stays there. */
 final class NativeImageLeafPresentation
@@ -28,10 +29,15 @@ final class NativeImageLeafPresentation
      */
     public static function withReplayedPictureLeaves(array $arms): array
     {
-        $exclusion = implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, self::LEAF_PATHS));
+        // `:not(:where(<figure> > img,<figure> > a > img))`: the images of a figure that has the rule itself.
+        $exclusion = '/(?<=[(,])((?:[^,()]|\([^()]*\))*\.wp-block-image)' . preg_quote(self::LEAF_PATHS[0], '/') . ',\1' . preg_quote(self::LEAF_PATHS[1], '/') . '/';
         $restated = array();
         foreach ( $arms as $arm ) {
-            $arm = str_replace($exclusion, $exclusion . ',' . str_replace('> img', '> :where(picture) > img', $exclusion), $arm);
+            $arm = preg_replace_callback(
+                $exclusion,
+                static fn (array $match): string => $match[0] . ',' . str_replace('> img', '> :where(picture) > img', $match[0]),
+                $arm
+            ) ?? $arm;
             $restated[] = $arm;
             $leaf = self::leafOffset($arm);
             if ( null !== $leaf ) {
@@ -39,6 +45,55 @@ final class NativeImageLeafPresentation
             }
         }
         return $restated;
+    }
+
+    /**
+     * Let engine rules for the image leaf reach it inside a replayed `<picture>`.
+     *
+     * Every `figure > img` also gets its `figure > picture > img` form, which
+     * weighs the same, so the cascade between these rules stays as it was.
+     */
+    public static function reachingReplayedPictures(string $css): string
+    {
+        if ( 1 !== preg_match('/>\s*img(?![\w-])/', $css) ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body): string {
+            $arms = 1 === preg_match('/>\s*img(?![\w-])/', $prelude) ? CssStylesheetTransformer::splitSelectorList($prelude) : null;
+            $restated = array();
+            foreach ( $arms ?? array() as $arm ) {
+                $restated[] = $arm;
+                // A negated leaf would exclude less here, not reach more.
+                if ( 1 !== preg_match('/:not\([^)]*>\s*img(?![\w-])/', $arm) ) {
+                    $restated[] = preg_replace('/>\s*img(?![\w-])/', '>:where(picture)>img', $arm) ?? $arm;
+                }
+            }
+            return (null === $arms ? $prelude : implode(',', array_unique($restated))) . '{' . $body . '}';
+        });
+    }
+
+    /**
+     * Hand what the figure, or its link, leaves to the image through the
+     * replayed `<picture>` between them. An image reads `inherit` from its
+     * parent, and none of these properties is inherited by default. That
+     * picture has no box, so it draws nothing of what it hands on.
+     */
+    public static function replayedPictureRelayCss(): string
+    {
+        $properties = array( 'object-fit', 'object-position', 'border-radius', 'width', 'height', 'vertical-align', 'position', 'inset', 'z-index', ...EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT );
+
+        return ':where(.blocks-engine-image picture[style*="display:contents"]){' . implode(';', array_map(static fn (string $property): string => $property . ':inherit', $properties)) . '}';
+    }
+
+    /**
+     * Whether the theme puts a boxless `<picture>` around an image that had
+     * none in the source ({@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeviceImageSources}).
+     * The image was lowered as a plain one: its figure holds its look. Around an
+     * authored picture the image keeps its own, so its page needs none of these rules.
+     */
+    public static function addsPicture(string $serializedBlocks): bool
+    {
+        return str_contains($serializedBlocks, '"picture":{"style":"display:contents"}');
     }
 
     /** Whether the theme replays a `<picture>` around an image of this serialized markup. */

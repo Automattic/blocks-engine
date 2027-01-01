@@ -565,7 +565,7 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
     public function elementMatchesRuntimeSelector(DOMElement $element, string $selector): bool
     {
-        return RuntimeSelectorVocabulary::matchesElement($element, $selector, array_merge(array( 'canvas', 'svg' ), self::RUNTIME_TAG_SELECTORS));
+        return RuntimeSelectorVocabulary::matchesElement($element, $selector, array( 'canvas', 'svg', ...self::RUNTIME_TAG_SELECTORS ));
     }
 
     /**

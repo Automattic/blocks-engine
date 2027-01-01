@@ -202,7 +202,8 @@ PHP;
      * at every source width. Core's content filter would offer the materialized
      * attachment's generated renditions as srcset candidates, so a narrow
      * viewport decodes resized bytes the source never served. Such an image
-     * keeps its single `src`, also when metadata records its loading hints;
+     * keeps its single `src`, also when metadata records its loading hints or
+     * the sources of a picture around it, whose image has one file of its own;
      * images the importer did not lower (no `blocks-engine-image` figure),
      * replaced images and authored families keep core behavior.
      */
@@ -210,7 +211,7 @@ PHP;
 $blocks_engine_single_source_images = new ArrayObject();
 add_filter( 'render_block_core/image', static function ( string $content, array $block ) use ( $blocks_engine_single_source_images ): string {
     $selection = $block['attrs']['metadata']['blocksEngineImageSelection'] ?? null;
-    if ( is_array( $selection ) && ( ! isset( $selection['src'] ) || array_intersect_key( $selection, array( 'srcset' => 1, 'picture' => 1, 'sources' => 1, 'generatedCandidates' => 1 ) ) ) ) return $content;
+    if ( is_array( $selection ) && ( ! isset( $selection['src'] ) || array_intersect_key( $selection, array( 'srcset' => 1, 'generatedCandidates' => 1 ) ) ) ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'FIGURE' ) || ! $tag->has_class( 'blocks-engine-image' ) ) return $content;
     if ( ! $tag->next_tag( 'IMG' ) || null !== $tag->get_attribute( 'srcset' ) ) return $content;
@@ -519,6 +520,10 @@ PHP;
             $lines[] = self::ACCORDION_ICON_RENDERER;
         }
         self::serve($lines, $served, $units, 'accordion_icons');
+        if (self::markupContains($documents, RenderMetadataVocabulary::DEVICE_DISCLOSURE)) {
+            $lines[] = DeviceDisclosureRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'device_disclosures');
         if (self::markupContains($documents, 'blocksEngineInlineSvg')) {
             $lines[] = InlineSvgImageRuntime::source();
         }
@@ -529,6 +534,9 @@ PHP;
         // An image map is render state core/image cannot save, like a selection.
         if (self::markupContains($documents, 'blocksEngineImageMap')) {
             $lines[] = ImageMapRuntime::source();
+        }
+        if (self::markupContains($documentsWithMenus, RenderMetadataVocabulary::INLINE_IMAGE_SOURCES)) {
+            $lines[] = InlineImageSourcesRuntime::source();
         }
         self::serve($lines, $served, $units, 'image_selection');
         $iframeEmbeds = IframeEmbedRuntime::source($documents, $tokens);
@@ -658,15 +666,20 @@ PHP;
         if (array() !== $stylesheetAttributes) {
             $bodies = array_values(array_unique($stylesheetAttributes, SORT_REGULAR));
             $indices = array_map(static fn(array $state): int => array_search($state, $bodies, true), $stylesheetAttributes);
+            // Read by the first stylesheet link a request prints.
+            $lines[] = '$blocks_engine_stylesheet_attribute_tables = static function (): array {';
             $lines[] = '$blocks_engine_stylesheet_attribute_bodies = ' . var_export($bodies, true) . ';';
             $lines[] = '$blocks_engine_stylesheet_attributes = ' . var_export($indices, true) . ';';
-            $lines[] = "add_filter( 'style_loader_tag', static function ( string \$html, string \$handle ) use ( \$blocks_engine_stylesheet_attributes, \$blocks_engine_stylesheet_attribute_bodies ): string {";
+            $lines[] = 'return array( $blocks_engine_stylesheet_attributes, $blocks_engine_stylesheet_attribute_bodies );';
+            $lines[] = '};';
+            $lines[] = "add_filter( 'style_loader_tag', static function ( string \$html, string \$handle ) use ( \$blocks_engine_stylesheet_attribute_tables ): string {";
+            $lines[] = '    static $tables; [ $blocks_engine_stylesheet_attributes, $blocks_engine_stylesheet_attribute_bodies ] = $tables ??= $blocks_engine_stylesheet_attribute_tables();';
             $lines[] = "    \$index = \$blocks_engine_stylesheet_attributes[ \$handle ] ?? null; if ( null === \$index ) return \$html; \$state = \$blocks_engine_stylesheet_attribute_bodies[ \$index ]; \$tag = new WP_HTML_Tag_Processor( \$html ); if ( \$tag->next_tag( 'LINK' ) ) { foreach ( \$state as \$attribute => \$value ) \$tag->set_attribute( \$attribute, \$value ); } return \$tag->get_updated_html();";
             $lines[] = "}, 10, 2 );";
             // Concatenating hosts print one combined link per media group and
             // skip style_loader_tag, which would drop the attributes above:
             // device markers, stylesheet-set titles and disabled states.
-            $lines[] = "add_filter( 'css_do_concat', static function ( \$do_concat, \$handle ) use ( \$blocks_engine_stylesheet_attributes ) { return isset( \$blocks_engine_stylesheet_attributes[ \$handle ] ) ? false : \$do_concat; }, 10, 2 );";
+            $lines[] = "add_filter( 'css_do_concat', static function ( \$do_concat, \$handle ) use ( \$blocks_engine_stylesheet_attribute_tables ) { static \$tables; [ \$blocks_engine_stylesheet_attributes ] = \$tables ??= \$blocks_engine_stylesheet_attribute_tables(); return isset( \$blocks_engine_stylesheet_attributes[ \$handle ] ) ? false : \$do_concat; }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'stylesheet_attributes');
         $sourceText = PrevailingTextStyles::restyleRuntime($stylesheetEnqueues);
@@ -676,9 +689,16 @@ PHP;
         self::serve($lines, $served, $units, 'device_stylesheet_fallback');
         $templateAssetTokens = self::templateAssetTokens($tokens, $documents, $fallbacks);
         if (array() !== $templateAssetTokens) {
+            // Read by the first template or part that holds a token.
+            $lines[] = '$blocks_engine_template_asset_tables = static function (): array {';
             $lines[] = '$blocks_engine_template_asset_tokens = ' . var_export($templateAssetTokens, true) . ';';
             $lines[] = '$blocks_engine_template_attachment_ids = array();';
-            $lines[] = '$blocks_engine_resolve_template_assets = static function ( string $content ) use ( $blocks_engine_template_asset_tokens, $blocks_engine_template_attachment_ids ): string {';
+            $lines[] = 'return array( $blocks_engine_template_asset_tokens, $blocks_engine_template_attachment_ids );';
+            $lines[] = '};';
+            $lines[] = '$blocks_engine_resolve_template_assets = static function ( string $content ) use ( $blocks_engine_template_asset_tables ): string {';
+            // Not the whole prefix: a host refuses a theme file that holds a token without a file.
+            $lines[] = "    if ( ! str_contains( \$content, '{{' ) ) return \$content;";
+            $lines[] = '    static $tables; [ $blocks_engine_template_asset_tokens, $blocks_engine_template_attachment_ids ] = $tables ??= $blocks_engine_template_asset_tables();';
             // A file-system path and a URL path are different encodings of the
             // same name: a literal `%` (or a `+`, which some serving layers
             // decode to a space) in a captured file name resolves on some hosts
@@ -770,16 +790,18 @@ PHP;
             // identifies each generated sheet by that hash in its URL.
             $capturedBase = in_array(true, array_column($files, 'captured_base'), true);
             $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0) | ($file['captured_base'] ? 4 : 0)), $files);
+            // Read only where the editor asks for a document's styles.
+            $lines[] = '$blocks_engine_presentation_styles = static function (): array {';
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
             $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
             $lines[] = '$blocks_engine_presentation_slugs = ' . BootstrapData::literal($slugSets) . ';';
             $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($runs) . ';';
             $lines[] = '$blocks_engine_presentation_sequence = array();';
-            // functions.php runs in the global scope: only $entry, $style and
-            // $scope are borrowed there.
             $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( array_chunk( $entry[0], 2 ) as $style ) foreach ( (array) $entry[1] as $scope ) {';
             $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 )" . ($capturedBase ? ", 'captured_base' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 4 )" : '') . ", 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
             $lines[] = '}';
+            $lines[] = 'return $blocks_engine_presentation_sequence;';
+            $lines[] = '};';
             $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor, string \$donor = '' ): bool {";
             if ($capturedBase && array() !== $donors) $lines[] = "    if ( '' !== \$donor && \$style['captured_base'] ) return false;";
             $lines[] = "    \$matches = \$site_editor; if ( ! \$matches && \$post instanceof WP_Post ) foreach ( \$style['scopes'] as \$scope ) {";
@@ -803,8 +825,9 @@ PHP;
             // editor-only CSS are enqueued only on that pass, so they never
             // style the outer admin document and are never inlined into the
             // editor settings payload.
-            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_sequence, \$blocks_engine_presentation_matches" . (array() === $leads ? '' : ', $blocks_engine_enqueue_style') . " ): void {";
+            $lines[] = "add_action( 'enqueue_block_assets', static function () use ( \$blocks_engine_presentation_styles, \$blocks_engine_presentation_matches" . (array() === $leads ? '' : ', $blocks_engine_enqueue_style') . " ): void {";
             $lines[] = "    \$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null; \$site_editor = \$screen instanceof WP_Screen && 'site-editor' === \$screen->base; if ( ! \$site_editor && ( ! \$screen instanceof WP_Screen || ! in_array( \$screen->base, array( 'post', 'post-new' ), true ) ) ) return; \$post = \$GLOBALS['post'] ?? null;";
+            $lines[] = '    $blocks_engine_presentation_sequence = $blocks_engine_presentation_styles();';
             $lines[] = "    \$canvas = ! wp_should_load_block_editor_scripts_and_styles();";
             // One document's canvas replays its ordered instances. The site
             // editor and shared template parts span routes, so they load each
@@ -1307,7 +1330,9 @@ PHP;
         preg_match_all("/^(?:add_filter|add_action|remove_action|remove_filter)\\( '([^']+)'/m", $source, $hooks);
         $report = array();
         foreach ($hooks[1] as $hook) $report[] = array('hook' => $hook, 'feature' => $feature);
-        $units[] = array('source' => $source . "\n", 'report' => $report);
+        // The heading names the feature for a reader, and for a host that keeps
+        // each part of the bootstrap in a file of its own.
+        $units[] = array('source' => '/* Theme runtime: ' . str_replace('_', ' ', $feature) . ". */\n" . $source . "\n", 'report' => $report);
     }
 
     /** @param array<int,array<string,mixed>> ...$documents Templates, parts and pages. */

@@ -130,4 +130,18 @@ $weight = static function (string $body) use ($css, $assert): array {
 };
 $assert(($weight('margin-left:40px') <=> $weight('margin-inline:.5em 0')) > 0, 'The inline list indent outranks the stylesheet margin.');
 
+// Desktop states a centred column and a side padding of its own; phones state neither.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Device shorthand</title><style>.box{padding:24px 18px}</style></head><body><main><h1>Title</h1>'
+        . '<div class="column" style="max-width:940px;margin:20px auto" data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;--gap:1px&quot;}"><p>One</p></div>'
+        . '<div class="box" style="padding-left:36px;padding-right:36px" data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;&quot;}"><p>Two</p><p>Three</p></div></main></body></html>'),
+))->toArray();
+$css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+$assert(1 === preg_match('/([^{}]+)\{margin-left:auto !important;margin-right:auto !important\}/', $css, $centred), 'The automatic side margins of an inline shorthand reach the stylesheet.');
+$assert(str_contains($centred[1], ':not([data-blocks-engine-capture-selected-document="mobile"])'), 'They stop on the device that drops them.');
+$assert(1 === preg_match('/<div class="[^"]*\bbox\b[^"]*" style="([^"]*)"/', (string) $result['serialized_blocks'], $box), 'The padded box keeps a style of its own.');
+$padding = SourceDeclarations::parse($box[1]);
+$assert('36px' === ($padding['padding-left'] ?? '') && '36px' === ($padding['padding-right'] ?? ''), 'An inline padding phones do not have stays on the block.');
+
 fwrite(STDOUT, "Device inline geometry contract passed\n");

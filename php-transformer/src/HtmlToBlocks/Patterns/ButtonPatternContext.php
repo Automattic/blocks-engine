@@ -466,6 +466,12 @@ final class ButtonPatternContext
         return true;
     }
 
+    /** Whether the capture recorded what pressing the button does. */
+    public function hasCapturedAction(DOMElement $button): bool
+    {
+        return null !== $this->session?->capturedButtonAction($button);
+    }
+
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
         return $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false;

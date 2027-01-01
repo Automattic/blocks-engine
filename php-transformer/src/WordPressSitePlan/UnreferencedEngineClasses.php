@@ -326,7 +326,7 @@ final class UnreferencedEngineClasses
     }
 
     /** @param list<array{operator:string,value:string,insensitive:bool,excluded:list<string>}> $predicates */
-    private static function sameMatches(array $predicates, string $before, string $after): bool
+    public static function sameMatches(array $predicates, string $before, string $after): bool
     {
         foreach ($predicates as $predicate) {
             if (self::matches($predicate, $before) !== self::matches($predicate, $after)) return false;

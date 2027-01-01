@@ -79,14 +79,14 @@ foreach (array(
 // whole photo instead of a crop. A crop has the shape of a box it was cut for;
 // a file of another shape is no crop, and a frame around it would letterbox it.
 $captured = str_replace(array('<wow-image ', '<img '), array('<wow-image data-blocks-engine-node-id="n1" ', '<img data-blocks-engine-node-id="n2" '), $page($fill));
-$evidence = static function (int $width, int $height) use ($captured): array {
+$evidence = static function (int $width, int $height, ?string $html = null) use ($captured): array {
     $chunk = static fn (string $type, string $bytes): string => pack('N', strlen($bytes)) . $type . $bytes . pack('N', crc32($type . $bytes));
     $png = "\x89PNG\r\n\x1a\n" . $chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 0, 0, 0, 0))
         . $chunk('IDAT', (string) gzcompress(str_repeat(str_repeat("\0", $width + 1), $height))) . $chunk('IEND', '');
     $box = array('box' => array(0, 0, 1440, 400), 'viewports' => array('mobile' => array('box' => array(0, 0, 390, 400))));
     return array(
         array('path' => 'media/room.avif', 'mime_type' => 'image/png', 'content_base64' => base64_encode($png)),
-        box_tree_fixture_sidecar('index.html', $captured, array('n1' => $box, 'n2' => $box)),
+        box_tree_fixture_sidecar('index.html', $html ?? $captured, array('n1' => $box, 'n2' => $box)),
     );
 };
 foreach (array(
@@ -99,6 +99,19 @@ foreach (array(
     frvb_assert(str_contains($result['markup'], '<!-- wp:image '), $case . ' must stay a core image');
     frvb_assert($framed === (null !== $viewBox($result)), $case . ($framed ? ' must regain the original frame' : ' must not be letterboxed by a view box'));
 }
+
+// A phone that loads a crop of its own cannot use the size WordPress writes on
+// the image, which is the default file's: its frame comes from its own file.
+$framing = static function (int $width, int $height) use ($evidence, $captured, $compile): string {
+    $offered = preg_replace('~<img [^>]*>~', '<picture data-blocks-engine-capture-device-sources="" style="display:contents"><source media="(max-width:320px)" srcset="/media/room-phone.avif">$0</picture>', $captured);
+    [$room, $boxes] = $evidence(1440, 400, $offered);
+    [$phone] = $evidence($width, $height);
+    $result = $compile($offered, array($room, array('path' => 'media/room-phone.avif') + $phone, $boxes));
+    frvb_assert(str_contains($result['markup'], '"sources":[{"media":"(max-width:320px)"') && 1 === preg_match('/ img\{object-view-box:/', $result['styles']), 'both files belong to one framed image: ' . $result['markup']);
+    return 1 === preg_match('/@media \(max-width:320px\)\{\.be-inline-geometry-[a-f0-9]+ picture img\{object-view-box:([^}]+)\}\}/', $result['styles'], $rule) ? $rule[1] : '';
+};
+frvb_assert('inset(calc(min(0, 1 - 0.975 / (1920 / 1280)) * 50%) calc(min(0, 1 - (1920 / 1280) / (0.975)) * 50%))' === $framing(780, 800), 'the phone crop regains the original frame by its own shape: ' . $framing(780, 800));
+frvb_assert('none' === $framing(700, 300), 'a whole photo for the phone gets no frame: ' . $framing(700, 300));
 
 // An import compiles page by page and passes media by reference.
 [$photo, $boxes] = $evidence(700, 300);

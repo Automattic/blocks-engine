@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -82,6 +83,35 @@ final class SourceDeclarations
     public static function inline(DOMElement $element): array
     {
         return self::parse(SourceDom::attr($element, 'style'));
+    }
+
+    /**
+     * State a declaration on the element's own `style`, on every device.
+     *
+     * A device with an inline style of its own ({@see CaptureEvidence::DEVICE_INLINE})
+     * replaces the whole attribute, so its record states the declaration too.
+     * Only for what is proven to hold on all of them.
+     */
+    public static function addInline(DOMElement $element, string $declaration): void
+    {
+        $element->setAttribute('style', self::added($element->getAttribute('style'), $declaration));
+        $record = $element->getAttribute(CaptureEvidence::DEVICE_INLINE);
+        if ('' !== $record) $element->setAttribute(CaptureEvidence::DEVICE_INLINE, self::addedOnDevices($record, $declaration));
+    }
+
+    /** A record of the inline style each device has ({@see CaptureEvidence::DEVICE_INLINE}), with the declaration on all of them. */
+    public static function addedOnDevices(string $record, string $declaration): string
+    {
+        $devices = json_decode($record, true);
+        if (! is_array($devices)) return $record;
+        foreach ($devices as $device => $style) if (is_string($style)) $devices[$device] = self::added($style, $declaration);
+        return json_encode($devices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    private static function added(string $style, string $declaration): string
+    {
+        $style = rtrim(trim($style), ';');
+        return ('' === $style ? '' : $style . ';') . $declaration;
     }
 
     /**
@@ -241,6 +271,17 @@ final class SourceDeclarations
         }
 
         return $base;
+    }
+
+    /**
+     * Whether a style states a property itself or through `margin` or `padding`.
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function declares(array $declarations, string $property): bool
+    {
+        return isset($declarations[$property])
+            || ( 1 === preg_match('/^(margin|padding)-(?:top|right|bottom|left)$/', $property, $match) && isset($declarations[$match[1]]) );
     }
 
     public static function isAllReset(string $value): bool

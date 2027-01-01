@@ -300,8 +300,8 @@ final class BoxTree
 
     /**
      * The page document's id in a node attribute value, or '' when it holds
-     * none. A dialog's one copy may carry `<page id> <state id>`: its place in
-     * the page's sidecar and in the evidence of its opened state.
+     * none. A dialog's one copy may carry `<page id> <state id>…`: its place in
+     * the page's sidecar and in the evidence of each opened state.
      */
     public static function pageNodeId(string $value): string
     {
@@ -309,12 +309,21 @@ final class BoxTree
         return self::isStateNodeId($id) ? '' : $id;
     }
 
-    /** The opened state's id in a node attribute value, or '' when it holds none. */
+    /** The opened state's id in a node attribute value, the last of several, or '' when it holds none. */
     public static function stateNodeId(string $value): string
     {
-        $ids = preg_split('/\s+/', trim($value)) ?: array();
-        $id = (string) end($ids);
-        return self::isStateNodeId($id) ? $id : '';
+        return (string) (array_reverse(self::stateNodeIds($value))[0] ?? '');
+    }
+
+    /**
+     * Every opened state's id in a node attribute value: one copy of a dialog
+     * that serves several devices names the state each of them observed.
+     *
+     * @return list<string>
+     */
+    public static function stateNodeIds(string $value): array
+    {
+        return array_values(array_filter(preg_split('/\s+/', trim($value)) ?: array(), self::isStateNodeId(...)));
     }
 
     /** Whether an id numbers a node of a captured state (`state-<hash>:n<index>`), never one of a page document. */

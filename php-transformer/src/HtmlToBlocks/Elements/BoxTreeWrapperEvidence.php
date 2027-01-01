@@ -40,7 +40,9 @@ use DOMText;
  * A projected dialog's elements may also carry the id of their opened state
  * ({@see BoxTree::stateNodeId()}). The wrapper proofs then read the opened
  * boxes at the viewports where the page shows none of the dialog; a viewport
- * neither observed is missing, as it is for page content. Readers of the
+ * neither observed is missing, as it is for page content, unless a proof
+ * shows by the rules that the element is laid out there as at the next wider
+ * one ({@see self::withStandIns()}). Readers of the
  * resting page's layout ({@see self::renderedBoxes()} and its peers) never
  * read an opened state.
  */
@@ -89,6 +91,12 @@ final class BoxTreeWrapperEvidence
     /** @var \SplObjectStorage<DOMElement, array<string, mixed>> Nodes of elements that carry an opened state's id. */
     private \SplObjectStorage $openedNodes;
 
+    /** @var \SplObjectStorage<DOMElement, array<string, string>> Unobserved viewports of an opened element, each with the one that stands in for it. */
+    private \SplObjectStorage $standIns;
+
+    /** Whether stand-ins are read, for the proof under way. */
+    private bool $readsStandIns = false;
+
     /**
      * Bound source elements and their node ids. Strong references keep each
      * element's PHP object, and so its identity, alive for the transform.
@@ -111,6 +119,7 @@ final class BoxTreeWrapperEvidence
     public function __construct(array $tree = array(), array $stateTrees = array())
     {
         $this->openedNodes = new \SplObjectStorage();
+        $this->standIns = new \SplObjectStorage();
         $this->boundIds = new \SplObjectStorage();
         $this->omitted = new \SplObjectStorage();
         $tree = BoxTree::read($tree);
@@ -162,8 +171,9 @@ final class BoxTreeWrapperEvidence
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
             if (! $element instanceof DOMElement || ! $element->hasAttribute(BoxTree::NODE_ATTRIBUTE)) continue;
             $value = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
-            $stateId = BoxTree::stateNodeId($value);
-            if (isset($this->stateNodes[$stateId])) $opened[$stateId][] = $element;
+            foreach (BoxTree::stateNodeIds($value) as $stateId) {
+                if (isset($this->stateNodes[$stateId])) $opened[$stateId][] = $element;
+            }
             $id = BoxTree::pageNodeId($value);
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
@@ -227,11 +237,66 @@ final class BoxTreeWrapperEvidence
                 }
             }
             foreach ($elements as $id => $element) {
+                // A copy that serves several devices has a state for each of them:
+                // the first one, of the page's own device, stands where two saw one viewport.
+                $observed = $this->openedNodes->offsetExists($element) ? $this->openedNodes[$element]['opened'] : array();
                 $node = $this->pageNode($element) ?? array('viewports' => array());
-                $node['viewports'] = array_diff_key($this->stateNodes[$id], $shown) + $node['viewports'];
+                $node['opened'] = $observed + array_diff_key($this->stateNodes[$id], $shown);
+                $node['viewports'] = $node['opened'] + $node['viewports'];
                 $this->openedNodes[$element] = $node;
             }
+            foreach ($elements as $element) {
+                $standIns = $this->viewportsStoodInFor(array_diff_key($this->openedNodes[$element]['opened'], $shown), $shown);
+                if (array() !== $standIns) $this->standIns[$element] = $standIns;
+            }
         }
+    }
+
+    /**
+     * The viewports no opened state was observed at, each with the next wider
+     * one that was, where a narrower one was observed too.
+     *
+     * @param array<string, mixed> $opened
+     * @param array<string, true> $shown Viewports at which the page itself shows the dialog.
+     * @return array<string, string>
+     */
+    private function viewportsStoodInFor(array $opened, array $shown): array
+    {
+        $standIns = array();
+        $observed = array_intersect_key($this->viewportWidths, $opened);
+        foreach (array_diff_key($this->viewportWidths, $opened, $shown) as $viewport => $width) {
+            $wider = array_filter($observed, static fn (float $other): bool => $other > $width);
+            if (array() === $wider || count($wider) === count($observed)) continue;
+            $standIns[$viewport] = (string) array_search(min($wider), $wider, true);
+        }
+        return $standIns;
+    }
+
+    /**
+     * Runs a proof that may read, for a viewport an opened state was not
+     * observed at, the observation that stands in for it. The proof has to
+     * show by the rules that the element is laid out alike at both
+     * ({@see self::standInViewports()}); no other reader sees a stand-in.
+     *
+     * @template T
+     * @param \Closure(): T $proof
+     * @return T
+     */
+    public function withStandIns(\Closure $proof): mixed
+    {
+        $before = $this->readsStandIns;
+        $this->readsStandIns = true;
+        try {
+            return $proof();
+        } finally {
+            $this->readsStandIns = $before;
+        }
+    }
+
+    /** @return array<string, string> The viewports of the element read from another viewport, with that one. */
+    public function standInViewports(DOMElement $element): array
+    {
+        return $this->standIns->offsetExists($element) ? $this->standIns[$element] : array();
     }
 
     /** The bound source document's inline script text: what page scripts may read. */
@@ -318,7 +383,7 @@ final class BoxTreeWrapperEvidence
                 foreach (array('top', 'right', 'bottom', 'left') as $side) {
                     $offset = self::style($styles, $side);
                     // The offset moves with the position, from the same containing block.
-                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
+                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->offsetTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
                 }
                 if ($this->containsOutOfFlowFor($wrapper, $viewport) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'containing_block');
             } elseif ('static' !== $position) {
@@ -1053,6 +1118,22 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /** Whether nothing of the element is seen or takes part in the layout around it: where its boxes land shows nowhere. */
+    public function isUnseenBesideContent(DOMElement $element): bool
+    {
+        return $this->isOmitted($element) || $this->isUnseenOverlay($element) || $this->isUnseenOutOfFlowTree($element);
+    }
+
+    /** Whether the element has a height at every captured viewport. */
+    public function hasHeight(DOMElement $element): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($this->node($element) ?? array(), $viewport);
+            if (null === $observation || $observation['border_box']['height'] <= 0.0) return false;
+        }
+        return array() !== $this->viewports;
+    }
+
     /** Classify the observed geometry, not selector or site names. */
     private static function geometryKind(array $styles): string
     {
@@ -1146,9 +1227,48 @@ final class BoxTreeWrapperEvidence
     /** Elements read for the containing block a wrapper gives up, for tests that count work. */
     public static int $containingBlockReads = 0;
 
+    /** The widest border a picture that fills its frame may have around it. */
+    private const PICTURE_BORDER = 4.0;
+
+    /** Whether the picture is the frame's box, but for a thin border, at every captured viewport. */
+    public function pictureFills(DOMElement $frame, DOMElement $picture): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($frame) ?? array(), $viewport)['border_box'] ?? null;
+            $inner = self::observation($this->node($picture) ?? array(), $viewport)['border_box'] ?? null;
+            if (null === $outer || null === $inner || $inner['width'] <= 0.0 || $inner['height'] <= 0.0) return false;
+            foreach (array(array('x', 'width'), array('y', 'height')) as [$start, $size]) {
+                if (abs($inner[$start] - $outer[$start]) > self::PICTURE_BORDER || abs($inner[$start] + $inner[$size] - $outer[$start] - $outer[$size]) > self::PICTURE_BORDER) return false;
+            }
+        }
+        return array() !== $this->viewports;
+    }
+
     /**
-     * A relative containing block moves only onto an unpositioned equal
-     * padding box. The wrapper's own offsets may move with it: they shifted
+     * Whether the wrapper's relative offset can move with its position onto a
+     * child of the same box: the containing block moves with it, or nothing
+     * the capture placed was placed against it.
+     */
+    public function offsetTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($this->positionTransfersTo($wrapper, $child)) return true;
+        if (! $this->sharesBorderBox($wrapper, $child) || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport)['used_styles'] ?? array();
+            $inner = self::observation($this->node($child) ?? array(), $viewport)['used_styles'] ?? array();
+            if ('relative' !== self::style($outer, 'position') || ! in_array(self::style($inner, 'position'), array('static', 'relative'), true)
+                || 'auto' !== self::style($outer, 'z-index') || 'auto' !== self::style($inner, 'z-index') || $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                $offset = self::style($inner, $side);
+                if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A relative containing block moves only onto an equal padding box that
+     * has no offset of its own: unpositioned, or itself relative. The wrapper's own offsets may move with it: they shifted
      * both boxes alike, and shift the child as far from the same place.
      */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
@@ -1261,7 +1381,7 @@ final class BoxTreeWrapperEvidence
             $inner = self::observation($childNode, $viewport);
             if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
             $styles = $inner['used_styles'];
-            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || 'static' !== self::style($styles, 'position')
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($styles, 'float') || 'auto' !== self::style($styles, 'z-index')) return false;
             if (('visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y')) && $this->containsOutOfFlowFor($wrapper, $viewport)) return false;
             foreach (array('top', 'right', 'bottom', 'left') as $side) {
@@ -1407,7 +1527,8 @@ final class BoxTreeWrapperEvidence
             if (! self::zeroLength(self::style($child, 'margin-' . $side))) return false;
         }
         foreach (array('grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end') as $property) {
-            if (self::style($item, $property) !== self::style($child, $property)) return false;
+            // A child that names no line lands in the only area the grid has.
+            if (! in_array(self::style($child, $property), array('auto', self::style($item, $property)), true)) return false;
         }
         foreach (array('justify-self' => 'justify-items', 'align-self' => 'align-items') as $property => $items) {
             $default = trim(str_replace('legacy', '', self::style($grid, $items)));
@@ -1972,6 +2093,86 @@ final class BoxTreeWrapperEvidence
         return 1 === count($colors) ? (string) array_key_first($colors) : null;
     }
 
+    /** Whether the capture recorded the element at every captured viewport. */
+    public function isObserved(DOMElement $element): bool
+    {
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            if (null === self::observation($node, $viewport)) return false;
+        }
+        return array() !== $this->viewports;
+    }
+
+    /**
+     * The one solid colour `$layer`, the first child of `$box`, lays behind the
+     * rest of the box at every captured viewport, or null.
+     *
+     * The box paints no background, border, radius or generated box, and holds
+     * no text of its own. The layer is absolutely placed over exactly the
+     * box, is not stacked, clipped to a shape or given an effect, and one box
+     * of its tree covers it with the colour; nothing else in it paints. The
+     * layer is painted after the box's in-flow content and before what is
+     * positioned after it, so every other rendered child of the box has to be
+     * positioned, and nothing in the box may be stacked below it.
+     */
+    public function coveringLayerColor(DOMElement $box, DOMElement $layer): ?string
+    {
+        $boxNode = $this->node($box);
+        if (null === $boxNode || $layer->parentNode !== $box || ! $this->generatedBoxesAreEmpty($box)) return null;
+        $siblings = array();
+        foreach ($box->childNodes as $child) {
+            if ($child instanceof DOMText && '' !== trim($child->data)) return null;
+            if (! $child instanceof DOMElement || $child->isSameNode($layer)) continue;
+            $siblings[] = $child;
+        }
+        $parts = array($layer, ...SourceDom::descendantElements($layer));
+        $colors = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($boxNode, $viewport);
+            if (null === $observation || $observation['border_box']['width'] <= 0.0) return null;
+            $styles = $observation['used_styles'];
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                || ! in_array(self::style($styles, 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)
+                || ! self::transparent(self::style($styles, 'background-color')) || 'none' !== self::style($styles, 'background-image')
+                || 'text' === self::style($styles, 'background-clip') || '0px' !== self::style($styles, 'border-radius')) return null;
+            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+                if (! self::noBorder(self::style($styles, $property))) return null;
+            }
+            $color = null;
+            foreach ($parts as $part) {
+                $node = $this->node($part);
+                $own = null === $node ? null : self::observation($node, $viewport);
+                if (null === $own || ! $this->generatedBoxesAreEmpty($part)) return null;
+                $painted = $own['used_styles'];
+                if ('none' === self::style($painted, 'animation-name') || '' === self::style($painted, 'animation-name') || 'normal' === self::style($painted, 'animation-name')) {
+                    $unclipped = array('overflow-x' => 'visible', 'overflow-y' => 'visible', 'background-color' => 'transparent') + $painted;
+                } else return null;
+                if (null !== self::paintReason($unclipped) || 'visible' !== self::style($painted, 'visibility')
+                    || 'auto' !== self::style($painted, 'z-index') || '0px' !== self::style($painted, 'border-radius')
+                    || ! in_array(self::style($painted, 'mix-blend-mode'), array('', 'normal'), true)) return null;
+                if ($part->isSameNode($layer) && ('absolute' !== self::style($painted, 'position') || ! self::sameBox($observation['border_box'], $own['border_box']))) return null;
+                if (self::transparent(self::style($painted, 'background-color'))) continue;
+                if (null !== $color || in_array(self::style($painted, 'display'), array('', 'none', 'contents'), true) || ! self::sameBox($observation['border_box'], $own['border_box'])) return null;
+                $color = self::solidColor(self::style($painted, 'background-color'));
+                if (null === $color) return null;
+            }
+            if (null === $color) return null;
+            $colors[$color] = true;
+            foreach ($siblings as $sibling) {
+                $node = $this->node($sibling);
+                $beside = null === $node ? null : self::observation($node, $viewport);
+                if (null === $beside) return null;
+                if ('none' !== self::style($beside['used_styles'], 'display') && ! in_array(self::style($beside['used_styles'], 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)) return null;
+                foreach (array($sibling, ...SourceDom::descendantElements($sibling)) as $element) {
+                    $inside = self::observation($this->node($element) ?? array(), $viewport);
+                    if (null !== $inside && str_starts_with(self::style($inside['used_styles'], 'z-index'), '-')) return null;
+                }
+            }
+        }
+        return 1 === count($colors) ? (string) array_key_first($colors) : null;
+    }
+
     private static function transparent(string $color): bool
     {
         return in_array($color, array('transparent', 'rgba(0,0,0,0)', 'color(srgb 0 0 0 / 0)'), true);
@@ -2177,6 +2378,32 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Whether the wrapper only holds one box of its own size: at every
+     * captured viewport the child is the only thing in flow in it, neither has
+     * room around the other, and where the wrapper is a grid its one column
+     * and its one row are as long as both.
+     */
+    public function isFilledByOneItem(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $styles = $inner['used_styles'];
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+                || 'none' !== self::style($styles, 'float') || ! $this->isOnlyInFlowContent($child, $viewport)) return false;
+            $display = self::style($outer['used_styles'], 'display');
+            if (! in_array($display, array('block', 'flex', 'grid'), true)) return false;
+            foreach ('grid' === $display ? array('columns' => 'width', 'rows' => 'height') : array() as $axis => $length) {
+                $track = self::pixels(self::style($outer['used_styles'], 'grid-template-' . $axis));
+                if (null === $track || abs($track - $outer['border_box'][$length]) > self::BOX_TOLERANCE) return false;
+            }
+        }
+        return array() !== $this->viewports;
+    }
+
+    /**
      * Whether the wrapper's clip only repeats one below it, so that moving it
      * onto the child changes neither what is trimmed nor what can scroll: the
      * child, or a box reached from it through sole children, hides or clips
@@ -2312,7 +2539,10 @@ final class BoxTreeWrapperEvidence
     /** @return array<string, mixed>|null */
     private function node(DOMElement $element): ?array
     {
-        return $this->openedNodes->offsetExists($element) ? $this->openedNodes[$element] : $this->pageNode($element);
+        if (! $this->openedNodes->offsetExists($element)) return $this->pageNode($element);
+        $node = $this->openedNodes[$element];
+        if ($this->readsStandIns) foreach ($this->standInViewports($element) as $viewport => $other) $node['viewports'][$viewport] = $node['viewports'][$other];
+        return $node;
     }
 
     /** @return array<string, mixed>|null What the page's own sidecar observed, at rest. */

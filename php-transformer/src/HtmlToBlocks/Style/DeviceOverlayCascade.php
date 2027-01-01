@@ -189,8 +189,14 @@ final class DeviceOverlayCascade
     {
         if (array() === $this->devices) return false;
         $showing = $this->showing($element);
-        if (1 !== count($showing)) return false;
-        foreach ($this->context($element, $showing[0])['values'] as $property => $value) {
+        return 1 === count($showing) && $this->stylesNoBorder($element, $showing[0]);
+    }
+
+    /** Whether no rule styles a border of the element on a device. */
+    public function stylesNoBorder(DOMElement $element, string $device): bool
+    {
+        if (!isset($this->devices[$device])) return false;
+        foreach ($this->context($element, $device)['values'] as $property => $value) {
             if (1 === preg_match('/^border(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?(?:-style)?$/D', $property)
                 && !in_array(strtolower($value), array('none', 'hidden', '0'), true)) return false;
         }
@@ -225,6 +231,7 @@ final class DeviceOverlayCascade
             foreach (array('values', 'custom') as $kind) {
                 $changed = array_fill_keys(array_keys(array_diff_assoc($base[$kind], $replayed[$kind]) + array_diff_assoc($replayed[$kind], $base[$kind])), true);
                 unset($changed['@root-size']);
+                if (isset($changed['color']) && !$this->copies->paintsText($element, $device)) unset($changed['color']);
                 $differences += $changed;
                 if ('custom' === $kind) $this->changingVariables += $changed;
             }

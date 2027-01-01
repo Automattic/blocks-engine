@@ -84,12 +84,53 @@ $assert(42 === count($withinBudget['files']) && 0 === $withinBudget['rejected_co
 $overBudget = $fileBudget(array('max_files' => 1, 'max_media_files' => 10));
 $assert(11 === count($overBudget['files']) && 31 === $overBudget['rejected_count'] && in_array('media_file_limit_exceeded', array_column($overBudget['diagnostics'], 'code'), true), 'Reference-backed media is bounded by its own file budget.');
 
+$mixed = (new ArtifactNormalizer())->normalize(array(
+    'entrypoint' => 'index.html',
+    'compiler_limits' => array('max_files' => 2, 'max_media_files' => 1),
+    'files' => array(
+        array('path' => 'index.html', 'content' => '<img src="poster.png" alt="Poster">'),
+        array('path' => 'fonts/NOTICE.txt', 'payload_reference' => $reference('notice', 32)),
+        array('path' => 'poster.png', 'payload_reference' => $reference('poster', 128)),
+    ),
+));
+$assert(0 === $mixed['rejected_count'] && in_array('poster.png', array_column($mixed['files'], 'path'), true), 'A referenced text notice does not spend the image budget.');
+
 $shared = (new ArtifactCompiler())->prepareShared($mediaArtifact, $reader);
 $assert(array('index') === $reader->reads, 'Staged preparation reads only the text payload it parses.');
 $page = (new ArtifactCompiler())->preparePage($mediaArtifact, $shared, 'index.html', $reader);
 $receipt = (new ArtifactCompiler())->compilePreparedPage($shared, $page, $reader);
 $composed = (new ArtifactCompiler())->compose($shared, array($receipt), $reader)->toArray();
 $assert(in_array(($composed['status'] ?? ''), array('success', 'success_with_warnings'), true), 'A capture of mostly referenced media compiles end to end.');
+
+// A bundle reserves separate slots for a plain-text font license and an image.
+// The license has no declared MIME type, just like files from a directory import.
+$license = 'Example font license.';
+$licenseFile = array(
+    'path' => 'fonts/license.txt',
+    'payload_reference' => array('sha256' => hash('sha256', $license)) + $reference('license', strlen($license)),
+);
+$imageFile = array('path' => 'media/hero.jpg', 'payload_reference' => $reference('hero', 100));
+$licenseReader = new class($html, $license) implements PayloadReader {
+    public function __construct(private string $html, private string $license) {}
+    public function read(array $reference): string
+    {
+        return match ($reference['id']) {
+            'index' => $this->html,
+            'license' => $this->license,
+            default => throw new RuntimeException('A reference-backed image must not be opened during preparation.'),
+        };
+    }
+};
+foreach (array(array(), array($licenseFile)) as $textFiles) {
+    $bundle = array(
+        'entrypoint' => 'index.html',
+        'compiler_limits' => array('max_files' => 1 + count($textFiles), 'max_media_files' => 1),
+        'files' => array_merge(array($mediaFiles[0]), $textFiles, array($imageFile)),
+    );
+    $plan = (new ArtifactCompiler())->prepareShared($bundle, $licenseReader);
+    $expectedPaths = array_merge(array('index.html', 'media/hero.jpg'), array_column($textFiles, 'path'));
+    $assert(array() === array_diff($expectedPaths, $plan['analysis']['source_paths']), 'A plain-text license uses the source budget without displacing the referenced image.');
+}
 
 // The protection stays intact: growth past the media budget is still refused,
 // with its own distinct message rather than the source-read budget's.

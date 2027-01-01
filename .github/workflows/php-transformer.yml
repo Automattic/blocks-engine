@@ -224,6 +224,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-image-flex-row-browser.mjs
 
+      - name: Verify an image with a file per device looks like the plain image
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/replayed-picture-image-presentation-browser.mjs
+
       - name: Verify a flex-row icon keeps one margin in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/flex-item-image-editor-margin-browser.mjs

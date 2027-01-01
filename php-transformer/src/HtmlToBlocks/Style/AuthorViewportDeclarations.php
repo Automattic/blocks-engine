@@ -61,6 +61,27 @@ final class AuthorViewportDeclarations
         return $this->session->authorStyleAnalysis()->hasDeviceOverlay && true === $this->overlay?->soleDeviceStylesNoBorder($element);
     }
 
+    /**
+     * A record of the inline style each device has, where a width without any
+     * border style says that it draws nothing. WordPress gives every element
+     * whose inline style names a border width a solid border.
+     */
+    public function withUnstyledBordersStated(DOMElement $element, string $record): string
+    {
+        $devices = json_decode($record, true);
+        if (!is_array($devices) || !str_contains($record, '-width')) return $record;
+        $this->overlayDifferences($element);
+        $stated = $devices;
+        foreach ($devices as $device => $style) {
+            if (!is_string($style) || !str_contains($style, '-width')
+                || array() === array_intersect(array_keys(SourceDeclarations::verbatim($style)), array('border-width', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'))
+                || true !== $this->overlay?->stylesNoBorder($element, (string) $device)) continue;
+            $stated[$device] = rtrim($style, "; \n\r\t") . ';border-style:none';
+        }
+
+        return $stated === $devices ? $record : (string) json_encode($stated, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
     /** @return list<string> */
     public function overlayChangingVariables(): array
     {
@@ -254,6 +275,76 @@ final class AuthorViewportDeclarations
     public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true, ?DOMElement $stateElement = null): array
     {
         $pseudoElement = strtolower($pseudoElement);
+        // A runtime state has a cache of its own, and a callback is opaque.
+        if ( array() !== $stateClasses || null !== $excludeSelector ) {
+            return $this->resolveAtViewport($element, $properties, $viewportWidth, $excludeCaptureDisclosure, $stateClasses, $pseudoElement, $viewportHeight, $excludeSelector, $inline, $stateElement);
+        }
+        $question = implode(',', $properties) . '|' . $viewportWidth . '|' . $viewportHeight . '|' . $pseudoElement . ( $excludeCaptureDisclosure ? '|x' : '|' ) . ( $inline ? 'i' : '' );
+
+        return $this->answered($element, 'viewport', $question, fn (): array => $this->resolveAtViewport($element, $properties, $viewportWidth, $excludeCaptureDisclosure, array(), $pseudoElement, $viewportHeight, null, $inline, null));
+    }
+
+    private const MAX_ANSWERS = 65536;
+
+    /** @var array<string, array<string, array<int|string, string>>> Answers per element, by what was asked. */
+    private array $answers = array();
+
+    private int $answerCount = 0;
+
+    /** @var list<array<string, mixed>>|null The rules {@see $answers} were read from. */
+    private ?array $answersRules = null;
+
+    /** A new match cache counts its revisions and element keys anew. */
+    private ?CssSelectorMatchCache $answersMatches = null;
+
+    private int $answersRevision = -1;
+
+    /**
+     * The answer to a question about an element's author styles, kept as long
+     * as the selector matches it rests on. What a conversion step can write on
+     * the element without dropping those matches is part of the question.
+     *
+     * @param \Closure(): array<int|string, string> $answer
+     * @return array<int|string, string>
+     */
+    private function answered(DOMElement $element, string $kind, string $question, \Closure $answer): array
+    {
+        $authorStyles = $this->session->authorStyleAnalysis();
+        $matches = $authorStyles->selectorMatchCache();
+        $rules = $authorStyles->styleRules();
+        if ( $matches !== $this->answersMatches || $rules !== $this->answersRules || $matches->revision() !== $this->answersRevision || $this->answerCount >= self::MAX_ANSWERS ) {
+            $this->answers = array();
+            $this->answerCount = 0;
+            $this->answersMatches = $matches;
+            $this->answersRules = $rules;
+            $this->answersRevision = $matches->revision();
+        }
+        if ( ! $element->isConnected ) {
+            return $answer();
+        }
+        $key = $matches->elementKey($element);
+        $question = $kind . '|' . $question;
+        foreach ( self::ANSWER_ATTRIBUTES as $attribute ) {
+            $question .= "\0" . $element->getAttribute($attribute);
+        }
+        if ( ! isset($this->answers[$key][$question]) ) {
+            $this->answers[$key][$question] = $answer();
+            ++$this->answerCount;
+        }
+
+        return $this->answers[$key][$question];
+    }
+
+    private const ANSWER_ATTRIBUTES = array( 'style', 'align', 'valign', CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_INLINE );
+
+    /**
+     * @param list<string> $properties
+     * @param list<string> $stateClasses
+     * @param ?callable(string): bool $excludeSelector
+     * @return array<string, string>
+     */
+    private function resolveAtViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure, array $stateClasses, string $pseudoElement, ?float $viewportHeight, ?callable $excludeSelector, bool $inline, ?DOMElement $stateElement): array
+    {
         $authorStyles = $this->session->authorStyleAnalysis();
         $styleRules = array() === $stateClasses ? $authorStyles->styleRules() : $authorStyles->stateStyleRules();
         if ( $excludeCaptureDisclosure ) {
@@ -298,11 +389,11 @@ final class AuthorViewportDeclarations
      */
     public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
     {
-        return array_values(array_unique(array_merge(
+        return $this->answered($element, 'devices', implode(',', $properties), fn (): array => array_values(array_unique(array_merge(
             $this->propertiesOfSwappedClasses($element, $properties),
             array_values(array_filter($properties, fn(string $property): bool => $this->overlayChanges($element, $property))),
             $this->propertiesDifferingByDeviceSheet($element, $properties)
-        )));
+        ))));
     }
 
     public function overlayChanges(DOMElement $element, string $property): bool
@@ -448,6 +539,8 @@ final class AuthorViewportDeclarations
         }
         $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
         $devices = array_map(static fn (string $classes): array => SourceDom::tokens($classes), $record);
+        $copies = $this->session->sourceStyleResolutionState()->deviceCopies();
+        $painting = in_array('color', $properties, true) ? array_filter($devices, static fn (string $device): bool => $copies->paintsText($element, $device), ARRAY_FILTER_USE_KEY) : $devices;
         $inline = array_keys(SourceDeclarations::inline($element));
         $related = static fn (string $property, string $declared): bool => $property === $declared || str_starts_with($property, $declared . '-') || str_starts_with($declared, $property . '-');
         $differing = array();
@@ -462,6 +555,9 @@ final class AuthorViewportDeclarations
                 $having = array_filter($devices, static fn (array $classes): bool => array() === array_diff($subject, $classes));
                 if ( ! in_array($class, $subject, true) || array() === $having || count($having) === count($devices) ) {
                     continue;
+                }
+                if ( in_array(count(array_intersect_key($having, $painting)), array( 0, count($painting) ), true) ) {
+                    unset($declarations['color']);
                 }
                 // A rule the desktop classes match gives the resting value itself.
                 $partial[] = array( isset($having['desktop']), $declarations );
@@ -618,6 +714,9 @@ final class AuthorViewportDeclarations
         }
         foreach ( $devices as $device ) {
             $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
+            if ( in_array('color', $compared, true) && ! $copies->paintsText($element, $device) ) {
+                $compared = array_diff($compared, array( 'color' ));
+            }
             if ( $device !== $reference && array() !== $compared ) {
                 $compare($values($device), $compared);
             }

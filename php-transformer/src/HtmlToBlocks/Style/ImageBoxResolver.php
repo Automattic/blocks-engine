@@ -1079,14 +1079,42 @@ final class ImageBoxResolver
             return '';
         }
 
+        return $this->figureHeightCarrier($image, true);
+    }
+
+    /**
+     * The classes of a figure that took its frame's place, and its height with
+     * it: {@see injectedFigureHeightClassName()} filled that frame, and would
+     * now beat its height. The link inside still fills the figure.
+     *
+     * @param list<string> $classes
+     * @return list<string>
+     */
+    public function withoutInjectedFigureHeight(array $classes, DOMElement $image): array
+    {
+        $carrier = $this->injectedFigureHeightClassName($image);
+        if ( '' === $carrier || ! in_array($carrier, $classes, true) ) {
+            return $classes;
+        }
+        $link = $this->figureHeightCarrier($image, false);
+
+        return array_values(array_filter(array_map(static fn (string $class): string => $class === $carrier ? $link : $class, $classes)));
+    }
+
+    private function figureHeightCarrier(DOMElement $image, bool $fillsFrame): string
+    {
         $rule = 'height:100% !important';
         $linkRule = $this->hasAncestorLink($image) && ! $this->authorStylesDriveImageBox($this->imageLinkAncestor($image))
             ? '>a{display:block !important;width:100% !important;' . $rule . '}'
             : '';
-        $className = $this->session->layoutGeometryState()->allocateCarrier('figure-height' . "\n" . ($this->geometryStructuralPath)($image) . "\n" . $rule . $linkRule);
+        if ( ! $fillsFrame && '' === $linkRule ) {
+            return '';
+        }
+        $figureRule = $fillsFrame ? $rule : '';
+        $className = $this->session->layoutGeometryState()->allocateCarrier('figure-height' . "\n" . ($this->geometryStructuralPath)($image) . "\n" . $figureRule . $linkRule);
         $this->session->layoutGeometryState()->registerRule(
             $className,
-            '.' . $className . '{' . $rule . '}' . ('' === $linkRule ? '' : '.' . $className . $linkRule)
+            ('' === $figureRule ? '' : '.' . $className . '{' . $figureRule . '}') . ('' === $linkRule ? '' : '.' . $className . $linkRule)
         );
 
         return $className;

@@ -568,6 +568,13 @@ final class ArtifactAssets
         $paths = array();
         $inHost = false;
         foreach ( HtmlTagScanner::scan($html, '*') as $element ) {
+            if ( $inHost && 1 === preg_match('/^<source\b/i', $element['tag']) ) {
+                // A device that loads a crop of its own is framed by that file.
+                foreach ( SrcsetParser::urls(HtmlTagScanner::attribute($element['tag'], 'srcset')) as $file ) {
+                    $asset = $this->fileIndex->findAssetByHtmlReference($file, $sourcePath, $files);
+                    if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
+                }
+            }
             if ( 1 === preg_match('/^<(?:picture|source)\b/i', $element['tag']) ) continue;
             if ( $inHost && 1 === preg_match('/^<img\b/i', $element['tag']) ) {
                 $asset = $this->fileIndex->findAssetByHtmlReference(HtmlTagScanner::attribute($element['tag'], 'src'), $sourcePath, $files);

@@ -66,6 +66,8 @@ final class WrapperCoalescer
      * @param Closure(DOMElement): ?DOMElement $soleElementChild
      * @param Closure(DOMElement): bool $isImageOnlyAnchor
      * @param Closure(DOMElement): bool $preservesScriptStateWrapper
+     * @param (Closure(DOMElement): bool)|null $onlyShowsPerDevice
+     * @param (Closure(array<string, mixed>, DOMElement): array<string, mixed>)|null $withDeviceVisibility
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier,
@@ -77,7 +79,9 @@ final class WrapperCoalescer
         private readonly Closure $soleElementChild,
         private readonly Closure $isImageOnlyAnchor,
         private readonly Closure $preservesScriptStateWrapper,
-        private readonly PatternTreeConverter $tree
+        private readonly PatternTreeConverter $tree,
+        private readonly ?Closure $onlyShowsPerDevice = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
     }
 
@@ -571,7 +575,10 @@ final class WrapperCoalescer
         // differs from its child's (#4397).
         $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $framed) return $framed;
-        $preflight = $this->decision()->preflight($element, $childBlock);
+        // A picture takes over on which devices the frame it fills is shown.
+        $deviceMoves = 'core/image' === ($childBlock['blockName'] ?? null) && null !== $this->withDeviceVisibility && null !== $this->onlyShowsPerDevice && ($this->onlyShowsPerDevice)($element);
+        $preflight = $this->decision()->preflight($element, $childBlock, $deviceMoves);
+        if ( null === $preflight && $deviceMoves ) return self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock));
         if ( null !== $preflight ) {
             // The observation of classes a script had added, the id a hash
             // link names and an attribute only author CSS reads are not script
@@ -579,7 +586,7 @@ final class WrapperCoalescer
             // nothing about them, but not from the fold that proves box,
             // paint, selectors and scripts.
             $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
-            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity)
+            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity, $deviceMoves)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }
@@ -707,6 +714,83 @@ final class WrapperCoalescer
      */
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
+        $decision = $this->restatedDecision($element, $childBlock);
+        if (null !== $decision && 'core/image' === ($childBlock['blockName'] ?? null)) {
+            foreach (array_intersect(array('width', 'height'), array_merge(array(), ...array_values($decision['exclusions']))) as $size) {
+                // A picture block that states its full size itself keeps it whatever the rules do.
+                if ('100%' === ($childBlock['attrs'][$size] ?? null)) return null;
+                // With the frame's own size, it no longer fills what it is in.
+                $childBlock['attrs']['className'] = implode(' ', array_diff(SourceDom::tokens((string) ($childBlock['attrs']['className'] ?? '')), array(SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS)));
+                // Nor does its figure, which was given the frame's full height.
+                $images = 'height' === $size ? array($decision['source_child'], ...array_filter(SourceDom::descendantElements($decision['source_child']), static fn (DOMElement $element): bool => 'img' === strtolower($element->tagName))) : array();
+                foreach ($images as $image) $childBlock['attrs']['className'] = implode(' ', $this->styleResolver->imageBox()->withoutInjectedFigureHeight(SourceDom::tokens((string) $childBlock['attrs']['className']), $image));
+            }
+        }
+        return null === $decision ? null : $this->restated($element, $childBlock, $decision);
+    }
+
+    /**
+     * List items holding one paragraph each, as that paragraph with its
+     * item's classes, or null unless every one can be: the item is then the
+     * box its text is written in. `marker` is what the list's bullets or
+     * numbers have to state to look the same.
+     *
+     * @param list<array{0: DOMElement, 1: array<string, mixed>}> $items Each item with the paragraph block it lowered to.
+     * @return array{items: list<array<string, mixed>>, marker: array<string, string>}|null
+     */
+    public function textItems(array $items): ?array
+    {
+        $decisions = array();
+        $marker = null;
+        foreach ($items as $index => [$item, $paragraph]) {
+            $text = $this->soleElementChildOf($item);
+            if (null === $text || 'p' !== strtolower($text->tagName)) return null;
+            // A box a rule generates in the paragraph would stand in the item itself.
+            foreach ($this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule) {
+                if (isset($rule['declarations']['content']) && $this->session->sourceStyleResolutionState()->matches($text, $rule['selector'])) return null;
+            }
+            // The item has no margins of the browser's own, as a paragraph does.
+            foreach (array('margin-top', 'margin-bottom') as $margin) {
+                if (array() !== array_diff($this->session->boxTreeWrapperEvidence()->usedValues($text, $margin) ?? array(''), array('0px'))) return null;
+            }
+            $styles = ($this->listMarkers ??= new ListMarkerEvidence($this->session, $this->styleResolver))->markerStyles($item, $text);
+            if (null === $styles || $styles !== ($marker ??= $styles) || null !== $this->decision()->neighbourRules($item, $paragraph)) return null;
+            $preflight = $this->decision()->preflight($item, $paragraph);
+            $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
+            if (null !== $preflight && ! $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $item, $paragraph, $this->restatedIdentity)) return null;
+            $decision = $this->restatedDecision($item, $paragraph, true);
+            if (null === $decision || ! $decision['source_child']?->isSameNode($text)) return null;
+            // What a rule of the item would set over the paragraph's own, the
+            // item states itself: an exception would have to stand in every
+            // copy of the stylesheet, and pages and shared parts are projected
+            // apart (#11030).
+            if (array() !== $decision['exclusions']) {
+                $settings = ($this->listTexts ??= new ListItemTextStyles($this->session, $this->styleResolver))->settings($item, $text, array_values(array_unique(array_merge(...array_values($decision['exclusions'])))));
+                if (null === $settings) return null;
+                $items[$index][1]['attrs'] = ListItemTextStyles::stated($paragraph['attrs'], $settings);
+                $decision['exclusions'] = array();
+            }
+            $decisions[] = $decision;
+        }
+        $blocks = array();
+        foreach ($items as $index => [$item, $paragraph]) {
+            $blocks[] = FoldedWrapperLanguage::carry($item, $this->withFoldedClassTextStyles($item, $paragraph, self::withoutAuthoredRuntimeStateClasses($item, $this->restated($item, $paragraph, $decisions[$index])) ?? $paragraph));
+        }
+        return array('items' => $blocks, 'marker' => $marker ?? array());
+    }
+
+    private ?ListMarkerEvidence $listMarkers = null;
+
+    private ?ListItemTextStyles $listTexts = null;
+
+    /**
+     * The proven fold of the wrapper into its child's block, or null.
+     *
+     * @param array<string, mixed> $childBlock
+     * @return array<string, mixed>|null {@see WrapperDecision::restatedWrapperFold()}
+     */
+    private function restatedDecision(DOMElement $element, array $childBlock, bool $listItem = false): ?array
+    {
         $linkCarriers = $this->restatedLinkCarriers;
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
@@ -717,16 +801,29 @@ final class WrapperCoalescer
             $childBlock,
             $evidence,
             $this->restatedIdentity,
-            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled, array() !== $linkCarriers),
+            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled, string $movedTag): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled, array() !== $linkCarriers, movedTag: $movedTag),
             static function (DOMElement $wrapper): bool {
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
             },
-            array() !== $linkCarriers
+            array() !== $linkCarriers,
+            $listItem
         );
-        $disposition = $decision['disposition'];
+        return $decision['disposition']->isFold() && $decision['source_child'] instanceof DOMElement ? $decision : null;
+    }
+
+    /**
+     * The child's block with what the wrapper brings to it.
+     *
+     * @param array<string, mixed> $childBlock
+     * @param array<string, mixed> $decision {@see self::restatedDecision()}
+     * @return array<string, mixed>
+     */
+    private function restated(DOMElement $element, array $childBlock, array $decision): array
+    {
+        $linkCarriers = $this->restatedLinkCarriers;
+        $evidence = $this->session->boxTreeWrapperEvidence();
         $sourceChild = $decision['source_child'];
-        if (! $disposition->isFold() || ! $sourceChild instanceof DOMElement) return null;
         // Nothing to restate: the wrapper drops and the child stays as built,
         // so a binding that replaces it still finds its own markup.
         if ($decision['restates_nothing']) return $childBlock;
@@ -738,8 +835,17 @@ final class WrapperCoalescer
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
             : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        // A rule that moved names both boxes at once, and the marker of the one
+        // left: elsewhere a box can have the classes of both without a fold.
+        $foldedClass = '';
+        if (array() !== array_filter(array_merge(array(), ...array_values($decision['arms'])), RestatedWrapperFold::namesFoldedBox(...))) {
+            $foldedClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-arms:' . json_encode($decision['arms'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
         foreach ($decision['arms'] as $selector => $arms) {
-            foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
+            foreach ($arms as $arm) {
+                $written = '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass);
+                $projections->addRestatedSelectorArm($selector, '' === $foldedClass ? $written : RestatedWrapperFold::markedArm($written, $foldedClass), $arm, $element->getNodePath() ?? '');
+            }
         }
         // A wrapper declaration the child's own value shadowed stays off the
         // child: the rule spares the element carrying this marker.
@@ -750,6 +856,15 @@ final class WrapperCoalescer
             // template part and every route's sheet to agree on.
             $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
             foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
+        }
+        // A rule that would now reach inside the child, a level below what it
+        // reached, stays out of it.
+        $sparedClass = '';
+        if (array() !== $decision['spared']) {
+            $sparedClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-spared:' . json_encode($decision['spared'], JSON_UNESCAPED_SLASHES));
+            $moved = array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element));
+            if ('' !== $decision['moved_id']) $moved[] = '#' . $decision['moved_id'];
+            foreach ($decision['spared'] as $selector) $projections->spareInsideRestated($selector, $sparedClass, $moved);
         }
         // The wrapper never shrank below its child. The child, now the flex
         // item, has a width it would shrink below.
@@ -770,13 +885,15 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $foldedClass, $exclusionClass, $sparedClass, $rigidClass)), ...$linkCarriers);
         if ('core/buttons' === ($childBlock['blockName'] ?? null) && in_array('width', array_merge(...array_values($decision['exclusions'])), true)) {
             foreach (SourceDom::tokens((string) $childAttrs['className']) as $class) $this->session->generatedSupportStylesheetState()->releaseButtonsBlockWidth($class);
         }
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
+        if (null !== $this->withDeviceVisibility && array() !== array_intersect_key($decision['moved_attributes'], array(CaptureEvidence::DEVICE_ONLY => true, CaptureEvidence::DEVICE_HIDE => true))) $childAttrs = ($this->withDeviceVisibility)($childAttrs, $sourceChild);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
+        if ('' !== $decision['moved_tag'] && 'core/group' === ($childBlock['blockName'] ?? null)) $childAttrs['tagName'] = $decision['moved_tag'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
         $wrapperId = trim(SourceDom::attr($element, 'id'));

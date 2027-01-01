@@ -524,7 +524,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->emptyVisualRetention->soleElementChild(...),
             $this->imageLowering->isImageOnlyAnchor(...),
             $this->emptyVisualRetention->preservesScriptStateWrapper(...),
-            $this
+            $this,
+            $this->emptyVisualRetention->onlyShowsPerDevice(...),
+            $this->withDeviceVisibility(...)
         );
         $this->authorLayoutOwnership = new AuthorLayoutOwnership(
             $this->styleResolver,
@@ -578,7 +580,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $namePriceRows = new Elements\NamePriceRowLowering($this, $this, $this->styleResolver, $this->sourceElementDescription);
         $mediaGalleries = new Elements\MediaGalleryLowering($this->sourceElementClassifier, $this->styleResolver, $this->imageLowering, $this);
         $customImageHosts = new Elements\CustomImageHostLowering($this, $this->blockFactory, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->layoutShells, $this->runtimeIslands, $this->authorLayoutOwnership, $this->imageDimensions, $this->imageUrls, $this->renderNeutral);
-        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...), $this->emptyVisualRetention, $this->emptyElementFootprint);
+        $this->anchors = new Elements\AnchorLowering($this, $this, $this->styleResolver, $this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->imageLowering, $this->imageUrls, $this->layoutShells, $linkWrapperPropagator, $this->runtimeIslands, $customImageHosts, $this->wrapperCoalescer->foldedLinkWrapper(...), $this->emptyVisualRetention, $this->emptyElementFootprint, $this->richTextMaterializer);
         $this->layoutTables = new Elements\LayoutTableLowering(
             $this,
             $this->session,
@@ -856,7 +858,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $inertElements->isInertRuntimeMediaPlaceholder(...),
             $this->sourceVisibility->startsHidden(...),
-            $this->sourceElementDescription
+            $this->sourceElementDescription,
+            fn (DOMElement $element, array &$fallbacks): array => $this->convertChildren($element, $fallbacks, true)
         );
         $this->textlessMedia = new Elements\TextlessMediaLowering($visualIframeGenerator, $this->paragraphImages, $mediaLowering);
         $customBlockGenerator = new CustomBlockGenerator(
@@ -956,7 +959,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->inertScaffolding,
             $this->projectedNavigation,
-            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
+            new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements, $this->styleResolver),
              $capturedDialogConverter,
              new CapturedChoiceGroupConverter(
                  $this->session,
@@ -1439,6 +1442,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // conversion and keeps every downstream pass — style matching, selector
         // projection, rich-text materialization — from ever observing it.
         NonRenderedMetadata::prune($body);
+        // Before anything reads an image's surroundings.
+        $deviceImageNotes = Support\DeviceImageSources::fold($body);
         // Before author selectors are prepared: a marker recorded for a
         // redundant hide would outlive the class.
         SourceDom::dropNestedDeviceIslandClasses($body);
@@ -1476,9 +1481,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
-        // An empty solid fill the capture proves covers its paint-free layer
-        // becomes the layer's background before any element is lowered.
-        (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
+        // The title of a frame a picture fills is the picture's.
+        (new Elements\ImageFrameTitleLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->runtimeIslands))->lower($body);
+        // Before any element is lowered, a solid layer the capture proves lies
+        // behind a box's content becomes the box's background, and an empty
+        // solid fill that covers its paint-free layer becomes the layer's.
+        $fills = new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands);
+        if (0 < (new Elements\CoveringLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->styleResolver, $this->runtimeIslands, $fills, $this->session->authorSelectorProjectionState()))->lower($body)) {
+            $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        }
+        $fills->lower($body);
         // Author-written desktop/mobile copies of one content lower to one block.
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
@@ -1577,9 +1589,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // which containers hold the form that prints these ids itself.
         $projections = $this->session->authorSelectorProjectionState();
         $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        $resolveImage = fn (string $url): string => $this->imageUrls->resolvedAssetUrl($url);
+        $blocks = Support\DeviceImageSources::releaseInline($blocks, $deviceImageNotes, $resolveImage);
         Elements\AccordionPanelIds::release($blocks, $projections);
         foreach ( $shellArtifacts as &$shellArtifact ) {
-            $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            $shellBlocks = Support\DeviceImageSources::releaseInline(Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections), $deviceImageNotes, $resolveImage);
             Elements\AccordionPanelIds::release($shellBlocks, $projections);
             if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
                 $shellArtifact['_binding_blocks'] = $shellBlocks;
@@ -1588,8 +1602,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         unset($shellArtifact);
         $readableMarkup = '';
-        foreach ($fallbacks as $fallback) {
+        foreach ($fallbacks as &$fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
+                $fallback['readable_blocks'] = Support\DeviceImageSources::releaseInline($fallback['readable_blocks'], $deviceImageNotes, $resolveImage);
                 $readableMarkup .= $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($fallback['readable_blocks']));
                 // A fieldset's legend travels as its group's label, outside the markup.
                 if ( str_contains((string) json_encode($fallback['readable_blocks']), self::LOWERED_PARAGRAPH_CLASS) ) {
@@ -1597,6 +1612,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 }
             }
         }
+        unset($fallback);
         $this->fallbackBindings->anchorPurchaseControlRuns($blocks, $fallbacks);
         $serializedBlocks = $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($blocks));
         $this->fallbackBindings->finalize($fallbacks, $blocks, $serializedBlocks);
@@ -2833,5 +2849,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         return SourceDom::figureMediaElement($figure, $tagName);
     }
 
+    /**
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withDeviceVisibility(array $attrs, DOMElement $element): array
+    {
+        return $this->blockMaterializer->withDeviceVisibility($attrs, $element);
+    }
 }
-

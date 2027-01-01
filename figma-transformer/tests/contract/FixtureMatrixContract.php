@@ -723,7 +723,7 @@ function blocks_engine_figma_transformer_run_fixture_matrix_contract(callable $a
     $matrixDryRun = static function (array $args) use ($matrixFixtureDir): ?array {
         $command = escapeshellarg(PHP_BINARY)
             . ' ' . escapeshellarg(__DIR__ . '/../../scripts/figma-fixture-matrix.php')
-            . ' --dry-run --capture-dom-boxes --fixture-dir=' . escapeshellarg($matrixFixtureDir);
+            . ' --dry-run --fixture-dir=' . escapeshellarg($matrixFixtureDir);
         foreach ( $args as $arg ) {
             $command .= ' ' . escapeshellarg($arg);
         }
@@ -732,14 +732,6 @@ function blocks_engine_figma_transformer_run_fixture_matrix_contract(callable $a
         return is_string($output) ? json_decode($output, true) : null;
     };
 
-    $matrixAliasSummary = $matrixDryRun(array(
-        '--homeboy-bin=/opt/homeboy-alias',
-        '--dom-box-command=node dom-box-alias',
-    ));
-    $matrixCanonicalSummary = $matrixDryRun(array(
-        '--homeboy-command=/opt/homeboy-canonical',
-        '--dom-box-provider-command=node dom-box-canonical',
-    ));
     $matrixSelectionLockSummary = $matrixDryRun(array(
         '--selection-lock=' . $matrixSelectionLockPath,
     ));
@@ -753,18 +745,11 @@ function blocks_engine_figma_transformer_run_fixture_matrix_contract(callable $a
         '--generated-screenshot=' . $matrixFixtureDir . '/screenshots/{fixture}/{slug}-generated.png',
         '--diff-image=' . $matrixFixtureDir . '/screenshots/{fixture}/{slug}-diff.png',
     ));
-    $missingHomeboyOutput = array();
-    $missingHomeboyCommand = escapeshellarg(PHP_BINARY)
-        . ' ' . escapeshellarg(__DIR__ . '/../../scripts/figma-fixture-matrix.php')
-        . ' --capture-dom-boxes --fixture-dir=' . escapeshellarg($matrixFixtureDir)
-        . ' --homeboy-command=' . escapeshellarg($matrixFixtureDir . '/missing-homeboy')
-        . ' 2>&1';
-    exec($missingHomeboyCommand, $missingHomeboyOutput, $missingHomeboyExitCode);
     $missingProviderOutput = array();
     $missingProviderCommand = escapeshellarg(PHP_BINARY)
         . ' ' . escapeshellarg(__DIR__ . '/../../scripts/figma-fixture-matrix.php')
         . ' --capture-dom-boxes --fixture-dir=' . escapeshellarg($matrixFixtureDir)
-        . ' --homeboy-command=' . escapeshellarg(PHP_BINARY)
+        . " --dom-box-provider-command=''"
         . ' 2>&1';
     exec($missingProviderCommand, $missingProviderOutput, $missingProviderExitCode);
     $matrixHelpOutput = array();
@@ -895,22 +880,6 @@ function blocks_engine_figma_transformer_run_fixture_matrix_contract(callable $a
     $assert(2 === ($mixedRoleMatrixSummary['risk_category_totals']['responsive_rendered_dom_boxes'] ?? null), 'fixture-matrix-quality-mixed-role-keeps-responsive-separate');
     $assert(96 === ($mixedRoleMatrixSummary['per_fixture_readiness'][0]['readiness_score'] ?? null), 'fixture-matrix-quality-mixed-role-readiness-score-no-double-counting');
     $assert(2 === count($matrixQualitySummary['per_fixture_readiness'] ?? array()), 'fixture-matrix-quality-per-fixture-readiness');
-    $assert(is_array($matrixAliasSummary), 'fixture-matrix-alias-json-summary');
-    $assert('/opt/homeboy-alias' === ($matrixAliasSummary['homeboy_command'] ?? null), 'fixture-matrix-homeboy-bin-alias');
-    $assert(true === ($matrixAliasSummary['dom_box_provider_command_configured'] ?? null), 'fixture-matrix-dom-box-command-alias-configured');
-    $matrixAliasCaptureCommand = (string) ($matrixAliasSummary['fixtures'][0]['dom_box_capture']['command'] ?? '');
-    $assert(str_contains($matrixAliasCaptureCommand, escapeshellarg('/opt/homeboy-alias')), 'fixture-matrix-alias-capture-uses-homeboy-bin');
-    $assert(str_contains($matrixAliasCaptureCommand, 'HOMEBOY_DOM_BOX_CAPTURE_COMMAND=' . escapeshellarg('node dom-box-alias')), 'fixture-matrix-alias-capture-uses-dom-box-command');
-    $assert(str_contains($matrixAliasCaptureCommand, 'HOMEBOY_DOM_BOX_NODE_ID_ATTR=' . escapeshellarg('data-figma-node-id')), 'fixture-matrix-supplies-figma-node-id-contract');
-    $assert(str_contains($matrixAliasCaptureCommand, 'HOMEBOY_DOM_BOX_NODE_NAME_ATTR=' . escapeshellarg('data-figma-node-name,data-figma-name')), 'fixture-matrix-supplies-figma-node-name-contract');
-
-    $assert(is_array($matrixCanonicalSummary), 'fixture-matrix-canonical-json-summary');
-    $assert('/opt/homeboy-canonical' === ($matrixCanonicalSummary['homeboy_command'] ?? null), 'fixture-matrix-homeboy-command-canonical');
-    $assert(true === ($matrixCanonicalSummary['dom_box_provider_command_configured'] ?? null), 'fixture-matrix-dom-box-provider-command-canonical-configured');
-    $matrixCanonicalCaptureCommand = (string) ($matrixCanonicalSummary['fixtures'][0]['dom_box_capture']['command'] ?? '');
-    $assert(str_contains($matrixCanonicalCaptureCommand, escapeshellarg('/opt/homeboy-canonical')), 'fixture-matrix-canonical-capture-uses-homeboy-command');
-    $assert(str_contains($matrixCanonicalCaptureCommand, 'HOMEBOY_DOM_BOX_CAPTURE_COMMAND=' . escapeshellarg('node dom-box-canonical')), 'fixture-matrix-canonical-capture-uses-dom-box-provider-command');
-
     $assert(is_array($matrixSelectionLockSummary), 'fixture-matrix-selection-lock-json-summary');
     $assert('locked_frame_ids' === ($matrixSelectionLockSummary['selection']['mode'] ?? null), 'fixture-matrix-selection-lock-summary-mode');
     $assert(1 === ($matrixSelectionLockSummary['selection']['fixture_count'] ?? null), 'fixture-matrix-selection-lock-fixture-count');
@@ -975,10 +944,6 @@ function blocks_engine_figma_transformer_run_fixture_matrix_contract(callable $a
     $incompleteResponsive['source_reports']['figma']['pages']['pages'][0]['variants'] = array(array('frame_id' => 'desktop', 'device_hint' => 'desktop', 'viewport_width' => 1440));
     $incompleteResponsiveReadiness = matrix_acceptance_readiness('acceptance-fixture', $matrixFixtureDir . '/alias.fig', $incompleteResponsive, $acceptanceRoot, $acceptanceResultPath);
     $assert('responsive_selection_mobile_source_unavailable' === ($incompleteResponsiveReadiness['stages']['responsive_selection']['reason_code'] ?? null), 'fixture-matrix-acceptance-heuristic-never-invents-mobile-frame');
-    $assert(0 !== $missingHomeboyExitCode, 'fixture-matrix-capture-preflight-missing-homeboy-fails');
-    $missingHomeboyMessage = implode("\n", $missingHomeboyOutput);
-    $assert(str_contains($missingHomeboyMessage, 'DOM box capture requires a runnable Homeboy command'), 'fixture-matrix-capture-preflight-missing-homeboy-message');
-    $assert(str_contains($missingHomeboyMessage, 'Set --homeboy-command, --homeboy-bin, or HOMEBOY_COMMAND'), 'fixture-matrix-capture-preflight-homeboy-remediation');
     $assert(0 !== $missingProviderExitCode, 'fixture-matrix-capture-preflight-missing-provider-fails');
     $missingProviderMessage = implode("\n", $missingProviderOutput);
     $assert(str_contains($missingProviderMessage, 'DOM box capture requires a provider command'), 'fixture-matrix-capture-preflight-missing-provider-message');

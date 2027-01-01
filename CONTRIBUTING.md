@@ -33,13 +33,13 @@ The worker pool forks Node child processes, so a development environment must su
 
 The `blocks-engine-monorepo` root manifest declares the Cook gate. Homeboy discovers the three package IDs from their own manifests; the JavaScript package keeps the `blocks-engine` ID used for its release tags.
 
-For a publishing Cook, use `--verify 'sh scripts/cook-changed-packages.sh __HOMEBOY_COOK_BASE_SHA__'`. Use `--no-component-lint-gate --no-component-test-gate` when using this dispatcher so Homeboy does not also run the registered components' generic lint and test gates.
+For a publishing Cook, use `--verify 'sh scripts/cook-changed-packages.sh __HOMEBOY_COOK_BASE_SHA__'`. Use `--no-component-lint-gate` when using this dispatcher so Homeboy does not also run the registered components' generic lint gates. Homeboy 0.579.2 or later uses the root manifest's coverage declaration to skip the separate `php-transformer` test gate when the dispatcher is included.
 
-- PHP changes run PHPCS on changed PHP files covered by the ruleset (or the whole package when `phpcs.xml.dist`, `composer.json`, or `composer.lock` changes), plus the existing PHPStan, Composer lint contract, tests, and production acceptance contract. Changes to website fixtures or the acceptance matrix run that contract without the whole PHP suite. The PHP suite does not use pnpm or Playwright, but some existing Composer tests require system Chromium.
+- PHP changes run PHPCS on changed PHP files covered by the ruleset (or the whole package when `phpcs.xml.dist`, `composer.json`, or `composer.lock` changes), plus PHPStan, the Composer lint contract, the four source topology baseline shards, tests, and the production acceptance contract. Changes to website fixtures or the acceptance matrix run that contract without the whole PHP suite. The PHP suite does not use pnpm or Playwright, but some existing Composer tests require system Chromium.
 - JS changes run typecheck, build, and tests in both runtime modes. Only JS source, browser fixtures, or build/toolchain changes select the Playwright tests. The JS tests install PHP dependencies for the compiler without running PHP lint or tests.
 - Figma changes run its Composer tests. Solved-fixture changes run the local compiler regression contracts; PHP's full suite already includes those contracts.
 
-The full solved-site promotion matrix, topology shards, JS benchmarks, and Static Site Importer integration stay in GitHub Actions.
+The full solved-site promotion matrix, JS benchmarks, and Static Site Importer integration stay in GitHub Actions.
 
 ## Releasing
 

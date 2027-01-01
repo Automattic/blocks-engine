@@ -132,15 +132,18 @@ rwf_assert($folded($inert['markup']) && ! str_contains($inert['markup'], 'hero')
 // class on the child; the rule reading it gains the arm naming that class.
 $read = $compile($page(' data-tone="dark"', ''), $css . '[data-tone] .inner{color:red}', $neutral);
 rwf_assert($folded($read['markup']) && ! str_contains($read['markup'], 'data-tone'), 'a data attribute only CSS reads should be projected, not keep the wrapper: ' . $read['markup']);
-rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $read['markup'], $projected) && 1 === preg_match('/\.' . preg_quote($projected[1], '/') . '\.inner\b/', $read['styles']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
+rwf_assert(1 === preg_match('/\.(blocks-engine-attribute-[a-f0-9]+-\d+)\.inner\b/', $read['styles'], $projected) && 1 === preg_match('/class="[^"]*\binner\b[^"]*\b' . $projected[1] . '\b/', $read['markup']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
 
 // 9. An unreferenced wrapper id is dropped when the child has its own id.
 $unreferenced = $compile($page(' id="a"', ' id="b"'), $css, $neutral);
 rwf_assert($folded($unreferenced['markup']) && ! str_contains($unreferenced['markup'], '"anchor":"a"'), 'an unreferenced wrapper id should be dropped: ' . $unreferenced['markup']);
-// A referenced wrapper id replaces an unreferenced child id; two referenced ids keep the wrapper.
+// A referenced wrapper id replaces an unreferenced child id. With both referenced the child keeps
+// its own, which rules of the wrapper's id name too; one something else reads keeps the wrapper.
 $replaced = $compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}', $neutral);
 rwf_assert($folded($replaced['markup']) && str_contains($replaced['markup'], '"anchor":"a"'), 'a referenced wrapper id should replace an unreferenced child id: ' . $replaced['markup']);
-rwf_assert($wrapperKept($compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}#b{color:blue}', $neutral)['markup']), 'a wrapper whose id cannot move should be kept');
+$both = $compile($page(' id="a"', ' id="b"'), $css . '#a{color:red}#b{color:blue}', $neutral)['markup'];
+rwf_assert($folded($both) && str_contains($both, '"anchor":"b"') && ! str_contains($both, '"anchor":"a"'), 'a wrapper only rules name should leave the child its id: ' . $both);
+rwf_assert($wrapperKept($compile(str_replace('<main>', '<main><a href="#a">Offer</a>', $page(' id="a"', ' id="b"')), $css . '#a{color:red}#b{color:blue}', $neutral)['markup']), 'a wrapper whose id cannot move should be kept');
 
 // 10. A float that fills its parent's content box, as its child does, is neutral;
 //     any other float lands on a child with its box (24), not on one with a margin.

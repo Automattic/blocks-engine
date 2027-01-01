@@ -106,8 +106,6 @@ No pure-PHP Zstandard decoder is bundled today. Unsupported runtimes report `fig
 
 ### Fixture Matrix Bench
 
-> **Not on current Homeboy:** the `homeboy bench` commands below were removed in Homeboy v0.526.0, and DOM-box capture uses `homeboy tunnel`, removed in v0.438.0. Until [#10789](https://github.com/Automattic/blocks-engine/issues/10789) is fixed, run the bench script directly.
-
 Run the bench script directly:
 
 ```sh
@@ -116,26 +114,36 @@ node figma-transformer/bench/figma-fixture-matrix.bench.mjs --fixture=/path/to/f
 
 The Homeboy fixture matrix bench shells out to `scripts/figma-fixture-matrix.php`, reads its `summary.json`, and reports duration, fixture-count, failure-count, per-fixture timing, and available quality counters as Homeboy metrics. Fixture files are intentionally supplied out of tree.
 
-Run a single local fixture:
+With Homeboy and its current Node.js extension installed, run a single local fixture from the repository root:
 
 ```sh
-homeboy bench --rig figma-transformer-fixture-matrix --profile fixture-matrix --setting bench_env.FIGMA_FIXTURE_MATRIX_FIXTURE=/path/to/fixture.fig --path /path/to/blocks-engine
+homeboy rig install ./figma-transformer/rigs/fixture-matrix
+homeboy workload run --kind bench --rig figma-transformer-fixture-matrix \
+  --extension nodejs --workload figma-fixture-matrix --placement local --wait \
+  --setting iterations=1 --setting warmup=0 -- --fixture=/path/to/fixture.fig
 ```
 
-Run with DOM-box capture evidence:
+The bench fails if any fixture fails or no fixtures are selected.
+
+Run with DOM-box capture evidence (no Homeboy required):
 
 ```sh
 npm ci --prefix php-transformer/tools/visual-parity
 npm --prefix php-transformer/tools/visual-parity run install:browsers
-homeboy bench --rig figma-transformer-fixture-matrix --profile fixture-matrix --setting-json bench_env='{"FIGMA_FIXTURE_MATRIX_FIXTURE":"/path/to/fixture.fig","FIGMA_FIXTURE_MATRIX_ARGS":["--capture-dom-boxes","--dom-box-provider-command=node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs"]}' --path /path/to/blocks-engine
+php figma-transformer/scripts/figma-fixture-matrix.php --fixture=/path/to/fixture.fig \
+  --capture-dom-boxes \
+  --dom-box-provider-command='node php-transformer/tools/visual-parity/bin/dom-box-provider.mjs'
 ```
 
-The matrix runner preflights Homeboy and the canonical DOM-box provider before fixture transforms start. Missing provider configuration, missing `node_modules`, or missing Playwright Chromium exits with an actionable setup command before any partial fixture run.
+The matrix runner preflights the canonical DOM-box provider before fixture transforms start. It serves each generated site on a temporary loopback port, writes `dom-boxes.json` to the fixture's artifact directory, and reruns the transform with that evidence. The same capture options can be passed after `--` in the workload command.
 
 Run a fixture corpus manually:
 
 ```sh
-homeboy bench --rig figma-transformer-fixture-matrix --profile fixture-matrix --setting-json bench_env='{"FIGMA_FIXTURE_MATRIX_FIXTURES":["/path/to/fixture-a.fig","/path/to/fixture-b.fig","/path/to/fixture-c.fig"]}' --path /path/to/blocks-engine
+homeboy workload run --kind bench --rig figma-transformer-fixture-matrix \
+  --extension nodejs --workload figma-fixture-matrix --placement local --wait \
+  --setting iterations=1 --setting warmup=0 -- \
+  --fixture=/path/to/fixture-a.fig --fixture=/path/to/fixture-b.fig --fixture=/path/to/fixture-c.fig
 ```
 
 ### Large `.fig` Memory Profiles
@@ -286,7 +294,7 @@ Homeboy/external runner workflow:
 4. Re-run or wrap the transform with the parity metadata above so `parity-report.json` contains stable artifact references and numeric comparison results.
 5. Link the PR or issue to the external artifact record rather than local paths or localhost URLs.
 
-For repeatable generated HTML DOM-box evidence, use `php-transformer/tools/visual-parity/bin/dom-box-provider.mjs` with Homeboy's `artifact-origin dom-boxes` flow. The visual parity README includes the install commands and placeholder examples for Fisiostetic, FSE, and TT5 artifact roots.
+For repeatable DOM-box evidence from generated HTML, use the fixture matrix's `--capture-dom-boxes` option or [run the DOM-box provider directly](../php-transformer/tools/visual-parity/README.md#dom-box-provider).
 
 ## Fixture Strategy
 

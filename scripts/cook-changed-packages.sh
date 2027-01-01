@@ -16,6 +16,47 @@ install_php() {
     composer --working-dir="$1" install --no-interaction --prefer-dist --no-progress
 }
 
+check_topology() (
+    # Match the topology matrix in .github/workflows/php-transformer.yml.
+    shards=4
+    baseline=tools/topology-diff/baseline.json
+    reports=$(mktemp -d)
+    trap 'rm -rf "$reports"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    set --
+    shard=1
+    # Bound each wait with the same time limit as the CI topology job.
+    while [ "$shard" -le "$shards" ]; do
+        COMPOSER_PROCESS_TIMEOUT=0 timeout -k 10s 30m composer topology-diff -- \
+            --shard "$shard/$shards" --baseline "$baseline" \
+            --output "$reports/shard-$shard.json" --top 0 > "$reports/shard-$shard.log" 2>&1 &
+        set -- "$@" "$!"
+        shard=$((shard + 1))
+    done
+
+    failed=0
+    shard=1
+    regenerate="composer topology-diff -- --update-baseline $baseline"
+    for pid do
+        if wait "$pid"; then
+            printf 'Source topology shard %s/%s matches the baseline.\n' "$shard" "$shards"
+        else
+            failed=1
+            {
+                printf 'Source topology shard %s/%s failed:\n' "$shard" "$shards"
+                cat "$reports/shard-$shard.log" || :
+                if ! grep -Fq -- "$regenerate" "$reports/shard-$shard.log"; then
+                    printf 'To regenerate from php-transformer: %s\n' "$regenerate"
+                fi
+                printf '%s\n' 'Regenerating the baseline is right only when the change is intended and no score got worse.'
+            } >&2
+        fi
+        shard=$((shard + 1))
+    done
+    return "$failed"
+)
+
 php_package=false
 js_package=false
 figma_package=false
@@ -62,7 +103,8 @@ if "$php_package"; then
         fi
         composer lint:types
         composer test:lint
-        BLOCKS_ENGINE_TEST_JOBS="${BLOCKS_ENGINE_TEST_JOBS:-4}" composer test
+        check_topology
+        composer test
     )
 fi
 if "$acceptance"; then

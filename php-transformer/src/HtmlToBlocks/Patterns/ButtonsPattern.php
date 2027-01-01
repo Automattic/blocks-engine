@@ -72,6 +72,14 @@ final class ButtonsPattern
         return false;
     }
 
+    /** Whether the link holds images and no text. A download link stays a file: only that block offers the download. */
+    private function showsOnlyImages(DOMElement $anchor): bool
+    {
+        return ! $anchor->hasAttribute('download')
+            && '' === trim($anchor->textContent)
+            && 0 < $anchor->getElementsByTagName('img')->length;
+    }
+
     public function matchAnchor(DOMElement $anchor, PatternContext $context, ButtonPatternContext $buttons): ?PatternRecognitionResult
     {
         // Entrance replay swaps attributes on the source link itself. Core/button
@@ -92,8 +100,10 @@ final class ButtonsPattern
         // Nor can core/file hold a card: its file name is one RichText line,
         // which would run the card's headings and paragraphs together. A link
         // around flow content lowers like any other card link, and so does one
-        // whose image has a block of its own beside the name.
-        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->boxesImageBesideName($anchor, $buttons) && ! $this->hasButtonSignal($anchor, $buttons) ) {
+        // whose image has a block of its own beside the name. A link around
+        // pictures alone has no name at all: each picture is an image that links
+        // to the file, where its owner can replace it.
+        if ( ! $this->showsOnlyImages($anchor) && ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->boxesImageBesideName($anchor, $buttons) && ! $this->hasButtonSignal($anchor, $buttons) ) {
             $fileBlock = $buttons->fileBlockFromAnchor($anchor);
             if ( null !== $fileBlock ) {
                 return new PatternRecognitionResult($fileBlock);
@@ -124,6 +134,9 @@ final class ButtonsPattern
 
         $text = $this->buttonText($anchor, $buttons->richTextInnerHtml($anchor), $buttons);
         if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) && ! $this->coreButtonHoldsNamedLink($anchor, $buttons) ) {
+            if ( $this->canHostPlainNamedLinkInParagraph($anchor, $buttons) ) {
+                return null;
+            }
             // A named graphic that cannot lower to a RichText image (an author
             // web font, for one, needs the page document) keeps its source SVG
             // rather than leaving the link empty.
@@ -449,6 +462,8 @@ final class ButtonsPattern
             || ( $button->hasAttribute('data-blocks-engine-collection-choice')
                 && ! empty(json_decode($button->getAttribute('data-blocks-engine-collection-choice'), true)['active']['expansion']) )
             || $buttons->isRuntimeDomTarget($button) || $buttons->isRuntimeDomTarget($element)
+            // Its own conversion keeps what a press does.
+            || $buttons->hasCapturedAction($button)
             || null !== $this->guardedWrappedButtonAnchor($button)
             || $this->hasUnportedRuntimeHandler($button)
             || ! $buttons->isUnconditionalFlexRow($element) ) {
@@ -1014,6 +1029,26 @@ final class ButtonsPattern
         }
 
         return $artwork === substr_count(strtolower($text), '<img');
+    }
+
+    /** A text-only link can keep its name and authored class on a RichText anchor. */
+    private function canHostPlainNamedLinkInParagraph(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( '' === UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true) ) {
+            return false;
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( XML_TEXT_NODE !== $child->nodeType ) {
+                return false;
+            }
+        }
+        foreach ( $anchor->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'href', 'target', 'rel', 'title', 'aria-label', 'id', 'class', BoxTree::NODE_ATTRIBUTE ), true) ) {
+                return false;
+            }
+        }
+
+        return '' !== trim($anchor->textContent);
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool

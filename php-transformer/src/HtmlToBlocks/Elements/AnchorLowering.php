@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElemen
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LinkedResponsiveContentBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -30,6 +31,8 @@ use DOMElement;
  */
 final class AnchorLowering implements ButtonLinkLeftovers
 {
+    public const IMAGE_LABEL_LINK_CARRIER_CLASS = 'blocks-engine-image-label-link-carrier';
+
     /** Properties with which a link draws a frame of its own around its content. */
     private const LINK_FRAME_PROPERTIES = array(
         'background', 'background-color', 'background-image',
@@ -37,6 +40,11 @@ final class AnchorLowering implements ButtonLinkLeftovers
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'box-shadow', 'outline', 'transform', 'rotate', 'scale', 'translate', 'filter',
     );
+
+    /** What an image does to its own picture and core/image's figure would do to the link in it. */
+    private const IMAGE_CLIP_PROPERTIES = array( 'overflow', 'overflow-x', 'overflow-y', 'clip-path', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image' );
+
+    private const NO_CLIP_VALUES = array( '', 'none', 'visible', 'initial', 'unset', 'revert' );
 
     /** Declarations an image mat may make: its fit around the image, its clip and its paint. */
     private const IMAGE_MAT_PROPERTIES = array(
@@ -64,7 +72,8 @@ final class AnchorLowering implements ButtonLinkLeftovers
         /** @var \Closure(DOMElement, array<string, mixed>, list<string>): (array<string, mixed>|null) */
         private readonly \Closure $foldedLinkWrapper,
         private readonly EmptyVisualRetention $emptyVisualRetention,
-        private readonly EmptyElementFootprint $emptyElementFootprint
+        private readonly EmptyElementFootprint $emptyElementFootprint,
+        private readonly RichTextMaterialization $richText
     ) {
     }
 
@@ -112,6 +121,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
             : SourceDom::firstChildElement($anchor, 'img');
         if ( $image instanceof DOMElement && SourceDom::hasRouteBearingDataAttributes($image) ) {
             return $this->imageLowering->responsiveMediaBlock($anchor);
+        }
+        $framed = $image instanceof DOMElement ? $this->framedClippedImageGroup($anchor, $image) : null;
+        if ( null !== $framed ) {
+            return $framed;
         }
         if ( $picture instanceof DOMElement ) {
             return $image instanceof DOMElement ? $this->imageLowering->convertImage($image, null, $picture, $anchor) : null;
@@ -242,6 +255,28 @@ final class AnchorLowering implements ButtonLinkLeftovers
         return $this->convertLinkWrapperGroup($anchor, $fallbacks, $image);
     }
 
+    /**
+     * core/image puts its link inside the figure that takes the image's
+     * classes. What an image does to its own picture (a clip, a mask) would
+     * then also cut the border and shadow of the link around it. Such a link
+     * keeps its box as a group around the linked image.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function framedClippedImageGroup(DOMElement $anchor, DOMElement $image): ?array
+    {
+        $clips = array_filter(
+            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($image, self::IMAGE_CLIP_PROPERTIES),
+            static fn (array $values): bool => array() !== array_filter($values, static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), self::NO_CLIP_VALUES, true))
+        );
+        if ( array() === $clips || ! $this->isBlockLevelLink($anchor) || ! $this->linkFramesImageBox($anchor) ) {
+            return null;
+        }
+        $fallbacks = array();
+
+        return $this->convertLinkWrapperGroup($anchor, $fallbacks, $image);
+    }
+
     /** Whether an image link also holds an empty element the author's styles draw at rest. */
     public function hasPaintedOverlay(DOMElement $anchor): bool
     {
@@ -283,10 +318,22 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
 
         $generator = new LinkedResponsiveContentBlockGenerator();
-        $this->session->requireGeneratedBlockRegistry()->register(LinkedResponsiveContentBlockGenerator::class, $generator->definition($this->session->requireGeneratedBlockRegistry()->namespace()));
-        $markup = $generator->markup($attrs);
+        // A plain image and span are admissible in Paragraph RichText. Keep
+        // the single anchor; its image and label must not become separate links.
+        if ( array() === array_diff_key($attrs, array_flip(array( 'href', 'src', 'alt', 'width', 'height', 'label' ))) ) {
+            $label = $anchor->getElementsByTagName('span')->item(0);
+            if ( $label instanceof DOMElement ) {
+                $attrs['label'] = $this->richText->markupWithOwnedTextColors($label, false);
+                return $this->blocks->createBlock('core/paragraph', array(
+                    'className' => self::IMAGE_LABEL_LINK_CARRIER_CLASS,
+                    'content' => $generator->markup($attrs),
+                ));
+            }
+        }
 
-        return BlockFactory::leaf($this->session->requireGeneratedBlockRegistry()->blockName(LinkedResponsiveContentBlockGenerator::LOCAL_NAME), $generator->commentAttributes($attrs), $markup);
+        $this->session->requireGeneratedBlockRegistry()->register(LinkedResponsiveContentBlockGenerator::class, $generator->definition($this->session->requireGeneratedBlockRegistry()->namespace()));
+
+        return BlockFactory::leaf($this->session->requireGeneratedBlockRegistry()->blockName(LinkedResponsiveContentBlockGenerator::LOCAL_NAME), $generator->commentAttributes($attrs), $generator->markup($attrs));
     }
 
     /**

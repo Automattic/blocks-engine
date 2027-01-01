@@ -52,7 +52,7 @@ final class ListItemLowering
                 $contents[$child] = $this->itemContentBlocks($child, $fallbacks);
             }
         }
-        $native = $this->boxlessTextList($list, $contents);
+        $native = $this->boxlessTextList($list, $contents) ?? $this->paragraphTextList($list, $contents);
         if ( null !== $native ) {
             return $native;
         }
@@ -179,6 +179,49 @@ final class ListItemLowering
             $items,
             $list
         );
+    }
+
+    /** What a list item saves of the paragraph it takes the place of. */
+    private const PARAGRAPH_ATTRIBUTES = array('content' => true, 'className' => true, 'anchor' => true, 'style' => true, 'textColor' => true, 'fontSize' => true, 'fontFamily' => true, 'metadata' => true);
+
+    /**
+     * The list as core/list when every item holds one paragraph whose box is
+     * the item's and the capture and the rules prove the item can take its
+     * classes ({@see WrapperCoalescer::textItems()}).
+     *
+     * @param \SplObjectStorage<DOMElement, list<array<string, mixed>>> $contents The blocks each item lowered to.
+     * @return array<string, mixed>|null
+     */
+    private function paragraphTextList(DOMElement $list, \SplObjectStorage $contents): ?array
+    {
+        $members = array();
+        foreach ( $this->listStructure->listMemberElements($list) as $member ) {
+            $blocks = $contents[$member] ?? array();
+            $attrs = $blocks[0]['attrs'] ?? array();
+            if ( 'li' !== strtolower($member->tagName) || 1 !== count($blocks) || 'core/paragraph' !== $blocks[0]['blockName'] || ! is_string($attrs['content'] ?? null)
+                || array() !== array_diff_key($attrs, self::PARAGRAPH_ATTRIBUTES) || ! $this->runtime->hasVisibleText($attrs['content']) || $this->listStructure->laysOutChildren($member) ) {
+                return null;
+            }
+            $members[] = array( $member, $blocks[0] );
+        }
+        $texts = array() === $members ? null : $this->wrapperCoalescer->textItems($members);
+        if ( null === $texts ) {
+            return null;
+        }
+        $items = array();
+        foreach ( $texts['items'] as $index => $text ) {
+            $items[] = $this->blocks->createBlock('core/list-item', $text['attrs'], array(), $members[$index][0]);
+        }
+
+        $attrs = array_merge($this->styleResolver->presentationAttributes($list, array(), array( 'text-align' )), 'ol' === strtolower($list->tagName) ? array( 'ordered' => true ) : array());
+        if ( array() !== $texts['marker'] ) {
+            $rule = implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($texts['marker']), $texts['marker']));
+            $carrier = $this->session->layoutGeometryState()->allocateCarrier('list-marker' . "\n" . $rule);
+            $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . '>li::marker{' . $rule . '}');
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+        }
+
+        return $this->blocks->createBlock('core/list', $attrs, $items, $list);
     }
 
     /**

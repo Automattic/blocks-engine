@@ -30,8 +30,14 @@ final class RenderMetadataVocabulary
     /** CSS properties whose source cascade changes under device replay. */
     public const DEVICE_DEPENDENT_PROPERTIES = 'blocksEngineDeviceDependentProperties';
 
+    /** Block metadata listing the images in the block's own text that devices load files of their own for: the theme puts their sources back. */
+    public const INLINE_IMAGE_SOURCES = 'blocksEngineInlineImageSources';
+
     /** Tab list metadata listing, per tab, the attributes its button gets: core saves the buttons bare, so the theme publishes them there. */
     public const TAB_ATTRIBUTES = 'blocksEngineTabAttributes';
+
+    /** Details metadata naming the one device that folds the section behind a toggle: the theme closes it there. */
+    public const DEVICE_DISCLOSURE = 'blocksEngineDeviceDisclosure';
 
     /** The two synthetic content envelopes emitted for a captured dialog's distinct states. */
     public const DIALOG_CLOSED_CONTENT = 'captured-dialog-closed-content';

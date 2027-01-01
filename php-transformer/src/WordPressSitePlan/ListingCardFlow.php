@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
  * A gallery script can place every card at its own coordinates in a box of
@@ -166,7 +167,7 @@ final class ListingCardFlow
             $devices = self::deviceStates($attrs);
             $fixed = array() !== array_filter($devices, static fn(array $state): bool => self::placesOrFills($state, $grid['width']));
             // An image in a box out of the flow would leave that box, and the card, without height.
-            $holdsPicture = 'group' === $name && str_contains($slice, '<!-- wp:post-featured-image ');
+            $holdsPicture = 'group' === $name && self::holdsPicture($index, $range);
             $copiedHeight = 'group' === $name && !$holdsPicture && self::copiesCardHeight($index, $range, $geometry);
             if (array() === $drop && !$fixed && !$holdsPicture && !$copiedHeight) continue;
             if ($fixed) {
@@ -208,6 +209,28 @@ final class ListingCardFlow
             $edits[] = array('offset' => $range['offset'], 'length' => $length, 'markup' => '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . $tag);
         }
         return $edits;
+    }
+
+    /**
+     * Whether the box holds a picture the default device shows. One that only
+     * another device has in this box leaves the size it has here alone: the
+     * text column beside the picture can hold the phone's copy of it.
+     *
+     * @param array{offset:int,length:int} $box
+     */
+    private static function holdsPicture(BlockMarkupIndex $index, array $box): bool
+    {
+        foreach ($index->ranges() as $range) {
+            if ($range['offset'] < $box['offset'] || $range['offset'] + $range['length'] > $box['offset'] + $box['length']
+                || 'post-featured-image' !== PostBlocks::sourceBlockName(self::slice($index, $range))) continue;
+            for ($node = $range; null !== $node && $node['offset'] !== $box['offset']; $node = $index->parent($node)) {
+                $attrs = PostBlocks::sourceAttributes(self::slice($index, $node));
+                if (str_contains((string) ($attrs['className'] ?? ''), EngineMarker::DEVICE_ONLY_CLASS_PREFIX)
+                    || false === ($attrs['metadata']['blockVisibility']['viewport']['desktop'] ?? null)) continue 2;
+            }
+            return true;
+        }
+        return false;
     }
 
     /** A side float copied the positioned card's height, including its borders. */

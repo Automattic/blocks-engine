@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ListStructure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\StyleResolverFixture;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\SourceBlockCreatorFixture;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\RichTextMaterializationFixture;
@@ -80,6 +81,10 @@ $assert('core/paragraph' === ($paragraph['blockName'] ?? '') && str_contains((st
 // reader, so this exercises SourceDom::innerHtml directly.
 $empty = $converter->convert($elementFrom('<span></span>'), 'span', $fallbacks);
 $assert($empty->handled && null === $empty->block, 'empty-inline-handled-without-block');
+
+$gridList = (new HtmlTransformer())->transform('<style>ol{list-style:none}.record{display:grid}.record time{font:800 2rem/1 Georgia;color:#123456}</style>'
+    . '<ol><li class="record"><time datetime="2026-01-01">Monday</time><div><h3>Label</h3><p>Notice</p></div></li></ol>')->toArray();
+$assert((bool) preg_match('/<p class="[^"]*blocks-engine-synthetic-blockified-item[^"]*"[^>]*><time\b/', (string) ($gridList['serialized_blocks'] ?? '')), 'retained-phrasing-in-a-structural-grid-item-keeps-its-own-line-box');
 
 if ( $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");

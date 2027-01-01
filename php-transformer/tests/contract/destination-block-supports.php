@@ -5,7 +5,8 @@ declare(strict_types=1);
  * `destination_block_supports` tells the transformer which core block supports
  * the destination has beyond the baseline. With core/button's `ariaLabel`, a
  * link whose name differs from its visible label is a core button; without it,
- * or when core/button cannot hold the link, it stays an accessible-link block.
+ * plain text links can use paragraph RichText; links that need a distinct
+ * semantic surface stay accessible-link blocks.
  * https://github.com/Automattic/blocks-engine/issues/6054
  */
 
@@ -28,7 +29,11 @@ $styled = static fn (string $link): string => '<style>.control{display:inline-fl
 // yields; null keeps accessible-link.
 $cases = array(
     'floating inline-styled link' => array($chat, $chatButton),
-    'class-styled link' => array($styled('<a class="control" href="/account" aria-label="Open account">Go</a>'), 'href="/account" aria-label="Open account">Go</a></div><!-- /wp:button -->'),
+    'class-styled text-only link' => array(
+        '<style>.action{display:inline-block;padding:.6rem 1.2rem;background:#254;color:#fff}.action:hover{background:#376}</style>'
+            . '<div><a class="action" href="/reserve" aria-label="Reserve a table" title="Reservations" target="_blank" rel="noopener">Reserve</a></div>',
+        'title="Reservations" href="/reserve" target="_blank" rel="noopener" aria-label="Reserve a table">Reserve</a></div><!-- /wp:button -->',
+    ),
     'named graphic' => array($styled('<a class="control" href="/a" aria-label="Open account"><svg role="img" aria-label="Chart" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>Go</a>'), null),
     'nested button' => array($styled('<a href="/a" aria-label="Open account"><button class="control">Go</button></a>'), null),
     'attribute core/button has no place for' => array($styled('<a class="control" href="/a" hreflang="fr" aria-label="Open account">Go</a>'), null),
@@ -38,7 +43,15 @@ foreach ($cases as $label => list($html, $expected)) {
     $baseline = (new HtmlTransformer())->transform($html)->toArray();
     $native = (new HtmlTransformer())->transform($html, $supported)->toArray();
     $malformed = (new HtmlTransformer())->transform($html, array('destination_block_supports' => array('core/button' => 'ariaLabel', 'ariaLabel')))->toArray();
-    $check(str_contains($baseline['serialized_blocks'], '<!-- wp:custom/accessible-link ') && ! str_contains($baseline['serialized_blocks'], 'ariaLabel'), "{$label}: without the capability the link keeps its companion", $baseline['serialized_blocks']);
+    $markup = $baseline['serialized_blocks'];
+    if ('class-styled text-only link' === $label) {
+        $check(! str_contains($markup, 'accessible-link')
+            && preg_match('/<!-- wp:paragraph [^>]*--><p[^>]*><a class="action" href="\/reserve" aria-label="Reserve a table" title="Reservations" target="_blank" rel="noopener">Reserve<\/a><\/p><!-- \/wp:paragraph -->/', $markup),
+            'Without native ariaLabel support, the paragraph preserves the name, visible text, and authored link attributes.', $markup);
+        $check('pass' === ($baseline['source_reports']['wp_block_validity']['status'] ?? ''), 'The validity report accepts the paragraph.');
+    } else {
+        $check(str_contains($markup, '<!-- wp:custom/accessible-link ') && ! str_contains($markup, 'ariaLabel'), "{$label}: without the capability the link keeps its companion", $markup);
+    }
     $check($baseline['serialized_blocks'] === $malformed['serialized_blocks'], "{$label}: a malformed capability is ignored");
     if (null === $expected) {
         $check($baseline['serialized_blocks'] === $native['serialized_blocks'], "{$label}: core/button cannot hold the link", $native['serialized_blocks']);

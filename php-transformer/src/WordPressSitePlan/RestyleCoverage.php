@@ -49,9 +49,13 @@ final class RestyleCoverage
     /** @var array<string,array<string,bool>> Class => colour property => every value is a preset reference. */
     private array $classColors = array();
 
-    /** @param array<int,array<string,mixed>> $assets */
-    private function __construct(array $assets)
+    /**
+     * @param array<int,array<string,mixed>> $assets
+     * @param list<string> $markups
+     */
+    private function __construct(array $assets, array $markups)
     {
+        $declared = self::declaredProperties($assets, $markups);
         $visitor = new CssStylesheetTransformer();
         $rules = array();
         $derivations = array();
@@ -92,8 +96,9 @@ final class RestyleCoverage
                         static fn (string $name): ?string => $variables[$name] ?? null,
                         // A property not defined at the root may be set by the
                         // element's own cascade. Its fallback is not evidence
-                        // that the element paints a literal color.
-                        keep: static fn (string $name): bool => !isset($variables[$name])
+                        // that the element paints a literal color. One nothing
+                        // declares, WordPress neither, leaves the fallback.
+                        keep: static fn (string $name): bool => !isset($variables[$name]) && (isset($declared[$name]) || str_starts_with($name, '--wp--'))
                     ) ?? $value;
                 }
                 $effective .= $declaration['name'] . ':' . $value . ';';
@@ -109,7 +114,7 @@ final class RestyleCoverage
      */
     public static function measure(array $markups, array $assets, bool $rootTextIsPreset): array
     {
-        $coverage = new self($assets);
+        $coverage = new self($assets, $markups);
         $counts = array('text' => 0, 'text_preset' => 0, 'background' => 0, 'background_preset' => 0, 'border' => 0, 'border_preset' => 0);
         foreach ($markups as $markup) $coverage->walk($markup, $rootTextIsPreset, $counts);
         $total = $counts['text'] + $counts['background'] + $counts['border'];
@@ -122,6 +127,26 @@ final class RestyleCoverage
             'borders' => $counts['border'],
             'borders_preset' => $counts['border_preset'],
         );
+    }
+
+    /**
+     * Every custom property a stylesheet, an inline style or a block attribute sets.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param list<string> $markups
+     * @return array<string,true>
+     */
+    private static function declaredProperties(array $assets, array $markups): array
+    {
+        $declared = array();
+        foreach ($assets as $asset) {
+            if (is_string($asset['content'] ?? null)) $markups[] = $asset['content'];
+        }
+        foreach ($markups as $text) {
+            preg_match_all('/--[\w-]+(?=["\']?\s*:)|@property\s+\K--[\w-]+/i', $text, $names);
+            foreach ($names[0] as $name) $declared[$name] = true;
+        }
+        return $declared;
     }
 
     /** @param array<string,int> $counts */
@@ -169,8 +194,14 @@ final class RestyleCoverage
         $attributes = $block['attributes'];
         if (is_string($attributes['textColor'] ?? null)) return true;
         $literal = $attributes['style']['color']['text'] ?? null;
-        if (is_string($literal)) return self::followsPalette($literal);
+        if (is_string($literal)) return self::inherits($literal) ? null : self::followsPalette($literal);
         return $this->classSource($this->classes($attributes), 'color');
+    }
+
+    /** Whether a text colour is the one around it. */
+    private static function inherits(string $value): bool
+    {
+        return in_array(strtolower(trim((string) preg_replace('/!\s*important\s*$/i', '', $value))), array('inherit', 'unset', 'currentcolor'), true);
     }
 
     /** @param array<string,mixed> $block @param array<string,int> $counts */
@@ -231,7 +262,7 @@ final class RestyleCoverage
         $classes = preg_match('/\sclass="([^"]*)"/i', $tagAttributes, $match) ? (preg_split('/\s+/', trim($match[1])) ?: array()) : array();
         if (array() !== preg_grep('/^has-(?!text-color$|inline-color$|border-color$).+(?<!-background|-border)-color$/', $classes)) return true;
         $color = CssRuleAnalyzer::declarations($style, array('color'))[0] ?? null;
-        if (null !== $color) return self::followsPalette($color['value']);
+        if (null !== $color) return self::inherits($color['value']) ? null : self::followsPalette($color['value']);
         return $this->classSource($classes, 'color');
     }
 

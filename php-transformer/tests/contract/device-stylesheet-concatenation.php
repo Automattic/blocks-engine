@@ -34,7 +34,8 @@ $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']
 eval(substr($bootstrap, 5));
 
 $fail = static function (string $message): never { fwrite(STDERR, "FAIL: $message\n"); exit(1); };
-$attributes = $blocks_engine_stylesheet_attributes ?? array();
+[$blocks_engine_stylesheet_attributes, $blocks_engine_stylesheet_attribute_bodies] = $blocks_engine_stylesheet_attribute_tables();
+$attributes = $blocks_engine_stylesheet_attributes;
 $deviceHandles = array_keys(array_filter($attributes, static fn(int $index): bool => isset($blocks_engine_stylesheet_attribute_bodies[$index]['data-blocks-engine-capture-device-style'])));
 // Each sheet has a handle for its own page and one lent to pages made later.
 if (4 !== count($deviceHandles)) $fail('both device stylesheets carry activation markers: ' . json_encode($attributes));
