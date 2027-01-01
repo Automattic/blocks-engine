@@ -29,4 +29,10 @@ foreach (array(
     }
     if (!str_contains($other, $part)) throw new RuntimeException('Other templates need the header part with a header ' . $case . ': ' . $other);
 }
+// The same goes for a footer inside the last section.
+$footer = '<footer class="bar"><a href="/">Shop</a><a href="#a">About us</a></footer>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>One page</title><style>.visit{padding:60px;background:#123;color:#fff}.bar{display:flex;padding:20px}</style></head><body><main><h1>Hello</h1><section class="visit"><p>Come by</p>' . $footer . '</section></main></body></html>')))->toWordPressSitePlanView()['wordpress_site_plan'];
+$writes = array_column($plan['writes'], 'payload', 'target_path');
+if (!str_contains(array_column($plan['pages'], 'canonical_block_markup', 'source_path')['index.html'], '<footer') || str_contains($writes['templates/front-page.html']['data'], '"slug":"footer"')) throw new RuntimeException('A footer inside the last section must stand in the page.');
+if (!str_contains($writes['templates/page.html']['data'], '"slug":"footer"')) throw new RuntimeException('Other templates need the footer part.');
 echo "single page header in hero: passed\n";
