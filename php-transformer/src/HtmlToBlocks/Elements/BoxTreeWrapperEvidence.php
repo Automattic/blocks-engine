@@ -1182,9 +1182,45 @@ final class BoxTreeWrapperEvidence
             $expanded['y'] -= $padding['top'];
             $expanded['width'] += $padding['left'] + $padding['right'];
             $expanded['height'] += $padding['top'] + $padding['bottom'];
+            if (! $padded && $this->minimumHeightLeavesRoomBelow($parent, $leaf)) $expanded['height'] = $parent['border_box']['height'];
             if (! self::sameBox($expanded, $parent['border_box'])) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether, at some captured viewport, its minimum height makes the wrapper
+     * taller than its child, whatever the child states: a box folded into the
+     * child before may be the one {@see self::insetTransfersTo()} compared.
+     */
+    public function minimumHeightMakesTaller(DOMElement $wrapper, DOMElement $child): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            $minimum = null === $outer ? null : self::pixels(self::style($outer['used_styles'], 'min-height'));
+            if (null !== $outer && null !== $minimum && $minimum > 0 && abs($minimum - $outer['border_box']['height']) <= self::BOX_TOLERANCE
+                && (null === $inner || $minimum - $inner['border_box']['height'] > self::BOX_TOLERANCE)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether only its minimum height makes the wrapper taller than the child
+     * at its top. The child, a plain block that paints nothing, ends as far
+     * down once it has that minimum height itself, and its content, which
+     * starts at its top, stays where it is.
+     *
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $wrapper
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $child
+     */
+    private function minimumHeightLeavesRoomBelow(array $wrapper, array $child): bool
+    {
+        $minimum = self::pixels(self::style($wrapper['used_styles'], 'min-height'));
+        return null !== $minimum && abs($minimum - $wrapper['border_box']['height']) <= self::BOX_TOLERANCE
+            && $child['border_box']['height'] < $minimum && self::zeroLength(self::style($child['used_styles'], 'min-height'))
+            && 'block' === self::style($wrapper['used_styles'], 'display')
+            && in_array(self::style($child['used_styles'], 'align-content'), array('', 'normal'), true);
     }
 
     /**
