@@ -107,6 +107,26 @@ $check(1 === count($left) && 'original_html_form_left_alone' === $left[0]['code'
 $mixed = (new OriginalHtmlSite())->compile(array('index.html' => '<html><body><main><p>x</p></main><script>go("blog/story.html"); go(`/blog/story.html#end`); show("blog/hill.jpg"); show("blog/" + name);</script></body></html>', 'blog/story.html' => '<html><body><main><p>y</p></main></body></html>', 'blog/hill.jpg' => null, 'js/a.js' => 'go("../blog/story.html")'), array('asset_base' => '/a/'));
 $check(str_contains(json_encode($mixed['pages'][0], JSON_UNESCAPED_SLASHES), 'go(\"/blog-story/\"); go(`/blog-story/#end`); show(\"/a/blog/hill.jpg\"); show(\"/a/blog/\" + name)') && 'go("/blog-story/")' === $mixed['files']['js/a.js'], 'A script still finds a page whose folder holds a picture: ' . json_encode($mixed, JSON_UNESCAPED_SLASHES));
 
+// A script's words are addresses only in quotes or in a url(), and are read from the folder of its page.
+$text = static fn(string $script): string => '<html><body><main><p>x</p></main><script>' . $script . '</script></body></html>';
+$sums = 'const r = (data/total), w = Math.floor(img/2), u = "url(img/b.jpg)", v = `URL( img/${w}.jpg)`;';
+$made = (new OriginalHtmlSite())->compile(array('index.html' => $text($sums), 'data/items.json' => null, 'img/b.jpg' => null), array('asset_base' => '/a/'))['pages'][0]['frame']['foot_scripts'];
+$check(str_contains($made, 'const r = (data/total), w = Math.floor(img/2), u = "url(/a/img/b.jpg)", v = `URL( /a/img/${w}.jpg)`;'), 'A sum is no address: ' . $made);
+$go = 'go("about.html"); go(\'./about.html#x\'); go("../about.html"); go("/about.html"); show("img/b.jpg"); show("img/" + name); show("logo.svg"); show("only.svg"); say("here"); say("fr/"); load("part.js")';
+$loads = static fn(string ...$files): string => implode('', array_map(static fn(string $file): string => '<script src="' . $file . '"></script>', $files));
+$sites = (new OriginalHtmlSite())->compile(array(
+    'index.html' => $text($go) . $loads('js/all.js'), 'about.html' => $text(''), 'fr/index.html' => $text($go) . $loads('app.js', '../js/all.js', '../js/fr.js'), 'fr/about.html' => $text('') . $loads('../js/fr.js'),
+    'img/b.jpg' => null, 'fr/img/b.jpg' => null, 'logo.svg' => null, 'fr/logo.svg' => null, 'only.svg' => null, 'fr/app.js' => $go, 'fr/part.js' => null, 'js/all.js' => $go, 'js/fr.js' => $go,
+), array('asset_base' => '/a/'));
+$own = array_column($sites['pages'], 'frame', 'source_path');
+$root = 'go("/about/"); go(\'/about/#x\'); go("/about/"); go("/about/"); show("/a/img/b.jpg"); show("/a/img/" + name); show("/a/logo.svg"); show("/a/only.svg"); say("here"); say("/a/fr/"); load("part.js")';
+$french = 'go("/fr/about/"); go(\'/fr/about/#x\'); go("/about/"); go("/about/"); show("/a/fr/img/b.jpg"); show("/a/fr/img/" + name); show("/a/fr/logo.svg"); show("/a/only.svg"); say("here"); say("/a/fr/"); load("part.js")';
+foreach (array(array($own['index.html']['foot_scripts'], $root), array($own['fr/index.html']['foot_scripts'], $french), array($sites['files']['fr/app.js'], $french), array($sites['files']['js/fr.js'], $french), array($sites['files']['js/all.js'], $root)) as $number => list($made, $expected)) $check(str_contains((string) $made, $expected), 'A script goes where a link of its page goes (' . $number . '): ' . $made);
+
+// Tags and attributes in capitals.
+$made = (new OriginalHtmlSite())->compile(array('index.html' => '<html><body><main><section><A HREF="index.html" STYLE="background:URL(img/b.jpg)"><IMG SRC="img/b.jpg" SRCSET="img/b.jpg 2x" ONCLICK="a()"></A></section></main></body></html>', 'img/b.jpg' => null), array('asset_base' => '/a/'))['pages'][0]['content'];
+$check(str_contains($made, 'HREF="/"') && str_contains($made, 'URL(/a/img/b.jpg)') && str_contains($made, 'SRC="/a/img/b.jpg" SRCSET="/a/img/b.jpg 2x"'), 'Capitals are followed too: ' . $made);
+
 // Whether a form is sent, and how, is never the source's to say.
 // Read the way a browser reads a tag, at every place that could be a form's.
 $marked = static function (string $markup): array {

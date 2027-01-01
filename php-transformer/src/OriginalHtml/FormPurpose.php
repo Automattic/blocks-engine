@@ -54,21 +54,20 @@ final class FormPurpose
             if (in_array($type, array('submit', 'image'), true)) $hasButton = true;
             if (self::isAway(Whitespace::trim($node->attribute('formaction') ?? ''))) return $other;
             if (self::isPrivate($node)) $private = true;
-            // What browsers fill in here for the visitor says what it is, in any language.
-            $fill = (string) $node->attribute('autocomplete');
             if ('button' === $node->tag || in_array($type, array('submit', 'image', 'hidden', 'button', 'reset', 'search'), true) || null !== $node->attribute('readonly')) continue;
             $name = $node->attribute('name') ?? $node->attribute('id') ?? '';
             // The theme names a field that has no name, so that it is sent.
             $fields['' === $name ? '#' . count($fields) : $name] = true;
             if ('textarea' === $type) $hasText = true;
-            if (in_array($type, array('email', 'tel'), true) || preg_match('~(?:^|\s)(?:email|tel|tel-national)(?:\s|$)~i', $fill)) $reply = true;
-            if (preg_match('~(?:^|\s)(?:name|given-name|family-name)(?:\s|$)~i', $fill)) $named = true;
+            if (self::asksReply($node)) $reply = true;
+            if (preg_match('~(?:^|\s)(?:name|given-name|family-name)(?:\s|$)~i', (string) $node->attribute('autocomplete'))) $named = true;
         }
-        if (!$hasButton) return isset($types['button']) && ($reply || $hasText) && !$private ? array('purpose' => self::NO_SEND_BUTTON, 'reply' => $reply) : $other;
+        $isMessage = $reply || ($named && $hasText);
+        if (!$hasButton) return isset($types['button']) && $isMessage && !$private ? array('purpose' => self::NO_SEND_BUTTON, 'reply' => $reply) : $other;
         if ($private) return array('purpose' => self::PRIVATE, 'reply' => $reply);
         if (count($fields) < 2 && !isset($types['email'])) return $other;
         $handlers = $this->handlers($form);
-        $isMessage = $reply || ($named && $hasText) || 0 === stripos($action, 'mailto:') || str_contains($handlers, 'mailto:');
+        $isMessage = $isMessage || 0 === stripos($action, 'mailto:') || str_contains($handlers, 'mailto:');
 
         return array('reply' => $reply, 'purpose' => match (true) {
             1 === preg_match('~https?://|[\'"`]//[\w-]+\.|\bsendBeacon\b~', $handlers) => self::OWN_SCRIPT,
@@ -78,6 +77,13 @@ final class FormPurpose
             !$isMessage => self::UNCLEAR,
             default => self::SENT,
         });
+    }
+
+    /** Whether a field asks how to answer. What browsers fill in there for the visitor says what it is, in any language. */
+    private static function asksReply(SourceNode $field): bool
+    {
+        return ('input' === $field->tag && in_array(strtolower((string) $field->attribute('type')), array('email', 'tel'), true))
+            || 1 === preg_match('~(?:^|\s)(?:email|tel|tel-national)(?:\s|$)~i', (string) $field->attribute('autocomplete'));
     }
 
     /** Whether a field asks for a password, a card or a sign-in. */
@@ -90,14 +96,14 @@ final class FormPurpose
     }
 
     /**
-     * Parts of a page that ask for an email address, a phone number or a text and have a button, but are in no form.
+     * Parts of a page that ask for an email address or a phone number and have a button, but are in no form.
      *
      * @return list<SourceNode>
      */
     public static function withoutForm(SourceNode $body): array
     {
         $found = array();
-        foreach ($body->findAll(static fn(SourceNode $node): bool => ('textarea' === $node->tag || ('input' === $node->tag && in_array(strtolower((string) $node->attribute('type')), array('email', 'tel'), true))) && null === $node->attribute('readonly') && null === $node->attribute('form')) as $field) {
+        foreach ($body->findAll(static fn(SourceNode $node): bool => in_array($node->tag, array('input', 'select', 'textarea'), true) && self::asksReply($node) && null === $node->attribute('readonly') && null === $node->attribute('form')) as $field) {
             $part = null;
             for ($up = $field->parent; null !== $up && !in_array($up->tag, array('main', 'body'), true); $up = $up->parent) {
                 if ('form' === $up->tag) continue 2;

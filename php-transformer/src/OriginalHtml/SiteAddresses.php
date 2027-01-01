@@ -16,12 +16,13 @@ final class SiteAddresses
 {
     /** Tags with quoted values; possessive so large inline images cannot exhaust the matcher. */
     private const TAG = '~<[a-zA-Z](?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>~';
-    private const ADDRESS_ATTRIBUTE = '~(\s(?:href|src|poster|action|formaction|data-[\w-]+|content|xlink:href)=)(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>=<`]++))~';
+    private const ADDRESS_ATTRIBUTE = '~(\s(?:href|src|poster|action|formaction|data-[\w-]+|content|xlink:href)=)(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>=<`]++))~i';
 
     /** @var array<string,true> */
     private array $assetIndex;
-    /** @var list<array{string,string}>|null */
-    private ?array $scriptPatterns = null;
+    /** Folders with files of the site. @var array<string,true> */
+    private array $folders;
+    private int $longestFolder;
 
     /**
      * @param array<string,string> $pages     Page file => its address, such as `/about/`.
@@ -31,6 +32,8 @@ final class SiteAddresses
     public function __construct(private readonly array $pages, private readonly array $assets, public readonly string $assetBase)
     {
         $this->assetIndex = array_fill_keys($assets, true);
+        $this->folders = array_diff_key(array_fill_keys(array_map(self::directory(...), $assets), true), array('' => true));
+        $this->longestFolder = max(array(0, ...array_map(static fn(string|int $folder): int => strlen((string) $folder), array_keys($this->folders))));
     }
 
     /**
@@ -111,7 +114,7 @@ final class SiteAddresses
     {
         return (string) (preg_replace_callback(self::TAG, function (array $match) use ($from): string {
             $tag = (string) preg_replace_callback(self::ADDRESS_ATTRIBUTE, function (array $attribute) use ($from): string {
-                $isLink = self::isLink(substr(Whitespace::trim($attribute[1]), 0, -1));
+                $isLink = self::isLink(strtolower(substr(Whitespace::trim($attribute[1]), 0, -1)));
                 if (isset($attribute[4])) {
                     $resolved = $this->resolve($attribute[4], $from, $isLink);
 
@@ -121,50 +124,46 @@ final class SiteAddresses
 
                 return $attribute[1] . $quote . $this->resolve($attribute[3] ?? $attribute[2], $from, $isLink) . $quote;
             }, $match[0], -1, $count, PREG_UNMATCHED_AS_NULL);
-            $tag = (string) preg_replace_callback('~(\s(?:srcset|imagesrcset)=)(?:"([^"]*+)"|\'([^\']*+)\')~', function (array $attribute) use ($from): string {
+            $tag = (string) preg_replace_callback('~(\s(?:srcset|imagesrcset)=)(?:"([^"]*+)"|\'([^\']*+)\')~i', function (array $attribute) use ($from): string {
                 $quote = isset($attribute[3]) ? "'" : '"';
 
                 return $attribute[1] . $quote . $this->srcset($attribute[3] ?? $attribute[2], $from) . $quote;
             }, $tag, -1, $count, PREG_UNMATCHED_AS_NULL);
 
-            return str_contains($tag, 'url(') ? $this->css($tag, $from) : $tag;
+            return false !== stripos($tag, 'url(') ? $this->css($tag, $from) : $tag;
         }, $html) ?? $html);
     }
 
-    /** Addresses a script writes as whole strings, such as `"images/a.webp"` or `'about.html#map'`. */
-    public function script(string $script): string
+    /**
+     * Addresses a script writes as whole strings, such as `"images/a.webp"` or `'about.html#map'`, or in a `url()`.
+     *
+     * @param string $folder The folder of the page the script runs on, from where a browser reads them. What is not
+     *                       there is looked for from the site's root.
+     */
+    public function script(string $script, string $folder = ''): string
     {
-        foreach ($this->scriptPatterns() as list($pattern, $replacement)) $script = preg_replace($pattern, $replacement, $script) ?? $script;
-
-        return $script;
+        return preg_replace_callback('~(["\'`]|\burl\(\s*+)((?:[^"\'`?#uU]++|(?!\burl\()[uU])++)~i', fn(array $match): string => $match[1] . ($this->written($match[2], $folder) ?? $this->written($match[2], '') ?? $match[2]), $script) ?? $script;
     }
 
-    /** @return list<array{string,string}> */
-    private function scriptPatterns(): array
+    /** The address of what a script's string starts with, a page, a file or a folder with files, or null for any other words. */
+    private function written(string $words, string $folder): ?string
     {
-        if (null !== $this->scriptPatterns) return $this->scriptPatterns;
-        $up = '(?:/|(?:\.{1,2}/)+)?';
-        $patterns = array();
-        $folders = array();
-        foreach ($this->assets as $file) {
-            $folder = self::directory($file);
-            if ('' !== $folder) $folders[$folder] = true;
-            // A script file next to the pages could be a sibling module, which stays relative.
-            elseif (!preg_match('/\.m?js$/i', $file)) $patterns[] = array('~(["\'`])' . $up . preg_quote($file, '~') . '(?=[?#"\'`])~', '$1' . self::replacement($this->asset($file)));
-        }
+        if (str_starts_with($words, '/')) list($words, $folder) = array(substr($words, 1), '');
+        for (; preg_match('~^\.{1,2}/~', $words, $up); $words = substr($words, strlen($up[0]))) if ('../' === $up[0]) $folder = self::directory($folder);
+        $from = '' === $folder ? '' : $folder . '/';
+        if (isset($this->pages[$from . $words])) return $this->pages[$from . $words];
         // A folder may hold pages as well, which are not files of the theme.
-        foreach (array_keys($folders) as $folder) $patterns[] = array('~(["\'`(])' . $up . preg_quote((string) $folder, '~') . '/(?![^"\'`?#]*\.(?i:html?)["\'`?#])~', '$1' . self::replacement($this->assetBase . $folder . '/'));
-        foreach ($this->pages as $file => $address) $patterns[] = array('~(["\'`])' . $up . preg_quote($file, '~') . '(?=[?#"\'`])~', '$1' . self::replacement($address));
+        if (preg_match('/\.html?$/i', $words)) return null;
+        // A script file next to the pages could be a sibling module, which stays relative.
+        if (isset($this->assetIndex[$from . $words]) && !str_contains($words, '/')) return preg_match('/\.m?js$/i', $words) ? null : $this->asset($from . $words);
+        // A photo written out in a script has very many slashes, so only as much is looked at as a folder's name can be.
+        $start = substr($words, 0, $this->longestFolder + 1);
+        for ($at = 0; false !== $at = strpos($start, '/', $at); ++$at) if (isset($this->folders[$from . substr($start, 0, $at)])) return $this->assetBase . $from . $words;
 
-        return $this->scriptPatterns = $patterns;
+        return null;
     }
 
-    private static function replacement(string $text): string
-    {
-        return strtr($text, array('\\' => '\\\\', '$' => '\\$'));
-    }
-
-    private static function directory(string $file): string
+    public static function directory(string $file): string
     {
         $slash = strrpos($file, '/');
 

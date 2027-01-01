@@ -148,7 +148,7 @@ final class SharedParts
     /** A tag with other values. @param array<string,string|null> $values */
     private static function with(string $tag, array $values, ?string $address): string
     {
-        $tag = preg_replace_callback('~(?:^<[^ \t\n\f\r/>]+|(?!^)\G)\K' . SourceTreeParser::ATTRIBUTE . '~', static fn(array $match): string => array_key_exists(strtolower($match[2]), $values) ? '' : $match[0], $tag) ?? $tag;
+        $tag = preg_replace_callback('~(?:^<[^ \t\n\f\r/>]+|(?!^)\G)\K' . SourceTreeParser::ATTRIBUTE . '~', static fn(array $match): string => array_key_exists(strtolower($match[2]), $values) ? '' : ('' === $match[1] ? ' ' : '') . $match[0], $tag) ?? $tag;
         // Written from the site's root, the address says the same on every page.
         if (isset($values['href'])) $values['href'] = $address;
         $added = '';

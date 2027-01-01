@@ -107,7 +107,19 @@ final class SectionBuilder
         } else {
             $this->sections($body, null !== $body->findTag('main'), $blocks, $main, $sprite);
         }
+        $rows = $this->diagnostics;
         foreach (null === $forms ? array() : FormPurpose::withoutForm($body) as $part) $this->note($part, 'original_html_fields_without_form', 'warning', 'has fields and a button like those of a message, but no form around them. WordPress stores nothing of what visitors write there.', array('reason' => 'no_form', 'advice' => 'If it is there to send the owner something, put the fields and a button with type="submit" in a form with data-send="wordpress".'));
+        // The same box on other pages, such as in a footer they share, is one line.
+        foreach (array_splice($this->diagnostics, count($rows)) as $row) {
+            $at = array_search(array_diff_key($row, array('source_path' => '')), array_map(static fn(array $other): array => array_diff_key($other, array('source_path' => '', 'source_paths' => '')), $rows), true);
+            if (false === $at) {
+                $this->diagnostics[] = $row + array('source_paths' => array($file));
+                continue;
+            }
+            $this->diagnostics[$at]['source_paths'][] = $file;
+            // Two alike on a page are two lines.
+            unset($rows[$at]);
+        }
 
         return array('content' => $this->finished(implode("\n\n", $blocks)), 'main' => $main, 'sprite' => $this->finished($sprite), 'scripts' => $this->scripts, 'styles' => $this->styles, 'part_attributes' => $this->partAttributes);
     }
@@ -208,9 +220,11 @@ final class SectionBuilder
         return '<!-- wp:template-part ' . BlockAttributes::encode(array('slug' => $slug, 'area' => $area), JSON_THROW_ON_ERROR) . ' /-->';
     }
 
-    /** Say which pages have a header or footer of their own, as a change to the others' does not reach them. */
+    /** Say which pages have the same box without a form, and which a header or footer of their own, as a change to the others' does not reach them. */
     public function reportParts(): void
     {
+        foreach ($this->diagnostics as &$row) if (count($row['source_paths'] ?? array()) > 1) $row['message'] .= sprintf(' It is on these pages: %s.', implode(', ', $row['source_paths']));
+        unset($row);
         foreach ($this->parts as $area => $parts) {
             $pages = array();
             foreach ($parts as $part) foreach (array_keys($part['pages']) as $file) $pages[$file][] = $part['slug'];
@@ -436,7 +450,7 @@ final class SectionBuilder
         $type = strtolower((string) $script->attribute('type'));
         $text = substr($source, $script->openEnd, $end - $script->openEnd);
 
-        return $open . ('' === trim($text) || str_contains($type, 'template') ? $text : $this->addresses->script($text)) . '</script>';
+        return $open . ('' === trim($text) || str_contains($type, 'template') ? $text : $this->addresses->script($text, SiteAddresses::directory($file ?? $this->file))) . '</script>';
     }
 
     /** A stretch of source that is carried whole, except for the code in it. */

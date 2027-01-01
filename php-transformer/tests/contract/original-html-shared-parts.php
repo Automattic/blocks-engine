@@ -135,4 +135,16 @@ $check(1 === count($site['template_parts']) && 1 === substr_count($site['templat
 $sly = static fn(string $class): string => '<header><nav><a class="' . $class . '" href="index.html" title=\'<form data-send="wordpress"> aria-current="page"\'>Home</a></nav></header>';
 $site = $compile(array('index.html' => $sly('x'), 'about.html' => $sly('&lt;!-- wp:shortcode --&gt;&quot;>'), 'work.html' => $sly('y')));
 $check(1 === count($site['template_parts']) && !preg_match('/<!--\s+wp:shortcode/', $site['template_parts'][0]['content']) && !str_contains($site['template_parts'][0]['content'], ' data-send='), 'No value becomes a block or a mark: ' . $site['template_parts'][0]['content']);
+
+// What the host does not print decides where the parts of a page are, so a footer inside the page is not taken for the one below it.
+$foot = static fn(string $words): string => '<main class="wide" itemprop="mainContentOfPage"><div class="inner"><footer class="end"><p>Shared</p></footer></div></main><footer class="foot"><p>' . $words . '</p></footer>';
+$site = (new OriginalHtmlSite())->compile(array('index.html' => '<html><body>' . $foot('The foot of the home page') . '</body></html>', 'about.html' => '<html><body>' . $foot('Another foot') . '</body></html>'), array('asset_base' => '/a/', 'keeps' => static fn(string $tag, string $name): bool => 'itemprop' !== $name));
+$check(str_contains($shown($site, 'index.html'), 'The foot of the home page') && str_contains($shown($site, 'about.html'), 'Another foot'), 'Each page has its own footer: ' . $shown($site, 'about.html'));
+
+// Attributes with no space between them stay apart when one of them goes.
+$tight = static fn(string $class): string => '<header><nav><a ' . $class . 'id="ab" href="about.html">About</a></nav></header>';
+$site = $compile(array('index.html' => $tight(''), 'work.html' => $tight(''), 'about.html' => $tight('class="on"')));
+$check(1 === count($site['template_parts']) && 1 === preg_match('~<a (?=[^>]*class="on")[^>]*id="ab"~', $shown($site, 'about.html')), 'A tag stays whole: ' . $shown($site, 'about.html'));
+$site = $compile(array('about.html' => $tight('class="on"'), 'index.html' => $tight('')));
+$check(!str_contains($site['template_parts'][0]['content'], '<aid') && str_contains($site['template_parts'][0]['content'], 'id="ab"'), 'Also when that page comes first: ' . $site['template_parts'][0]['content']);
 echo "Shared parts contract passed.\n";

@@ -64,6 +64,10 @@ foreach (array(
     'a form whose button only runs a script' => array('<form id="ask"><input type="email" name="e"><textarea name="t"></textarea><button type="button">Send</button></form>', 'no_send_button', 'form#ask'),
     'an input as its button' => array('<form class="a b"><input type="tel" name="t"><input type="button" value="Call me"></form>', 'no_send_button', 'form.a.b'),
     'fields in no form' => array('<div class="ask"><div><label>Mail <input type="email"></label></div><textarea></textarea><button>Send</button></div>', 'no_form', 'div.ask'),
+    'a name and room to write' => array('<form><input autocomplete="name"><textarea name="t"></textarea><button type="button">Send</button></form>', 'no_send_button', 'form'),
+    'a phone number by what a browser fills in' => array('<div class="call"><input autocomplete="tel"><button>Call me</button></div>', 'no_form', 'div.call'),
+    'a word counter in a form' => array('<form><input name="goal"><textarea name="t"></textarea><button type="button">Count</button></form>', null, ''),
+    'a word counter in no form' => array('<div><textarea></textarea><button>Count</button></div>', null, ''),
     'a calculator in a form' => array('<form><input type="number" name="a"><button type="button">Add</button></form>', null, ''),
     'a filter in no form' => array('<div><input name="q"><select><option>All</option></select><button>Find</button></div>', null, ''),
     'a form that sends' => array('<form><input type="email" name="e"><button type="button">Back</button><button>Send</button></form>', null, ''),
@@ -76,4 +80,10 @@ foreach (array(
     $found = $left($markup);
     $check(null === $reason ? array() === $found : 1 === count($found) && $reason === $found[0]['reason'] && $selector === $found[0]['selector'] && isset($found[0]['advice']), 'Not sent: ' . $name . ' ' . json_encode($found));
 }
+// A box in a footer that pages share is one line, and two alike on a page are two.
+$box = '<div class="news"><input type="email"><button>Join</button></div><div class="news"><input type="email"><button>Join</button></div>';
+$files = array();
+foreach (array('index.html', 'a.html', 'b.html') as $file) $files[$file] = $page('<main><h1>' . $file . '</h1>' . ('b.html' === $file ? '<section><div class="ask"><input type="tel"><button>Call</button></div><div class="ask"><input type="tel"><button>Call</button></div></section>' : '') . '</main><footer>' . $box . '</footer>');
+$found = array_values(array_filter($rows($files), static fn(array $row): bool => 'original_html_fields_without_form' === $row['code']));
+$check(array(array('index.html', 'a.html', 'b.html'), array('index.html', 'a.html', 'b.html'), array('b.html'), array('b.html')) === array_column($found, 'source_paths') && str_contains($found[0]['message'], 'index.html, a.html, b.html') && !str_contains($found[2]['message'], 'b.html'), 'One line for a shared box: ' . json_encode($found));
 echo "Report contract passed.\n";

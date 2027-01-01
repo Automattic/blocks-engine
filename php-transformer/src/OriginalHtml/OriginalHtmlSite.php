@@ -79,13 +79,15 @@ final class OriginalHtmlSite
         $compiled = $drawn = array();
         $inlineStyles = array();
         $names = new PageTitle($titles[$entry], array_values(array_diff_key($titles, array($entry => ''))), $siteName);
-        $scout = new SectionBuilder($addresses, $isStyledId);
+        $scout = new SectionBuilder($addresses, $isStyledId, keeps: isset($options['keeps']) ? $options['keeps'](...) : null);
         $shared = new SharedParts($addresses);
+        $runsIn = array();
         foreach ($pages as $file => $html) {
             $tree = (new SourceTreeParser())->parse($html);
             if (self::isDrawnByScript($tree)) $drawn[] = (string) $file;
             $scout->page($tree['body'], $html, $file, '');
             $shared->add($file, $html, $scout->found);
+            foreach ($tree['html']->findAll(static fn(SourceNode $node): bool => 'script' === $node->tag) as $script) $runsIn[$addresses->assetFile($addresses->resolve((string) $script->attribute('src'), $file)) ?? ''][SiteAddresses::directory($file)] = true;
         }
         $shared->settle();
         if (array() !== $drawn) $diagnostics[] = array('code' => 'original_html_page_drawn_by_script', 'severity' => 'warning', 'source_path' => $drawn[0], 'source_paths' => $drawn, 'message' => sprintf('These pages have almost nothing in their HTML. A script draws them in the browser, so there is nothing to edit in WordPress: %s.', implode(', ', $drawn)), 'advice' => 'Ask the tool that made the design for finished HTML pages, with the words and photos in the files, and import those.');
@@ -102,7 +104,8 @@ final class OriginalHtmlSite
                 $content = $addresses->stylesheetFile($content, $asset);
                 $written[substr($asset, 0, -4) . '.editor.css'] = (new EditorStylesheet($photoSelectors))->convert($content);
             } elseif (null !== $content && preg_match('/\.m?js$/', $lower)) {
-                $content = $addresses->script($content);
+                // Pages in several folders read the same words from different places.
+                $content = $addresses->script($content, 1 === count($runsIn[$asset] ?? array()) ? (string) array_key_first($runsIn[$asset]) : '');
             }
             // Only a changed file carries bytes; the rest are copied as they are.
             $written[$asset] = $content === $files[$asset] ? null : $content;
