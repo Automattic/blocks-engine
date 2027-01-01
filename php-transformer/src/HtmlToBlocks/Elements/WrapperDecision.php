@@ -1289,17 +1289,18 @@ final class WrapperDecision
 
     /**
      * The tag a group converted from the wrapper's only `div` can take over
-     * from a plain sectioning wrapper, or ''. A landmark names page chrome or
-     * the document's content, so header, footer, nav and main never move.
+     * from a plain sectioning wrapper or a form, or ''. A landmark names page chrome
+     * or the document's content, so header, footer, nav and main never move.
      *
      * @param array<string, mixed> $childBlock
      */
     private function movedSectionTag(DOMElement $wrapper, array $childBlock): string
     {
         $tag = strtolower($wrapper->tagName);
-        if (! in_array($tag, array('section', 'article', 'aside'), true) || 'core/group' !== ($childBlock['blockName'] ?? '') || isset($childBlock['attrs']['tagName'])) return '';
+        if (! in_array($tag, array('section', 'article', 'aside', 'form'), true) || 'core/group' !== ($childBlock['blockName'] ?? '') || isset($childBlock['attrs']['tagName'])) return '';
         $child = $this->signals->soleElementChildOf($wrapper);
-        return null !== $child && 'div' === strtolower($child->tagName) ? $tag : '';
+        // A form's only fieldset groups what the form groups.
+        return null !== $child && in_array(strtolower($child->tagName), 'form' === $tag ? array('div', 'fieldset') : array('div'), true) ? $tag : '';
     }
 
     /** @return list<string> The {@see RestatedWrapperFold} failures, in guard order. */

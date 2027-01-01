@@ -99,5 +99,10 @@ $assert($folded($compile('.outer{--half:50vw}', $devices)), 'a property set from
 $assert(! $folded($compile('.outer{--half:50vw}.inner{--most:var(--half);max-width:var(--most)}', $devices)), 'one a size reads through another property may');
 $assert(! $folded($compile('.phone .outer{letter-spacing:1px}', $devices, '<script>if (innerWidth < 900) document.body.classList.add("phone")</script>')), 'nor is a rule proven that waits for a class the page root has on one device');
 
+// A gap keeps nothing apart in a plain block, so it may differ there.
+$tablet = '@media (min-width:600px) and (max-width:900px)';
+$assert($folded($compile($tablet . '{.inner{column-gap:0}}', $devices)), 'a gap only some widths take changes no plain block');
+$assert(! $folded($compile($tablet . '{.inner{column-gap:0}}.inner{columns:1}', $devices)), 'it may where the box is laid out in columns');
+
 if (0 !== $failures) exit(1);
 echo "box-tree-captured-dialog-devices: ok\n";
