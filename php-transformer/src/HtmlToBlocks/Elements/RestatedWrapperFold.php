@@ -163,7 +163,8 @@ final class RestatedWrapperFold
         'box-shadow' => array('none'),
         'clip-path' => array('none'),
         'mask-image' => array('none'),
-        'background' => array('none', 'transparent'),
+        // `0 0` is the position of an image there is none of: what a minifier writes for `none`.
+        'background' => array('none', 'transparent', '0 0'),
         'background-color' => array('transparent', 'rgba(0,0,0,0)'),
         'background-image' => array('none'),
         'background-clip' => array('border-box'),
@@ -1293,6 +1294,13 @@ final class RestatedWrapperFold
                 ?? ($insetContainer ? $this->insetContainerFailure($wrapperRules, $childRules, $wrapper, $evidence) : null);
             if (null !== $failure) return $failure;
         }
+        // The room a minimum height leaves below the child becomes the child's:
+        // like padding, it must stay unpainted and unsized at every width.
+        if (! $inset && $evidence->minimumHeightMakesTaller($wrapper, $child)) {
+            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child, $evidence)
+                ?? ($this->stacksContentFromTop($child, $evidence) ? null : self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'min-height:content'));
+            if (null !== $failure) return $failure;
+        }
         // A wrapper that adds no box hands the child its own containing block,
         // but not its box: a rule that would size, place or inset the child,
         // at any width, or lay it out as a flex or grid item, says otherwise.
@@ -1488,6 +1496,7 @@ final class RestatedWrapperFold
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
                     && ! ($marginBox && self::yieldsZeroSides($property, $value, $precedence, $overlapping))
+                    && ! ($inset && self::paddingBeatsZero($property, $value, $precedence, $overlapping))
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
                 if (self::isBorderProperty($property) && 1 !== preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $comparable)) {
@@ -1546,6 +1555,8 @@ final class RestatedWrapperFold
                 continue;
             }
             if ($this->isInherited($property) || in_array($property, self::CONTAINER_PROPERTIES, true) || in_array($property, self::ITEM_PROPERTIES, true)
+                // Drawn along the text, wherever the edges of its box are.
+                || str_starts_with(CssPropertyName::unprefixed($property), 'text-decoration')
                 || ('display' === $property && in_array($value, array('block', 'flow-root', 'grid', 'flex'), true))
                 || (in_array($property, self::SIZE_PROPERTIES, true) && self::isInitialSize($value, $property))
                 || (1 === preg_match('/^(?:margin|padding)(?:-|$)/', $property) && 1 === preg_match('/^(?:0(?:[a-z]+|%)?\s*){1,4}$/', $value))
@@ -1554,6 +1565,38 @@ final class RestatedWrapperFold
             return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
         }
         return null;
+    }
+
+    /**
+     * Whether the content of a box stays where it is when the box grows
+     * downward, under any rule: the box stacks it as a block does. A box alone
+     * in it may have folded into it before, with its rules, and counts as it does.
+     */
+    private function stacksContentFromTop(DOMElement $box, BoxTreeWrapperEvidence $evidence): bool
+    {
+        for ($element = $box; null !== $element; $element = self::soleFilledElement($element)) {
+            $declared = $this->styleResolver?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array('display', 'align-content', 'place-content'));
+            if (null === $declared) return false;
+            foreach (array_merge($declared['display'] ?? array(), $evidence->usedValues($element, 'display') ?? array()) as $display) {
+                if (! in_array(self::plainValue($display), array('block', 'flow-root', 'list-item', 'inline', 'inline-block'), true)) return false;
+            }
+            foreach (array_merge($declared['align-content'] ?? array(), $declared['place-content'] ?? array()) as $place) {
+                if ('normal' !== self::plainValue($place)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** The one element in `$parent` that holds anything, with no text beside it. */
+    private static function soleFilledElement(DOMElement $parent): ?DOMElement
+    {
+        $sole = null;
+        foreach ($parent->childNodes as $node) {
+            if (XML_COMMENT_NODE === $node->nodeType || '' === trim($node->textContent) && ! ($node instanceof DOMElement && $node->hasChildNodes())) continue;
+            if (! $node instanceof DOMElement || null !== $sole) return null;
+            $sole = $node;
+        }
+        return $sole;
     }
 
     /**
@@ -3116,6 +3159,22 @@ final class RestatedWrapperFold
         }
         foreach ($overlapping as $other) {
             if (! $zero($other['value']) && ! (str_starts_with($property, 'padding') && self::outranks($other, $precedence, $value))) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper's padding, which the child takes, wins over every
+     * padding the child declares, each of them zero: a reset (`h1{padding:0}`).
+     *
+     * @param array{0: int, 1: int} $precedence
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $overlapping
+     */
+    private static function paddingBeatsZero(string $property, string $value, array $precedence, array $overlapping): bool
+    {
+        if (1 !== preg_match('/^padding(?:-(?:top|right|bottom|left))?$/', $property)) return false;
+        foreach ($overlapping as $other) {
+            if (1 !== preg_match('/^(?:0(?:px)?(?:\s+|$))+$/', self::plainValue($other['value'])) || self::outranks($other, $precedence, $value)) return false;
         }
         return true;
     }

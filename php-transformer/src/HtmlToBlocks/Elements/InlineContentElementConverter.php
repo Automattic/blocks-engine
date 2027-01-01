@@ -159,6 +159,11 @@ final class InlineContentElementConverter implements ElementConverter
                         return ConversionOutcome::handled($this->group($element, $children));
                     }
                 }
+                if ( $this->isTextBox($element) ) {
+                    $attrs = $this->styleResolver->presentationAttributes($element);
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS);
+                    return ConversionOutcome::handled($this->createBlock->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $content )), array(), $element));
+                }
                 return ConversionOutcome::handled($this->group($element, array(
                     $this->createBlock->createBlock('core/paragraph', array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element, true), array( 'content' => $content ))),
                 )));
@@ -312,6 +317,24 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         return ConversionOutcome::handled($this->sourceElementParagraph($element, $this->richTextMaterializer->keptTagMarkup($element)));
+    }
+
+    /**
+     * Whether the element is one box around plain text at every viewport: a
+     * `span` its own rules make an inline block, a block or out of flow. That
+     * box is the text's paragraph; a group around it would add a level the
+     * source has not. Any other `span` is part of a line, which its group keeps.
+     */
+    private function isTextBox(DOMElement $element): bool
+    {
+        if ( 'span' !== strtolower($element->tagName) || 0 !== SourceDom::childElementCount($element) ) {
+            return false;
+        }
+
+        return $this->displaysOnlyAtAnyViewport($element, array( 'block', 'inline-block' ))
+            || ( $this->displaysOnlyAtAnyViewport($element, array( '', 'inline', 'block', 'inline-block' ))
+                && in_array($this->styleResolver->resolvedDeclaration($element, 'position'), array( 'absolute', 'fixed' ), true)
+                && array() === array_diff($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'position' ))['position'] ?? array(), array( 'absolute', 'fixed' )) );
     }
 
     private function isSoleContentOfParent(DOMElement $element): bool
