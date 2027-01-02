@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowe
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmitter;
@@ -348,8 +349,7 @@ final class EngineSupportCss
                 // Give Gutenberg a selectable block-root box over the same
                 // containing block the source image fills. Keep the image's
                 // authored flex/grid layout and percentage sizing intact.
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
-                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
+                . FillImageFigureCss::CANVAS_DEFAULTS
                 // Such an image, or the layer it fills, can sit underneath later
                 // content. That content's boxes let clicks through to it where
                 // they hold nothing themselves.
