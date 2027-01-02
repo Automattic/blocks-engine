@@ -466,6 +466,7 @@ final class HtmlTransformerSession
         // standalone document or fragment has none left to pair.
         $this->sharedChromePaired = (bool) ($options['shared_chrome_paired']
             ?? ! ( array_key_exists('extract_global_shell', $options) || str_starts_with((string) ($options['source_scope'] ?? ''), 'artifact-') ));
+        $this->runtimeBehaviorState()->scriptHooks = is_string($options['script_hooks'] ?? null) ? $options['script_hooks'] : null;
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')

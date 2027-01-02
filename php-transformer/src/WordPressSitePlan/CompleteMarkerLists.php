@@ -45,9 +45,9 @@ final class CompleteMarkerLists
      * @param array<mixed> $records Runtime declarations and entity records.
      * @return list<array<string,mixed>>
      */
-    public static function compact(array $assets, string $markup, array $records): array
+    public static function compact(array $assets, string $markup, array $records, array $styleScripts = array()): array
     {
-        $texts = array($markup);
+        $texts = array($markup, ...$styleScripts);
         self::recordTexts($records, $texts);
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) && empty($asset['binary']) && is_string($asset['content'] ?? null)) $texts[] = $asset['content'];

@@ -77,7 +77,7 @@ final class SitePlanRun
      *
      * @param array<string,mixed> $data
      */
-    public function __construct(private readonly array $data, private readonly WordPressSitePlanInput $input, private readonly bool $strictMissingMedia, private readonly ?StepTimer $timer)
+    public function __construct(private readonly array $data, private readonly WordPressSitePlanInput $input, private readonly bool $strictMissingMedia, private readonly ?StepTimer $timer, private readonly array $styleScripts = array())
     {
         $sourceUrl = RouteLinks::sourceUrl($data['provenance'] ?? array());
         $this->sourceOrigin = RouteLinks::origin($sourceUrl);
@@ -387,9 +387,9 @@ final class SitePlanRun
      * @param list<array<string,mixed>> $findings Findings measured before the plan, recorded after its own.
      * @return array<string,mixed>
      */
-    public static function plan(array $data, WordPressSitePlanInput $input, bool $strictMissingMedia, ?StepTimer $timer, array $findings = array()): array
+    public static function plan(array $data, WordPressSitePlanInput $input, bool $strictMissingMedia, ?StepTimer $timer, array $findings = array(), array $styleScripts = array()): array
     {
-        $run = new self($data, $input, $strictMissingMedia, $timer);
+        $run = new self($data, $input, $strictMissingMedia, $timer, $styleScripts);
         $sourcePages = $run->compiled['pages'];
         $scriptHookEvidence = $run->compiled['script_hook_evidence'] ?? array();
         $namespace = $run->compiled['class_namespace'] ?? null;
@@ -601,7 +601,7 @@ final class SitePlanRun
             'resolved_target_path' => $collision['resolved_target_path'],
         ));
         // Shared chrome is paired: device variants no longer pair by their shells.
-        ['pages' => $pages, 'parts' => $parts, 'assets' => $assets] = DeviceVariantGroups::project($pages, $parts, $assets, array($shellDeclarations, $runtimeEntityRecords), $this->input->runtimeIslandPackage, fn(string $markup, string $source): string => $this->presetBinding?->bind($markup, $source) ?? $markup);
+        ['pages' => $pages, 'parts' => $parts, 'assets' => $assets] = DeviceVariantGroups::project($pages, $parts, $assets, array($shellDeclarations, $runtimeEntityRecords), $this->input->runtimeIslandPackage, fn(string $markup, string $source): string => $this->presetBinding?->bind($markup, $source) ?? $markup, $this->styleScripts);
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts, $pages);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
         $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer, $shellDiagnostics);
@@ -759,17 +759,17 @@ final class SitePlanRun
         // A source arm guarded against role carriers is dead once every
         // element naming its class is one of them. Menus keep their markup in
         // `block_markup`: their links are emitted too.
-        $assets = ConvertedSourceClassSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        $assets = ConvertedSourceClassSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords), $this->styleScripts);
         // A carrier arm restating an emitted image figure on a carrier it
         // never becomes matches nothing on any route. Menus keep their markup
         // in `block_markup`: their figures are emitted too.
-        $assets = AbsentImageFigureSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        $assets = AbsentImageFigureSelectors::prune($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords), $this->styleScripts);
         // Navigations and what holds them are final: an arm for a navigation
         // no route has, or in an element that holds none, matches nothing.
-        $assets = AbsentNavigationHosts::prune($assets, array($pages, $parts, $templates, $syncedPatterns, $menus, $runtimeDeclarations, $runtimeEntityRecords), array($rootDocuments, array_column($pages, 'document_metadata'), array_column($parts, 'document_metadata')));
+        $assets = AbsentNavigationHosts::prune($assets, array($pages, $parts, $templates, $syncedPatterns, $menus, $runtimeDeclarations, $runtimeEntityRecords), array($rootDocuments, array_column($pages, 'document_metadata'), array_column($parts, 'document_metadata'), $this->styleScripts));
         // Carriers are final: a marker list naming most of a kind's carriers
         // is written through that kind's role class instead.
-        $assets = CompleteMarkerLists::compact($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords));
+        $assets = CompleteMarkerLists::compact($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), array($runtimeDeclarations, $runtimeEntityRecords), $this->styleScripts);
         // Menus are final: a rule for one item names the item's own marker, so
         // it follows the link when the owner reorders the menu.
         $assets = NavigationItemAddresses::project($assets, self::markups(array_merge($pages, $parts, $templates, $syncedPatterns)), $menus, (string) json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
@@ -777,7 +777,7 @@ final class SitePlanRun
         $assets = EditorRestingStateRuntime::withDisabledButtons($assets, $navigationMarkup);
         // Readers are final: an author property no shipped sheet, markup,
         // record, theme.json or script names computes nothing.
-        $assets = UnreadCustomProperties::prune($assets, array($navigationMarkup, implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), (string) json_encode(array($runtimeDeclarations, $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments, array_column($pages, 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)));
+        $assets = UnreadCustomProperties::prune($assets, array(...$this->styleScripts, $navigationMarkup, implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')), (string) json_encode(array($runtimeDeclarations, $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments, array_column($pages, 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)));
         // Bytes are final: arms only the editor canvas can match move from
         // each sheet visitors load into an editor-only extract after it.
         $known = array_column($assets, 'target_path');
@@ -810,7 +810,7 @@ final class SitePlanRun
         $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
         $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
         $shared = implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns, $composerPart)), $menuMarkups, array($sharedRecords)));
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, $shared, $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer);
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, $shared, $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer, $this->styleScripts);
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments, RuntimeEntityStyleWeight::byDocument($runtimeDeclarations, $runtimeEntityRecords, array_map('strval', array_keys($documentsBySource))));
@@ -819,7 +819,7 @@ final class SitePlanRun
         // Those views match few of its rules: they load a copy without the
         // rules for elements only the captured documents hold. A store's own
         // views borrow the identity of its first captured product.
-        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents'], WholePageCandidates::first('products', $pages, $runtimeDeclarations, $runtimeEntityRecords));
+        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents'], WholePageCandidates::first('products', $pages, $runtimeDeclarations, $runtimeEntityRecords), $this->styleScripts);
         unset($documentsBySource, $deliveredDeclarations, $shared, $sharedRecords, $templateParts, $menuMarkups);
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
@@ -1422,7 +1422,7 @@ final class SitePlanRun
         // compares candidates with their route-current links at rest.
         $pages = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
         // Headers apart only by a subtree no route can show become one.
-        ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations, 'assets' => $assets] = (new HiddenShellSubtrees($assets, new ShellRuntimeBindings()))->shared($pages, $runtimeDeclarations);
+        ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations, 'assets' => $assets] = (new HiddenShellSubtrees($assets, new ShellRuntimeBindings(), $this->styleScripts))->shared($pages, $runtimeDeclarations);
         // Headers apart only by their closed modal dialogs become one, too.
         ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations] = (new RouteHeaderDialogs($assets))->separated($pages, $runtimeDeclarations);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);

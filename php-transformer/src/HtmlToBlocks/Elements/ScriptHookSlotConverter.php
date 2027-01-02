@@ -28,19 +28,20 @@ final class ScriptHookSlotConverter
     public function emptySlot(DOMElement $element, string $tag): ?array
     {
         $heading = 1 === preg_match('/^h[1-6]$/D', $tag);
-        if ((!$heading && !in_array($tag, array('img', 'div', 'section', 'ul', 'p', 'span'), true))
+        if ((!$heading && !in_array($tag, array('img', 'div', 'section', 'ul', 'p', 'span', 'small'), true))
             || 0 !== $element->childElementCount || '' !== trim($element->textContent)
+            || ('small' === $tag && !ScriptHookEvidence::isLiveRegion($element))
             || $this->scaffolding->isCascadedMeasurementCopy($element)
             || $this->scaffolding->isOffCanvasMeasuringCopy($element)
             || $this->scaffolding->isReplacedMenuHolder($element)) {
             return null;
         }
         if ('img' === $tag) return $this->images->convertImage($element, allowEmpty: true);
-        if (in_array($tag, array('div', 'section', 'span'), true)) {
+        if (in_array($tag, array('div', 'section', 'span', 'small'), true)) {
             $attrs = $this->layout->cssOwnedGroupAttributes($element);
-            // A standalone span has no block footprint until author CSS gives it one.
-            if ('span' === $tag) {
-                $attrs['tagName'] = 'span';
+            // A standalone phrasing slot has no existing block footprint.
+            if (in_array($tag, array('span', 'small'), true)) {
+                $attrs['tagName'] = $tag;
                 $attrs['metadata'][BlockFactory::SCRIPT_HOOK_INLINE_SLOT] = true;
             }
             return $this->blocks->createBlock('core/group', $attrs, array(), $element);
@@ -76,7 +77,9 @@ final class ScriptHookSlotConverter
             $label = $element;
             $element = $fields[0];
         }
-        if (!ScriptHookEvidence::isStandaloneField($element) || !$evidence->retains($element) || !self::needsFieldCarrier($block, $element)) return null;
+        if (!ScriptHookEvidence::isStandaloneField($element) || !$evidence->retains($element) || !self::needsFieldCarrier($block, $element)
+            || 0 !== $element->childElementCount || '' !== trim($element->textContent)
+            || ('input' === strtolower($element->tagName) && '' !== $element->getAttribute('value'))) return null;
         return match (strtolower($element->tagName)) {
             'input' => $this->controls->input($element, $label, true, true),
             'select' => $this->controls->select($element, true, $label, true, allowEmpty: true),

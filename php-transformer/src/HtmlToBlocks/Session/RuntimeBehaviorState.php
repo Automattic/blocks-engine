@@ -16,6 +16,9 @@ final class RuntimeBehaviorState
     /** @var array<int, array<string, mixed>> */
     private array $runtimeProjectionScriptAssets = array();
 
+    /** Analysis-only source, never a projection asset or runtime dependency. */
+    public ?string $scriptHooks = null;
+
     /** @var array<int, array<string, mixed>> Source-qualified captured theme-control ownership evidence. */
     private array $themePreferenceOwnership = array();
 

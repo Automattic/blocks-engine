@@ -46,7 +46,7 @@ $cases = array(
     'script-owned boxes' => array(
         '<style>.swatch{width:120px}.slot{display:grid;grid-template-columns:repeat(2,1fr)} [data-items]>li{color:red}</style><p>Before</p><img id="swatch" class="swatch" alt=""><div class="slot" id="grid"></div><section data-box></section><ul data-items></ul><p data-copy></p><span id="badge"></span><div class="unrelated"><img alt=""></div><div id="comment"></div><dialog id="panel"><h2>Details</h2><img alt=""></dialog><p>After</p>',
         'const panel = document.getElementById("panel"); panel.querySelector("img"); document.querySelectorAll("#swatch, #grid, [data-box], [data-items], [data-copy], #badge, .unrelated img"); // document.querySelector("#comment");',
-        9, array('data-box' => '', 'data-items' => '', 'data-copy' => ''), array('no_retained_element', 'no_retained_element'),
+        10, array('data-box' => '', 'data-items' => '', 'data-copy' => ''), array('no_retained_element'),
     ),
     'addressed live regions' => array(
         '<style>.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}</style><div id="answer" role="status" aria-atomic="true"></div><h3 id="month" aria-live="polite"></h3><p id="message" aria-live="assertive"></p><p>Photo <span id="position" aria-live="polite"></span></p><div class="sr" id="announcement" aria-live="polite"></div><div id="unused" aria-live="polite"></div>',
@@ -80,7 +80,7 @@ $cases = array(
     ),
     'header part and replaced menu button' => array(
         '<header data-head><nav id="menu"><a href="/">Home</a><a href="/about/">About</a></nav><button id="menu-toggle" aria-controls="menu" aria-expanded="false">Menu</button></header><main><p>Welcome</p></main>',
-        'document.querySelector("[data-head] #menu-toggle, #menu");',
+        'const toggle = document.querySelector("[data-head] #menu-toggle"); const menu = document.querySelector("#menu"); toggle.addEventListener("click", () => { menu.classList.toggle("open"); toggle.setAttribute("aria-expanded", "true"); }); document.querySelector("[data-head]");',
         2, array('data-head' => ''), array('superseded_navigation_toggle'),
     ),
 );
@@ -147,7 +147,7 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
             $assert(!str_contains($without, '<' . $tag) && str_contains($markup, '<' . $tag), "new empty $tag carrier");
         }
         $assert(!str_contains($without, 'id="swatch"') && str_contains($markup, 'style="width:120px;height:auto"'), 'source image sizing survives without src');
-        $assert(2 === substr_count($markup, '<img '), 'only the named image and the dialog-scoped image survive');
+        $assert(3 === substr_count($markup, '<img '), 'all three selector-matched image slots survive');
         $assert(in_array('comment', array_column($report['unplaced'], 'id'), true), 'mentions in comments do not retain empty nodes');
     } elseif ('addressed live regions' === $label || 'named inline values with text' === $label) {
         $without = implode("\n", $baseUnits);
@@ -177,6 +177,11 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
         }
     } else {
         $assert($baseUnits === $undecorated, "$label: other block bytes are unchanged", implode("\n", $baseUnits) . "\n---\n" . implode("\n", $undecorated));
+    }
+    if ('header part and replaced menu button' === $label) {
+        foreach (array($markup, implode("\n", $baseUnits)) as $menuMarkup) {
+            $assert(str_contains($menuMarkup, 'blocks-engine-native-responsive-navigation') && str_contains($menuMarkup, '"overlayMenu":"mobile"'), 'the phone toggle is replaced by native responsive navigation in both compiles');
+        }
     }
     if ('drawing geometry' === $label) {
         $assert(str_contains($markup, '<!-- wp:image ') && !str_contains($markup, '<svg'), 'the drawing stays a picture');
@@ -219,3 +224,44 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
         $assert(in_array(array('hook' => 'render_block_core/group', 'feature' => 'script_hooks'), $plan['theme']['bootstrap_units'], true), 'published control restores its hook class after restoring authored attributes');
     }
 }
+
+$compilePlan = static fn(array $files, array $options = array()): array => $compiler->compile(array('files' => $files), $options)->toArray()['source_reports']['wordpress_site_plan'];
+$publishedCss = static fn(array $plan): string => implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind']), 'content'));
+$html = '<link rel="stylesheet" href="site.css"><header><nav><a href="/">Home</a><div class="filters"><a href="/offers/">Hidden offers</a></div></nav></header><main><p>Welcome</p></main>';
+$stateRule = '.enhanced .filters{display:flex}';
+$unrelatedRule = '.missing{color:red}';
+$files = array('index.html' => $html, 'site.css' => '.filters{display:none}' . $stateRule . $unrelatedRule);
+$script = 'const state = flag ? "enhanced" : "collapsed"; document.body.classList.add(state); /* STYLE_EVIDENCE_SENTINEL */';
+$base = $compilePlan($files);
+$hooks = $compilePlan($files, array('script_hooks' => $script));
+$scriptFiles = array_replace($files, array('index.html' => $html . '<script src="state.js"></script>', 'state.js' => $script));
+$asset = $compilePlan($scriptFiles);
+$assert(!str_contains($publishedCss($base), $stateRule) && !str_contains(implode("\n", $artifacts($base)), 'Hidden offers'), 'without hooks, unreachable state and hidden navigation content are omitted');
+$assert(str_contains($publishedCss($asset), $stateRule) && str_contains($publishedCss($hooks), $stateRule), 'literal conditional state keeps the same author rule as a script file');
+$assert(!str_contains(implode("\n", $artifacts($hooks)), 'Hidden offers'), 'style-only evidence does not change native navigation items');
+$assert(!str_contains($publishedCss($hooks), $unrelatedRule) && !str_contains(json_encode($hooks), 'STYLE_EVIDENCE_SENTINEL'), 'literal write evidence does not retain unrelated rules or publish the script');
+$computed = $compilePlan($files, array('script_hooks' => 'document.body.classList.add(getState());'));
+$assert(str_contains($publishedCss($computed), $unrelatedRule), 'computed class writes keep undecidable rules');
+
+$literalPlan = $compilePlan(array('index.html' => '<main><div class="controls"><p role="status"></p><span title="current">Current</span></div><div id="helper-target"></div><template><i title="example"></i></template><aside><i title="example">Example</i></aside></main><footer>Footer</footer>'), array('script_hooks' => <<<'JS'
+const $ = s => document.querySelector(s);
+const within = (s, root = document) => root.querySelector(s);
+const controls = document.querySelector('.controls');
+within('[role=status]', controls).textContent = 'Ready';
+$('.controls [role=status]', document).textContent = 'Ready';
+$('#helper-target', controls).textContent = 'Loaded';
+controls.matches('[class="controls"]');
+controls.closest('main');
+document.querySelectorAll('i[title="example"]');
+document.querySelector('footer, :unsupported()');
+JS));
+$literalReport = $literalPlan['script_hooks']['index.html'];
+$literalRows = array_merge(array_values($literalReport['hooks']), $literalReport['unplaced']);
+$assert(in_array('status', array_column(array_column($literalReport['hooks'], 'attributes'), 'role'), true), 'compound role selector finds and retains its empty status slot');
+$assert(in_array('helper-target', array_column($literalReport['hooks'], 'id'), true), 'literal helper call with an extra argument finds its target');
+$assert(2 === count(array_keys(array_column($literalRows, 'tag'), 'i', true)), 'all matching elements are reported, even inside an inert template');
+$assert(!in_array('footer', array_column($literalRows, 'tag'), true), 'an unsupported arm skips the selector list');
+
+$attributePlan = $compilePlan(array('index.html' => '<style>[data-di]{transition:opacity .2s}.on [data-di][aria-hidden]{opacity:1}</style><main><h2 data-di="one">First heading</h2><p data-di="two" aria-hidden="true">A paragraph.</p></main>'), array('script_hooks' => 'document.body.classList.add("on");'));
+$attributeHooks = $attributePlan['script_hooks']['index.html']['hooks'];
+$assert(array(array('aria-hidden' => 'true')) === array_column($attributeHooks, 'attributes'), 'stylesheet-only rows cover lost attributes even in unmatched states, not already-carried data attributes');
