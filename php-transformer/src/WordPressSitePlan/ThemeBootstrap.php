@@ -523,6 +523,7 @@ PHP;
         self::serve($lines, $served, $units, 'document_attributes');
         if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
         if (self::markupContains($documents, 'blocksEngineOptionalListingField') || self::markupContains($documents, 'blocksEngineCapturedListingImage')) $lines[] = ListingFieldProjection::optionalBootstrap();
+        if (self::markupContains($documents, 'blocksEngineListingImageSelection')) $lines[] = ListingFieldProjection::NATIVE_IMAGE_SELECTION_RENDERER;
         if (self::markupContains($documents, 'blocksEngineWithoutPicture')) $lines[] = ListingFieldProjection::withoutPictureBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
