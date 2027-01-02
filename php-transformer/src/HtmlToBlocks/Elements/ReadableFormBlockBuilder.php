@@ -1174,8 +1174,11 @@ final class ReadableFormBlockBuilder
         // A label the walk keeps as flow content already paints the caption at
         // its source position, so the control must not paint a second copy.
         $label = $this->metadataBuilder->labelElement($control);
+        $flowLabel = null !== $label && $this->isFlowLabel($label, $control);
+        // Nor may a prose summary repeat it: its field stays a field.
+        $forceNative = $forceNative || ( $flowLabel && 'select' !== strtolower($control->tagName) );
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label, $control) ? null : $label, $forceNative)
+            ? $this->controlBlockConverter->convert($control, $flowLabel ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
@@ -1333,7 +1336,6 @@ final class ReadableFormBlockBuilder
         $parent = $label->parentNode;
 
         return $parent instanceof DOMElement
-            && ! $parent->isSameNode($this->form)
             && ! $parent->isSameNode($control->parentNode)
             && ! $this->contains($label, $control);
     }
