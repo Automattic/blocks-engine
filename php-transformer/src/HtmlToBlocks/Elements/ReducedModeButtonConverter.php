@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\InlineGeometry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -29,7 +31,11 @@ final class ReducedModeButtonConverter implements ElementConverter
         if ($this->session->usesFallbackReductionMode() && ( 'button' === $tagName || ( 'a' === $tagName && ! $this->sourceElementClassifier->hasBlockLevelDescendant($element) && '' === trim(SourceDom::attr($element, 'aria-label')) ) )) {
             $text = $this->styleResolver->innerHtml($element);
             if ($this->runtime->hasVisibleText($text)) {
-                $attrs = array_merge($this->styleResolver->presentationAttributes($element), array('text' => $text));
+                $attrs = array_merge($this->styleResolver->presentationAttributes($element, InlineGeometry::itemPlacementProperties()), array('text' => $text));
+                unset($attrs['style']['layout']);
+                if ('button' === $tagName && $element->hasAttribute('disabled')) {
+                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['disabled'] = '';
+                }
                 if ('a' === $tagName && '' !== trim(SourceDom::attr($element, 'href'))) {
                     $attrs['url'] = SourceDom::attr($element, 'href');
                 }
