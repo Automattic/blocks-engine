@@ -188,6 +188,8 @@ final class FormPresentationGraphBuilder
         // Whether a text area shows a resize handle.
         'resize', ...self::SMOOTHING_PROPERTIES,
     );
+    /** Shorthands read as their longhands, whether or not the shorthand itself is reported. */
+    private const EXPANDED_SHORTHANDS = array('flex' => true, 'flex-flow' => true, 'border-top' => true, 'border-right' => true, 'border-bottom' => true, 'border-left' => true);
     /** Side shorthands read from the source and reported as their longhands. */
     private const BORDER_SIDES = array('border-top', 'border-right', 'border-bottom', 'border-left');
     /** Row distribution facts only; element presentation keeps the shared vocabulary. */
@@ -3285,6 +3287,7 @@ final class FormPresentationGraphBuilder
             if ( ! $match['matches'] ) continue;
             if ( $matched++ >= self::MAX_RULES_PER_ROLE ) { $this->truncated = true; $this->diagnostics[] = 'rules_per_role_limit'; break; }
             foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
+                if ( ! isset($allowed[$declaration['name']]) && ! isset(self::EXPANDED_SHORTHANDS[$declaration['name']]) ) continue;
                 $declarations = $expandFlex && 'flex' === $declaration['name'] ? $this->flexLonghands($declaration['value'])
                     : (in_array($declaration['name'], self::BORDER_SIDES, true) ? $this->borderSideLonghands($declaration['name'], $declaration['value']) : $this->flexFlowLonghands($declaration));
                 foreach ( $declarations as $name => $value ) {

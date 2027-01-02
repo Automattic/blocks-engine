@@ -12,6 +12,7 @@ use function array_key_exists;
 use function chr;
 use function count;
 use function is_array;
+use function is_int;
 use function is_string;
 use function ord;
 use function strlen;
@@ -972,6 +973,11 @@ final class CssSelectorMatchCache
      */
     private function candidateOrderIsSignatureExact(array $candidates): bool
     {
+        $first = array_key_first($candidates);
+        // Keyed by their order alone, no two entries share a position.
+        if ( null === $first || ( is_int($first) && ! isset($candidates[$first]['sequence']) ) ) {
+            return true;
+        }
         $previous = null;
         foreach ( $candidates as $candidate ) {
             if (

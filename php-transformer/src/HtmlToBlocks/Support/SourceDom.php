@@ -1189,6 +1189,9 @@ final class SourceDom
         if ( strlen($value) === strcspn($value, " \t\n\r\f\v") ) {
             return array( $value );
         }
+        if ( ! str_contains($value, '  ') && strlen($value) === strcspn($value, "\t\n\r\f\v") ) {
+            return explode(' ', $value);
+        }
         return preg_split('/\s+/', $value) ?: array();
     }
 

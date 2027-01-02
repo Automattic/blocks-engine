@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
@@ -455,7 +456,7 @@ final class SourceCascade
             foreach ( $rule['declarations'] as $property => $value ) {
                 $value = trim((string) $value);
                 if ( (null !== $requested && ! isset($requested[$property])) || '' === $value ) continue;
-                CssCascade::apply($facts, $property, array(
+                DeclarationCascade::apply($facts, $property, array(
                     'value' => $value, 'important' => CssValueInspector::isImportant($value),
                     'specificity' => $specificity, 'layer' => $rule['layer'] ?? null,
                     'order' => $order++, 'inline' => false,
@@ -465,13 +466,13 @@ final class SourceCascade
         $inline = $elementStyles ? ($inlineOverride ?? SourceDeclarations::inline($element)) : array();
         foreach ( $inline as $property => $value ) {
             if ( (null !== $requested && ! isset($requested[$property])) || '' === trim($value) ) continue;
-            CssCascade::apply($facts, $property, array(
+            DeclarationCascade::apply($facts, $property, array(
                 'value' => trim($value), 'important' => CssValueInspector::isImportant($value),
                 'specificity' => array(0, 0, 0), 'layer' => null,
                 'order' => $order++, 'inline' => true,
             ));
         }
-        uasort($facts, static fn(array $left, array $right): int => CssCascade::wins($left, $right) ? 1 : -1);
+        uasort($facts, static fn(array $left, array $right): int => DeclarationCascade::wins($left, $right) ? 1 : -1);
         $hints = $elementStyles ? self::presentationalHints($element) : array();
         return array_replace(
             null === $requested ? $hints : array_intersect_key($hints, $requested),

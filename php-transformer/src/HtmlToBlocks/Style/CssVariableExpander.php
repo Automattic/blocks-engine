@@ -26,6 +26,9 @@ final class CssVariableExpander
      */
     public static function expand(string $value, callable $resolve, int $depth = 0, ?callable $keep = null, array $active = array()): ?string
     {
+        if ( ! str_contains($value, 'var(') && $depth <= self::MAX_EXPANSION_DEPTH ) {
+            return strlen($value) > self::MAX_EXPANDED_BYTES ? null : trim($value);
+        }
         $steps = 4096;
         $memo = array();
         $expanded = self::expandValue($value, $resolve, $depth, $keep, $active, $steps, $memo);
@@ -48,7 +51,11 @@ final class CssVariableExpander
             if ( --$steps < 0 ) {
                 return null;
             }
-            $close = CssSyntaxScanner::matchingClose($value, $start + 3);
+            // Most references name a variable and nothing else.
+            $close = $start + 4 + strcspn($value, "()\"'\\/[]", $start + 4);
+            if ( ')' !== ( $value[$close] ?? '' ) ) {
+                $close = CssSyntaxScanner::matchingClose($value, $start + 3);
+            }
             if ( null === $close ) {
                 return null;
             }

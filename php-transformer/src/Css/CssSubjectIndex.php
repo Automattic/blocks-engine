@@ -188,6 +188,11 @@ final class CssSubjectIndex
         }
         // One integer per entry sorts without a callback. Entries of one index
         // either all carry a sequence or none do; a mix keeps the full compare.
+        if (array() === array_column($candidates, 'sequence')) {
+            $unique = array_column($candidates, null, 'order');
+            ksort($unique, SORT_NUMERIC);
+            return $unique;
+        }
         $unique = array();
         $sequenced = isset($candidates[0]['sequence']);
         foreach ($candidates as $candidate) {
