@@ -681,7 +681,7 @@ $clippedSubmenuCss = implode("\n", array_map(
 $assert(
     str_contains(
         $clippedSubmenuCss,
-        ':where(.wp-block-group:not(:has(main)):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}'
+        ':where(.wp-block-group:not(:has(main)):not(dialog *):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}'
     )
         && ! str_contains($clippedSubmenuCss, '.wp-block-navigation.blocks-engine-list-navigation{overflow:visible')
         && ! str_contains($clippedSubmenuCss, '.wp-block-navigation__responsive-container{overflow:visible'),
