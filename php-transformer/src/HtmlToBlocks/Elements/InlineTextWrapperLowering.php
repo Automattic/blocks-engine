@@ -243,10 +243,15 @@ final class InlineTextWrapperLowering
             return null;
         }
 
+        if ( $this->authorLayoutOwnership->hasIndependentControlItems($element) ) {
+            return null;
+        }
+
         // A direct inline child with its own layout geometry needs its source
         // tag as the flex/grid item. Ordinary inline runs still stay RichText.
         foreach ( $element->childNodes as $child ) {
-            if ( $child instanceof DOMElement && $this->authorLayoutOwnership->requiresStandaloneInlineLayoutLeaf($child) ) {
+            if ( $child instanceof DOMElement && ( $this->authorLayoutOwnership->hasIndependentControlItems($child)
+                || $this->authorLayoutOwnership->requiresStandaloneInlineLayoutLeaf($child) ) ) {
                 return null;
             }
             if ( $child instanceof DOMElement && 'svg' === strtolower($child->tagName)
