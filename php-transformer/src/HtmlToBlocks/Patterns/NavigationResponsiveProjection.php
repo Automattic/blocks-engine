@@ -502,11 +502,14 @@ final class NavigationResponsiveProjection
      * block-displayed list uses a vertical, non-wrapping flex layout because its
      * list-box projection maps the authored display onto the native flex root,
      * also when the list itself hosts the navigation and already resolved to flow.
+     * So does a responsive navigation ($flexContainer): above its collapse
+     * breakpoint Core renders the list in a flex row whatever the root layout,
+     * so flow cannot keep the stack there.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    public function withStackedBlockListLayout(array $attrs, DOMElement $host, ?DOMElement $list, NavigationPatternContext $navigationContext): array
+    public function withStackedBlockListLayout(array $attrs, DOMElement $host, ?DOMElement $list, NavigationPatternContext $navigationContext, bool $flexContainer = false): array
     {
         if ( ! $list instanceof DOMElement || ! in_array($attrs['layout'] ?? null, array( null, array( 'type' => 'default' ) ), true)
             || ! in_array($navigationContext->cascadeDisplay($host, true), array( 'block', 'flow-root' ), true)
@@ -535,7 +538,7 @@ final class NavigationResponsiveProjection
         if ( 0 < $items ) {
             // The list-box projector maps authored block display to flex.
             // Keep that box vertical; floated items still require flow.
-            $attrs['layout'] = ! $floated && in_array($navigationContext->cascadeDisplay($list), array( 'block', 'flow-root' ), true)
+            $attrs['layout'] = ! $floated && ( $flexContainer || in_array($navigationContext->cascadeDisplay($list), array( 'block', 'flow-root' ), true) )
                 ? array( 'type' => 'flex', 'orientation' => 'vertical', 'flexWrap' => 'nowrap' )
                 : array( 'type' => 'default' );
         }

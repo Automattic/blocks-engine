@@ -1,0 +1,21 @@
+<!doctype html><html><head><style>
+nav ul{list-style:none;margin:0;padding:0}
+.side{position:fixed;left:50px;top:50px;width:200px}
+.main-nav a{display:block;padding:.2em 0;color:#222;text-decoration:none}
+.menu-link{display:none}
+.mobile-nav-panel{display:none}
+@media only screen and (max-width:800px){
+ .side{position:relative;left:auto;top:auto;width:auto}
+ .main-nav li,.main-nav li a{display:inline}
+ .desktop-nav{display:none !important}
+ .menu-link{display:block !important}
+}
+</style></head><body>
+<div class="mobile-nav-panel"><nav class="main-nav mobile-nav"><ul><li><a href="/">Home</a></li><li><a href="/journal/">Journal</a></li><li><a href="/about/">About</a></li></ul></nav></div>
+<header class="side">
+ <nav class="main-nav menu-link"><ul><li><a>Menu</a></li></ul></nav>
+ <div class="logo"><a href="/">Studio Name</a></div>
+ <nav class="main-nav desktop-nav"><ul><li><a href="/">Home</a></li><li><a href="/journal/">Journal</a></li><li><a href="/about/">About</a></li></ul></nav>
+</header>
+<main><p>Hello world.</p></main>
+</body></html>
