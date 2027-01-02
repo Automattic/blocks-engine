@@ -914,6 +914,15 @@ final class NavigationPatternContext
             unset($box['margin-top'], $box['margin-right'], $box['margin-bottom'], $box['margin-left']);
             $box['margin'] = $row['margin'];
         }
+        // Core puts the icon beside the label, not inside it: the item takes
+        // over the row in which the source lays out its text and its icon.
+        if ( $inAnchor && in_array($this->cascadeDisplay($anchor, true), array('flex', 'inline-flex'), true) ) {
+            $own = $this->styleResolver->authorViewport->reference($anchor, array('gap', 'column-gap', 'align-items'));
+            $gap = trim((string) ($own['column-gap'] ?? $own['gap'] ?? ''));
+            $align = trim((string) ($own['align-items'] ?? ''));
+            $row = array('item' => 'display:flex;align-items:' . (1 === preg_match('/^(?:center|baseline|flex-start|flex-end|start|end)$/D', $align) ? $align : 'stretch')
+                . (1 === preg_match('/^[0-9]*\\.?[0-9]+(?:px|r?em)$/D', $gap) ? ';column-gap:' . $gap : ''));
+        }
         $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', ( $row['item'] ?? '' ) . $serialize($box) . $serialize($glyph)), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph), $row['item'] ?? '', $row['content'] ?? '');
         if ( array() === $placement ) $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
