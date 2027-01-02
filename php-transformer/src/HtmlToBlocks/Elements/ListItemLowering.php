@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlP
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -120,7 +121,15 @@ final class ListItemLowering
     {
         $block = $this->listStructure->laysOutChildren($item) ? null : $this->tree->patterns($item, $fallbacks, array( DetailsPattern::class ));
         if ( null === $block ) {
-            return $this->tree->children($item, $fallbacks, true);
+            $children = $this->tree->children($item, $fallbacks, true);
+            foreach ($children as &$child) {
+                if ( 'core/spacer' === $child['blockName'] || ( 'core/group' === $child['blockName']
+                    && in_array(EngineMarker::EMPTY_VISUAL_GROUP_CLASS, SourceDom::tokens((string) ($child['attrs']['className'] ?? '')), true) ) ) {
+                    $child['attrs']['metadata'][EngineMarker::LIST_VISUAL_BOX_METADATA] = true;
+                }
+            }
+            unset($child);
+            return $children;
         }
         $this->session->rememberNativeDisclosure($item);
         // The recognizer writes the item's identity and box on the block it

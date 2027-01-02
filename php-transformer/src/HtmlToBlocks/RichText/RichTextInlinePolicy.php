@@ -11,6 +11,8 @@ interface RichTextInlinePolicy
 
     public function retainsEmptyRichTextInline(DOMElement $element): bool;
 
+    public function scriptHookInlineSlot(DOMElement $element): ?int;
+
     /**
      * Whether an empty inline element has no other job than to be a fragment
      * target, and with `$movesToBlock` whether its id can move to its block.

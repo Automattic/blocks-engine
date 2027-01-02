@@ -133,7 +133,7 @@ final class RichTextStylingHookNormalizer
      */
     public function isStylingHookSpan(DOMElement $element): bool
     {
-        if ( 'span' !== strtolower($element->tagName) ) {
+        if ( 'span' !== strtolower($element->tagName) || $element->hasAttribute(EngineMarker::SCRIPT_HOOK_INLINE) ) {
             return false;
         }
 
@@ -181,6 +181,7 @@ final class RichTextStylingHookNormalizer
 
     private function isRichTextInlineStylingHookElement(DOMElement $element): bool
     {
+        if ($element->hasAttribute(EngineMarker::SCRIPT_HOOK_INLINE)) return false;
         $tagName = strtolower($element->tagName);
         if ( RichTextInlineTags::isUnknownHtmlElement($element) ) {
             return true;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -20,7 +21,7 @@ use DOMElement;
 final class NativeButtonChrome
 {
     /** Group save wrapper that publishes as a native button. */
-    public const KEPT_BUTTON_CLASS = 'blocks-engine-kept-button';
+    public const KEPT_BUTTON_CLASS = EngineMarker::KEPT_BUTTON_CLASS;
 
     /** Static disabled subject whose block does not publish a native control. */
     public const LOWERED_DISABLED_CLASS = 'blocks-engine-lowered-disabled';

@@ -24,6 +24,8 @@ final class BlockFactory
      */
     private const GROUP_TAG_NAMES = array( 'div', 'header', 'nav', 'section', 'article', 'aside', 'footer', 'main', 'search', 'ul', 'ol', 'menu', 'li', 'form', 'picture' );
 
+    public const SCRIPT_HOOK_INLINE_SLOT = 'blocksEngineScriptHookInlineSlot';
+
     /** Wrapper elements core/cover's HTML element control offers. */
     public const COVER_TAG_NAMES = array( 'div', 'header', 'main', 'section', 'article', 'aside', 'footer' );
 
@@ -216,7 +218,7 @@ final class BlockFactory
         // Group save() renders the stored tagName, so the attribute must name the
         // tag the markup uses; an unsupported tag falls back to the default div.
         if ( 'core/group' === $name && array_key_exists('tagName', $attrs) ) {
-            $attrs['tagName'] = $this->groupTagName($attrs['tagName']);
+            $attrs['tagName'] = $this->groupTagName($attrs);
         }
 
         $attrs = $this->runtime()->normalizeBlockSupportAttributes($name, $attrs)['attrs'];
@@ -635,7 +637,7 @@ final class BlockFactory
         }
 
         if ( 'core/group' === $name ) {
-            $tag = $this->groupTagName($attrs['tagName'] ?? null);
+            $tag = $this->groupTagName($attrs);
             // Core's ariaLabel block support saves the attribute as aria-label.
             $ariaLabel = HtmlSerialization::attributes(array( 'aria-label' => (string) ($attrs['ariaLabel'] ?? '') ));
             return array( 'opening' => '<' . $tag . $this->blockSupportAttrs($attrs, 'wp-block-group') . $ariaLabel . '>', 'closing' => '</' . $tag . '>' );
@@ -851,10 +853,18 @@ final class BlockFactory
      * Resolve the wrapper tag for a `core/group`. Core's group `save()` renders
      * `<TagName>` from the `tagName` attribute, defaulting to `div`. Only the
      * container, picture, and list tags used by the transformer are honored;
-     * any other value falls back to `div` so output never diverges from save().
+     * other values generally fall back to `div` so output matches save().
+     *
+     * @param array<string, mixed> $attrs
      */
-    private function groupTagName(mixed $tagName): string
+    private function groupTagName(array $attrs): string
     {
+        $tagName = $attrs['tagName'] ?? null;
+        // Keep the inline tag only for script slots. Ordinary span wrappers
+        // still need the original normalization (including in drawn controls).
+        if ( 'span' === $tagName && true === ($attrs['metadata'][self::SCRIPT_HOOK_INLINE_SLOT] ?? false) ) {
+            return 'span';
+        }
         return is_string($tagName) && in_array($tagName, self::GROUP_TAG_NAMES, true) ? $tagName : 'div';
     }
 
