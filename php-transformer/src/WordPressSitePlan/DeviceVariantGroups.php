@@ -5,10 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeviceVariantLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -265,10 +265,10 @@ final class DeviceVariantGroups
     private static function customProperties(string $style): ?string
     {
         $declarations = '';
-        foreach (SourceDeclarations::verbatim($style) as $name => $value) {
-            if (!str_starts_with((string) $name, '--')) continue;
-            if (1 !== preg_match('/^--[\w-]+$/D', (string) $name) || 1 === preg_match('/[{}<;]/', (string) $value)) return null;
-            $declarations .= $name . ':' . trim((string) $value) . ';';
+        foreach (CssRuleAnalyzer::declarationList($style) as ['name' => $name, 'value' => $value]) {
+            if (!str_starts_with($name, '--')) continue;
+            if (1 !== preg_match('/^--[\w-]+$/D', $name) || 1 === preg_match('/[{}<;]/', $value)) return null;
+            $declarations .= $name . ':' . trim($value) . ';';
         }
         return $declarations;
     }
