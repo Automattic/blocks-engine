@@ -198,10 +198,11 @@ final class NavigationStyleProjector
         $engineRules = array();
         // Published, core's menu list repeats the menu's classes, and an item
         // that inherits its flex from the list gets the menu's. The editor's
-        // list has no such classes.
+        // list has no such classes. It grows whatever the menu does: core makes
+        // the published list, an only child, grow.
         if ( str_contains($serializedBlocks, 'blocks-engine-list-navigation')
             && preg_match('/[;{\s]flex(?:-(?:grow|shrink|basis))?\s*:\s*inherit\b/i', $this->session->authorStyleAnalysis()->combinedCss()) ) {
-            $engineRules[] = ':root .editor-styles-wrapper .wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{flex:inherit}';
+            $engineRules[] = ':root .editor-styles-wrapper .wp-block-navigation.blocks-engine-list-navigation:not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container{flex-grow:1;flex-shrink:inherit;flex-basis:inherit}';
         }
         $boxlessFigures = $this->session->layoutGeometryState()->boxlessImageFigureCarriersFor($serializedBlocks);
         if ( array() !== $boxlessFigures ) {
