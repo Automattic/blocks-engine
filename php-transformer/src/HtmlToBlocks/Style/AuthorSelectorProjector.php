@@ -27,6 +27,13 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use DOMElement;
 use WeakMap;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * Projects authored source selectors onto the canonical block markup the
  * source elements convert to: semantic tags, native controls, images,
@@ -3152,6 +3159,11 @@ final class AuthorSelectorProjector
         $ownedSpans = $replacements;
         $length = strlen($selector);
         for ( $offset = 0; $offset < $length; ) {
+            // Pass the text that neither names a class nor opens or closes anything.
+            if ( ! $state['url'] ) {
+                $offset = CssSyntaxScanner::inertEnd($selector, $offset, $state, '.');
+                if ( $offset >= $length ) break;
+            }
             if ( '.' === $selector[$offset] && '' === $state['quote'] && ! $state['comment'] && 0 === $state['brackets']
                 && 1 === preg_match('/\G\.((?:[A-Za-z0-9_-]|[^\x00-\x7f]|\\\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))+)/', $selector, $match, 0, $offset)
             ) {
@@ -4806,6 +4818,23 @@ final class AuthorSelectorProjector
             }
         }
         return false;
+    }
+
+    /** Native gallery controls still match their source selectors, not block surrogates. */
+    public function capturedCarouselControlPrelude(string $prelude, AuthorStylesheetProjectionContext $context): string
+    {
+        if (!$context->emits('data-carousel-source-control=')) return '';
+        $arms = array();
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            $selector = trim($selector);
+            $resting = self::restingSelector($selector);
+            $offset = CssStylesheetTransformer::pseudoElementOffset($selector) ?? strlen($selector);
+            $arm = substr($selector, 0, $offset) . ':where([data-carousel-source-control],[data-carousel-source-control] *)' . substr($selector, $offset);
+            if ($this->matchesEmittedMarkup($resting . ':where([data-carousel-source-control],[data-carousel-source-control] *)', $context)) {
+                $arms[] = $arm;
+            }
+        }
+        return implode(',', $arms);
     }
 
     /** @param array<string, mixed> $parsed @return list<DOMElement> */

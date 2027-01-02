@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
+
+use function array_key_exists;
+use function in_array;
 
 /**
  * The source document's cascade: which declarations win on an element, which
@@ -315,11 +319,11 @@ final class SourceCascade
         };
         $substituted = $inherited;
         foreach ( $inherited as $name => $value ) {
-            if ( isset($declared[$name]) || ! str_contains($value, 'var(') || ! preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $references) ) {
+            if ( isset($declared[$name]) || ! str_contains($value, 'var(') ) {
                 continue;
             }
             $shadowed = false;
-            foreach ( $references[1] as $reference ) {
+            foreach ( self::references($value) as $reference ) {
                 if ( isset($declared[$reference]) && trim($declared[$reference]) !== trim((string) ($inherited[$reference] ?? '')) ) {
                     $shadowed = true;
                     break;
@@ -335,6 +339,26 @@ final class SourceCascade
         }
 
         return $substituted;
+    }
+
+    /**
+     * The custom properties a value reads. Every element that declares one
+     * asks about the same inherited values.
+     *
+     * @return list<string>
+     */
+    private static function references(string $value): array
+    {
+        static $known = array();
+        if ( isset($known[$value]) ) {
+            return $known[$value];
+        }
+        if ( count($known) >= 4096 ) {
+            $known = array();
+        }
+        preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $references);
+
+        return $known[$value] = $references[1];
     }
 
     /**
@@ -435,7 +459,7 @@ final class SourceCascade
             foreach ( $rule['declarations'] as $property => $value ) {
                 $value = trim((string) $value);
                 if ( (null !== $requested && ! isset($requested[$property])) || '' === $value ) continue;
-                CssCascade::apply($facts, $property, array(
+                DeclarationCascade::apply($facts, $property, array(
                     'value' => $value, 'important' => CssValueInspector::isImportant($value),
                     'specificity' => $specificity, 'layer' => $rule['layer'] ?? null,
                     'order' => $order++, 'inline' => false,
@@ -445,13 +469,13 @@ final class SourceCascade
         $inline = $elementStyles ? ($inlineOverride ?? SourceDeclarations::inline($element)) : array();
         foreach ( $inline as $property => $value ) {
             if ( (null !== $requested && ! isset($requested[$property])) || '' === trim($value) ) continue;
-            CssCascade::apply($facts, $property, array(
+            DeclarationCascade::apply($facts, $property, array(
                 'value' => trim($value), 'important' => CssValueInspector::isImportant($value),
                 'specificity' => array(0, 0, 0), 'layer' => null,
                 'order' => $order++, 'inline' => true,
             ));
         }
-        uasort($facts, static fn(array $left, array $right): int => CssCascade::wins($left, $right) ? 1 : -1);
+        uasort($facts, static fn(array $left, array $right): int => DeclarationCascade::wins($left, $right) ? 1 : -1);
         $hints = $elementStyles ? self::presentationalHints($element) : array();
         return array_replace(
             null === $requested ? $hints : array_intersect_key($hints, $requested),

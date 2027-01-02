@@ -27,6 +27,10 @@ use DOMNode;
 // Compiled to opcodes only when named: matching calls these millions of times a page.
 use function array_key_exists;
 use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
 
 /**
  * The restatement proof behind {@see WrapperDecision::restatedWrapperFold()}
@@ -1371,6 +1375,7 @@ final class RestatedWrapperFold
         }
         $dissolves = null;
         $itemTakesPlace = null;
+        $staticYields = null;
         foreach ($wrapperRules as $key => $entry) {
             $pseudo = self::withoutPseudoElement((string) $entry['selector'])[1];
             if ('' !== $pseudo && ! isset($childRules[$key])) {
@@ -1472,7 +1477,7 @@ final class RestatedWrapperFold
                     && $evidence->clipRepeatsBelow($wrapper, $child, $clip)) continue;
                 // The child's own `static` would undo the position it takes over.
                 if ('position' === $property && 'relative' === self::plainValue($value) && array() !== $overlapping
-                    && $this->staticYieldsToRelative($childRules, $competitors, $wrapper, $child, $evidence)) continue;
+                    && ($staticYields ??= $this->staticYieldsToRelative($childRules, $competitors, $wrapper, $child, $evidence))) continue;
                 // An initial value the child's own always beats never reached it.
                 if (array() !== $overlapping && self::initialValueYields($property, $value, $precedence, $overlapping)) continue;
                 // Spacing another rule of the wrapper always beats applied

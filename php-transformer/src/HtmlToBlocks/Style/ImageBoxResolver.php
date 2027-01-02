@@ -11,6 +11,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMElement;
 
+use function count;
+use function in_array;
+use function is_array;
+
 /**
  * Source image sizing and placement: image shape declarations, the box,
  * crop and frame carriers a core/image leaf or figure needs, and whether an

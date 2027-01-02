@@ -71,7 +71,7 @@ final class CapturedInteractionReport
             if (!is_string($file['path'] ?? null) || 'interaction-states.json' !== basename($file['path'])) continue;
             $content = $file['content'] ?? null;
             if (!is_string($content)) return null;
-            $key = hash('sha256', $content);
+            $key = hash('xxh128', $content);
             if (!array_key_exists($key, self::$cache)) {
                 if (4 <= count(self::$cache)) {
                     unset(self::$stateTreeCache[array_key_first(self::$cache)]);

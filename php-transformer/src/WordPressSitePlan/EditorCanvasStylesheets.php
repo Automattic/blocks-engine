@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
 
 /**
  * Selector arms that require `.editor-styles-wrapper` (outside any functional
@@ -36,7 +37,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
  *
  * Source rules for `.entry-content` need the opposite: where a layout frame
  * drops the Post Content element from the front end, the editor loads a
- * guarded copy (withContentCopies()).
+ * guarded copy (withContentCopies()). This also supplies editor replacements
+ * for legacy canvas arms retained only to preserve shared stylesheet bytes.
  */
 final class EditorCanvasStylesheets
 {
@@ -65,6 +67,12 @@ final class EditorCanvasStylesheets
         $split = array();
         foreach ($assets as $asset) {
             $target = (string) ($asset['target_path'] ?? '');
+            // Use the original canvas arm for the extraction decision. In a
+            // shared sheet below the threshold those bytes remain public;
+            // withContentCopies supplies the replacement to the editor.
+            if ('engine-support' === ($asset['source'] ?? null) && 'both' === ($asset['stylesheet_target'] ?? 'both') && is_string($asset['content'] ?? null) && str_contains($asset['content'], CoveringImageLayerCss::CLICK_THROUGH)) {
+                $asset = CompiledAssets::withRewrittenTextContent($asset, str_replace(CoveringImageLayerCss::CLICK_THROUGH, CoveringImageLayerCss::PUBLISHED_BYTES, $asset['content']));
+            }
             $delivery = (string) ($asset['stylesheet_target'] ?? 'both');
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference']) || 'editor' === $delivery
                 || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($partTargets[$target]) || self::imported($asset)
@@ -306,14 +314,17 @@ final class EditorCanvasStylesheets
     public static function withContentCopies(array $assets, array $writes, array $templates): array
     {
         $unchanged = array('assets' => $assets, 'writes' => $writes, 'copies' => array());
-        if (!ThemeTemplates::frameContent($templates)) return $unchanged;
+        $framed = ThemeTemplates::frameContent($templates);
         $writeIndex = $sheets = $guarded = array();
         foreach ($writes as $index => $write) if ('utf8' === ($write['payload']['encoding'] ?? null)) $writeIndex[$write['target_path']] = $index;
         foreach ($assets as $index => $asset) {
             $write = $writeIndex[$asset['target_path'] ?? ''] ?? null;
             if ('css' !== ($asset['kind'] ?? null) || 'frontend' === ($asset['stylesheet_target'] ?? 'both') || null === $write) continue;
             $sheets[$index] = $writes[$write]['payload']['data'];
-            $css = self::withoutFramedContent($sheets[$index]);
+            $css = $framed ? self::withoutFramedContent($sheets[$index]) : $sheets[$index];
+            if ('engine-support' === ($asset['source'] ?? null)) {
+                $css = str_replace(CoveringImageLayerCss::PUBLISHED_BYTES, CoveringImageLayerCss::CLICK_THROUGH, $css);
+            }
             if ($css !== $sheets[$index]) $guarded[$index] = $css;
         }
         if (array() === $guarded) return $unchanged;

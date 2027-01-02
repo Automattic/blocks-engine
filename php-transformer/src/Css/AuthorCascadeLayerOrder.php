@@ -81,6 +81,11 @@ final class AuthorCascadeLayerOrder
 
             if (CssSyntaxScanner::isTopLevel($state)) {
                 if ('{' === $character) {
+                    // A block without another block registers nothing.
+                    if (1 === preg_match(CssSyntaxScanner::FLAT_BLOCK, $css, $block, 0, $cursor + 1)) {
+                        $cursor += 1 + strlen($block[0]);
+                        continue;
+                    }
                     ++$depth;
                     ++$cursor;
                     continue;

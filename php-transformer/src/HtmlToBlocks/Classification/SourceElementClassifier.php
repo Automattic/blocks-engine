@@ -17,6 +17,12 @@ use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use DOMElement;
 use DOMText;
 
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+use function strlen;
+
 /**
  * The engine's structural source-element vocabulary.
  *
@@ -180,6 +186,10 @@ final class SourceElementClassifier
                 $definitionSvgs[$id] = $svg;
             }
         }
+        // Without a definition in the subtree no reference can lead to one.
+        if ( array() === $definitions ) {
+            return false;
+        }
 
         foreach ( $candidates as $candidate ) {
             if ( $this->nearestAncestorSvg($candidate) instanceof DOMElement ) {
@@ -187,7 +197,10 @@ final class SourceElementClassifier
             }
             $references = array();
             foreach ( array('clip-path', 'filter', 'fill', 'mask', 'marker', 'marker-end', 'marker-mid', 'marker-start', 'stroke', 'style') as $attributeName ) {
-                $references = array_merge($references, $this->localSvgFragmentReferences(SourceDom::attr($candidate, $attributeName)));
+                $value = SourceDom::attr($candidate, $attributeName);
+                if ( '' !== $value ) {
+                    $references = array_merge($references, $this->localSvgFragmentReferences($value));
+                }
             }
             foreach ( array_unique($references) as $id ) {
                 if ( isset($definitions[$id]) && $this->lowestCommonElementAncestor($definitions[$id], $candidate) === $element ) {
@@ -1206,16 +1219,16 @@ final class SourceElementClassifier
     /** Whether the element's tag, id or class names a slider's track. */
     private static function namesTrack(DOMElement $element): bool
     {
+        // Few elements name one, and this is asked of every descendant of
+        // every container, so read the names as such only for those.
+        if ( 1 !== preg_match('/track|rail|scroll|slide/i', $element->tagName . ' ' . $element->getAttribute('id') . ' ' . $element->getAttribute('class')) ) {
+            return false;
+        }
         $names = implode(' ', array(
             $element->tagName,
             SourceDom::authorIdentityAttribute($element, 'id'),
             SourceDom::authorIdentityAttribute($element, 'class'),
         ));
-        // Few elements name one, and this is asked of every descendant of
-        // every container, so split the names into words only for those.
-        if ( 1 !== preg_match('/track|rail|scroll|slide/i', $names) ) {
-            return false;
-        }
         $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), $names));
 
         return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)

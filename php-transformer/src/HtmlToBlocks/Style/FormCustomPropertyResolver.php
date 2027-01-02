@@ -9,6 +9,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+
 /**
  * Resolves bounded custom-property rules at a form element's cascade scope.
  *

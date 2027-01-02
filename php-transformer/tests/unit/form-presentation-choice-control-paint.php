@@ -183,9 +183,9 @@ foreach ( $nestedCases as $name => [ $fields, $css, $expected ] ) {
     }
 }
 
-// A checked state belongs to a proxy alone; a label claiming one is invalid.
+// A checked state cannot be attached to the native control role.
 $presentation = $graph($proxyConsent, $proxyCss);
-foreach ( array( 'label' => 'a label checked state is rejected', 'control_proxy' => 'a media-free proxy keeps its checked state valid' ) as $role => $message ) {
+foreach ( array( 'control' => 'a native control checked state is rejected', 'control_proxy' => 'a media-free proxy keeps its checked state valid' ) as $role => $message ) {
     $tampered = $presentation;
     foreach ( $tampered['variants'] as &$variant ) {
         if ( 'control_proxy' === $variant['role'] ) $variant['role'] = $role;
@@ -195,7 +195,7 @@ foreach ( array( 'label' => 'a label checked state is rejected', 'control_proxy'
         FormPresentationGraphBuilder::assertValid($tampered);
         $assert('control_proxy' === $role, $message);
     } catch (InvalidArgumentException $expected) {
-        $assert('label' === $role, $message, $expected->getMessage());
+        $assert('control' === $role, $message, $expected->getMessage());
     }
 }
 

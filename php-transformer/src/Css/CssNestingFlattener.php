@@ -253,6 +253,9 @@ final class CssNestingFlattener
 
     private function hasNestedRules(int $scope): bool
     {
+        if ( ! $this->tree->holdsRecords($scope) ) {
+            return false;
+        }
         $css = $this->tree->source;
         foreach ( $this->tree->rules($scope) as $rule ) {
             if ( '{' === $css[$rule['boundary']] && ! CssRuleTree::isCustomPropertyPrelude(substr($css, $rule['start'], $rule['boundary'] - $rule['start'])) ) {

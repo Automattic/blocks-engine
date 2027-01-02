@@ -1213,7 +1213,10 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         }
         self::serve($lines, $served, $units, 'alternate_language_links');
         if (self::markupContains($documentsWithMenus, 'blocksEngineNavigationAnchor')) {
-            $lines[] = NavigationAnchorRuntime::source(self::markupContains($documentsWithMenus, '"decorations":['));
+            $lines[] = NavigationAnchorRuntime::source(
+                self::markupContains($documentsWithMenus, '"decorations":['),
+                self::markupContains($documentsWithMenus, '"submenuIcon":')
+            );
         }
         // Gutenberg pads every saved block with newlines. Imported presentation can
         // set `white-space: break-spaces` on rich text, so that padding
@@ -1759,13 +1762,20 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $bySource = array_column($pages, null, 'source_path');
         $sequence = array();
         $leads = RouteSharedRules::leads($assets);
+        $editorCopies = EditorCanvasStylesheets::copies($assets);
         foreach (self::withSharedFiles(self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array())) as $enqueue) {
             $asset = $enqueue['asset'];
             if (!empty($enqueue['fallback']) || isset($importLoaded[$asset['target_path']])) continue;
             if (!self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) continue;
             $sheet = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
             if (isset($leads[$sheet['target_path']])) $sequence[] = array_replace($sheet, array('target_path' => (string) $leads[$sheet['target_path']]['target_path'], 'handle' => $sheet['handle'] . '-lead'));
-            $sequence[] = $sheet;
+            $copy = $editorCopies[$sheet['target_path']] ?? null;
+            if (null !== $copy && 'both' === $sheet['stylesheet_target']) {
+                $sequence[] = array_replace($sheet, array('stylesheet_target' => 'frontend'));
+                $sequence[] = array_replace($sheet, array('target_path' => $copy['target_path'], 'stylesheet_target' => 'editor'));
+            } else {
+                $sequence[] = $sheet;
+            }
         }
         return $sequence;
     }

@@ -6,6 +6,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\Utf8Text;
 
+use function is_array;
+use function is_string;
+use function strlen;
+
 /** Retention limits for one source-derived diagnostic record. */
 final class ReportBounds
 {

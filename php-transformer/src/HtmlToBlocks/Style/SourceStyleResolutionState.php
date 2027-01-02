@@ -102,12 +102,29 @@ final class SourceStyleResolutionState
     private array $cascadedDeclarations = array();
 
     /**
-     * Each source element's matching rules per collection, keyed by collection
-     * and element identity, with values derived from exactly those rules.
+     * Each element's matching rules per collection, while it is in its
+     * document. The selector match cache retains these elements, and its
+     * invalidation drops the map.
      *
-     * @var array<string, array{node: DOMElement, rules: list<array<string, mixed>>, derived?: array<string, array<string, string>>}>
+     * @var \WeakMap<DOMElement, array<string, list<array<string, mixed>>>>
      */
-    private array $matchedRules = array();
+    private \WeakMap $matchedRules;
+
+    /**
+     * The same for elements outside their document, as long as the caller
+     * keeps them: a detached clone is transient, and is not retained here.
+     *
+     * @var \WeakMap<DOMElement, array<string, list<array<string, mixed>>>>
+     */
+    private \WeakMap $detachedMatchedRules;
+
+    /**
+     * Values derived from exactly those rules, per element, collection and
+     * derivation.
+     *
+     * @var \WeakMap<DOMElement, array<string, array<string, string>>>
+     */
+    private \WeakMap $derivedValues;
 
     /**
      * Each source element's inherited custom properties, keyed by resting flag
@@ -171,6 +188,14 @@ final class SourceStyleResolutionState
     public function __construct()
     {
         $this->selectorMatchCache = new CssSelectorMatchCache();
+        $this->forgetMatchedRules();
+    }
+
+    private function forgetMatchedRules(): void
+    {
+        $this->matchedRules = new \WeakMap();
+        $this->detachedMatchedRules = new \WeakMap();
+        $this->derivedValues = new \WeakMap();
     }
 
     public function invalidateSelectorMatches(): void
@@ -180,7 +205,7 @@ final class SourceStyleResolutionState
         $this->structuralDeclarations = array();
         $this->stateStyleFamilies = array();
         $this->cascadedDeclarations = array();
-        $this->matchedRules = array();
+        $this->forgetMatchedRules();
         $this->cascadedCustomProperties = array();
         $this->authoredInheritedDeclarations = array();
         $this->ariaControlledTargetIds = array();
@@ -211,7 +236,7 @@ final class SourceStyleResolutionState
         $this->cascadedValueRules = $analysis['cascaded_values'] ?? array();
         $this->stateCustomPropertyReaderRules = $analysis['state_custom_property_readers'] ?? array();
         $this->cascadedDeclarations = array();
-        $this->matchedRules = array();
+        $this->forgetMatchedRules();
         $this->cascadedCustomProperties = array();
         $this->authoredInheritedDeclarations = array();
         $this->customProperties = $analysis['custom_properties'];
@@ -233,7 +258,7 @@ final class SourceStyleResolutionState
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
         $this->generatedContentAttributeRules = null;
         $this->ruleCandidateIndexes = array();
-        $this->matchedRules = array();
+        $this->forgetMatchedRules();
         $this->cascadedCustomProperties = array();
         $this->authoredInheritedDeclarations = array();
     }
@@ -304,33 +329,40 @@ final class SourceStyleResolutionState
      */
     public function matchingRules(DOMElement $element, string $collection): array
     {
-        // The hot read must not allocate a closure or repeat the connected
-        // node check on every hit. Invalidation owns this memo's lifetime.
-        $key = $collection . "\0" . $this->selectorMatchCache->elementKey($element);
-        if (isset($this->matchedRules[$key]) && $element->isConnected
-            && $this->matchedRules[$key]['node']->isSameNode($element)) {
-            return $this->matchedRules[$key]['rules'];
+        $matched = $element->isConnected ? $this->matchedRules : $this->detachedMatchedRules;
+        if ( isset($matched[$element][$collection]) ) {
+            return $matched[$element][$collection];
         }
-        return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
-            // This collection is the two others, in their order.
-            if ( 'static-conditional' === $collection ) {
-                return array_merge($this->matchingRules($element, 'static'), $this->matchingRules($element, 'conditional'));
+        // This collection is the two others, in their order.
+        if ( 'static-conditional' === $collection ) {
+            return self::remember($matched, $element, $collection, array_merge($this->matchingRules($element, 'static'), $this->matchingRules($element, 'conditional')));
+        }
+        $rules = array();
+        $reading = null;
+        foreach ( $this->candidateRules($element, $collection) as $rule ) {
+            $selector = (string) ( $rule['selector'] ?? '' );
+            $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
+            // A panel's content keeps living under the visitor's state: a
+            // value read from the captured one would be frozen into it.
+            if ( $this->selectorMatchCache->matches($element, $selector, $rule['parsed_selector'])['matches']
+                && ( array() === $sheetDevices || array() !== array_intersect($reading ??= $this->deviceCopies()->devicesReading($element), $sheetDevices) )
+                && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
+                $rules[] = $rule;
             }
-            $rules = array();
-            $reading = null;
-            foreach ( $this->candidateRules($element, $collection) as $rule ) {
-                $selector = (string) ( $rule['selector'] ?? '' );
-                $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
-                // A panel's content keeps living under the visitor's state: a
-                // value read from the captured one would be frozen into it.
-                if ( $this->selectorMatchCache->matches($element, $selector, $rule['parsed_selector'])['matches']
-                    && ( array() === $sheetDevices || array() !== array_intersect($reading ??= $this->deviceCopies()->devicesReading($element), $sheetDevices) )
-                    && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
-                    $rules[] = $rule;
-                }
-            }
-            return $rules;
-        });
+        }
+        return self::remember($matched, $element, $collection, $rules);
+    }
+
+    /**
+     * @template T of array
+     * @param \WeakMap<DOMElement, array<string, T>> $memo
+     * @param T $value
+     * @return T
+     */
+    private static function remember(\WeakMap $memo, DOMElement $element, string $key, array $value): array
+    {
+        $memo[$element] ??= array();
+        return $memo[$element][$key] = $value;
     }
 
     /**
@@ -359,13 +391,11 @@ final class SourceStyleResolutionState
      */
     public function derivedFromMatchingRules(DOMElement $element, string $collection, string $derivation, Closure $derive): array
     {
-        $rules = $this->matchingRules($element, $collection);
-        if ( ! self::isInDocument($element) ) {
-            return $derive($rules);
+        if ( ! $element->isConnected ) {
+            return $derive($this->matchingRules($element, $collection));
         }
-        // matchingRules() just left this element's entry under this key.
-        $key = $collection . "\0" . $this->selectorMatchCache->elementKey($element);
-        return $this->matchedRules[$key]['derived'][$derivation] ??= $derive($rules);
+        $key = $collection . "\0" . $derivation;
+        return $this->derivedValues[$element][$key] ?? self::remember($this->derivedValues, $element, $key, $derive($this->matchingRules($element, $collection)));
     }
 
     /**
@@ -377,7 +407,9 @@ final class SourceStyleResolutionState
      */
     public function matchingRulesInCascadeOrder(DOMElement $element, string $collection): array
     {
-        return $this->remembered($element, $collection . "\0cascade", fn (DOMElement $element): array => self::inCascadeOrder($this->matchingRules($element, $collection)));
+        $matched = $element->isConnected ? $this->matchedRules : $this->detachedMatchedRules;
+        $key = $collection . "\0cascade";
+        return $matched[$element][$key] ?? self::remember($matched, $element, $key, self::inCascadeOrder($this->matchingRules($element, $collection)));
     }
 
     /** Add this document's selector-matching work to the shared analysis counters. */
@@ -399,27 +431,6 @@ final class SourceStyleResolutionState
         $analysisCache->sourceStyleCandidateRuleEvictions += $this->selectorMatchCache->candidateRuleEvictions;
         $analysisCache->sourceStyleCandidateRulePeakEntries = max($analysisCache->sourceStyleCandidateRulePeakEntries, $this->selectorMatchCache->candidateRulePeakEntries);
         $analysisCache->sourceStyleCandidateRulePeakRetained = max($analysisCache->sourceStyleCandidateRulePeakRetained, $this->selectorMatchCache->candidateRulePeakRetained);
-    }
-
-    /**
-     * An element's remembered result for `$key`, computed on a miss. Entries
-     * are reused only for the same node and dropped with the selector match
-     * cache that decided them.
-     *
-     * @param Closure(DOMElement): list<array<string, mixed>> $compute
-     * @return list<array<string, mixed>>
-     */
-    private function remembered(DOMElement $element, string $key, Closure $compute): array
-    {
-        if ( ! self::isInDocument($element) ) {
-            return $compute($element);
-        }
-        $key .= "\0" . $this->selectorMatchCache->elementKey($element);
-        $entry = $this->matchedRules[$key] ?? null;
-        if ( null === $entry || ! $entry['node']->isSameNode($element) ) {
-            $entry = $this->matchedRules[$key] = array( 'node' => $element, 'rules' => $compute($element) );
-        }
-        return $entry['rules'];
     }
 
     /**
@@ -740,9 +751,7 @@ final class SourceStyleResolutionState
         $this->containerStyleQueries = null;
         // Derived cascades evaluated `@container` style queries against the
         // previous stylesheet; the matched rules themselves still hold.
-        foreach ( $this->matchedRules as $key => $entry ) {
-            unset($this->matchedRules[$key]['derived']);
-        }
+        $this->derivedValues = new \WeakMap();
     }
 
     /** Viewport truth of the combined author stylesheet's container style queries. */

@@ -15,6 +15,12 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Closure;
 use DOMElement;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_string;
+
 /**
  * Resolves source declarations across viewports and author condition stacks.
  * StyleResolver supplies shared resting-cascade and selector lookups as closures.

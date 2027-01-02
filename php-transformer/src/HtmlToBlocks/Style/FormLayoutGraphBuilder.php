@@ -16,6 +16,15 @@ use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use DOMElement;
 use InvalidArgumentException;
 
+use function array_key_exists;
+use function count;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_int;
+use function is_string;
+use function strlen;
+
 /** Emits bounded declared layout facts; it never computes browser geometry. */
 final class FormLayoutGraphBuilder
 {
