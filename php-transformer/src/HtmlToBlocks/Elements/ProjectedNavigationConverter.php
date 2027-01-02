@@ -380,7 +380,8 @@ final class ProjectedNavigationConverter implements ElementConverter
         $sourceDeclarations = $this->styleResolver->resolvedPresentationDeclarations($toggle);
         $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
         $always = $this->alwaysCollapsed($navigation, $toggle);
-        $source = $isJumpMenu ? null : $presentation->source($toggle, $always);
+        $source = $isJumpMenu ? null : $this->sourceOpener($presentation, $toggle, $always);
+        $capturedArtwork = isset($source['childrenCss']);
         $mixed = isset($source['label']);
         $declarations = array();
         $hasUsableWidth = false;
@@ -584,6 +585,12 @@ final class ProjectedNavigationConverter implements ElementConverter
         $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . (null === $labelType ? '' : ';label:' . serialize($labelType)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove ) . ( null === $offsetPanel ? '' : ';panel:' . $offsetPanel->css('', $offsetPanelPaint) . $offsetClose ) . ( null === $sidePanel ? '' : ';side:' . $sidePanel->css('', $sidePanelPaint) )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
+        if ($capturedArtwork && !$navigation->isSameNode($toggle->parentNode)) {
+            // The closed menu's margin does not belong to the toggle's row
+            // slot. Any margin the toggle itself owns is replayed below.
+            $hostDeclarations[] = 'margin:0!important';
+            $hostDeclarations[] = 'flex-shrink:0!important';
+        }
         $drawer = $this->collapsedContainingBlock($toggle);
         $drawerPlacement = $drawer instanceof DOMElement && SourceDom::elementContains($drawer, $navigation)
             ? $this->portableCollapsedPlacement($drawer, array('position')) : array();
@@ -651,7 +658,11 @@ final class ProjectedNavigationConverter implements ElementConverter
             if (isset($source['text']) && 'button' === strtolower($toggle->tagName)) {
                 $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
             }
-            $extraRules .= $presentation->css($open, $source['button'], $toggle, resolved: $mixed);
+            $buttonRules = $source['button'];
+            if ($capturedArtwork && array() !== preg_grep('/^margin/', $slotDeclarations)) {
+                $buttonRules = array_map(static fn (array $styles): array => array_filter($styles, static fn (string $property): bool => !str_starts_with($property, 'margin'), ARRAY_FILTER_USE_KEY), $buttonRules);
+            }
+            $extraRules .= $presentation->css($open, $buttonRules, $toggle, resolved: $mixed);
             if ($mixed && $always) {
                 // The host takes the opener's place, so a percentage size on the
                 // opener is a share of the source parent, not of the menu list.
@@ -662,8 +673,12 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $extraRules .= $presentation->css($host, array_filter($fills), $toggle, resolved: true);
             }
             $openerBoxRules = $openRule . $extraRules;
-            $iconSource = $mixed ? $toggle : ($presentation->icon($toggle) ?? $toggle);
-            $extraRules .= $presentation->css($open . '>svg', $source['icon'], $iconSource, resolved: $mixed);
+            if ($capturedArtwork) {
+                $extraRules .= str_replace('%opener%', $open, $source['childrenCss']);
+            } else {
+                $iconSource = $mixed ? $toggle : ($presentation->icon($toggle) ?? $toggle);
+                $extraRules .= $presentation->css($open . '>svg', $source['icon'], $iconSource, resolved: $mixed);
+            }
             if (isset($source['labelStyle'])) {
                 $extraRules .= $presentation->css($open . '>.' . NavigationOpenerPresentation::LABEL_CLASS, $source['labelStyle'], $toggle, resolved: true);
             }
@@ -703,7 +718,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $extraRules .= $close . '{font:revert!important;letter-spacing:normal!important;padding:1px 6px!important}'
                 . $presentation->css($close, $buttonPresentation, $toggle)
                 . $presentation->css($close, $closeStyles, $toggle);
-        } elseif (null !== $source && !$mixed && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
+        } elseif (null !== $source && !$mixed && !$capturedArtwork && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
             $paint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
             if ('' !== $paint) {
                 $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
@@ -759,7 +774,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $rule = '@media(max-width:' . ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}';
         } else {
             $rule = '@media(max-width:' . $collapseBoundary . '){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}'
-                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary, !$mixed);
+                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary, !$mixed && !$capturedArtwork);
         }
         if ( '' !== $absentAbove ) {
             $rule .= '@media(min-width:' . $absentAbove . '){' . $host . '{display:none!important}}';
@@ -924,14 +939,27 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $colors;
     }
 
+    private function sourceOpener(NavigationOpenerPresentation $presentation, DOMElement $toggle, bool $always): ?array
+    {
+        // Some captures open the menu and stamp a binding; others only
+        // observe the authored aria-controls button in the page box tree.
+        if ('button' === strtolower($toggle->tagName)
+            && ($toggle->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+                || ($toggle->hasAttribute('aria-controls') && $this->session->boxTreeWrapperEvidence()->observedButton($toggle)))) {
+            $artwork = $presentation->capturedArtwork($toggle);
+            if (null !== $artwork) return $artwork;
+        }
+        return $presentation->source($toggle, $always);
+    }
+
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
     public function withSourceOpener(array $attrs, DOMElement $navigation): array
     {
         $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if (!$toggle instanceof DOMElement) return $attrs;
-        $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle, $this->alwaysCollapsed($navigation, $toggle));
+        $source = $this->sourceOpener(new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup), $toggle, $this->alwaysCollapsed($navigation, $toggle));
         if (null !== $source) {
-            $metadata = isset($source['text']) ? array('text' => $source['text']) : array('svg' => $source['artwork']);
+            $metadata = isset($source['text']) ? array('text' => $source['text']) : array(isset($source['childrenCss']) ? 'capturedArtwork' : 'svg' => $source['artwork']);
             if ('' !== ($source['label'] ?? '')) {
                 $metadata['label'] = $source['label'];
                 $metadata['labelBeforeIcon'] = $source['labelBeforeIcon'] ?? false;
