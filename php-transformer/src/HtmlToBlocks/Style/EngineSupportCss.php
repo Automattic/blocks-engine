@@ -272,6 +272,16 @@ final class EngineSupportCss
             // Zero specificity: any author display (flex, none) still wins.
             $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
+        // In the editor, a block line inside an inline wrapper can get an empty
+        // line above and below it: the ends of the wrapper, split by the block.
+        // As a block the wrapper has no such ends. Text before the wrapper
+        // would lose its line to it, so a page with any keeps its wrappers.
+        $line = '<mark\b[^>]*\bstyle=["\'][^>]*?display:block';
+        $wrapper = '<(?:span|strong|em|a|mark)\b(?![^>]*display:block)[^>]*>';
+        if ( 1 === preg_match('/' . $wrapper . '(?:\s*<[^>]*>)*?\s*' . $line . '/', $serializedBlocks)
+            && 1 !== preg_match('/[^>\s]\s*' . $wrapper . '(?:[^<]*' . $wrapper . ')*[^<]*' . $line . '/', $serializedBlocks) ) {
+            $parts[] = ':where(.editor-styles-wrapper [contenteditable] :is(span,strong,em,a,mark):has(mark[style*="display:block"])){display:block}';
+        }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its
             // flex or grid container's alignment puts it. As an inline box the
