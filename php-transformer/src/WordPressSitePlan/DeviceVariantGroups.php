@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -237,6 +238,12 @@ final class DeviceVariantGroups
         // Converting the wrapper drops the marker classes its author rules were
         // rewritten to select by.
         $dropped = array_diff(self::classes($wrapper['attributes']['class'] ?? ''), self::classes($className));
+        // The content reads custom properties its wrapper states inline. The
+        // wrapper is lowered without that content, so nothing there reads them,
+        // and a block has no attribute for them.
+        $properties = self::customProperties((string) ($wrapper['attributes']['style'] ?? ''));
+        if (null === $properties) return null;
+        if ('' !== $properties) $dropped[] = self::CUSTOM_PROPERTIES_CLASS_PREFIX . substr(hash('sha256', $properties), 0, 12);
         if (array() !== $dropped) {
             $attrs['className'] = trim($className . ' ' . implode(' ', $dropped));
             $added = htmlspecialchars(implode(' ', $dropped), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -248,8 +255,35 @@ final class DeviceVariantGroups
         return array(
             'opening' => substr($bound, 0, -strlen($closing . $end['token'])),
             'closing' => $closing . $end['token'],
-            'css' => $this->supportRules($assets, $className),
+            'css' => self::withCustomProperties($this->supportRules($assets, $className), $properties),
         );
+    }
+
+    private const CUSTOM_PROPERTIES_CLASS_PREFIX = 'blocks-engine-device-variant-properties-';
+
+    /** The custom properties of an inline style as declarations, or null when one cannot stand in a stylesheet. */
+    private static function customProperties(string $style): ?string
+    {
+        $declarations = '';
+        foreach (SourceDeclarations::verbatim($style) as $name => $value) {
+            if (!str_starts_with((string) $name, '--')) continue;
+            if (1 !== preg_match('/^--[\w-]+$/D', (string) $name) || 1 === preg_match('/[{}<;]/', (string) $value)) return null;
+            $declarations .= $name . ':' . trim((string) $value) . ';';
+        }
+        return $declarations;
+    }
+
+    /**
+     * @param array<string,string> $css
+     * @return array<string,string>
+     */
+    private static function withCustomProperties(array $css, string $properties): array
+    {
+        if ('' === $properties) return $css;
+        $class = '.' . self::CUSTOM_PROPERTIES_CLASS_PREFIX . substr(hash('sha256', $properties), 0, 12);
+        // The style attribute outranked the author's rules; the class three times does for theirs of up to two.
+        $css['after-author'] = (isset($css['after-author']) ? $css['after-author'] . "\n" : '') . $class . $class . $class . '{' . rtrim($properties, ';') . '}';
+        return $css;
     }
 
     /**
