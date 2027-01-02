@@ -34,7 +34,12 @@ const html = `<style>body{margin:0}p,h2{margin:0;font:20px/30px sans-serif}
 .chat{position:fixed;left:0;bottom:40px;width:800px;z-index:50}
 .up{position:fixed;right:30px;bottom:20px;z-index:50}
 .up img{display:block;width:20px;height:20px}
+.fill-hero{position:relative;isolation:isolate;height:180px}
+.fill-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}
+.fill-hero::after{content:"";position:absolute;inset:0;z-index:-1}
+.fill-hero h2{position:relative;width:fit-content}
 </style><main>
+<section class="fill-hero"><img class="fill-photo" src="/fill.svg" width="800" height="180" alt="Fill"><h2>Fill heading</h2></section>
 <section class="hero"><img src="/hero.svg" width="800" height="300" alt="Hero"><div class="shade"><div class="words"><h2>Hero heading</h2><p>Hero words</p></div></div></section>
 <section class="card"><img src="/card.svg" width="800" height="200" alt="Card"><div class="cover"><div class="panel"><p>Card words</p></div><div class="slot"></div></div></section>
 <section class="stack"><img src="/folded.svg" width="800" height="200" alt="Folded"><div class="tint"><div class="lines"><h2>Folded heading</h2><p>Folded words</p></div></div></section>
@@ -92,7 +97,14 @@ const rules = cssFor('editor').match(/[^{}]*(?:image-overlay-layer|bottom-pinned
         document.querySelector('.slot').innerHTML = '<div class="block-list-appender"><button style="width:100%;height:40px">+</button></div>';
         document.querySelectorAll('p,h2').forEach(node => node.setAttribute('contenteditable', 'true'));
     });
+    const fillStyle = await page.locator('figure.fill-photo.blocks-engine-synthetic-image-figure-fill').evaluate(node => {
+        const { position, width, height, inset, zIndex } = getComputedStyle(node);
+        return { position, width, height, inset, zIndex };
+    }, undefined, { timeout: 2000 });
+    assert.deepEqual(fillStyle, { position: 'absolute', width: '1440px', height: '180px', inset: '0px', zIndex: '-1' },
+        'a plain author class keeps the fill photo behind the heading');
     const cases = [
+        ['Fill', ['.fill-hero', 0.8, 0.7], 'the exposed fill photo takes a click'],
         ['Hero', ['.hero', 0.9, 0.9], 'the shade over a grid-stacked image lets a click through'],
         ['Hero heading', ['.hero h2', 0.1, 0.5], 'the heading over the image takes its own click'],
         ['Hero words', ['.hero p', 0.1, 0.5], 'the paragraph over the image takes its own click'],

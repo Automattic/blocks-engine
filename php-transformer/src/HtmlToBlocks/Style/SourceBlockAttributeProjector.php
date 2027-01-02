@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperProp
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
+use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 
 /** Projects source identities and structural carriers onto canonical block attributes. */
 final class SourceBlockAttributeProjector
@@ -92,7 +93,7 @@ final class SourceBlockAttributeProjector
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
     /** A line-box figure whose source wrapper filled its container, whatever size the image on its line has. */
     public const LINE_WIDTH_IMAGE_FIGURE_CLASS = 'blocks-engine-line-width-image';
-    public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
+    public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = FillImageFigureCss::FIGURE_CLASS;
     /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
     public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
     /**

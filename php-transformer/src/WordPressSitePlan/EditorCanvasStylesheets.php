@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
+use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 
 /**
  * Selector arms that require `.editor-styles-wrapper` (outside any functional
@@ -42,6 +43,11 @@ use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
  */
 final class EditorCanvasStylesheets
 {
+    private const CANVAS_RULES_TO_PUBLISHED_BYTES = array(
+        CoveringImageLayerCss::CLICK_THROUGH => CoveringImageLayerCss::PUBLISHED_BYTES,
+        FillImageFigureCss::CANVAS_DEFAULTS => FillImageFigureCss::PUBLISHED_BYTES,
+    );
+
     public const EDITOR_SUFFIX = '.editor-canvas.css';
     /** On an editor-only copy: the target path of the sheet it stands in for. */
     public const COPY_OF = 'editor_copy_of';
@@ -70,8 +76,9 @@ final class EditorCanvasStylesheets
             // Use the original canvas arm for the extraction decision. In a
             // shared sheet below the threshold those bytes remain public;
             // withContentCopies supplies the replacement to the editor.
-            if ('engine-support' === ($asset['source'] ?? null) && 'both' === ($asset['stylesheet_target'] ?? 'both') && is_string($asset['content'] ?? null) && str_contains($asset['content'], CoveringImageLayerCss::CLICK_THROUGH)) {
-                $asset = CompiledAssets::withRewrittenTextContent($asset, str_replace(CoveringImageLayerCss::CLICK_THROUGH, CoveringImageLayerCss::PUBLISHED_BYTES, $asset['content']));
+            if ('engine-support' === ($asset['source'] ?? null) && 'both' === ($asset['stylesheet_target'] ?? 'both') && is_string($asset['content'] ?? null)) {
+                $css = strtr($asset['content'], self::CANVAS_RULES_TO_PUBLISHED_BYTES);
+                if ($css !== $asset['content']) $asset = CompiledAssets::withRewrittenTextContent($asset, $css);
             }
             $delivery = (string) ($asset['stylesheet_target'] ?? 'both');
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference']) || 'editor' === $delivery
@@ -323,7 +330,7 @@ final class EditorCanvasStylesheets
             $sheets[$index] = $writes[$write]['payload']['data'];
             $css = $framed ? self::withoutFramedContent($sheets[$index]) : $sheets[$index];
             if ('engine-support' === ($asset['source'] ?? null)) {
-                $css = str_replace(CoveringImageLayerCss::PUBLISHED_BYTES, CoveringImageLayerCss::CLICK_THROUGH, $css);
+                $css = strtr($css, array_flip(self::CANVAS_RULES_TO_PUBLISHED_BYTES));
             }
             if ($css !== $sheets[$index]) $guarded[$index] = $css;
         }

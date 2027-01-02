@@ -59,8 +59,9 @@ foreach ( array(
 // The fill figure has no source element: an absolutely placed image fills the
 // source parent, not the figure. The editor makes every block root
 // position:relative, which would make the zero-height figure the image's
-// containing block and collapse it, so the figure stays static there.
-$fillEditorRule = ':root .editor-styles-wrapper figure.' . $fillClass . '.wp-block-image{position:static}';
+// containing block and collapse it, so the editor defaults to a static
+// figure without adding specificity to the shared editor scope.
+$fillEditorRule = ':root .editor-styles-wrapper :where(figure.' . $fillClass . '.wp-block-image){position:static}';
 list( $cardMarkup, $cardCss ) = $transform(
     '<style>.card{position:relative;height:320px}.card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}</style><main><div class="card"><img src="a.jpg" alt=""></div></main>'
 );
