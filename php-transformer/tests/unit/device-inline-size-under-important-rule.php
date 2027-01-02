@@ -9,11 +9,12 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // On a phone the capture's script writes the phone's inline size to the
 // heading. The important author rule beat that size in the source, so it must
 // not step aside for it as it does for a size the owner sets on the block.
-$important = static function (string $deviceStyle, string $root): string {
+$important = static function (string $deviceStyle, string $root, bool $selected = false): string {
     $inline = htmlspecialchars((string) json_encode(array( 'mobile' => $deviceStyle )), ENT_QUOTES);
+    $visibility = $selected ? '<style data-blocks-engine-capture-device-visibility>html[data-blocks-engine-capture-selected-document="mobile"] [data-blocks-engine-capture-device-only="desktop"]{display:none!important}</style>' : '';
     $result = ( new ArtifactCompiler() )->compile(array(
         'entrypoint' => 'index.html',
-        'files' => array( 'index.html' => '<!doctype html><title>t</title><style>' . $root . '#x h1{font-size:32px !important}</style><main><div id="x"><h1 data-blocks-engine-capture-device-inline="' . $inline . '">Project</h1><p>Text</p></div></main>' ),
+        'files' => array( 'index.html' => '<!doctype html><title>t</title>' . $visibility . '<style>' . $root . '#x h1{font-size:32px !important}</style><main><div id="x"><h1 data-blocks-engine-capture-device-inline="' . $inline . '">Project</h1><p>Text</p></div></main>' ),
     ))->toArray();
     $css = implode("\n", array_column($result['source_reports']['compiled_site']['assets'], 'content'));
 
@@ -22,14 +23,18 @@ $important = static function (string $deviceStyle, string $root): string {
 
 $guard = ':where(:not([style*="font-size"]):not([class*="-font-size"]))';
 $cases = array(
-    array( 'font-size:50px', '', '#x h1' ),
-    array( 'text-align:center', '', '#x h1' . $guard ),
+    array( 'font-size:50px', '', '#x h1', false ),
+    array( 'text-align:center', '', '#x h1' . $guard, false ),
     // The script also puts the phone's class on the page root.
-    array( 'font-size:50px', '.phone ', '.phone #x h1' ),
-    array( 'text-align:center', '.phone ', '.phone #x h1' . $guard ),
+    array( 'font-size:50px', '.phone ', '.phone #x h1', false ),
+    array( 'text-align:center', '.phone ', '.phone #x h1' . $guard, false ),
+    // With live profile selection, the phone's inline size only needs to be
+    // overridden on the phone. Elsewhere the block's own size must win.
+    array( 'font-size:50px', '', '#x h1' . substr($guard, 0, -1) . ',html[data-blocks-engine-capture-selected-document="mobile"] *)', true ),
+    array( 'text-align:center', '', '#x h1' . $guard, true ),
 );
-foreach ( $cases as [ $deviceStyle, $root, $expected ] ) {
-    $actual = $important($deviceStyle, $root);
+foreach ( $cases as [ $deviceStyle, $root, $expected, $selected ] ) {
+    $actual = $important($deviceStyle, $root, $selected);
     if ( $expected !== $actual ) {
         fwrite(STDERR, "A phone style of {$deviceStyle} under `{$root}#x h1`: expected {$expected}, got {$actual}." . PHP_EOL);
         exit(1);

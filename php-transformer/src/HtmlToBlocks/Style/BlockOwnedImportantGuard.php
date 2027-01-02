@@ -80,8 +80,11 @@ final class BlockOwnedImportantGuard
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
-    /** @var array<string, list<DOMElement>> Property => the blocks a device's captured inline style sets it on. */
+    /** @var array<string, list<DOMElement>> Property => blocks with a captured inline value on any device. */
     private array $deviceStyled = array();
+
+    /** @var array<string, list<DOMElement>> Selected profile => blocks with a captured inline font size. */
+    private array $deviceSized = array();
 
     /** @var array<string, bool> */
     private array $selects = array();
@@ -91,8 +94,12 @@ final class BlockOwnedImportantGuard
      * @param bool $fragment Whether `$document` is a part its pages share. They load its
      *     stylesheet too, so important padding also yields to the blocks only they hold.
      */
-    private function __construct(private readonly DOMDocument $document, private readonly Closure $restatesSource, private readonly bool $fragment)
-    {
+    private function __construct(
+        private readonly DOMDocument $document,
+        private readonly Closure $restatesSource,
+        private readonly bool $fragment,
+        private readonly bool $selectedDocumentVisibility
+    ) {
     }
 
     /**
@@ -101,12 +108,12 @@ final class BlockOwnedImportantGuard
      * @param Closure(DOMElement, string): bool $restatesSource Whether the value an emitted
      *     button link or group carries is that of every important source rule for it.
      */
-    public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource, bool $fragment = false): string
+    public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource, bool $fragment = false, bool $selectedDocumentVisibility = false): string
     {
         if ( ! str_contains($css, 'important') ) {
             return $css;
         }
-        $guard = new self($document, $restatesSource, $fragment);
+        $guard = new self($document, $restatesSource, $fragment, $selectedDocumentVisibility);
         return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
 
@@ -114,8 +121,9 @@ final class BlockOwnedImportantGuard
      * The prelude with each arm's subject stepping aside for a block that sets `$property`.
      *
      * @param (callable(string): bool)|null $keepsArm Whether an arm must stay unguarded.
+     * @param (callable(string): list<string>)|null $deviceExceptions Profiles on which the arm still beats a captured inline value.
      */
-    public static function prelude(string $prelude, string $property, ?callable $keepsArm = null): string
+    public static function prelude(string $prelude, string $property, ?callable $keepsArm = null, ?callable $deviceExceptions = null): string
     {
         $guard = self::OWNED_BY[$property] ?? null;
         $arms = null === $guard ? null : CssStylesheetTransformer::splitSelectorList($prelude);
@@ -128,7 +136,11 @@ final class BlockOwnedImportantGuard
             if ( null === $span || ( null !== $keepsArm && $keepsArm($arm) ) ) {
                 continue;
             }
-            $arm = substr($arm, 0, $span['end']) . ':where(' . $guard . ')' . substr($arm, $span['end']);
+            $conditions = array( $guard );
+            foreach ( null === $deviceExceptions ? array() : $deviceExceptions($arm) as $profile ) {
+                $conditions[] = 'html[' . CaptureEvidence::SELECTED_DOCUMENT . '="' . $profile . '"] *';
+            }
+            $arm = substr($arm, 0, $span['end']) . ':where(' . implode(',', $conditions) . ')' . substr($arm, $span['end']);
         }
         unset($arm);
         return implode(',', $arms);
@@ -177,7 +189,15 @@ final class BlockOwnedImportantGuard
         }
         $css = array() === $kept ? '' : $prelude . '{' . implode(';', $kept) . '}';
         foreach ( $guarded as $property => $declarations ) {
-            $css .= self::prelude($prelude, $property, fn (string $arm): bool => $this->reachesOwner($arm, $property)) . '{' . implode(';', $declarations) . '}';
+            // A captured inline size is not a saved block size. It needs the
+            // important rule only where the runtime writes that device's overlay.
+            $scoped = 'font-size' === $property && $this->selectedDocumentVisibility;
+            $css .= self::prelude(
+                $prelude,
+                $property,
+                fn (string $arm): bool => $this->reachesOwner($arm, $property, includeDeviceStyles: ! $scoped),
+                $scoped ? $this->matchingSizeProfiles(...) : null
+            ) . '{' . implode(';', $declarations) . '}';
         }
         return $css . $paddingRules;
     }
@@ -264,9 +284,11 @@ final class BlockOwnedImportantGuard
     }
 
     /** Whether the arm can reach an emitted element, or `$groupsOnly` a group, that already sets `$property`; unknown counts as yes. */
-    private function reachesOwner(string $arm, string $property, bool $groupsOnly = false): bool
+    private function reachesOwner(string $arm, string $property, bool $groupsOnly = false, bool $includeDeviceStyles = true): bool
     {
         $owners = $this->owners($property);
+        $deviceOwners = $includeDeviceStyles ? ( $this->deviceStyled[$property] ?? array() ) : array();
+        $owners = array_merge($owners, $deviceOwners);
         if ( $groupsOnly ) {
             $owners = array_values(array_filter($owners, static fn (DOMElement $owner): bool => SourceDom::hasClass($owner, ltrim(self::GROUP, '.'))));
         }
@@ -275,17 +297,19 @@ final class BlockOwnedImportantGuard
         }
         $parsed = CssSelectorMatcher::parse($arm);
         return ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed)
-            || $this->reachesDeviceStyledOwner($arm, $property);
+            || $this->reachesDeviceStyledOwner($arm, $deviceOwners);
     }
 
     /**
      * Whether the arm can reach a device-styled block on that device. The capture's script also sets the
      * device's class on the page root (`.phone #title h1`), so a leading compound that selects nothing in the
      * markup may hold there, and the rest of the arm decides.
+     *
+     * @param list<DOMElement> $owners
      */
-    private function reachesDeviceStyledOwner(string $arm, string $property): bool
+    private function reachesDeviceStyledOwner(string $arm, array $owners): bool
     {
-        $spans = array() === ( $this->deviceStyled[$property] ?? array() ) ? array() : CssSelectorTokenizer::tokenize($arm)['compound_spans'];
+        $spans = array() === $owners ? array() : CssSelectorTokenizer::tokenize($arm)['compound_spans'];
         if ( count($spans) < 2 ) {
             return false;
         }
@@ -295,7 +319,21 @@ final class BlockOwnedImportantGuard
             return false;
         }
         $rest = CssSelectorMatcher::parse(substr($arm, $spans[1]['start']));
-        return ( $rest['supported'] ?? false ) && array() !== CssSelectorMatcher::filterMatching($this->deviceStyled[$property], $rest);
+        return ( $rest['supported'] ?? false ) && array() !== CssSelectorMatcher::filterMatching($owners, $rest);
+    }
+
+    /** @return list<string> */
+    private function matchingSizeProfiles(string $arm): array
+    {
+        if ( array() === $this->deviceSized ) return array();
+        $profiles = array();
+        $parsed = CssSelectorMatcher::parse($arm);
+        foreach ( $this->deviceSized as $profile => $owners ) {
+            if ( ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed) || $this->reachesDeviceStyledOwner($arm, $owners) ) {
+                $profiles[] = $profile;
+            }
+        }
+        return $profiles;
     }
 
     /** @return list<DOMElement> */
@@ -304,10 +342,10 @@ final class BlockOwnedImportantGuard
         if ( null === $this->owners ) {
             $xpath = new DOMXPath($this->document);
             $this->owners = array();
-            $this->deviceStyled = $this->deviceStyled($xpath);
+            $this->indexDeviceStyles($xpath);
             foreach ( self::OWNERS as $name => $query ) {
                 $nodes = $xpath->query($query);
-                $this->owners[$name] = $this->deviceStyled[$name] ?? array();
+                $this->owners[$name] = array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
                     if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
@@ -319,12 +357,9 @@ final class BlockOwnedImportantGuard
     /**
      * The blocks whose captured inline style for another device sets each guarded property. The
      * capture's script writes it to `style` on that device, where the guard would take it for an owner's edit.
-     *
-     * @return array<string, list<DOMElement>>
      */
-    private function deviceStyled(DOMXPath $xpath): array
+    private function indexDeviceStyles(DOMXPath $xpath): void
     {
-        $styled = array();
         foreach ( $xpath->query('//comment()[contains(., "' . CaptureEvidence::DEVICE_INLINE . '")]') ?: array() as $comment ) {
             if ( 1 !== preg_match('/^\s*wp:\S+\s+(\{.*\})\s*\/?$/s', (string) $comment->nodeValue, $match) ) continue;
             $attributes = json_decode($match[1], true);
@@ -332,10 +367,16 @@ final class BlockOwnedImportantGuard
             $element = $comment->nextSibling;
             while ( null !== $element && ! $element instanceof DOMElement ) $element = $element->nextSibling;
             if ( ! is_string($inline) || null === $element ) continue;
-            foreach ( array_keys(self::OWNED_BY) as $property ) {
-                if ( str_contains(self::OWNED_BY[$property], '[style*=') && str_contains($inline, $property) ) $styled[$property][] = $element;
+            foreach ( self::OWNED_BY as $property => $guard ) {
+                if ( str_contains($guard, '[style*=') && str_contains($inline, $property) ) $this->deviceStyled[$property][] = $element;
+            }
+            if ( ! $this->selectedDocumentVisibility ) continue;
+            $profiles = json_decode($inline, true);
+            foreach ( is_array($profiles) ? $profiles : array() as $profile => $style ) {
+                if ( ! is_string($profile) || ! preg_match('/^[a-z][a-z0-9_-]{0,63}$/D', $profile) || ! is_string($style) ) continue;
+                // The CSS guard reads the literal inline longhand, not a font shorthand.
+                if ( isset(SourceDeclarations::verbatim($style)['font-size']) ) $this->deviceSized[$profile][] = $element;
             }
         }
-        return $styled;
     }
 }

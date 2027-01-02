@@ -1354,7 +1354,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private function transformTimed(string $html, array $options, \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer): TransformerResult
     {
         $timer->start('transform.source_preparation');
-        $this->blockMaterializer->configureDeviceVisibility((string) ($options['declarative_state_html'] ?? $html));
+        $selectedDocumentVisibility = EngineMarker::usesSelectedDocumentVisibility((string) ($options['declarative_state_html'] ?? $html));
+        $this->blockMaterializer->configureDeviceVisibility($selectedDocumentVisibility);
         $validationEvidence = \Automattic\BlocksEngine\PhpTransformer\Contract\ValidationEvidencePolicy::fromOptions($options);
         $context = TransformationOptions::context($options);
         $startedAt = hrtime(true);
@@ -1672,7 +1673,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $sharedStylesheetPaths,
             ! empty($options['project_only_matched_author_rules']),
             ! empty($options['native_document_context']),
-            $this->session->sourcePath()
+            $this->session->sourcePath(),
+            $selectedDocumentVisibility
         );
         $authorStylesheetProjections = $timer->measure('transform.serialization.author_stylesheet_projections', fn (): array => $authorStylesheets->projections());
         $runtimeScriptProjections = RuntimeScriptProjections::collect($this->session);

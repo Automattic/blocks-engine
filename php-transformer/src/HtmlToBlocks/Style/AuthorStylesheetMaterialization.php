@@ -43,7 +43,8 @@ final class AuthorStylesheetMaterialization
         private readonly array $sharedStylesheetPaths,
         private readonly bool $projectsOnlyMatchedAuthorRules,
         private readonly bool $nativeDocumentContext,
-        private readonly string $sourcePath
+        private readonly string $sourcePath,
+        private readonly bool $selectedDocumentVisibility
     ) {
     }
 
@@ -437,7 +438,8 @@ final class AuthorStylesheetMaterialization
                 $this->emittedStyleMarkup,
                 $contentBoxRestatements ?? new ContentBoxRestatements(),
                 $this->projectsOnlyMatchedAuthorRules,
-                $this->nativeDocumentContext
+                $this->nativeDocumentContext,
+                $this->selectedDocumentVisibility
             ),
             '' === $media || 'all' === strtolower($media) ? array() : array( '@media ' . $media )
         );
