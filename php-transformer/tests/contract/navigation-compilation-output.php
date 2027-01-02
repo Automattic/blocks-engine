@@ -53,7 +53,8 @@ $hash   = hash('sha256', serialize($output));
 // Navigation selectors no emitted menu can match are not delivered; blocks are unchanged.
 // A style repeated across blocks is a named block style, stated once in theme.json (#10735).
 // functions.php builds its large tables on use and names each part: that file only.
-if ('40caf9fb632eea8d2c2eec6296e56fc1a1792080fa45899f6d8e0bcc437ac8a4' !== $hash) {
+// The editor site-root gap correction changes only functions.php and its derived hashes.
+if ('d86f222ef3642479e70c8c60a9e4a42a0271b2bbe2b50802da494f471ce226c9' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

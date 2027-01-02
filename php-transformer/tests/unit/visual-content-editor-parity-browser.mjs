@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
 const wordpress = process.env.WORDPRESS_ROOT || path.join(process.env.RUNNER_TEMP || '.', 'wordpress');
-const fixture = fileURLToPath(new URL('./visual-content-editor-parity-fixture.php', import.meta.url));
+const fixture = fileURLToPath(new URL('../Support/visual-content-editor-parity-fixture.php', import.meta.url));
 const packages = JSON.parse(execFileSync('php', ['-r', 'echo json_encode(require $argv[1]);', path.join(wordpress, 'wp-includes/assets/script-loader-packages.php')], { encoding: 'utf8' }));
 const vendors = { react: [], 'react-dom': ['react'], 'react-jsx-runtime': ['react'], moment: [], lodash: [], 'wp-polyfill': [] };
 const scripts = new Set();
@@ -63,6 +63,30 @@ try {
     }
     await page.evaluate(() => wp.blockLibrary.registerCoreBlocks());
     const canvas = page.frameLocator('iframe[name="editor-canvas"]');
+    // The template canvas's global styles follow the theme stylesheet. Model
+    // its root wrappers separately from the editable blocks inside the slot.
+    const { css } = JSON.parse(execFileSync('php', [fixture], {
+        input: '<main><h1>Field notes</h1><p>Spring observations</p></main>', encoding: 'utf8',
+    }));
+    for (const gap of [null, '24px']) {
+        await published.setContent(`<!doctype html><style>
+            ${css.editor}
+            ${gap ? `:root{--wp--style--block-gap:${gap}}` : ''}
+            :root :where(.wp-site-blocks)>*{margin-block:${gap ?? '0.5em'} 0}
+            :root :where(.wp-site-blocks)>:first-child{margin-block-start:0}
+            .nested{margin-block-start:12px}
+        </style><body class="editor-styles-wrapper">
+            <div class="wp-site-blocks is-root-container">
+                <div class="wp-block-template-part">Header</div>
+                <div class="wp-block-post-content"><p class="nested">Body</p></div>
+                <div class="wp-block-template-part">Footer</div>
+            </div>
+        </body>`);
+        const margins = await published.locator('.wp-site-blocks > *, .nested').evaluateAll(nodes =>
+            nodes.map(node => getComputedStyle(node).marginBlockStart));
+        assert.deepEqual(margins, ['0px', gap ?? '0px', '12px', gap ?? '0px'],
+            'only the editor’s implicit site-root gap should be removed');
+    }
     const failures = [];
     for (const test of cases) {
         try {

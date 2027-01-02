@@ -57,6 +57,12 @@ final class ThemeBootstrap
      */
     public const EDITOR_TRANSITION_CSS = ':root .editor-styles-wrapper *{transition:none!important}';
 
+    // Core's PHP honors the theme's false blockGap default, but the canvas
+    // adds a 0.5em site-root margin when no gap is set. Beat that rule by a
+    // type selector without overriding class-qualified authored spacing.
+    // Keep explicit Global Styles gaps and leave nested block layouts alone.
+    private const EDITOR_SITE_ROOT_GAP_CSS = ':root body:where(.editor-styles-wrapper) :where(.is-root-container.wp-site-blocks)>:where(:not(:first-child)){margin-block-start:var(--wp--style--block-gap,0px)}';
+
     /**
      * The shell transport is boxless on the frontend (display:contents), but
      * the editor keeps its box for selection, and Gutenberg gives every block
@@ -1261,7 +1267,7 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
         $lines[] = "}, 10, 1 );";
         self::serve($lines, $served, $units, 'block_whitespace');
         $hasListingQuery = self::markupContains(array_merge($pages, $templates, $parts), WordPressSitePlan::LISTING_QUERY_CLASS);
-        $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS;
+        $editorCss = self::EDITOR_CORE_IMAGE_INTERACTION_CSS . self::EDITOR_POST_TITLE_INTERACTION_CSS . self::EDITOR_LINK_INTERACTION_CSS . self::EDITOR_TRANSITION_CSS . self::EDITOR_SITE_ROOT_GAP_CSS;
         if (self::markupContains($documents, EngineMarker::KEPT_BUTTON_CLASS) && self::markupContains($documents, EngineMarker::CSS_OWNED_GRID_CLASS)) $editorCss .= self::EDITOR_GRID_BUTTON_CSS;
         if (self::markupContains($documents, EngineMarker::LIST_VISUAL_BOX_METADATA)) $editorCss .= self::EDITOR_LIST_VISUAL_BOX_CSS;
         if (array() !== $parts) $editorCss .= self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS;
