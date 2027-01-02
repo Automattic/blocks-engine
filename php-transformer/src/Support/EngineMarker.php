@@ -52,6 +52,9 @@ final class EngineMarker
     /** Compact output alias for CaptureEvidence::DEVICE_DOCUMENT. */
     public const DEVICE_SCOPE_ATTRIBUTE = 'data-be-d';
 
+    /** Compiler-only marker for a button adopted with its wrapped native dialog. */
+    public const WRAPPED_NATIVE_DIALOG_TRIGGER = 'data-blocks-engine-wrapped-native-dialog-trigger';
+
     /**
      * Compact only the zero-weight document gate, never authored text or
      * scripts. A gate can list several documents

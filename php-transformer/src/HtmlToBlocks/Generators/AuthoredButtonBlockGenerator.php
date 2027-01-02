@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 use DOMText;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -374,7 +375,7 @@ JS;
     public static function isSourceAttributeName(string $name): bool
     {
         return 1 === preg_match('/^(?:href|role|tabindex|hidden|data-(?!wp-)[a-z0-9_.:-]+|aria-(?!label$)[a-z0-9-]+)$/', $name)
-            && ! in_array($name, array( 'data-action', 'jsaction' ), true);
+            && ! in_array($name, array( 'data-action', 'jsaction', EngineMarker::WRAPPED_NATIVE_DIALOG_TRIGGER ), true);
     }
 
     /** @param array<string, mixed> $attrs @param callable(mixed): string $escape */
