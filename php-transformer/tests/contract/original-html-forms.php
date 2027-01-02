@@ -129,6 +129,12 @@ foreach (array(
     $site = $compile($markup, $script);
     $check(1 === ($site['counts']['form'] ?? 0) && array_key_exists('original_html_form_server_missing', $codes($site)), 'The report says the design expected a server of its own: ' . $name . ' ' . json_encode($site['diagnostics']));
 }
+// Whoever reads the report learns why each of these matters and what to do about it, in fields of their own.
+$open = $compile('<form id="ask" action="/api/ask"><input autocomplete="name" name="n"><textarea name="t"></textarea><button>Send</button></form><p id="done" hidden>Bye</p><form id="cv">' . $mail . '<input type="file" name="f"><button>Send</button></form><form id="sum"><input name="a"><input name="b"><button>Add</button></form><div><input type="email"><button type="button">Join</button></div><script>document.getElementById("ask").addEventListener("submit", () => { document.getElementById("done").hidden = false; });</script>');
+$told = array_column($open['diagnostics'], null, 'code');
+foreach (array('without_reply', 'server_missing', 'own_ending_left_out', 'with_upload_not_sent', 'left_alone') as $name) $check('' !== ($told['original_html_form_' . $name]['impact'] ?? '') && '' !== ($told['original_html_form_' . $name]['advice'] ?? ''), 'It says why it matters and what to do: ' . $name . ' ' . json_encode($told));
+$check('' !== ($told['original_html_fields_without_form']['impact'] ?? ''), 'So do fields without a form.');
+$check(array() === $compile('<form>' . $mail . '<button>Send</button></form>')['diagnostics'], 'A form with nothing to say about it stays out of the report.');
 $check(!array_key_exists('original_html_form_server_missing', $codes($compile('<form action="#thanks">' . $mail . '<button>Send</button></form>'))), 'A place on the page is no server.');
 
 // The script of another form says nothing about this one.

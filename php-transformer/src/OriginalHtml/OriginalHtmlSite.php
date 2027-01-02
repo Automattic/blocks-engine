@@ -90,7 +90,7 @@ final class OriginalHtmlSite
             foreach ($tree['html']->findAll(static fn(SourceNode $node): bool => 'script' === $node->tag) as $script) $runsIn[$addresses->assetFile($addresses->resolve((string) $script->attribute('src'), $file)) ?? ''][SiteAddresses::directory($file)] = true;
         }
         $shared->settle();
-        if (array() !== $drawn) $diagnostics[] = array('code' => 'original_html_page_drawn_by_script', 'severity' => 'warning', 'source_path' => $drawn[0], 'source_paths' => $drawn, 'message' => sprintf('These pages have almost nothing in their HTML. A script draws them in the browser, so there is nothing to edit in WordPress: %s.', implode(', ', $drawn)), 'advice' => 'Ask the tool that made the design for finished HTML pages, with the words and photos in the files, and import those.');
+        if (array() !== $drawn) $diagnostics[] = array('code' => 'original_html_page_drawn_by_script', 'severity' => 'warning', 'source_path' => $drawn[0], 'source_paths' => $drawn, 'message' => sprintf('These pages have almost nothing in their HTML. A script draws them in the browser, so there is nothing to edit in WordPress: %s.', implode(', ', $drawn)), 'impact' => 'The words and photos on these pages cannot be changed in WordPress.', 'advice' => 'Ask the tool that made the design for finished HTML pages, with the words and photos in the files, and import those.');
         foreach ($pages as $file => $html) {
             $compiled[] = array('name' => $names->without($titles[$file]), 'description' => $descriptions[$file], 'article' => $articles[$file] ?? null) + $this->page($builder, $addresses, $file, $shared->source($file, $html), $shared->of($file), $routes[$file], $inlineStyles, $diagnostics, self::scripts($html, $files));
         }
@@ -238,7 +238,7 @@ final class OriginalHtmlSite
             if ('script' === $node->tag) $scripts .= $builder->code($node, $html, $file);
             elseif ('title' === $node->tag && '' === $title) $title = Whitespace::collapse($node->text());
             elseif ('meta' === $node->tag && 'viewport' === $meta) $viewport = (string) $node->attribute('content');
-            elseif ('base' === $node->tag) $diagnostics[] = array('code' => 'original_html_base_address_ignored', 'severity' => 'warning', 'source_path' => $file, 'message' => 'The page sets a base address for its links, which is not used.');
+            elseif ('base' === $node->tag) $diagnostics[] = array('code' => 'original_html_base_address_ignored', 'severity' => 'warning', 'source_path' => $file, 'message' => 'The page sets a base address for its links, which is not used.', 'impact' => 'Links, photos and styles that count on that address may not work on this page.', 'advice' => 'Check the links and photos on the page.');
             elseif ('style' === $node->tag
                 || ('link' === $node->tag && preg_match('/stylesheet|icon|preload|preconnect|dns-prefetch|manifest/i', $node->attribute('rel') ?? ''))
                 || ('meta' === $node->tag && preg_match('/^(?:description|theme-color|color-scheme|og:.*|twitter:.*)$/', $meta))) $head[] = $node;

@@ -44,6 +44,8 @@ final class SectionBuilder
         'pt' => array('A mensagem foi enviada. Agradecemos.', 'Enviar mensagem'),
         'nl' => array('Bedankt. Uw bericht is verzonden.', 'Bericht versturen'),
     );
+    /** Why a form that stays with the design matters to the owner. */
+    private const NOT_RECEIVED = 'What visitors fill in here does not reach you through WordPress.';
     /** How much of a form's words the report gives. */
     private const EXCERPT = 160;
 
@@ -108,7 +110,7 @@ final class SectionBuilder
             $this->sections($body, null !== $body->findTag('main'), $blocks, $main, $sprite);
         }
         $rows = $this->diagnostics;
-        foreach (null === $forms ? array() : FormPurpose::withoutForm($body) as $part) $this->note($part, 'original_html_fields_without_form', 'warning', 'has fields and a button like those of a message, but no form around them. WordPress stores nothing of what visitors write there.', array('reason' => 'no_form', 'advice' => 'If it is there to send the owner something, put the fields and a button with type="submit" in a form with data-send="wordpress".'));
+        foreach (null === $forms ? array() : FormPurpose::withoutForm($body) as $part) $this->note($part, 'original_html_fields_without_form', 'warning', 'has fields and a button like those of a message, but no form around them. WordPress stores nothing of what visitors write there.', array('reason' => 'no_form', 'impact' => 'What visitors write there does not reach you through WordPress.', 'advice' => 'If it is there to send the owner something, put the fields and a button with type="submit" in a form with data-send="wordpress".'));
         // The same box on other pages, such as in a footer they share, is one line.
         foreach (array_splice($this->diagnostics, count($rows)) as $row) {
             $at = array_search(array_diff_key($row, array('source_path' => '')), array_map(static fn(array $other): array => array_diff_key($other, array('source_path' => '', 'source_paths' => '')), $rows), true);
@@ -233,7 +235,7 @@ final class SectionBuilder
             arsort($ways);
             $own = array_filter($pages, static fn(array $slugs): bool => implode(', ', $slugs) !== array_key_first($ways));
             $files = array_map(strval(...), array_keys($own));
-            $this->diagnostics[] = array('code' => 'original_html_parts_differ', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'area' => $area, 'message' => sprintf('Some pages have a %s of their own, because its words, links or parts differ from those of the other pages: %s.', $area, implode(', ', array_map(static fn(string|int $file, array $slugs): string => $file . ' (' . implode(', ', $slugs) . ')', array_keys($own), $own))), 'advice' => sprintf('A change to one %s does not reach the others. Make a change that is for the whole site in each of them.', $area));
+            $this->diagnostics[] = array('code' => 'original_html_parts_differ', 'severity' => 'info', 'source_path' => $files[0], 'source_paths' => $files, 'area' => $area, 'message' => sprintf('Some pages have a %s of their own, because its words, links or parts differ from those of the other pages: %s.', $area, implode(', ', array_map(static fn(string|int $file, array $slugs): string => $file . ' (' . implode(', ', $slugs) . ')', array_keys($own), $own))), 'impact' => sprintf('Someone who changes one %s may think the whole site has changed, while some pages still show the old one.', $area), 'advice' => sprintf('A change to one %s does not reach the others. Make a change that is for the whole site in each of them.', $area));
         }
     }
 
@@ -358,16 +360,16 @@ final class SectionBuilder
     {
         $found = $this->forms?->of($form) ?? array('purpose' => FormPurpose::OTHER, 'reply' => false);
         if (FormPurpose::SENT === $found['purpose']) {
-            if (!$found['reply']) $this->note($form, 'original_html_form_without_reply', 'info', 'is there to send you something, but asks for no email address or phone number that can be recognized, so you may not be able to reply to it.');
-            if ($this->forms?->expectsServer($form)) $this->note($form, 'original_html_form_server_missing', 'info', 'was made to go to a server of the design\'s own, which is not part of its files. WordPress receives the message instead.');
+            if (!$found['reply']) $this->note($form, 'original_html_form_without_reply', 'info', 'is there to send you something, but asks for no email address or phone number that can be recognized, so you may not be able to reply to it.', array('impact' => 'You may have no way to answer whoever writes to you.', 'advice' => 'Add a field for an email address to the form.'));
+            if ($this->forms?->expectsServer($form)) $this->note($form, 'original_html_form_server_missing', 'info', 'was made to go to a server of the design\'s own, which is not part of its files. WordPress receives the message instead.', array('impact' => 'Anything else that server did with a message no longer happens.', 'advice' => 'Ask the owner whether something else has to happen with these messages, and set that up in WordPress.'));
             $step = $this->forms?->step($form) ?? array('kind' => 'none', 'part' => null);
             match ($step['kind']) {
                 'review' => $this->note($form, 'original_html_form_sent_from_review', 'info', 'first shows visitors what they wrote. That still happens, and a button to send the message is added there. data-send-label on the form changes its words. Without data-send-step the message goes at the first press, and what the design shows is left out.'),
-                'other' => $this->note($form, 'original_html_form_own_ending_left_out', 'info', 'shows something of the design\'s own after it is sent. The message goes at the first press, and visitors see a thank-you instead.'),
+                'other' => $this->note($form, 'original_html_form_own_ending_left_out', 'info', 'shows something of the design\'s own after it is sent. The message goes at the first press, and visitors see a thank-you instead.', array('impact' => 'Visitors no longer see what the design showed them after sending.', 'advice' => 'To thank visitors in other words, put them in data-sent on the form.')),
                 default => null,
             };
             $near = $this->isConnected ? FormNotices::near($form, 'review' === $step['kind'] ? $step['part'] : null) : array();
-            if (array() !== $near) $this->note($form, 'original_html_form_notice_to_check', 'warning', 'now sends. Check that these words in it and beside it are still true. They were left as they are.', array('texts' => $near, 'advice' => 'Where the words say that nothing is sent, that this is a preview or that a mail app opens, change them on the page.'));
+            if (array() !== $near) $this->note($form, 'original_html_form_notice_to_check', 'warning', 'now sends. Check that these words in it and beside it are still true. They were left as they are.', array('texts' => $near, 'impact' => 'Visitors may read something that is no longer true, such as that nothing is sent.', 'advice' => 'Where the words say that nothing is sent, that this is a preview or that a mail app opens, change them on the page.'));
 
             return true;
         }
@@ -380,7 +382,7 @@ final class SectionBuilder
             FormPurpose::FIELD_NOT_RECEIVED => $this->leave($form, 'warning', 'has an answer WordPress would not receive: something to fill in that is not a field of the form to a browser, or that the design\'s script only puts in when it is sent.' . $keep, $found['purpose'], 'Make each answer a field of the form with a name, filled in before it is sent. Then add data-send="wordpress" to the form.'),
             FormPurpose::UNCLEAR => $this->leave($form, 'warning', 'asks for no email address, phone number, or name with room to write, and goes to no mail address, so it may not be a message.' . $keep, $found['purpose'], $send),
             FormPurpose::NO_SEND_BUTTON => $this->leave($form, 'warning', 'asks visitors for an answer, but has no button that sends a form, only one its script hears.' . $keep, $found['purpose'], 'If it is there to send the owner something, give its button type="submit" and add data-send="wordpress" to the form.'),
-            FormPurpose::UPLOAD => $this->note($form, 'original_html_form_with_upload_not_sent', 'warning', 'asks for a file, which WordPress would not receive from it. The form is kept as the design wrote it and is not sent.', array('advice' => 'If it can do without the file, take that field out and add data-send="wordpress" to the form.')),
+            FormPurpose::UPLOAD => $this->note($form, 'original_html_form_with_upload_not_sent', 'warning', 'asks for a file, which WordPress would not receive from it. The form is kept as the design wrote it and is not sent.', array('impact' => self::NOT_RECEIVED, 'advice' => 'If it can do without the file, take that field out and add data-send="wordpress" to the form.')),
             default => null,
         };
 
@@ -389,10 +391,10 @@ final class SectionBuilder
 
     private function leave(SourceNode $form, string $severity, string $says, string $reason, string $advice): void
     {
-        $this->note($form, 'original_html_form_left_alone', $severity, $says, array('reason' => $reason, 'advice' => $advice));
+        $this->note($form, 'original_html_form_left_alone', $severity, $says, array('reason' => $reason, 'impact' => self::NOT_RECEIVED, 'advice' => $advice));
     }
 
-    /** @param array<string,mixed> $more What the row has besides. `advice` is there when someone has to decide. */
+    /** @param array<string,mixed> $more What the row has besides. `impact` says why it matters to visitors or the owner, and `advice` is there when someone has to decide. */
     private function note(SourceNode $form, string $code, string $severity, string $says, array $more = array()): void
     {
         $id = $form->attribute('id') ?? '';
