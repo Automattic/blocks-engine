@@ -51,6 +51,28 @@ foreach (array(
     }
 }
 
+// Device renditions are editable images, not an opaque custom gallery. A
+// capture-added picture still supplies the smaller rendition to its image.
+$variants = '<media-poster class="poster" data-image-info="{}" style="display:block">'
+    . '<picture data-blocks-engine-capture-device-sources><source media="(max-width:420px)" srcset="https://example-bakery.test/compact.webp">'
+    . '<img src="https://example-bakery.test/wide.webp" alt="" data-blocks-engine-capture-device-hide="tablet"></picture>'
+    . '<img src="https://example-bakery.test/medium.webp" alt="" data-blocks-engine-capture-device-only="tablet"></media-poster>';
+$markup = $compile($variants);
+preg_match_all('/<!-- wp:image (\{.*?\}) -->/', $markup, $matches);
+[$first, $second] = array_pad(array_map(static fn (string $attrs): array => json_decode($attrs, true), $matches[1]), 2, array());
+if (2 !== count($matches[1]) || !str_contains($markup, '<!-- wp:group ')
+    || array('tablet' => false) !== ($first['metadata']['blockVisibility']['viewport'] ?? null)
+    || array('mobile' => false, 'desktop' => false) !== ($second['metadata']['blockVisibility']['viewport'] ?? null)
+    || 'https://example-bakery.test/compact.webp' !== ($first['metadata']['blocksEngineImageSelection']['sources'][0]['srcset'] ?? null)
+    || isset($second['metadata']['blocksEngineImageSelection']['sources'])
+    || str_contains($markup, '/gallery') || str_contains($markup, '<!-- wp:html')) {
+    throw new RuntimeException('A static media host must keep both native image blocks and their device sources and visibility: ' . $markup);
+}
+$markup = $compile('<media-poster><img><img></media-poster>');
+if (2 !== substr_count($markup, '<!-- wp:image ') || str_contains($markup, ' src=')) {
+    throw new RuntimeException('Source-less placeholders must remain editable without inventing image URLs: ' . $markup);
+}
+
 // Plan shared fragments and route-owned styles together, not just a reduced page.
 $files = array('website/parts/footer.html' => '<footer>' . $host . '</footer>');
 foreach (array('index', 'about', 'accessibility-statement') as $route) {

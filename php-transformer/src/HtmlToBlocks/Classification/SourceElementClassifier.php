@@ -1053,7 +1053,8 @@ final class SourceElementClassifier
         return false;
     }
 
-    private function isDeviceScopedImage(DOMElement $element): bool
+    /** Whether an image carries its own native-block-compatible device visibility. */
+    public function isDeviceScopedImage(DOMElement $element): bool
     {
         return 'img' === strtolower($element->tagName)
             && '' !== trim(SourceDom::attr($element, CaptureEvidence::DEVICE_ONLY) . SourceDom::attr($element, CaptureEvidence::DEVICE_HIDE))
