@@ -740,7 +740,7 @@ final class EmptyElementFootprint
         return false;
     }
 
-    public function hasEmptyVisualBlockDisplay(DOMElement $element): bool
+    public function hasEmptyVisualBlockDisplay(DOMElement $element, bool $includeInline = true): bool
     {
         $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
         foreach ( array( 'width', 'height' ) as $property ) {
@@ -749,7 +749,9 @@ final class EmptyElementFootprint
                 return false;
             }
         }
-        return in_array(CssValueInspector::declared($declarations, 'display'), array( 'block', 'flow-root', 'flex', 'grid', 'inline-block', 'inline-flex', 'inline-grid' ), true);
+        $display = CssValueInspector::declared($declarations, 'display');
+        return in_array($display, array( 'block', 'flow-root', 'flex', 'grid' ), true)
+            || ($includeInline && in_array($display, array( 'inline-block', 'inline-flex', 'inline-grid' ), true));
     }
 
     public function isEmptyVisualInlineCandidate(DOMElement $element): bool

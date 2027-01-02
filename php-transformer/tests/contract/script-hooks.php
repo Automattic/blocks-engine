@@ -15,7 +15,7 @@ $cases = array(
     ),
     'slideshow and empty status' => array(
         '<div data-slides><img src="cover.png" alt="Cover"><button data-next>Next</button><div data-status aria-live="polite"></div></div>',
-        'document.querySelector("[data-slides] [data-next], [data-status]");',
+        'document.querySelector("[data-slides] [data-next]"); /* data-status */',
         2, array('data-slides' => '', 'data-next' => ''), array('inert_live_region_scaffolding'),
     ),
     'icon-only controls in source order' => array(
@@ -31,17 +31,42 @@ $cases = array(
     'retained and flattened inline formats' => array(
         '<p>Count <span data-empty></span> <span class="counter" data-counter>04</span> <b data-bold>02</b> <strong data-strong>02</strong> <em data-em>02</em></p><button data-buy>Buy <span data-count>01</span> now</button>',
         'document.querySelector("[data-empty], [data-counter], [data-bold], [data-strong], [data-em], [data-buy], [data-count]");',
-        6, array('data-counter' => '', 'data-bold' => '', 'data-strong' => '', 'data-em' => '', 'data-buy' => '', 'data-count' => ''), array('flattened_inline_text'),
+        7, array('data-empty' => '', 'data-counter' => '', 'data-bold' => '', 'data-strong' => '', 'data-em' => '', 'data-buy' => '', 'data-count' => ''), array(),
     ),
     'closed and hidden content versus inert templates' => array(
-        '<p>Before</p><template data-template><strong data-copy>A</strong></template><dialog id="panel" data-dialog><h2 id="title">Details</h2><p data-body hidden>More information</p><button id="close">Dismiss</button><img id="photo" alt=""><span id="status" aria-live="polite"></span></dialog><p>After</p>',
-        'document.querySelector("[data-template], [data-copy], [data-dialog], #title, [data-body], #close, #photo, #status");',
-        4, array('data-dialog' => '', 'data-body' => '', 'hidden' => ''), array('template', 'template', 'no_retained_element', 'inert_live_region_scaffolding'),
+        '<p>Before</p><template data-template><strong data-copy>A</strong></template><dialog id="panel" data-dialog><h2 id="title">Details</h2><p data-body hidden>More information</p><button id="close">Dismiss</button><img id="photo" alt=""></dialog><p>After</p>',
+        'document.querySelector("[data-template], [data-copy], [data-dialog], #title, [data-body], #close, #photo");',
+        5, array('data-dialog' => '', 'data-body' => '', 'hidden' => ''), array('template', 'template'),
     ),
     'dialog links and retained form fields' => array(
         '<dialog id="panel"><a class="teaser" href="/story/">Read the story</a><label>Find <input id="query" type="search" placeholder="Find"></label><form><label>Room <select id="room"></select></label><label>Day <input id="day" type="date" required></label><output id="estimate" aria-live="polite"></output><button>Go</button></form></dialog>',
         'document.querySelector("#panel, .teaser, #query, #room, #day, #estimate");',
-        5, array('type' => 'date', 'aria-live' => 'polite'), array('no_retained_element'),
+        6, array('type' => 'search', 'aria-live' => 'polite'), array(),
+    ),
+    'script-owned boxes' => array(
+        '<style>.swatch{width:120px}.slot{display:grid;grid-template-columns:repeat(2,1fr)} [data-items]>li{color:red}</style><p>Before</p><img id="swatch" class="swatch" alt=""><div class="slot" id="grid"></div><section data-box></section><ul data-items></ul><p data-copy></p><span id="badge"></span><div class="unrelated"><img alt=""></div><div id="comment"></div><dialog id="panel"><h2>Details</h2><img alt=""></dialog><p>After</p>',
+        'const panel = document.getElementById("panel"); panel.querySelector("img"); document.querySelectorAll("#swatch, #grid, [data-box], [data-items], [data-copy], #badge, .unrelated img"); // document.querySelector("#comment");',
+        9, array('data-box' => '', 'data-items' => '', 'data-copy' => ''), array('no_retained_element', 'no_retained_element'),
+    ),
+    'addressed live regions' => array(
+        '<style>.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}</style><div id="answer" role="status" aria-atomic="true"></div><h3 id="month" aria-live="polite"></h3><p id="message" aria-live="assertive"></p><p>Photo <span id="position" aria-live="polite"></span></p><div class="sr" id="announcement" aria-live="polite"></div><div id="unused" aria-live="polite"></div>',
+        'document.querySelectorAll("#answer,#month,#message,#position,#announcement"); /* unused */',
+        5, array('role' => 'status', 'aria-atomic' => 'true', 'aria-live' => 'polite'), array('inert_live_region_scaffolding'),
+    ),
+    'named inline values with text' => array(
+        '<style>.price{color:#a20}</style><p>Flowers: <span data-total-n>03</span>, price: <span class="price" data-total-p>03</span>, <strong class="total">03</strong>, and <span>03</span>.</p><div class="bill" aria-live="polite">Total <strong></strong></div>',
+        'document.querySelectorAll("[data-total-n],[data-total-p],.total,.bill strong");',
+        5, array('data-total-n' => '', 'data-total-p' => '', 'aria-live' => 'polite'), array(),
+    ),
+    'standalone field slots' => array(
+        '<p>Before</p><input id="entry" type="search"><select id="choices"></select><textarea id="message"></textarea><output id="total"></output><output id="unsupported"><b>None</b></output><p>After</p>',
+        'document.querySelectorAll("#entry,#choices,#message,#total,#unsupported");',
+        4, array('type' => 'search'), array('unsupported_field'),
+    ),
+    'drawing geometry' => array(
+        '<svg id="drawing" style="display:block" viewBox="0 0 800 900" preserveAspectRatio="xMinYMin meet" width="80" height="90"><path d="M1 1 L9 9" stroke="black"/></svg>',
+        'document.getElementById("drawing");',
+        1, array(), array(),
     ),
     'card button and folded frame' => array(
         '<article data-card><p>Read the card.</p><div data-frame><button data-buy>Buy now</button></div></article>',
@@ -102,15 +127,70 @@ foreach ($cases as $label => [$html, $script, $count, $attributes, $reasons]) {
         $actual += $record['attributes'];
     }
     $assert($attributes === array_replace($attributes, $actual) && !array_diff_assoc($attributes, $actual), "$label: source attributes survive", json_encode($actual));
-    $assert($artifacts($base['source_reports']['wordpress_site_plan']) === array_map($stripHooks, $emitted), "$label: unhooked block bytes are unchanged");
+    $undecorated = array_map($stripHooks, $emitted);
+    if ('retained and flattened inline formats' === $label) {
+        $undecorated = str_replace(
+            array('<span data-empty></span>', '<span class="counter" data-counter>04</span>'),
+            array('', '<mark class="counter" data-counter="" style="background-color:transparent;color:inherit" role="none">04</mark>'),
+            $undecorated
+        );
+    } elseif ('closed and hidden content versus inert templates' === $label) {
+        $undecorated = preg_replace('~<!-- wp:image [^>]+ -->\s*<figure id="photo"[^>]*><img alt=""\s*/></figure>\s*<!-- /wp:image -->~', '', $undecorated);
+    } elseif ('dialog links and retained form fields' === $label) {
+        $undecorated = preg_replace('~<!-- wp:custom/authored-input \{"type":"search","id":"query"[^>]+ -->.*?<!-- /wp:custom/authored-input -->~s', '<!-- wp:paragraph {"className":"blocks-engine-synthetic-paragraph"} --><p class="blocks-engine-synthetic-paragraph">Find: Find</p><!-- /wp:paragraph -->', $undecorated);
+    }
+    $baseUnits = $artifacts($base['source_reports']['wordpress_site_plan']);
+    $assert(!isset($base['source_reports']['wordpress_site_plan']['script_hooks']), "$label: hooks are opt-in");
+    if ('script-owned boxes' === $label) {
+        $without = implode("\n", $baseUnits);
+        foreach (array('section', 'ul', 'span') as $tag) {
+            $assert(!str_contains($without, '<' . $tag) && str_contains($markup, '<' . $tag), "new empty $tag carrier");
+        }
+        $assert(!str_contains($without, 'id="swatch"') && str_contains($markup, 'style="width:120px;height:auto"'), 'source image sizing survives without src');
+        $assert(2 === substr_count($markup, '<img '), 'only the named image and the dialog-scoped image survive');
+        $assert(in_array('comment', array_column($report['unplaced'], 'id'), true), 'mentions in comments do not retain empty nodes');
+    } elseif ('addressed live regions' === $label || 'named inline values with text' === $label) {
+        $without = implode("\n", $baseUnits);
+        foreach ($hooks as $class => $row) {
+            if ('named inline values with text' === $label && 'div' === $row['tag']) continue;
+            $tag = $row['tag'];
+            $assert((bool) preg_match('~<' . $tag . '\\b[^>]*\\b' . $class . '\\b[^>]*>~', $markup), 'hook points to its own tag', $class);
+        }
+        if ('addressed live regions' === $label) {
+            $assert(!str_contains($without, 'id="month"') && str_contains($markup, '<h3 id="month"'), 'empty month becomes a heading only with the option');
+            $assert(str_contains($markup, '"blocksEngineRuntimeAttributes":{"role":"status","aria-atomic":"true"}'), 'native group exposes live semantics through render metadata');
+            $assert(!str_contains($markup, 'id="unused"') && (bool) preg_match('~<div id="announcement"[^>]*\\bsr\\b~', $markup), 'unaddressed live region stays omitted and the hidden one keeps its class');
+            $assert((bool) preg_match('~<p[^>]*>Photo <span[^>]*aria-live="polite"[^>]*></span></p>~', $markup), 'inline status stays in the paragraph with its ARIA attribute');
+        } else {
+            $assert(str_contains($without, '<strong><mark class="total"') && (bool) preg_match('~<mark[^>]*data-total-p~', $without), 'without hooks, authored formats use their usual mark carriers');
+            $assert(str_contains($markup, '<span data-total-n') && (bool) preg_match('~<span(?=[^>]*data-total-p)(?=[^>]*class="[^"]*\bprice\b[^"]*\bbe-hook-)[^>]*>03</span>~', $markup), 'named spans keep their inline tags, classes and text');
+            $assert(str_contains($markup, 'and <span>03</span>.'), 'unnamed inline with identical text is unchanged');
+            $assert((bool) preg_match('~<strong class="total be-hook-[^" ]+">03</strong>~', $markup), 'named strong retains its class and text');
+            $assert((bool) preg_match('~Total\s*<strong[^>]*be-hook-[^" ]+"[^>]*></strong></p>~', $markup), 'live value stays next to its label in its paragraph');
+        }
+        $assert(!str_contains($markup, 'data-blocks-engine-script-hook-inline'), 'internal slot marker is not published');
+    } elseif ('standalone field slots' === $label) {
+        $without = implode("\n", $baseUnits);
+        $assert(!str_contains($without, '<select') && str_contains($markup, '<select id="choices"'), 'empty select reuses the authored select block');
+        foreach ($hooks as $class => $row) {
+            $assert((bool) preg_match('~<' . $row['tag'] . '\b[^>]*\bid="' . $row['id'] . '"[^>]*' . $class . '~', $markup), 'hook is on its own field', $row['id']);
+        }
+    } else {
+        $assert($baseUnits === $undecorated, "$label: other block bytes are unchanged", implode("\n", $baseUnits) . "\n---\n" . implode("\n", $undecorated));
+    }
+    if ('drawing geometry' === $label) {
+        $assert(str_contains($markup, '<!-- wp:image ') && !str_contains($markup, '<svg'), 'the drawing stays a picture');
+        $assert(array('viewBox' => '0 0 800 900', 'preserveAspectRatio' => 'xMinYMin meet', 'width' => '80', 'height' => '90') === reset($hooks)['svg'], 'hook row exposes original SVG geometry');
+    }
     $assert(!str_contains(json_encode($result), 'EVIDENCE_ONLY_SENTINEL'), "$label: script text was not emitted");
     if ('closed and hidden content versus inert templates' === $label) {
-        $assert(array('panel', 'title', '', 'close') === array_column($hooks, 'id'), 'only retained dialog content is placed');
+        $assert(array('panel', 'title', '', 'close', 'photo') === array_column($hooks, 'id'), 'only retained dialog content is placed');
+        $assert((bool) preg_match('~<figure id="photo"[^>]*\bbe-hook-[a-f0-9]+"><img alt=""\s*/></figure>~', $markup), 'empty photo saves as a native image with no URL or fallback text');
         $shell = array_key_first($hooks);
         $assert(str_contains($markup, '<div id="panel" class="wp-block-group ' . $shell . '"'), 'the dialog hook is on its native Group shell');
     }
     if ('dialog links and retained form fields' === $label) {
-        $assert(array('query') === array_column($report['unplaced'], 'id'), 'descriptive text is not a carrier for a search input');
+        $assert(in_array('query', array_column($hooks, 'id'), true), 'search hook is placed on a native input');
         $carriers = array();
         foreach (HtmlTagScanner::scan($markup, '*') as $tag) {
             foreach (preg_split('/\s+/', HtmlTagScanner::attribute($tag['tag'], 'class')) as $class) {

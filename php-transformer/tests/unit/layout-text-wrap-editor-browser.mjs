@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wordpressBrowserRoot } from '../fixtures/wordpress-browser-root.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
-let wordpress = process.env.WORDPRESS_ROOT || path.join(process.env.RUNNER_TEMP || '.', 'wordpress');
-if (!process.env.WORDPRESS_ROOT && !existsSync(path.join(wordpress, 'wp-includes/assets/script-loader-packages.php'))) {
-    // The Cook gate installs Playwright but does not provision WordPress core.
-    const work = mkdtempSync(path.join(tmpdir(), 'layout-wrap-wordpress-'));
-    process.once('exit', () => rmSync(work, { recursive: true, force: true }));
-    const archive = path.join(work, 'wordpress.tar.gz');
-    execFileSync('curl', ['-fsSL', '--max-time', '120', '-o', archive, 'https://wordpress.org/wordpress-7.0.4.tar.gz']);
-    execFileSync('tar', ['-xzf', archive, '-C', work]);
-    wordpress = path.join(work, 'wordpress');
-}
+const wordpress = wordpressBrowserRoot();
 const root = fileURLToPath(new URL('../..', import.meta.url));
 // Gutenberg's list-item RichText wrapper becomes the only occupied grid
 // track unless the authored items are represented by separate blocks.
@@ -25,6 +16,12 @@ const cases = [
         markup: '<ol class="schedule"><li><b>10:00</b><span class="description">A long description that wraps in the second track of the schedule.</span></li><li><b>11:00</b><span class="description">A shorter description.</span></li></ol>',
         css: '.schedule{width:440px;padding:0;margin:0;list-style:none}.schedule li{display:grid;grid-template-columns:100px 1fr;gap:20px;padding:10px 0}',
         boxes: ['.schedule', '.schedule li', '.schedule b', '.schedule .description'],
+    },
+    {
+        name: 'a responsive grid item whose anchor has a focusable carrier',
+        markup: '<ul class="dates"><li><time>Jun 12</time><h3>Workshop</h3><p class="details">Bring a camera and a notebook.<br>Eight places left.</p><a class="reserve" href="/reserve" aria-label="Reserve a place for Jun 12">Reserve a place</a></li></ul>',
+        css: '.dates{width:640px;padding:0;margin:0;list-style:none}.dates li{display:grid;grid-template-columns:100px 1fr 160px;gap:12px;align-items:center}.dates h3,.dates p{margin:0}.reserve{display:inline-block;background:#fac;padding:8px;text-align:center}@media(max-width:1100px){.details{grid-row:2;grid-column:2}.dates time{grid-row:1/3}.dates .reserve{grid-column:3;grid-row:1/3}}',
+        boxes: ['.dates', '.dates li', '.dates time', '.dates .details', '.dates .reserve'],
     },
 ];
 const php = String.raw`
@@ -52,13 +49,11 @@ foreach ($cases as $case) {
     $markup = $plan['pages'][0]['canonical_block_markup'];
     $editor = $published = '';
     $writes = array_column($plan['writes'], 'payload', 'target_path');
-    $copies = array_column(array_filter($plan['assets'], static fn ($asset) => isset($asset['editor_copy_of'])), 'target_path', 'editor_copy_of');
-    $assets = array_column($plan['assets'], null, 'target_path');
-    foreach ($writes as $file => $write) {
-        if (!str_ends_with($file, '.css') || str_contains($file, '.route-') || str_contains($file, '.shared-') || in_array($file, $copies, true)) continue;
-        $delivery = $assets[$file]['stylesheet_target'] ?? 'both';
-        if ('frontend' !== $delivery) $editor .= $writes[$copies[$file] ?? $file]['data'] . "\n";
-        if ('editor' !== $delivery) $published .= $write['data'] . "\n";
+    foreach (Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap::documentStylesheets($plan, 'index.html') as $sheet) {
+        $text = $writes[$sheet['target_path']]['data'] . "\n";
+        if ('' !== $sheet['media'] && 'all' !== $sheet['media']) $text = '@media ' . $sheet['media'] . '{' . $text . '}';
+        if ('frontend' !== $sheet['stylesheet_target']) $editor .= $text;
+        if ('editor' !== $sheet['stylesheet_target']) $published .= $text;
     }
     $compiled[] = array('markup' => $markup, 'editor' => $editor, 'published' => $published, 'blocks' => $result->sourceReports['companion_plugin_payload']['blocks'] ?? array());
 }
@@ -109,7 +104,7 @@ try {
                 return { viewport: doc.defaultView.innerWidth, boxes: selectors.map(selector => [...body.querySelectorAll(selector)].map(node => {
                     const result = [rect(node.getBoundingClientRect())];
                     // Equal block heights alone don't prove the same words wrap.
-                    if (node.matches('.description')) {
+                    if (node.matches('.description, .details, .reserve')) {
                         const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
                         for (let text = walker.nextNode(); text; text = walker.nextNode()) {
                             for (const word of text.data.matchAll(/\S+/g)) {

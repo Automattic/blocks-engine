@@ -862,7 +862,7 @@ final class ImageLowering
      * @param bool $keepsFrame The caller keeps the box between the figure and the image, so none of it folds into them.
      * @return array<string, mixed>|null
      */
-    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array(), bool $keepsFrame = false): ?array
+    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array(), bool $keepsFrame = false, bool $allowEmpty = false): ?array
     {
         $foldedFrameFigure = $keepsFrame ? null : $figure;
         $this->imageDimensions->fillParentImageViewportPair($image);
@@ -914,7 +914,7 @@ final class ImageLowering
 
         $originalUrl = '' !== $observedSource ? $observedSource : $this->imageUrls->sourceUrl($image);
         $url = $this->imageUrls->resolvedAssetUrl($originalUrl);
-        if ( '' === $url ) {
+        if ( '' === $url && (!$allowEmpty || '' !== $originalUrl || '' !== trim(SourceDom::attr($image, 'src'))) ) {
             return null;
         }
 
@@ -1012,7 +1012,12 @@ final class ImageLowering
         )), static fn ($value): bool => '' !== $value);
 
         $attrs = array_filter(array_merge($attrs, $this->imageIdentityAttributes($image, $figure)), static fn ($value): bool => '' !== $value);
-        $attrs = array_filter(array_merge($attrs, $this->assetMetadataImageAttributes($originalUrl)), static fn ($value): bool => '' !== $value);
+        if ( '' !== $url ) {
+            $attrs = array_filter(array_merge($attrs, $this->assetMetadataImageAttributes($originalUrl)), static fn ($value): bool => '' !== $value);
+        } else {
+            // Core saves an img without src. An empty alt keeps it unpainted.
+            $attrs['alt'] = '';
+        }
 
         // A shape constraint (aspect-ratio + object-fit) applied to the <img> via
         // a wrapper the transform flattens (e.g. `.hero-frame img`) is lost once
@@ -1231,20 +1236,26 @@ final class ImageLowering
             }
         }
 
-        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture, null === $observedWidths);
+        if ('' === $url) {
+            // The factory also emits this scope class on the figure. Include
+            // it in className so core's save() can reproduce the empty block.
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'blocks-engine-image');
+        }
+        $savedUrl = (string) ($attrs['url'] ?? '');
+        $selection = $this->authoredImageSelection($image, $savedUrl, $picture, $figure === $picture, null === $observedWidths);
         $selection = array_merge($selection, DeviceImageSources::selection($image, fn (string $url): string => $this->imageUrls->resolvedAssetUrl($url)));
         if ( isset($selection['sources']) ) {
-            $selection += array( 'src' => (string) $attrs['url'] );
+            $selection += array( 'src' => $savedUrl );
         }
         $deviceInline = self::deviceImageStyles($image);
         if ( '' !== $deviceInline ) {
-            $selection += array( 'src' => (string) $attrs['url'] );
+            $selection += array( 'src' => $savedUrl );
             $selection['deviceInline'] = $deviceInline;
         }
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
-        $imageMap = $this->imageMap($image, (string) $attrs['url']);
+        $imageMap = $this->imageMap($image, $savedUrl);
         if ( array() !== $imageMap ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
         }

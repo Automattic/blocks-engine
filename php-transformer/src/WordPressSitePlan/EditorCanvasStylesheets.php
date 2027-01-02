@@ -8,6 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\CoveringImageLayerCss;
 use Automattic\BlocksEngine\PhpTransformer\Support\FillImageFigureCss;
 
@@ -318,7 +320,7 @@ final class EditorCanvasStylesheets
      * @param array<int,array<string,mixed>> $templates
      * @return array{assets:list<array<string,mixed>>,writes:list<array<string,mixed>>,copies:list<array<string,mixed>>}
      */
-    public static function withContentCopies(array $assets, array $writes, array $templates): array
+    public static function withContentCopies(array $assets, array $writes, array $templates, bool $hasGridAnchors = false): array
     {
         $unchanged = array('assets' => $assets, 'writes' => $writes, 'copies' => array());
         $framed = ThemeTemplates::frameContent($templates);
@@ -332,6 +334,7 @@ final class EditorCanvasStylesheets
             if ('engine-support' === ($asset['source'] ?? null)) {
                 $css = strtr($css, array_flip(self::CANVAS_RULES_TO_PUBLISHED_BYTES));
             }
+            if ($hasGridAnchors) $css = self::withGridAnchorPlacement($css);
             if ($css !== $sheets[$index]) $guarded[$index] = $css;
         }
         if (array() === $guarded) return $unchanged;
@@ -385,6 +388,33 @@ final class EditorCanvasStylesheets
     public static function copies(array $assets): array
     {
         return array_column(array_filter($assets, static fn(array $asset): bool => isset($asset[self::COPY_OF])), null, self::COPY_OF);
+    }
+
+    /** A focusable synthetic paragraph, not its anchor, is the editor grid item. */
+    private static function withGridAnchorPlacement(string $css): string
+    {
+        if (!str_contains($css, 'grid-')) return $css;
+        $carrier = ':where(.editor-styles-wrapper .' . AuthorLayoutOwnership::CSS_OWNED_GRID_CLASS . '>p.'
+            . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS
+            . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '))';
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use ($carrier): string {
+            $original = $prelude . '{' . $body . '}';
+            if (!str_contains($body, 'grid-') || str_contains($body, '{')) return $original;
+            $placement = array_filter(CssValueSplitter::splitTopLevel(CssSyntaxScanner::withoutComments($body), array(';')),
+                static fn(string $declaration): bool => 1 === preg_match('/^\s*grid-(?:area|(?:row|column)(?:-start|-end)?)\s*:/i', $declaration));
+            if (array() === $placement) return $original;
+            $selectors = array();
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                $selector = trim($selector);
+                if (str_contains($selector, ':has(') || str_contains($selector, '::') || str_contains($selector, '.editor-styles-wrapper')) continue;
+                // The matched arm keeps its specificity and enclosing media/layer.
+                $selectors[] = $carrier . ':has(>:where(a:only-child):is(' . $selector . '))';
+            }
+            if (array() === $selectors) return $original;
+            // A column flex box blockifies and stretches the anchor without
+            // interpreting its grid placement again inside the paragraph.
+            return $original . implode(',', $selectors) . '{display:flex;flex-direction:column;' . implode(';', $placement) . '}';
+        });
     }
 
     private static function withoutFramedContent(string $css): string

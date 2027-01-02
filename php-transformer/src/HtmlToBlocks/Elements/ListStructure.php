@@ -25,11 +25,13 @@ final class ListStructure
     /**
      * @param (Closure(): HtmlTransformerSession)|null $session The transform session, read once a document is bound.
      * @param (Closure(DOMElement, list<string>): array<string, list<string>>)|null $declaredValues Author values of properties at any viewport.
+     * @param (Closure(DOMElement): bool)|null $isEmptyVisualBox Whether an empty inline tag displays as a visible block.
      */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly ?Closure $session = null,
-        private readonly ?Closure $declaredValues = null
+        private readonly ?Closure $declaredValues = null,
+        private readonly ?Closure $isEmptyVisualBox = null
     ) {
     }
 
@@ -222,6 +224,7 @@ final class ListStructure
 
     public function listContainsStructuralItemContent(DOMElement $list): bool
     {
+        $inlineItems = array();
         foreach ( $this->listMemberElements($list) as $child ) {
             if ( ! $child instanceof DOMElement || 'li' !== strtolower($child->tagName) ) {
                 // A source that puts content directly in a list still renders
@@ -236,6 +239,17 @@ final class ListStructure
             // A paragraph the capture proves renders as its list item's own
             // text is the item's content, not structure inside it.
             $paragraph = $this->neutralItemParagraph($child);
+            // RichText removes empty format elements. A painted tag authored
+            // as a block needs its own block; inline decorations still belong
+            // in the list item's text.
+            if ( null !== $this->isEmptyVisualBox ) {
+                foreach ( SourceDom::elementElementChildren($paragraph ?? $child) as $element ) {
+                    if ( $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName))
+                        && ! $element->hasChildNodes() && ($this->isEmptyVisualBox)($element) ) {
+                        return true;
+                    }
+                }
+            }
             $content = (null !== $paragraph ? $paragraph : $child)->cloneNode(true);
             if ( ! $content instanceof DOMElement ) {
                 continue;
@@ -245,13 +259,8 @@ final class ListStructure
                 $content->removeChild($nestedList);
             }
 
-            // Core List Item wraps its editable text in one box in the canvas.
-            // Multiple element children that participate in the item's layout
-            // need separate block carriers rather than one RichText value. A
-            // text node is not a separate carrier: splitting it out would
-            // manufacture a paragraph and change the authored structure.
-            if ( $this->laysOutChildren($child) && $this->hasMultipleElementChildren($content) ) {
-                return true;
+            if ( null === $paragraph ) {
+                $inlineItems[] = $child;
             }
 
             $hasInlineImages = $this->flowsImagesWithText($child, $content);
@@ -267,6 +276,14 @@ final class ListStructure
                 if ( 'a' !== $tagName && 'br' !== $tagName && ! $this->sourceElementClassifier->isInlineContentElement($tagName) ) {
                     return true;
                 }
+            }
+        }
+
+        // Only inspect lists that would otherwise use Core List Item. Its
+        // editable wrapper collapses multiple layout items into one box.
+        foreach ( $inlineItems as $item ) {
+            if ( $this->hasSeparateInlineLayoutItems($item) ) {
+                return true;
             }
         }
 
@@ -308,11 +325,46 @@ final class ListStructure
         return true;
     }
 
-    private function hasMultipleElementChildren(DOMElement $item): bool
+    private function hasSeparateInlineLayoutItems(DOMElement $item): bool
     {
-        $count = 0;
+        if ( null === $this->declaredValues ) {
+            return false;
+        }
+        $children = array();
         foreach ( $item->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ++$count > 1 ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array( 'ul', 'ol', 'menu', 'br' ), true) ) {
+                $children[] = $child;
+            } elseif ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return false;
+            }
+        }
+        if ( count($children) < 2 ) {
+            return false;
+        }
+        $layout = ($this->declaredValues)($item, array( 'display', 'flex-direction', 'flex-flow', 'flex-wrap' ));
+        $display = array_map(CssValueInspector::comparable(...), $layout['display'] ?? array());
+        $grid = array_intersect($display, array( 'grid', 'inline-grid', 'block grid', 'inline grid' ));
+        $flex = array_intersect($display, array( 'flex', 'inline-flex', 'block flex', 'inline flex' ));
+        // Stay conservative when the authored flex direction stacks items
+        // or the author allows them to wrap into a stack.
+        $flow = array_merge($layout['flex-direction'] ?? array(), $layout['flex-flow'] ?? array(), $layout['flex-wrap'] ?? array());
+        $mayStack = array_filter($flow, static fn (string $value): bool => 1 === preg_match('/\b(?:column|wrap)(?:-reverse)?\b/i', CssValueInspector::withoutImportant($value)));
+        if ( array() === $grid && ( array() === $flex || array() !== $mayStack ) ) {
+            return false;
+        }
+
+        $count = 0;
+        foreach ( $children as $child ) {
+            if ( $child->hasAttribute('hidden') || ! $child->hasChildNodes() ) {
+                // Painted empty leaves already have their own lowering path.
+                continue;
+            }
+            $box = ($this->declaredValues)($child, array( 'position', 'display' ));
+            if ( array_intersect(array_map(CssValueInspector::comparable(...), $box['position'] ?? array()), array( 'absolute', 'fixed' ) )
+                || array_intersect(array_map(CssValueInspector::comparable(...), $box['display'] ?? array()), array( 'none', 'contents' ) ) ) {
+                continue;
+            }
+            if ( ++$count > 1 ) {
                 return true;
             }
         }
