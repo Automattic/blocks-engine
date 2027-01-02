@@ -1087,7 +1087,7 @@ final class ShellExtraction
     /** @param array<string,mixed> $candidate A shell candidate of this markup. */
     private static function insideSection(string $markup, array $candidate): bool
     {
-        if (empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
+        if ('header' !== $candidate['area'] || empty($candidate['nested_shell']) || !is_int($candidate['offset'] ?? null)) return false;
         $before = substr($markup, 0, $candidate['offset']);
 
         return preg_match_all('/<section\b/', $before) > substr_count($before, '</section>');
@@ -1361,8 +1361,7 @@ final class ShellExtraction
             // whole banner and only the other templates take the bar alone. The
             // same holds for a bar inside the opening section: taken out, it
             // stands above that section's background and adds its own height.
-            // A footer inside the closing section loses that section's ground in
-            // the same way, and content behind a footer would end up before it.
+            // Content behind a footer would end up before it in the same way.
             $keepsBanner = $singlePage && !$inlineShell && (isset($first['shared_leading']) || self::insideSection($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first) || $this->precedesContent($pages[$cluster['indexes'][0]]['canonical_block_markup'], $first)) && null === $absorbed && null === $bindingHoist && !empty($pages[$cluster['indexes'][0]]['entrypoint']);
             $beforeShells = array();
             foreach ($keepsBanner ? array() : $withoutShells as $index => $withoutShell) {
