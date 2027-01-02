@@ -272,16 +272,15 @@ final class EngineSupportCss
             // Zero specificity: any author display (flex, none) still wins.
             $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
-        if ( 1 === preg_match('/<mark\b[^>]*(?:\bstyle="[^"]*display:block|' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . ')/', $serializedBlocks) ) {
-            // The editor puts an invisible character at the ends of each
-            // format. Beside a block each of them fills a line of its own. A
-            // full-width box in the line looks the same and shares it.
-            $inline = 'mark[style*="display:block"]:not([style*="position:absolute"],[style*="float:"])';
-            $marked = 'mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS;
-            // Author sizes still win, and so does an author display that no
-            // inline style states.
-            $parts[] = ':where(.editor-styles-wrapper) :where(' . $inline . ',' . $marked . '){display:inline-block;box-sizing:border-box;width:100%;vertical-align:top}'
-                . "\n" . ':root .editor-styles-wrapper ' . $inline . '{display:inline-block!important}';
+        // In the editor, a block line inside an inline wrapper can get an empty
+        // line above and below it: the ends of the wrapper, split by the block.
+        // As a block the wrapper has no such ends. Text before the wrapper
+        // would lose its line to it, so a page with any keeps its wrappers.
+        $line = '<mark\b[^>]*\bstyle=["\'][^>]*?display:block';
+        $wrapper = '<(?:span|strong|em|a|mark)\b(?![^>]*display:block)[^>]*>';
+        if ( 1 === preg_match('/' . $wrapper . '(?:\s*<[^>]*>)*?\s*' . $line . '/', $serializedBlocks)
+            && 1 !== preg_match('/[^>\s]\s*' . $wrapper . '(?:[^<]*' . $wrapper . ')*[^<]*' . $line . '/', $serializedBlocks) ) {
+            $parts[] = ':where(.editor-styles-wrapper [contenteditable] :is(span,strong,em,a,mark):has(mark[style*="display:block"])){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its

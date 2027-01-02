@@ -1,34 +1,34 @@
-// Text whose source lines are blocks inside a heading keeps its height in the
-// editor, which puts an invisible character at the ends of every format.
+// In editable text, an inline wrapper around a block line can get an empty line
+// above and below it. The editor makes such a wrapper a block, which keeps every
+// size. A wrapper after text stays inline, or the text would lose its line.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
 const root = new URL('../..', import.meta.url).pathname;
-const html = `<style>h2,p{margin:0;font:20px/30px sans-serif}.line{display:block}.half{display:block;width:60px}</style><main>
-<h2 class="one"><span><span class="line" style="display:block">Services for you</span></span></h2>
-<h2 class="two"><span><span class="line" style="display:block">First line</span><span class="line" style="display:block">Second line</span></span></h2>
-<h2 class="sized"><span><span class="half" style="display:block">Two words</span></span></h2>
-<p class="plain">Ask us <strong>anything</strong></p></main>`;
 const code = 'require $argv[1]."/vendor/autoload.php"; echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(stream_get_contents(STDIN))->toArray());';
-const result = JSON.parse(execFileSync('php', ['-r', code, root], { input: html, encoding: 'utf8' }));
-const css = editor => result.assets.filter(asset => asset.kind === 'css' && (editor || asset.stylesheet_target !== 'editor')).map(asset => asset.content).join('\n');
+const line = (text, style = '') => `<span style="display:block;${style}">${text}</span>`;
+const compile = body => JSON.parse(execFileSync('php', ['-r', code, root], { input: `<style>h2{margin:0;font:20px/30px sans-serif}</style><main>${body}</main>`, encoding: 'utf8' }));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
 try {
     const page = await browser.newPage();
-    for (const width of [1000, 220]) {
+    const read = async (result, editor) => {
+        const css = result.assets.filter(asset => asset.kind === 'css' && (editor || asset.stylesheet_target !== 'editor')).map(asset => asset.content).join('\n');
+        await page.setContent(`<style>${css}</style><div class="${editor ? 'editor-styles-wrapper' : ''}">${editor ? result.serialized_blocks.replaceAll('<h2', '<h2 contenteditable="true"') : result.serialized_blocks}</div>`);
+        return page.evaluate(() => ({
+            boxes: [...document.querySelectorAll('h2,mark[style*="display:block"]')].map(node => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }),
+            wrapper: getComputedStyle(document.querySelector('.wrap') ?? document.body).display,
+        }));
+    };
+    const lines = `${line('First line', 'margin:0 40px 10px')}${line('Second line', 'width:90px')}`;
+    for (const [name, body, wrapper] of [
+        ['lines in a wrapper', `<h2><strong class="wrap">${lines}</strong></h2>`, 'block'],
+        ['lines without a wrapper', `<h2>${lines}</h2>`, 'block'],
+        ['a wrapper after text', `<h2>Our <strong class="wrap">own ${line('garden')}</strong></h2>`, 'inline'],
+    ]) for (const width of [900, 260]) {
         await page.setViewportSize({ width, height: 600 });
-        const heights = () => page.evaluate(() => ['.one', '.two', '.sized', '.plain'].map(name => document.querySelector(name).getBoundingClientRect().height));
-        await page.setContent(`<style>${css(false)}</style>${result.serialized_blocks}`);
-        const published = await heights();
-        assert.deepEqual(published, [30, 60, 60, 30]);
-        await page.setContent(`<style>${css(true)}</style><div class="editor-styles-wrapper">${result.serialized_blocks}</div>`);
-        await page.evaluate(() => {
-            for (const text of document.querySelectorAll('h2,p')) {
-                text.style.whiteSpace = 'pre-wrap';
-                for (const format of text.querySelectorAll('*')) { format.before('\uFEFF'); format.after('\uFEFF'); }
-            }
-        });
-        assert.deepEqual(await heights(), published, `editor heights at ${width}`);
+        const result = compile(body), published = await read(result, false), edited = await read(result, true);
+        if (wrapper === 'block') assert.deepEqual(edited.boxes, published.boxes, `${name} keeps its boxes at ${width}`);
+        assert.equal(edited.wrapper, wrapper, `${name} at ${width}`);
     }
     console.log('editor block text lines passed');
 } finally {
