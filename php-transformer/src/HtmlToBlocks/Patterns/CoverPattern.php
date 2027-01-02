@@ -374,6 +374,12 @@ final class CoverPattern implements PatternRecognizerInterface
             $attrs['tagName'] = $sourceTag;
         }
 
+        // A CSS background is one file at every width; the theme keeps it while
+        // the cover still shows this file ({@see ThemeBootstrap::SINGLE_SOURCE_IMAGE_RUNTIME}).
+        if ( is_string($attrs['url'] ?? null) && '' !== $attrs['url'] ) {
+            $attrs['metadata'] = array_merge(is_array($attrs['metadata'] ?? null) ? $attrs['metadata'] : array(), array( 'blocksEngineCoverFile' => array( 'src' => $attrs['url'] ) ));
+        }
+
         try {
             $block = $createBlock('core/cover', $attrs, $children, $element);
         } catch ( Throwable ) {

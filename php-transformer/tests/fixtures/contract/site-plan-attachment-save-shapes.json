@@ -9,6 +9,9 @@
       "minHeight": 90,
       "minHeightUnit": "vh",
       "metadata": {
+        "blocksEngineCoverFile": {
+          "src": "https://example.test/uploads/bg.jpg"
+        },
         "name": "Hero heading"
       },
       "id": 41
@@ -24,6 +27,9 @@
       "minHeight": 90,
       "minHeightUnit": "vh",
       "metadata": {
+        "blocksEngineCoverFile": {
+          "src": "https://example.test/uploads/bg.jpg"
+        },
         "name": "Hero heading"
       },
       "id": 41

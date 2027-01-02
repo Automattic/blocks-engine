@@ -131,4 +131,18 @@ foreach (array(
         $fail($name . ': a replaced image keeps core srcset');
     }
 }
+// A CSS background became a cover: it was one file at every width as well.
+$hero = '<main><section class="hero" style="background:url(wall.jpg) center bottom/cover;min-height:600px"><h1>Hello</h1><p>Text</p></section></main>';
+$cover = (new HtmlTransformer())->transform($hero)->toArray()['blocks'][0];
+while ('core/cover' !== $cover['blockName'] && array() !== ($cover['innerBlocks'] ?? array())) $cover = $cover['innerBlocks'][0];
+$renderCover = $GLOBALS['singleSourceFilters']['render_block_core/cover'] ?? null;
+if ('core/cover' !== $cover['blockName'] || !is_callable($renderCover)) $fail('the hero must become a cover with a runtime of its own: ' . json_encode($cover));
+if (!str_contains($bootstrap($hero), "'render_block_core/cover'")) $fail('a site with a cover but no image must ship the runtime');
+$wall = 'https://example.test/wp-content/uploads/wall.jpg';
+$cover['attrs']['metadata']['blocksEngineCoverFile']['src'] = $cover['attrs']['url'] = $wall;
+$renderCover('<div></div>', $cover);
+if (false !== $srcset(true, '<img src="' . $wall . '"/>', 'the_content', 15)) $fail('a cover must not show a smaller rendition of its background');
+$cover['attrs']['url'] = 'https://example.test/wp-content/uploads/new-wall.jpg';
+$renderCover('<div></div>', $cover);
+if (true !== $srcset(true, '<img src="' . $cover['attrs']['url'] . '"/>', 'the_content', 16)) $fail('a cover with a new picture keeps core srcset');
 echo "Single-source image srcset passed\n";

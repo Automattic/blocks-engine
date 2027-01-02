@@ -205,7 +205,9 @@ PHP;
      * keeps its single `src`, also when metadata records its loading hints or
      * the sources of a picture around it, whose image has one file of its own;
      * images the importer did not lower (no `blocks-engine-image` figure),
-     * replaced images and authored families keep core behavior.
+     * replaced images and authored families keep core behavior. A cover made
+     * from a CSS background keeps its file for the same reason: a rendition as
+     * wide as the screen is enlarged again where the section is taller.
      */
     public const SINGLE_SOURCE_IMAGE_RUNTIME = <<<'PHP'
 $blocks_engine_single_source_images = new ArrayObject();
@@ -218,6 +220,11 @@ add_filter( 'render_block_core/image', static function ( string $content, array 
     $src = $tag->get_attribute( 'src' );
     if ( is_array( $selection ) && $src !== $selection['src'] ) return $content;
     if ( is_string( $src ) && '' !== $src ) $blocks_engine_single_source_images[ $src ] = true;
+    return $content;
+}, 10, 2 );
+add_filter( 'render_block_core/cover', static function ( string $content, array $block ) use ( $blocks_engine_single_source_images ): string {
+    $src = $block['attrs']['metadata']['blocksEngineCoverFile']['src'] ?? null;
+    if ( is_string( $src ) && '' !== $src && $src === ( $block['attrs']['url'] ?? null ) ) $blocks_engine_single_source_images[ $src ] = true;
     return $content;
 }, 10, 2 );
 add_filter( 'wp_img_tag_add_srcset_and_sizes_attr', static function ( $add, $image ) use ( $blocks_engine_single_source_images ) {
@@ -542,7 +549,7 @@ PHP;
         $iframeEmbeds = IframeEmbedRuntime::source($documents, $tokens);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;
         self::serve($lines, $served, $units, 'iframe_embeds');
-        if (self::markupContains($documents, 'blocks-engine-image')) {
+        if (self::markupContains($documents, 'blocks-engine-image') || self::markupContains($documents, 'blocksEngineCoverFile')) {
             $lines[] = self::SINGLE_SOURCE_IMAGE_RUNTIME;
         }
         self::serve($lines, $served, $units, 'single_source_images');
