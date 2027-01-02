@@ -33,6 +33,8 @@ $rows = array(
     'header wrapper pair on every route' => array($pair('div', '', 'header'), true, '', '', 'div'),
     'stylesheet selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]{color:red}', '', null),
     'stylesheet selects another value' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="shut"]{color:red}', '', 'header'),
+    'generated content of another value' => array($pair('header', 'data-state="open"'), false, '.bar:not(.quiet) [data-state=shut] .link:before{content:""}[data-state="shut"]::after{content:""}', '', 'header'),
+    'generated content selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]::before{content:"o"}', '', null),
     'focus style excludes the header' => array($pair('header'), false, 'body :not(.quiet):not([tabindex="-1"]):focus{outline:2px solid}body :is(button,header):not(:where(.bar) > :where(.link)):not([tabindex="-1"]):focus-visible:not(:is(#phone,#other) *){outline:2px solid}', '', 'header'),
     'focus style selects the header' => array($pair('header'), false, '.bar[tabindex="-1"]:focus{outline:2px solid}', '', null),
     'focus style excludes another tabindex' => array($pair('header'), false, '.bar:not([tabindex="0"]):not([tabindex="-1"] *):focus-visible{outline:2px solid}', '', null),
