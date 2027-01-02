@@ -30,6 +30,12 @@ try {
         if (wrapper === 'block') assert.deepEqual(edited.boxes, published.boxes, `${name} keeps its boxes at ${width}`);
         assert.equal(edited.wrapper, wrapper, `${name} at ${width}`);
     }
+    const trailing = compile('<h2>When to come<br><br></h2>');
+    const published = await read(trailing, false);
+    assert.equal(published.boxes[0][3], 60, 'the page still shows one blank line');
+    // Model the padding break RichText adds to its editable heading.
+    const edited = await read({ ...trailing, serialized_blocks: trailing.serialized_blocks.replace('</h2>', '<br></h2>') }, true);
+    assert.equal(edited.boxes[0][3], published.boxes[0][3], 'trailing breaks must not make the editor heading taller');
     console.log('editor block text lines passed');
 } finally {
     await browser.close();

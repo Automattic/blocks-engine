@@ -40,6 +40,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\HostBlockGapEncode
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextInlinePolicy;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\DeviceLineBreaks;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\TrailingLineBreak;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextStylingHookNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedChoiceGroupConverter;
@@ -2590,7 +2591,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // carries its device class on a format element instead.
         $richTextAttribute = 'core/list-item' === $name ? 'content' : $richTextAttribute;
         if ( null !== $richTextAttribute && isset($attrs[$richTextAttribute]) ) {
-            $attrs[$richTextAttribute] = DeviceLineBreaks::carry((string) $attrs[$richTextAttribute]);
+            $content = DeviceLineBreaks::carry((string) $attrs[$richTextAttribute]);
+            $textSource = $logicalSourceElement ?? $sourceElement;
+            $attrs[$richTextAttribute] = $textSource instanceof DOMElement
+                ? TrailingLineBreak::omit($content, $textSource, $this->styleResolver)
+                : $content;
         }
         // A RichText carrier whose only classes are its role and subject
         // classes carries no authored class.

@@ -276,4 +276,20 @@ $assert(str_contains($decoratedFigureQuoteSerialized, '<p class="mark">“</p>')
 $assert(str_contains($decoratedFigureQuoteSerialized, '<cite><span class="quote-who">'), 'figure quote preserves the figcaption layout class around native citation content');
 $assert('pass' === ($decoratedFigureQuote['source_reports']['wp_block_validity']['status'] ?? ''), 'decorated figure quote remains block-valid');
 
+foreach (array(
+    array('<h2>Visit<br></h2>', '>Visit</h2>'),
+    array('<p>Visit <strong>today<br> <!-- end --></strong> </p>', '<strong>today</strong></p>'),
+    array('<ul><li>Visit<br></li></ul>', '>Visit</li>'),
+    array('<button>Visit<br></button>', '>Visit</button>'),
+    array('<p>Visit<br><br></p>', ">Visit<br>\u{200B}</p>"),
+    array('<p>Visit<br>today</p>', '>Visit<br>today</p>'),
+    array('<style>@media(max-width:600px){p br{display:none}}</style><p>Visit<br></p>', '>Visit<br></p>'),
+    array('<p>Visit<br class="data-blocks-engine-capture-mobile-only"></p>', '<br></mark></p>'),
+    array('<p style="white-space:pre">Visit<br> </p>', '>Visit<br> </p>'),
+) as [$source, $expected]) {
+    $compiled = $compiler->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toWordPressSitePlanView();
+    $markup = $compiled['wordpress_site_plan']['pages'][0]['canonical_block_markup'] ?? '';
+    $assert(str_contains($markup, $expected), 'trailing break: ' . $source, $markup);
+}
+
 fwrite(STDOUT, "rich-text contract passed.\n");

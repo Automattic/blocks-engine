@@ -783,6 +783,41 @@ final class StyleResolver implements ElementPresentationResolver
         return false;
     }
 
+    /** Whether the authored tail is an ordinary line end on every device. */
+    public function canOmitTrailingLineBreak(DOMElement $source, bool $keepsBlankLine): bool
+    {
+        $breaks = $source->getElementsByTagName('br');
+        $count = $keepsBlankLine ? 2 : 1;
+        if ( $breaks->length < $count ) return false;
+        $displayProperty = array('display');
+        $whitespaceProperties = array('white-space', 'white-space-collapse');
+        for ( $index = $breaks->length - $count; $index < $breaks->length; ++$index ) {
+            $break = $breaks->item($index);
+            if ( ! $break instanceof DOMElement || ! $this->breaksLineEverywhere($break) ) return false;
+            for ( $element = $break; $element instanceof DOMElement; $element = $element->parentNode ) {
+                if ( $this->mayGeneratePseudoElementBox($element, array('after')) || SourceDom::isDeviceVisibilityCarrier($element) ) return false;
+                $allowedDisplays = $element === $source
+                    ? array('', 'block', 'flow-root', 'inline-block', 'list-item', 'inline flow-root')
+                    : array('', 'inline');
+                if ( 'q' === $element->tagName || $this->conditionalStyle()->hasConditionalDeclarationForProperties($element, $displayProperty)
+                    || $this->authorViewport->differsByCaptureDevice($element, 'display')
+                    || ! in_array(CssValueInspector::declared($this->authorViewport->reference($element, $displayProperty), 'display'), $allowedDisplays, true) ) return false;
+                if ( $element === $source ) break;
+            }
+            // In preserving white-space modes, spaces after the break may
+            // themselves draw a line. Check inherited declarations as well.
+            for ( $element = $break->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
+                if ( $this->conditionalStyle()->hasConditionalDeclarationForProperties($element, $whitespaceProperties)
+                    || $this->authorViewport->differsByCaptureDevice($element, 'white-space')
+                    || $this->authorViewport->differsByCaptureDevice($element, 'white-space-collapse') ) return false;
+                $declarations = $this->authorViewport->reference($element, $whitespaceProperties);
+                $space = CssValueInspector::declared($declarations, 'white-space-collapse') ?: CssValueInspector::declared($declarations, 'white-space');
+                if ( ! in_array($space, array('', 'normal', 'nowrap', 'collapse', 'inherit', 'unset', 'initial'), true) ) return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether no captured device and no viewport hides the line break. */
     private function breaksLineEverywhere(DOMElement $break): bool
     {

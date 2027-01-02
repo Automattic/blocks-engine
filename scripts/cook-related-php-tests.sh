@@ -16,5 +16,8 @@ history=40
             ;;
     esac
 done | grep -E '^php-transformer/tests/(unit|contract)/[^/]+\.php$' | sort -u | while IFS= read -r file; do
+    case $file in
+        *-fixture.php) continue ;; # Builders need input; tests/run.php also skips them.
+    esac
     if [ -f "$file" ]; then printf '%s\n' "${file#php-transformer/}"; fi
 done

@@ -54,6 +54,14 @@ final class DeviceLineBreaks
         ) ?? $content;
     }
 
+    public static function hasDeviceClass(string $classes): bool
+    {
+        foreach ( preg_split('/\s+/', trim($classes)) ?: array() as $class ) {
+            if ( self::isDeviceClass($class) ) return true;
+        }
+        return false;
+    }
+
     private static function isDeviceClass(string $class): bool
     {
         return CaptureEvidence::isDeviceIslandClass($class)
