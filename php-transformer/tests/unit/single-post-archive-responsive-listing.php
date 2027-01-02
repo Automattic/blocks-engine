@@ -132,4 +132,24 @@ if ($expected !== $render($html, array('attrs' => $attrs), $instance)
     throw new RuntimeException('Only the matching post may swap the image sources, without changing the native box or link.');
 }
 
+// Two tags can have the same card and candidate set but capture a different
+// thumbnail rendition in the native featured-image block.
+$files['journal/sourdough/index.html'] = str_replace('</article>', '<a href="/tag/recipes/" rel="tag">Recipes</a></article>', $files['journal/sourdough/index.html']);
+$otherPhoto = str_replace('src="https://example-bakery.test/slice.jpg"', 'src="https://example-bakery.test/slice-large.jpg"', $narrowPhoto);
+$files['tag/recipes/index.html'] = $document('Recipes archive', '<h1>Recipes</h1><article class="paired-card">' . $widePhoto . $otherPhoto . '<h2>' . $link . '</h2></article>', $visibility);
+$shared = (new WordPressSitePlan())->fromResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files)));
+$templates = array_column($shared['templates'], null, 'slug');
+$donor = $templates['tag']['shared_tag_archives'][0]['slug'] ?? null;
+if (!in_array($donor, array('bread', 'recipes'), true) || count($templates['tag']['shared_tag_archives']) !== 1) {
+    throw new RuntimeException('Two responsive archives that differ only in their sampled native thumbnail must provide a tag fallback without merging their overrides.');
+}
+foreach (array('bread' => 'slice.jpg', 'recipes' => 'slice-large.jpg') as $slug => $src) {
+    $markup = $templates[$donor === $slug ? 'tag' : 'tag-' . $slug]['canonical_block_markup'] ?? '';
+    if (!preg_match('~<!-- wp:post-featured-image (\{[^\n]*?\}) /-->~', $markup, $image)
+        || 'https://example-bakery.test/' . $src !== (json_decode($image[1], true, 512, JSON_THROW_ON_ERROR)['metadata']['blocksEngineListingImageSelection']['src'] ?? null)) {
+        throw new RuntimeException('Selecting a representative must preserve each captured thumbnail rendition.');
+    }
+}
+WordPressSitePlan::assertValid($shared);
+
 echo "single-post-archive-responsive-listing: passed\n";
