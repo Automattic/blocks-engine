@@ -205,11 +205,12 @@ final class EditorShellBoundary
             $page = $markup;
             $steps = array();
         }
-        return ( $steps[ (int) $inContainer ][ $selector ] ??= array( self::findEmptyGroupStep($selector, $markup, $inContainer) ) )[0];
+        $step = $steps[ $selector ] ??= self::findEmptyGroupStep($selector, $markup) ?? array();
+        return array() === $step || ( $inContainer && ! $step[2] ) ? null : array( $step[0], $step[1] );
     }
 
-    /** @return array{0:string,1:string}|null */
-    private static function findEmptyGroupStep(string $selector, string $markup, bool $inContainer): ?array
+    /** @return array{0:string,1:string,2:bool}|null The step, and whether a Group it names can have its container as parent. */
+    private static function findEmptyGroupStep(string $selector, string $markup): ?array
     {
         $selector = trim($selector);
         if ( str_contains($selector, '::') || str_contains($selector, '&') || str_contains($selector, '.editor-styles-wrapper') ) {
@@ -239,17 +240,20 @@ final class EditorShellBoundary
         }
         $subject = trim(substr($selector, $step + 1));
         $parsed = CssSelectorMatcher::parse($subject);
-        $container = $inContainer ? CssSelectorCompoundInspector::rightmost(CssSelectorMatcher::parse(trim(substr($selector, 0, $step)))['compounds'] ?? array()) : array();
+        $parent = trim(substr($selector, 0, $step));
+        $container = CssSelectorCompoundInspector::rightmost(CssSelectorMatcher::parse($parent)['compounds'] ?? array());
+        $named = false;
         foreach ( self::emptyGroups($markup) as $element ) {
-            if ( ! self::canBeContainer($element->parentNode, $container) ) {
+            $match = CssSelectorMatcher::matches($element, $parsed);
+            if ( ! $match['supported'] || ! $match['matches'] ) {
                 continue;
             }
-            $match = CssSelectorMatcher::matches($element, $parsed);
-            if ( $match['supported'] && $match['matches'] ) {
-                return array( trim(substr($selector, 0, $step)), $subject );
+            if ( self::canBeContainer($element->parentNode, $container) ) {
+                return array( $parent, $subject, true );
             }
+            $named = true;
         }
-        return null;
+        return $named ? array( $parent, $subject, false ) : null;
     }
 
     /**
