@@ -83,7 +83,7 @@ final class CssValueSplitter
             if ( $splitWhitespace ) {
                 return preg_split('/[ \t\n\r\0\x0B]+/', $input, -1, PREG_SPLIT_NO_EMPTY) ?: array();
             }
-            return explode($delimiters[0], str_replace($delimiters, $delimiters[0], $input));
+            return array() === $delimiters ? array($input) : explode($delimiters[0], str_replace($delimiters, $delimiters[0], $input));
         }
         $comments = str_contains($input, '/*');
         $parts  = array();
