@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializationState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\InlineGeometry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -1317,7 +1318,10 @@ final class ButtonsPattern
         $native = $this->styleResolver->nativeAttributes($buttons->nativePresentationStyle($element));
         // Native core/button width owns only its canonical percentage values.
         // Other anchors and width values retain their generated geometry carrier.
-        $excludedGeometry = null !== $width ? array( 'width' ) : array();
+        // Item placement is routed by the save wrapper projector, not by the
+        // generic block attributes (core/button discards native grid data).
+        $excludedGeometry = InlineGeometry::itemPlacementProperties();
+        if ( null !== $width ) $excludedGeometry[] = 'width';
         // The source control is re-emitted as core/button's own chrome — a
         // `wp-block-button` wrapper around a `wp-block-button__link` — so the
         // source element's own formatting context no longer describes the
@@ -1355,7 +1359,8 @@ final class ButtonsPattern
         // then force a transparent background over the author's paint.
         // A control painting the user-agent chrome has the `buttonface` fill
         // and native frame on screen, whatever its class names suggest.
-        $isOutline     = ! $buttons->paintsUserAgentChrome($element)
+        $stateOwnsBackground = $buttons->controlStateOwnsBackground($element);
+        $isOutline     = ! $stateOwnsBackground && ! $buttons->paintsUserAgentChrome($element)
             && $this->hasOutlineSignal($element, $buttons->controlSurfaceStyle($element), $native);
         if ( $isOutline ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-style-outline');

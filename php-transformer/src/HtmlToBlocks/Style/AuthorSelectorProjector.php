@@ -3077,6 +3077,11 @@ final class AuthorSelectorProjector
                     'end' => $typeSpan['end'],
                     'value' => ':is(a,:where(.' . EngineMarker::subjectTagClass('a') . ':not(.blocks-engine-role-control)))',
                 );
+            } elseif ( $context->emits(NativeButtonChrome::LOWERED_DISABLED_CLASS . '-' . strtolower((string) $typeSpan['name'])) ) {
+                $native = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                $standIn = NativeButtonChrome::LOWERED_DISABLED_CLASS . '-' . strtolower($native);
+                $editorButton = $bridgeButtons && 'button' === strtolower($native) ? ',.editor-styles-wrapper .' . NativeButtonChrome::KEPT_BUTTON_CLASS : '';
+                $replacements[$typeSpan['start']] = array('end' => $typeSpan['end'], 'value' => ':is(' . $native . ',:where(.' . $standIn . $editorButton . '))');
             } elseif ( $bridgeButtons && 'button' === strtolower((string) $typeSpan['name']) ) {
                 // Keep the author's rule in place and at its original weight.
                 // The extra arm reaches the Group only in the editor canvas.
