@@ -219,6 +219,7 @@ final class StructuredCardListLowering
     private function structuredCardItemGroup(DOMElement $item, array &$fallbacks): ?array
     {
         $fragmentBlocks = array();
+        $ownsLayout = $this->authorLayoutOwnership->isAuthorOwnedLayout($item);
         foreach ( $item->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
                 continue;
@@ -233,9 +234,14 @@ final class StructuredCardListLowering
                 continue;
             }
 
-            // A fragment without text (an icon-font glyph, a painted empty box)
-            // takes the ordinary element path, which decides whether it renders.
-            $block = $this->runtime->hasVisibleText(SourceDom::outerHtml($child))
+            // A hoisted span or link can still use the paragraph as its item.
+            // Other formatting tags stay in RichText: use the inline layout
+            // path so the retained tag, not an extra paragraph line box,
+            // participates in the item's authored flex or grid.
+            $retainsFormat = $ownsLayout && 'a' !== $tag
+                && ! ( 'span' === $tag && $this->richTextStylingHooks->isStylingHookSpan($child) );
+            // The ordinary element path also decides whether textless fragments render.
+            $block = ! $retainsFormat && $this->runtime->hasVisibleText(SourceDom::outerHtml($child))
                 ? $this->cardFragmentBlock($child)
                 : $this->tree->element($child, $fallbacks, true);
             if ( null !== $block ) {
