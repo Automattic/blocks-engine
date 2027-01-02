@@ -167,7 +167,7 @@ $assert(! str_contains($carrier, 'display:flex') && ! str_contains($carrier, 'wi
 $assert(! str_contains($carrier, 'tabindex'), 'focus-revealed-button-carrier-is-no-invisible-tab-stop', $carrier);
 // The same button painted at rest keeps its painted, reachable mark.
 $shownMarkup = (string) ($transform(str_replace(' sr-only"', '"', $hiddenPage))['serialized_blocks'] ?? '');
-$assert(str_contains($shownMarkup, 'role="button"') && str_contains($shownMarkup, 'tabindex="0"') && str_contains($shownMarkup, 'width:24px'), 'painted-inline-button-keeps-its-mark', $shownMarkup);
+$assert(str_contains($shownMarkup, 'role="button"') && str_contains($shownMarkup, 'tabindex="0"') && str_contains($shownMarkup, 'blocks-engine-inline-button-box'), 'painted-inline-button-keeps-its-mark', $shownMarkup);
 $assert(! str_contains($shownMarkup, 'clip:rect(0,0,0,0)'), 'painted-inline-button-is-not-hidden', $shownMarkup);
 
 // Inline wrappers must use the same lowering as paragraph rich text, including
@@ -241,6 +241,32 @@ foreach ( array( 'width', 'height', 'line-height' ) as $property ) {
             $assert(str_contains(strip_tags($markup), 'X'), $case . '-span-text');
         }
     }
+}
+
+// A standalone item uses a real button; a box embedded in prose uses a
+// RichText carrier. Neither representation invents a form or an action.
+foreach (array(
+    'grid items' => array((string) file_get_contents(dirname(__DIR__) . '/fixtures/inline-control-box.html'), array('wp:custom/authored-button', 'aria-label="Remove one"', '<span>0</span>', 'aria-label="Add one"')),
+    'flex items' => array('<span style="display:flex"><button aria-label="Add one">+</button>0</span>', array('wp:custom/authored-button', 'aria-label="Add one"', '>0</p>')),
+    'flex paragraph' => array('<p style="display:flex"><button type="button" aria-label="Add one">+</button><span>0</span></p>', array('wp:custom/authored-button', 'aria-label="Add one"', '<span>0</span>')),
+    'inline flex icon' => array('<span style="display:inline-flex"><button type="button" aria-label="Menu">' . $icon . '</button><span>Menu</span></span>', array('wp:custom/authored-button', 'aria-label="Menu"', '<svg', '>Menu</span>')),
+    'running text' => array('<p>Before <button style="width:40px" aria-label="Add one">+</button> after</p>', array('Before ', 'width:40px', 'blocks-engine-inline-button-box', 'aria-label="Add one">+</mark> after')),
+    'boxed inline label' => array('<span>Before <label style="padding:4px">Size</label> after</span>', array('Before ', 'padding:4px', '>Size</mark> after')),
+    'flex select item' => array('<span style="display:flex"><select style="width:40px" aria-label="Size"><option>A</option></select><span>units</span></span>', array('wp:custom/authored-select', '<select aria-label="Size" style="width:40px">', '</select>', '>units</span>')),
+    'inline select' => array('<span>Before <select style="width:40px"><option>A</option><option selected>B</option></select> after</span>', array('Before ', '<select style="width:40px">', '<option>A</option>', '<option selected>B</option>', '</select> after')),
+    'recovered print action' => array('<main><button type="button" data-blocks-engine-capture-action="print">Print</button></main>', array('<!-- wp:custom/copy-to-clipboard {"ariaLabel":"Print","label":"Print","buttonAction":"print"} --><button type="button" aria-label="Print" data-blocks-engine-button-action="print">Print</button><!-- /wp:custom/copy-to-clipboard -->')),
+    'recovered action in prose' => array('<p>Text <button type="button" data-blocks-engine-capture-action="print" style="width:40px" aria-label="Print">+</button> here</p>', array('<p>Text <mark style="width:40px;background-color:transparent;color:inherit" role="button" tabindex="0">+</mark> here</p>')),
+) as $case => [$html, $parts]) {
+    $converted = $transform($html);
+    $markup = (string) ($converted['serialized_blocks'] ?? '');
+    $offset = 0;
+    foreach ($parts as $part) {
+        $position = strpos($markup, $part, $offset);
+        $assert(false !== $position, $case . ' keeps ' . $part . ' in order', $markup);
+        if (false !== $position) $offset = $position + strlen($part);
+    }
+    $assert(! str_contains($markup, '<form') && ! str_contains($markup, 'onclick='), $case . ' no invented behavior');
+    $assert('passed' === $editabilityStatus($converted), $case . ' editability', $markup);
 }
 
 if ($failures) {

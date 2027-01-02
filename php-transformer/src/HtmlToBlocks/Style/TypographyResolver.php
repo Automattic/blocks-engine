@@ -585,11 +585,11 @@ final class TypographyResolver implements TypographyPresentation
         $parent = $element->parentNode;
         if ( $parent instanceof DOMElement ) {
             $own = null;
-            foreach ( array( 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color' ) as $property ) {
-                if ( ! isset($declarations[$property]) || in_array($property, $ownDefaults, true) ) {
-                    continue;
-                }
-                $inherited = $this->resolvedInheritedTypographyValue($parent, $property);
+            $properties = array_values(array_filter(
+                array( 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color' ),
+                static fn (string $property): bool => isset($declarations[$property]) && ! in_array($property, $ownDefaults, true)
+            ));
+            foreach ( $this->resolvedInheritedTypographyValues($parent, $properties) as $property => $inherited ) {
                 $value = $this->customProperties->resolve(CssValueInspector::withoutImportant($declarations[$property]), $element);
                 // The inline value is redundant only if dropping it lets the
                 // element inherit; an own author rule with a different value
@@ -790,32 +790,53 @@ final class TypographyResolver implements TypographyPresentation
     /** Read the source cascade, not the presentation declarations we prune. */
     public function resolvedInheritedTypographyValue(DOMElement $element, string $property): string
     {
-        for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
-            $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($current));
-            $value = $this->decidedTypographyValue($declarations, $property);
-            // The nearest `font` kept whole sets the property.
-            if ( null === $value ) {
-                return '';
-            }
-            $value = $this->customProperties->resolve(CssValueInspector::withoutImportant($value), $current);
-            $keyword = strtolower(trim($value));
-            // A tag that sets the property itself (a heading's font size)
-            // does not take it from its parent, and its default is not read.
-            if ( '' === $keyword && in_array($property, self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($current->tagName)] ?? array(), true) ) {
-                return '';
-            }
-            if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
-                continue;
-            }
-            // Do not guess defaults or compare unresolved values as computed ones.
-            if ( in_array($keyword, array( 'initial', 'revert', 'revert-layer' ), true) || str_contains($value, 'var(') ) {
-                return '';
-            }
+        return $this->resolvedInheritedTypographyValues($element, array( $property ))[$property];
+    }
 
-            return $value;
+    /** Ancestors whose cascade was read for an inherited typography value. */
+    public static int $inheritedTypographySteps = 0;
+
+    /**
+     * {@see resolvedInheritedTypographyValue()} for several properties, in the
+     * given order, from one walk up the ancestors.
+     *
+     * @param list<string> $properties
+     * @return array<string, string>
+     */
+    private function resolvedInheritedTypographyValues(DOMElement $element, array $properties): array
+    {
+        $values = array_fill_keys($properties, '');
+        $open = $properties;
+        for ( $current = $element; array() !== $open && $current instanceof DOMElement; $current = $current->parentNode ) {
+            ++self::$inheritedTypographySteps;
+            $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($current));
+            foreach ( $open as $index => $property ) {
+                $value = $this->decidedTypographyValue($declarations, $property);
+                // The nearest `font` kept whole sets the property.
+                if ( null === $value ) {
+                    unset($open[$index]);
+                    continue;
+                }
+                $value = '' === $value ? '' : $this->customProperties->resolve(CssValueInspector::withoutImportant($value), $current);
+                $keyword = strtolower(trim($value));
+                // A tag that sets the property itself (a heading's font size)
+                // does not take it from its parent, and its default is not read.
+                if ( '' === $keyword && in_array($property, self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($current->tagName)] ?? array(), true) ) {
+                    unset($open[$index]);
+                    continue;
+                }
+                if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
+                    continue;
+                }
+                // Do not guess defaults or compare unresolved values as computed ones.
+                if ( ! in_array($keyword, array( 'initial', 'revert', 'revert-layer' ), true) && ! str_contains($value, 'var(') ) {
+                    $values[$property] = $value;
+                }
+                unset($open[$index]);
+            }
         }
 
-        return '';
+        return $values;
     }
 
     /**

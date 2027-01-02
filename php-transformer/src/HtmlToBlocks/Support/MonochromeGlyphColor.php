@@ -85,27 +85,28 @@ final class MonochromeGlyphColor
             return array('color' => '', 'undecodable' => false);
         }
 
-        arsort($counts);
-        $mode = (int) array_key_first($counts);
+        // The most common colour, the first one met on a tie.
+        $mode = (int) array_search(max($counts), $counts, true);
         $modeRed = ($mode >> 16) & 0xFF;
         $modeGreen = ($mode >> 8) & 0xFF;
         $modeBlue = $mode & 0xFF;
-        $cluster = 0;
+        $cluster = $opaque;
         foreach ( $counts as $key => $count ) {
-            $key = (int) $key;
-            $distance = max(
-                abs((($key >> 16) & 0xFF) - $modeRed),
-                abs((($key >> 8) & 0xFF) - $modeGreen),
-                abs(($key & 0xFF) - $modeBlue)
-            );
-            if ( $distance <= self::CHANNEL_DELTA ) {
-                $cluster += $count;
+            $red = (($key >> 16) & 0xFF) - $modeRed;
+            $green = (($key >> 8) & 0xFF) - $modeGreen;
+            $blue = ($key & 0xFF) - $modeBlue;
+            if ( $red > self::CHANNEL_DELTA || $red < -self::CHANNEL_DELTA
+                || $green > self::CHANNEL_DELTA || $green < -self::CHANNEL_DELTA
+                || $blue > self::CHANNEL_DELTA || $blue < -self::CHANNEL_DELTA
+            ) {
+                $cluster -= $count;
+                // A photograph is settled long before its last colour.
+                if ( ($cluster / $opaque) < self::CLUSTER_SHARE ) {
+                    return array('color' => '', 'undecodable' => false);
+                }
             }
         }
 
-        if ( ($cluster / $opaque) < self::CLUSTER_SHARE ) {
-            return array('color' => '', 'undecodable' => false);
-        }
         if ( $modeRed >= 250 && $modeGreen >= 250 && $modeBlue >= 250 ) {
             return array('color' => '#ffffff', 'undecodable' => false);
         }

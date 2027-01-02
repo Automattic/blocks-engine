@@ -157,7 +157,7 @@ final class ArtifactStylesheets
             }
         }
         $excludeDeviceRuntime = $excludeDeviceRuntime && str_contains($html, CaptureEvidence::DEVICE_VISIBILITY);
-        $cacheKey = hash('sha256', $sourcePath . "\0" . (int) $excludeDeviceRuntime . "\0" . $html);
+        $cacheKey = hash('xxh128', $sourcePath . "\0" . (int) $excludeDeviceRuntime . "\0" . $html);
         if (isset($this->stylesheetOccurrenceCache[$cacheKey])) {
             // Cache occurrence identity/order, not projected declaration bytes.
             // The replay reads the final payload after source-selector projection.

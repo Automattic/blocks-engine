@@ -966,14 +966,14 @@ final class FormControlClassifier
      * submit, no wired runtime behavior, and no nested interactive or media
      * content that would make an inline run unsafe or invalid.
      */
-    public static function isInlineSafeButton(DOMElement $button): bool
+    public static function isInlineSafeButton(DOMElement $button, bool $allowDisabled = false): bool
     {
         if ( 'button' !== strtolower($button->tagName) ) {
             return false;
         }
 
         if ( self::hasFormAncestor($button) || self::isPseudoFormSubmitControl($button)
-            || $button->hasAttribute('disabled') || self::hasNativeButtonActionAttribute($button) ) {
+            || ( ! $allowDisabled && $button->hasAttribute('disabled') ) || self::hasNativeButtonActionAttribute($button) ) {
             return false;
         }
 

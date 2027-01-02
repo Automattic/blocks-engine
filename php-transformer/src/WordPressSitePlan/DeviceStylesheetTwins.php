@@ -50,7 +50,7 @@ final class DeviceStylesheetTwins
         if (!isset($enqueue['route']) && empty($enqueue['fallback'])) return null;
         return serialize(array(
             $enqueue['route'] ?? null, $enqueue['condition'], !empty($enqueue['fallback']), $enqueue[CaptureEvidence::SOURCE_MEDIA],
-            hash('sha256', $content), ArtifactPath::directory((string) $asset['target_path']),
+            hash('xxh128', $content), ArtifactPath::directory((string) $asset['target_path']),
             array_intersect_key($asset, array_flip(array('source', 'source_media', 'stylesheet_activation', 'stylesheet_placement', 'stylesheet_target'))),
         ));
     }

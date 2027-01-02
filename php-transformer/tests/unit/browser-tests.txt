@@ -9,3 +9,4 @@ kept-tag-item
 decorative-line-phone-size
 picture-own-size-and-crop
 empty-group-source-height
+inline-control-box

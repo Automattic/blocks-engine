@@ -198,7 +198,7 @@ final class UnreachableSelectorPruner
     /** @param bool $preserveIds Keep arms whose only absent tokens are IDs. */
     public function prune(string $css, bool $preserveIds = false): string
     {
-        $key = (int) $preserveIds . ':' . hash('sha256', $css);
+        $key = (int) $preserveIds . ':' . hash('xxh128', $css);
         if (isset($this->prunedStylesheets[$key])) return $this->prunedStylesheets[$key];
         // Reset inventories are recognizable before projection expands their
         // universal subjects into native-block and richtext alternatives.
@@ -425,18 +425,15 @@ final class UnreachableSelectorPruner
         $quote = null;
         $length = strlen($selector);
         for ($i = 0; $i < $length; ++$i) {
+            $run = strcspn($selector, $quote ?? '"\'()[]', $i);
+            if (null === $quote && 0 === $depth) $outside .= substr($selector, $i, $run);
+            $i += $run;
+            if ($i >= $length) break;
             $char = $selector[$i];
-            if (null !== $quote) {
-                if ($char === $quote) $quote = null;
-                continue;
-            }
-            if ('"' === $char || "'" === $char) $quote = $char;
+            if (null !== $quote) $quote = null;
+            elseif ('"' === $char || "'" === $char) $quote = $char;
             elseif ('(' === $char || '[' === $char) ++$depth;
-            elseif (')' === $char || ']' === $char) $depth = max(0, $depth - 1);
-            elseif (0 === $depth) {
-                $outside .= $char;
-                continue;
-            }
+            else $depth = max(0, $depth - 1);
             $outside .= ' ';
         }
         preg_match_all($preserveIds ? '/\.([\w-]+)/' : '/[.#]([\w-]+)/', $outside, $matches);

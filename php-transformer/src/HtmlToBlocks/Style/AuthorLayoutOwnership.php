@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ListStructure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
@@ -202,6 +203,23 @@ final class AuthorLayoutOwnership
     public function emitsCoreGridLayout(DOMElement $element): bool
     {
         return $this->styleResolver->emitsCoreGridLayout($element);
+    }
+
+    /** Phrasing controls must not be serialized as one RichText layout item. */
+    public function hasIndependentControlItems(DOMElement $element): bool
+    {
+        $hasControls = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'button', 'label', 'select' ), true) ) {
+                continue;
+            }
+            if ( null !== $this->session->capturedButtonAction($child)
+                || ( 'button' === strtolower($child->tagName) && ! FormControlClassifier::isInlineSafeButton($child, true) ) ) {
+                return false;
+            }
+            $hasControls = true;
+        }
+        return $hasControls && $this->isAuthorOwnedLayout($element);
     }
 
     public function isDirectChildOfAuthorOwnedLayout(DOMElement $element): bool
