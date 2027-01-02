@@ -114,6 +114,8 @@ final class AuthorStyleAnalysis
     private array $sourceClassMarkers = array();
     private readonly string $authorCssIdentity;
     private ?string $journalAtRuleIdentity = null;
+    /** Of every stylesheet, where a journal depends on all of them. */
+    private ?string $journalStylesheetIdentity = null;
     /** @var array<string, mixed>|false|null Subject index over journal selectors; false when one cannot be narrowed. */
     private array|false|null $journalSelectorIndex = null;
     private ?\DOMXPath $sourceXPath = null;
@@ -1097,7 +1099,8 @@ final class AuthorStyleAnalysis
         if ( false === $index ) {
             // The established whole-CSS context remains safe for selectors
             // whose observable context we cannot narrow.
-            return hash('sha256', serialize(array($this->contextIdentity($element), $this->stylesheetAssets)));
+            $this->journalStylesheetIdentity ??= hash('sha256', serialize($this->stylesheetAssets));
+            return hash('sha256', $this->contextIdentity($element) . "\0" . $this->journalStylesheetIdentity);
         }
         $nodes = array($element);
         foreach ( $element->getElementsByTagName('*') as $node ) $nodes[] = $node;
