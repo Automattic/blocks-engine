@@ -1129,8 +1129,10 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $value = '';
         foreach ( $this->unsupportedSelectorRuleCandidates($element) as $rule ) {
+            $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
             $selector = (string) ( $rule['selector'] ?? '' );
-            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element)
+            if ( '' === $declared
+                || ! $this->unsupportedSelectorReferencesElement($selector, $element)
                 // The matcher reads this one, and it names the element only as
                 // part of another subject's path (`.item .label`).
                 || ( $this->stylesheetRuleAnalyzer()->isSupportedCssSelector($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
@@ -1138,10 +1140,7 @@ final class StyleResolver implements ElementPresentationResolver
             ) {
                 continue;
             }
-            $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
-            if ( '' !== $declared ) {
-                $value = $declared;
-            }
+            $value = $declared;
         }
 
         return $value;
