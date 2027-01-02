@@ -277,10 +277,11 @@ final class ScriptHooks
         $matchingAttributes = count(array_intersect_assoc($row['attributes'], $node['attributes'] ?? array()));
         $inline = 'flattened_inline_text' === $row['reason'] && null === $anchor;
         $sameFormat = $sameTag || in_array(array($row['tag'], $node['tag']), array(array('b', 'strong'), array('strong', 'b'), array('i', 'em'), array('em', 'i')), true);
-        $inlineFormat = $inline && ($sameFormat || ('mark' === $node['tag'] && (0 < $common || 0 < $matchingAttributes || $id)));
+        $restyledFormat = 'mark' === $node['tag'] && RichTextInlineTags::isAllowed($row['tag']) && ($common > 0 || $matchingAttributes > 0 || $id);
+        $inlineFormat = ($inline && $sameFormat) || $restyledFormat;
         $raw = !empty($node['raw_descendant']);
         if ($raw && (!$sameTag || !($id || $matchingAttributes || $common || $text))) return 0;
-        if ('' === $node['block'] && !$raw && !isset($node['tab_list']) && !RichTextInlineTags::isAllowed($node['tag']) && !in_array($node['tag'], array('td', 'th'), true)) return 0;
+        if ('' === $node['block'] && !$raw && !isset($node['tab_list']) && !RichTextInlineTags::isAllowed($node['tag']) && !in_array($node['tag'], array('tr', 'td', 'th'), true)) return 0;
         // A control lowered to descriptive text has no interactive carrier.
         if ('paragraph' === $node['block'] && in_array($row['tag'], array('input', 'select', 'textarea', 'output'), true)) return 0;
         if ('dialog' === $row['tag'] && !$sameTag) return 0;

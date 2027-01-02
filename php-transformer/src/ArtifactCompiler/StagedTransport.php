@@ -288,6 +288,7 @@ trait StagedTransport
         $stageCompiler->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($sharedPlan['artifact']);
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
         $stageCompiler->pages->sharedPageFrame = ArrayField::array($sharedPlan['analysis'], 'shared_page_frame');
+        $stageCompiler->pages->hasMultipleHtmlDocuments = count(array_filter(ArrayField::array($sharedPlan['analysis'], 'sources'), ArtifactFileIndex::isMaterializedHtmlDocument(...))) > 1;
 
         $selectorEvidence = self::selectorEvidence($sharedPlan['analysis']);
         $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files'], $sharedPlan['analysis']['site_selector_facts'] ?? null));

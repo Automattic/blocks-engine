@@ -173,7 +173,7 @@ final class RuntimeScriptEvidenceAnalyzer
      * helpers this script defines are inlined; an undefined `$` (jQuery) is not.
      * The rewritten text is analysis input only; the script ships unchanged.
      */
-    private function withSelectorHelpersInlined(string $script): string
+    private function withSelectorHelpersInlined(string $script, bool $literalLookups = false): string
     {
         $name = '[A-Za-z_$][A-Za-z0-9_$]*';
         $definitions = '/(?:\bfunction\s+(' . $name . ')\s*\(\s*(' . $name . ')[^)]*\)\s*\{([^{}]{0,240})\}'
@@ -181,6 +181,7 @@ final class RuntimeScriptEvidenceAnalyzer
             . '|(?:\(\s*(' . $name . ')[^)]*\)|(' . $name . '))\s*=>\s*([^;\n]{1,240})))/';
         if (!preg_match_all($definitions, $script, $matches, PREG_SET_ORDER)) return $script;
         $helpers = array();
+        $methods = $literalLookups ? 'querySelectorAll|querySelector|getElementById|closest|matches' : 'querySelectorAll|querySelector|getElementById';
         foreach ($matches as $match) {
             $helper = ($match[1] ?? '') . ($match[4] ?? '');
             $parameter = ($match[2] ?? '') . ($match[5] ?? '') . ($match[7] ?? '') . ($match[8] ?? '');
@@ -190,10 +191,22 @@ final class RuntimeScriptEvidenceAnalyzer
                 if (!preg_match('/^\s*return\b/', $body)) continue;
                 $expression = $body;
             }
-            if ('' === $helper || '' === $parameter || !preg_match('/\b(querySelectorAll|querySelector|getElementById)\s*\(\s*' . preg_quote($parameter, '/') . '\s*\)/', $expression, $lookup)) continue;
-            $helpers[$helper] = $lookup[1];
+            if ('' === $helper || '' === $parameter || !preg_match('/\b(' . $methods . ')\s*\(\s*' . preg_quote($parameter, '/') . '\s*\)/', $expression, $lookup, PREG_OFFSET_CAPTURE)) continue;
+            $receiver = substr($expression, 0, $lookup[0][1]);
+            $rootParameter = $literalLookups && !preg_match('/\bdocument\s*\.\s*$/', $receiver);
+            $helpers[$helper] = array($lookup[1][0], $rootParameter);
         }
-        foreach ($helpers as $helper => $lookup) {
+        foreach ($helpers as $helper => [$lookup, $rootParameter]) {
+            if ($literalLookups) {
+                $pattern = <<<'REGEX'
+~(?:/\*.*?\*/|//[^\r\n]*|(["'`])(?:\\.|(?!\1)[^\\])*+\1)(*SKIP)(*F)|(?<![\w$.])HELPER\s*\(\s*(?<literal>(?<quote>["'`])(?:\\.|(?!\k<quote>)[^\\])*+\k<quote>)\s*(?:,\s*(?<root>[\w$]+)\s*\)|,|\))~s
+REGEX;
+                $script = preg_replace_callback(str_replace('HELPER', preg_quote($helper, '~'), $pattern), static function (array $call) use ($lookup, $rootParameter): string {
+                    $root = $rootParameter ? ($call['root'] ?? 'document') : 'document';
+                    return $root . '.' . $lookup . '(' . $call['literal'] . ')';
+                }, $script) ?? $script;
+                continue;
+            }
             $script = preg_replace_callback('/(?<![A-Za-z0-9_$.])' . preg_quote($helper, '/') . '\s*\(\s*(["\'])((?:(?!\1)[^\\\\\n]){1,240})\1\s*(?:,[^()]{0,120})?\)/', static fn(array $call): string => 'document.' . $lookup . '(' . $call[1] . $call[2] . $call[1] . ')', $script) ?? $script;
         }
         return $script;
@@ -202,33 +215,51 @@ final class RuntimeScriptEvidenceAnalyzer
     /**
      * Literal DOM lookups, with the receiver's literal lookup when known.
      * Unlike the diagnostic vocabulary, these can justify keeping a source node.
-     * @return list<array{string, string}>
+     * @return list<array{string, string, string}>
      */
     public function hookLookups(string $script): array
     {
-        $script = $this->withSelectorHelpersInlined(substr($script, 0, self::MAX_SCRIPT_BYTES));
+        $script = $this->withSelectorHelpersInlined(substr($script, 0, self::MAX_SCRIPT_BYTES), true);
         // Skip comments and strings that merely contain a spelling of a lookup.
         $lookup = <<<'REGEX'
-~(?:/\*.*?\*/|//[^\r\n]*|(["'`])(?:\\.|(?!\1).)*\1)(*SKIP)(*F)|(?<![\w$])(?:(?<receiver>[\w$]+)\s*\.\s*)?\b(?<method>querySelector(?:All)?|getElementById|getElementsByClassName|getElementsByTagName)\s*\(\s*(?<quote>["'`])(?<selector>(?:(?!\k<quote>)[^\\\r\n]){1,240})\k<quote>\s*\)~s
+~(?:/\*.*?\*/|//[^\r\n]*|(["'`])(?:\\.|(?!\1)[^\\])*+\1)(*SKIP)(*F)|(?<![\w$])(?:(?<receiver>[\w$]+)\s*\??\.\s*)?\b(?<method>querySelector(?:All)?|closest|matches|getElementById|getElementsByClassName|getElementsByTagName)\s*\(\s*(?<quote>["'`])(?<selector>(?:\\.|(?!\k<quote>)[^\\])*+)\k<quote>\s*\)~s
 REGEX;
         preg_match_all($lookup, $script, $calls, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         $roots = $result = array();
         foreach ($calls as $call) {
-            $selector = trim($call['selector'][0]);
-            if (str_contains($selector, '${')) continue;
-            $selector = match ($call['method'][0]) {
-                'getElementById' => '#' . $selector,
-                'getElementsByClassName' => '.' . implode('.', preg_split('/\s+/', $selector) ?: array()),
-                default => $selector,
+            $literal = $call['selector'][0];
+            if ('`' === $call['quote'][0] && str_contains($literal, '${')) continue;
+            $selector = self::decodeSelectorLiteral($literal);
+            $method = $call['method'][0];
+            $selector = match ($method) {
+                'getElementById' => '[id="' . addcslashes($selector, '\\"') . '"]',
+                'getElementsByClassName' => '.' . implode('.', preg_split('/\s+/', trim($selector)) ?: array()),
+                default => trim($selector),
             };
-            [$text, $offset] = $call[0];
+            [, $offset] = $call[0];
             $prefix = substr($script, max(0, $offset - 160), min(160, $offset));
             $receiver = $call['receiver'][0];
             $root = $roots[$receiver] ?? '';
             if (preg_match('/([\w$]+)\s*=\s*$/D', $prefix, $assignment)) $roots[$assignment[1]] = $selector;
-            $result[] = array($selector, $root);
+            $result[] = array($selector, $root, $method);
         }
         return $result;
+    }
+
+    private static function decodeSelectorLiteral(string $literal): string
+    {
+        return preg_replace_callback('/\\\\(u\{[a-f0-9]{1,6}\}|u[a-f0-9]{4}|x[a-f0-9]{2}|\r\n|.)/is', static function (array $part): string {
+            $escape = $part[1];
+            if (strlen($escape) > 2 && in_array($escape[0], array('u', 'x'), true)) {
+                $codepoint = (int) hexdec(trim(substr($escape, 1), '{}'));
+                return mb_chr($codepoint, 'UTF-8') ?: "\u{FFFD}";
+            }
+            return match ($escape) {
+                'n' => "\n", 'r' => "\r", 't' => "\t", 'f' => "\f", 'v' => "\v", 'b' => "\x08", '0' => "\0",
+                "\r\n", "\r", "\n" => '',
+                default => $escape,
+            };
+        }, $literal) ?? $literal;
     }
 
     /** @return array{names:array<string,true>,tags:array<string,true>,dataset:array<string,true>} */
