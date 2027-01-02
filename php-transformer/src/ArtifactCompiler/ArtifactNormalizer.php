@@ -418,6 +418,12 @@ final class ArtifactNormalizer
                     $normalized['metadata'] = $metadata;
                 }
             }
+            if ('html' === $kind) {
+                $hooks = $artifact['script_hooks'] ?? null;
+                $script = is_array($hooks) ? ($hooks[$path] ?? null) : null;
+                $script ??= $file['script_hooks'] ?? null;
+                if (is_string($script)) $normalized['script_hooks'] = substr($script, 0, RuntimeScriptEvidenceAnalyzer::MAX_SCRIPT_BYTES);
+            }
             if ( ! isset($normalized['metadata']['template_surface']) && 'html' === $kind ) {
                 $surface = $this->htmlTemplateSurfaceDeclaration($payload['content']);
                 if ( null !== $surface ) {
@@ -471,6 +477,15 @@ final class ArtifactNormalizer
             if ('html' === $file['kind']) $file['layout_geometry_proof'] = $layoutGeometryProof['proof'];
         }
         unset($file);
+        if (is_string($artifact['script_hooks'] ?? null)) {
+            $entry = ArtifactInput::entryFile($files, $safeEntrypoints);
+            foreach ($files as &$file) {
+                if ('html' !== ($file['kind'] ?? null) || $file['path'] !== ($entry['path'] ?? null)) continue;
+                $file['script_hooks'] = substr($artifact['script_hooks'], 0, RuntimeScriptEvidenceAnalyzer::MAX_SCRIPT_BYTES);
+                break;
+            }
+            unset($file);
+        }
         $sourceHash = self::sourceHash($files, $runtimeDeclarations);
         if ( 0 < $rejected ) {
             ksort($rejectionCounts);
