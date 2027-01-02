@@ -2568,7 +2568,7 @@ final class AuthorStylesheetProjector
     private function isButtonLinkLayoutProperty(string $property): bool
     {
         return 'display' === $property
-            || 'gap' === $property
+            || in_array($property, array( 'gap', 'row-gap', 'column-gap' ), true)
             || str_starts_with($property, 'flex-')
             || str_starts_with($property, 'align-')
             || str_starts_with($property, 'justify-')
@@ -4684,6 +4684,7 @@ final class AuthorStylesheetProjector
         }
         $arms = array();
         $weighed = array();
+        $namesImage = false;
         foreach ( $selectors as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported']
@@ -4700,6 +4701,7 @@ final class AuthorStylesheetProjector
             if ( array() === $paths ) {
                 continue;
             }
+            $namesImage = $namesImage || '*' !== ($selector[(int) ($parsed['rightmost_compound_span']['start'] ?? 0)] ?? '');
             $leaves = CssValueSplitter::splitTopLevel($this->selectors->projectImageSelector($selector, $parsed, $context), array(','));
             foreach ( array_intersect_key($leaves, $paths) as $leaf ) {
                 $this->pushScopedImageArm($arms, $selector, trim($leaf), $context);
@@ -4708,6 +4710,11 @@ final class AuthorStylesheetProjector
         }
         if ( array() === $arms ) {
             return '';
+        }
+        // `.scene > *` still matches the figure, which it takes out of the flow.
+        // Placed a second time, the image would leave that figure empty.
+        if ( ! $namesImage ) {
+            $look = array_filter($look, static fn (string $property): bool => ! NativeImageLeafPresentation::isPositioningProperty($property), ARRAY_FILTER_USE_KEY);
         }
         // Size and crop outrank core's own image rules. Paint has none to
         // outrank, so it keeps the authored weight and other rules can win.

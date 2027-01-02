@@ -67,7 +67,11 @@ final class FormFallbackFindingBuilder
         // holds that slot alone, or the page renders the surrounding content
         // twice.
         if ( null !== $readableFormBlock && null !== $bindingBlock ) {
-            $readableFormBlock = $this->readableSlot($readableFormBlock, $bindingBlock, $element) ?? $readableFormBlock;
+            $slot = $this->readableSlot($readableFormBlock, $bindingBlock, $element);
+            if ( null !== $slot ) {
+                $readableFormBlock = $slot;
+                $controls = $this->withPageLabelsUnseen($controls, $controlElements, $bindingBlock);
+            }
         }
         $replacesRuntimeIsland = null !== $bindingBlock;
         $bindingBlock ??= $readableFormBlock;
@@ -524,6 +528,32 @@ final class FormFallbackFindingBuilder
             'selected_index' => 1 === count($chosen) ? $chosen[0] : null,
             'selected' => $selected,
         );
+    }
+
+    /**
+     * A label beside the controls slot stays on the page with the rest of the
+     * form. The provider keeps it as the control's name and must not show it again.
+     *
+     * @param array<int, array<string, mixed>> $controls
+     * @param array<int, DOMElement> $elements
+     * @param array<string, mixed> $slot
+     * @return array<int, array<string, mixed>>
+     */
+    private function withPageLabelsUnseen(array $controls, array $elements, array $slot): array
+    {
+        $id = $slot['_source_provenance_id'] ?? null;
+        $slotPath = is_int($id) ? $this->session->transformationProvenanceState()->sourceElement($id)?->getNodePath() : null;
+        foreach ( null === $slotPath ? array() : $elements as $element ) {
+            $label = $this->metadataBuilder->labelElement($element);
+            if ( null === $label || str_starts_with($label->getNodePath() . '/', $slotPath . '/') ) {
+                continue;
+            }
+            $index = array_search(SourceDom::elementSelector($element), array_column($controls, 'selector'), true);
+            if ( is_int($index) && isset($controls[$index]['label']) ) {
+                $controls[$index]['label_visible'] = false;
+            }
+        }
+        return $controls;
     }
 
     /**

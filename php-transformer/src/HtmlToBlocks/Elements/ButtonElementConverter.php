@@ -22,7 +22,8 @@ final class ButtonElementConverter implements ElementConverter
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock,
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver $presentationResolver,
-        private readonly ButtonElementContext $context)
+        private readonly ButtonElementContext $context,
+        private readonly ?\Closure $independentInlineButton = null)
     {
     }
 
@@ -56,6 +57,14 @@ final class ButtonElementConverter implements ElementConverter
 
         if ( $this->context->isRuntimeDomTarget($element) && $this->preservesUnsafeInlineHandler($element) ) {
             return ConversionOutcome::handled($this->context->convertButton($element));
+        }
+
+        // A native authored button retains its name and lets the source
+        // cascade style the control directly, including at breakpoints and
+        // in states. Core's button save shape cannot carry aria-label.
+        $inlineButton = null !== $this->independentInlineButton ? ($this->independentInlineButton)($element) : null;
+        if ( null !== $inlineButton ) {
+            return ConversionOutcome::handled($inlineButton);
         }
 
         // A photo control is a native container around editable core images,

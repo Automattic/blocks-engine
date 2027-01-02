@@ -23,6 +23,9 @@ use DOMNode;
 /** Materializes source inline markup into content accepted by block RichText. */
 final class RichTextMaterializer implements RichTextMaterialization
 {
+    public const INLINE_LABEL_BOX_CLASS = 'blocks-engine-inline-label-box';
+    public const INLINE_BUTTON_BOX_CLASS = 'blocks-engine-inline-button-box';
+
     public const CONDITIONAL_MARK_PAINT_CLASS = 'blocks-engine-conditional-mark-paint';
 
     /** Presentation a RichText carrier states in its own style. */
@@ -341,7 +344,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
         $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         $content = $this->normalizeMarkupAttributes($content);
-        if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup|a(?![^>]*\shref\s*=))\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
+        if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup|label|a(?![^>]*\shref\s*=))\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
             return $content;
         }
 
@@ -512,6 +515,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
+        $this->carryInlineLabelBoxes($element, $body);
         $this->tuckSpacesAfterBlockLines($body, $element);
 
         // Comments are authoring metadata that Gutenberg would expose as visible RichText.
@@ -1239,14 +1243,10 @@ final class RichTextMaterializer implements RichTextMaterialization
      * engine's own editability policy — instead of the raw `<button>` tag the
      * conservative fallback gate rejects by name alone.
      *
-     * The button's presentational class is not copied onto the mark: its
-     * resolved visual declarations (author CSS actually matching the source
-     * button, e.g. a `color` from a utility class) are baked into the mark's
-     * own `style` attribute instead, the same carrier mechanism already used
-     * to lower a class-bearing span/font. `role="button"` and `tabindex="0"`
-     * keep the control itself labelled and keyboard-reachable; nothing wires
-     * it to behavior, because `isInlineSafeButton()` already refused any
-     * button that had some.
+     * A text-like button keeps its resolved inline paint. For an authored
+     * box, keep only the source's inline declarations inline and let the
+     * projected stylesheet supply the rest, including state and media rules.
+     * The mark retains the button's name and focus affordance, not an action.
      */
     public function contentWithInlineSafeButtonsLowered(DOMElement $element, string $content): ?string
     {
@@ -1310,6 +1310,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         $mark = $document->createElement('mark');
+        $hasRecoveredAction = null !== $this->session->capturedButtonAction($sourceButton);
         if ( $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($sourceButton) ) {
             // The source paints nothing here at rest (a focus-revealed control
             // such as an `sr-only` pause button). The mark has no behavior and
@@ -1320,6 +1321,13 @@ final class RichTextMaterializer implements RichTextMaterialization
             // every other mechanical carrier.
             $mark->setAttribute('style', SourceDom::VISUALLY_HIDDEN_STYLE);
             $mark->setAttribute('role', 'none');
+        } elseif ( ! $hasRecoveredAction && $this->hasAuthoredInlineBox($sourceButton) ) {
+            // Keep author declarations in the stylesheet. Baking the resting
+            // box into style would outrank the media and state rules.
+            $this->applyInlineBoxStyle($sourceButton, $mark);
+            $mark->setAttribute('class', self::INLINE_BUTTON_BOX_CLASS);
+            $mark->setAttribute('role', 'button');
+            $mark->setAttribute('tabindex', '0');
         } else {
             $declarations = $this->inlineVisualDeclarations($sourceButton);
             if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
@@ -1333,11 +1341,70 @@ final class RichTextMaterializer implements RichTextMaterialization
             $mark->setAttribute('tabindex', '0');
         }
 
+        foreach ( array( 'id', 'aria-label', 'aria-labelledby', 'title' ) as $name ) {
+            if ( ! $hasRecoveredAction && $sourceButton->hasAttribute($name) ) {
+                $mark->setAttribute($name, $sourceButton->getAttribute($name));
+            }
+        }
         while ( null !== $targetButton->firstChild ) {
             $mark->appendChild($targetButton->firstChild);
         }
 
         $targetButton->parentNode?->replaceChild($mark, $targetButton);
+    }
+
+    private function carryInlineLabelBoxes(DOMElement $source, DOMElement $body): void
+    {
+        $labels = $source->getElementsByTagName('label');
+        $targets = iterator_to_array($body->getElementsByTagName('label'));
+        if ( count($targets) !== $labels->length ) {
+            return;
+        }
+        foreach ( $targets as $index => $target ) {
+            $label = $labels->item($index);
+            // An associated label belongs to the control's native lowering.
+            if ( ! $label instanceof DOMElement || $label->hasAttribute('for')
+                || array() !== FormControlClassifier::controlElements($label) || ! $this->hasAuthoredInlineBox($label) ) {
+                continue;
+            }
+            $mark = $body->ownerDocument->createElement('mark');
+            $this->applyInlineBoxStyle($label, $mark);
+            $mark->setAttribute('class', self::INLINE_LABEL_BOX_CLASS);
+            $mark->setAttribute('role', 'none');
+            while ( null !== $target->firstChild ) {
+                $mark->appendChild($target->firstChild);
+            }
+            $target->parentNode?->replaceChild($mark, $target);
+        }
+    }
+
+    private function applyInlineBoxStyle(DOMElement $source, DOMElement $mark): void
+    {
+        $declarations = SourceDeclarations::inline($source);
+        $declarations['--blocks-engine-richtext-marker'] = $this->session->authorSelectorProjectionState()->ensureRichTextMarker(SourceDom::sourceElementIdentity($source));
+        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+    }
+
+    private function hasAuthoredInlineBox(DOMElement $element): bool
+    {
+        $properties = array(
+            'display', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+            'inline-size', 'block-size', 'min-inline-size', 'min-block-size', 'padding',
+            'padding-inline', 'padding-block', 'padding-left', 'padding-right', 'padding-top', 'padding-bottom',
+            'border', 'border-width', 'border-radius', 'margin', 'margin-inline', 'margin-block',
+            'margin-left', 'margin-right', 'margin-top', 'margin-bottom', 'box-sizing',
+        );
+        $conditional = $this->styleResolver->conditionalStyle();
+        if ( array() !== $conditional->authorDeclaredValuesAtAnyViewport($element, $properties) ) {
+            return true;
+        }
+        $boxProperties = array_fill_keys($properties, true);
+        foreach ( $conditional->stateAndPseudoElementDeclarations($element) as $declarations ) {
+            if ( array() !== array_intersect_key($declarations, $boxProperties) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function requiresHtmlFallbackWithoutNativeSvgImageObjects(string $content): bool
